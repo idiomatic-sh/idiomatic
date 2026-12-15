@@ -5,8 +5,8 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::concepts::prefix::types::SyntaxPrefixProgram;
 use crate::run::concepts::prefix::types::PrefixScratch;
+use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::run::types::PrefixPassInput;
@@ -22,7 +22,7 @@ pub(crate) trait PrefixUnion {
         &self,
         ctx: &UnionMaterialize<'_>,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
     ) -> Option<ResolvedUnion>
     where
@@ -44,7 +44,7 @@ pub(crate) trait PrefixUnion {
         &self,
         ctx: &UnionMaterialize<'_>,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
     ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
     where

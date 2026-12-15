@@ -6,8 +6,8 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::prefix::types::{ChildCountSpec, PrefixOutCol};
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix::types::MatcherFileState;
+use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
@@ -26,7 +26,7 @@ pub(crate) trait PrefixTables {
         extent: NativeExtent,
         state: MatcherFileState,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
     ) -> Option<MatcherFileState>
     where
@@ -45,7 +45,7 @@ pub(crate) trait PrefixTables {
     fn write_hit_tuples<S>(
         &self,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
         spec: &WriteSpec<'_>,
         positions: &[Position],
@@ -56,7 +56,7 @@ pub(crate) trait PrefixTables {
     fn materialize_all_kinds<S>(
         &self,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
         required_kinds: &[LiteralWord],
         extent: NativeExtent,
@@ -71,7 +71,7 @@ pub(crate) trait PrefixTables {
         state: MatcherFileState,
         spec: &WriteSpec<'_>,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
     ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
     where
@@ -82,7 +82,7 @@ pub(crate) trait PrefixTables {
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        source: super::types::MatchSource<'_>,
         resources: &mut impl Resources,
     ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
     where
@@ -101,7 +101,7 @@ pub(crate) trait PrefixTables {
         &self,
         spec: &WriteSpec<'_>,
         tuple: &[Position],
-        columns: &super::types::HitColumns<'_>,
+        columns: &HitColumns<'_>,
         source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
     ) -> Result<(), OperatorFault>;
     /// Decode a matched value without mutating the file dictionary.
@@ -110,7 +110,7 @@ pub(crate) trait PrefixTables {
         spec: &WriteSpec<'a>,
         col: PrefixOutCol,
         tuple: &[Position],
-        columns: &super::types::HitColumns<'a>,
+        columns: &HitColumns<'a>,
         source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
         spelling: &'a mut crate::run::types::SourceSpelling,
     ) -> Result<super::types::ProjectedWord<'a>, OperatorFault>;

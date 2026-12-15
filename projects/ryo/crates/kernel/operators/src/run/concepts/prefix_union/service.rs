@@ -23,10 +23,7 @@ use crate::run::concepts::prefix_materialize::types::{HitColumns, ProjectedWord}
 use crate::run::concepts::prefix_union::interface::PrefixUnion;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::temporary_writer;
-use crate::run::interface::PlanInputs;
-use crate::run::types::{
-    FieldWords, FileBuffers, NativeExtent, NodeTable, TableHandle, WriterSlot,
-};
+use crate::run::types::{FileBuffers, NativeExtent, NodeTable, TableHandle, WriterSlot};
 use crate::steps::types::RelationInput;
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::{
@@ -153,16 +150,13 @@ pub(crate) fn prescreen_union_matchers(program: &SyntaxPrefixProgram, scratch: &
 }
 
 /// Collect visible positions matching any kind in `required_kinds` for an `AllKinds*` union branch.
-fn collect_kind_positions<S>(
+fn collect_kind_positions(
     required_kinds: &[LiteralWord],
     extent: NativeExtent,
-    inputs: &impl PlanInputs<S>,
-) -> Vec<Position>
-where
-    S: Tables,
-{
-    let tree = inputs.tree();
-    let kind_words = inputs.kind_words();
+    inputs: &HitColumns<'_>,
+) -> Vec<Position> {
+    let tree = inputs.tree;
+    let kind_words = inputs.kind_words;
     let own_end = FileSummary::from(tree).own_end;
     let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
         < usize::from(FileSummary::from(tree).elements)
@@ -234,17 +228,14 @@ fn branch_write_spec<'a>(
 }
 
 /// Resolve the tuple slice (borrowed from `hit_positions` or collected into `scratch`) for one union branch.
-fn branch_positions<'a, S>(
+fn branch_positions<'a>(
     sub_matcher: &PrefixMatcher,
     state: MatcherFileState,
     extent: NativeExtent,
     hit_positions: &'a [Position],
-    inputs: &impl PlanInputs<S>,
+    inputs: &HitColumns<'_>,
     scratch: &'a mut Vec<Position>,
-) -> &'a [Position]
-where
-    S: Tables,
-{
+) -> &'a [Position] {
     match state.status {
         MatcherEvalStatus::HitsOwn | MatcherEvalStatus::HitsWhole => {
             let start = usize::try_from(state.hit_start.0).unwrap_or(0);
@@ -286,7 +277,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         &self,
         ctx: &UnionMaterialize<'_>,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
     ) -> Option<ResolvedUnion>
     where
@@ -407,7 +398,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         &self,
         ctx: &UnionMaterialize<'_>,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &HitColumns<'_>,
         resources: &mut impl Resources,
     ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
     where
@@ -440,14 +431,6 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
                 let mut kind_scratch: Vec<Position> = Vec::new();
                 let hit_positions = std::mem::take(&mut buffers.scratch.prefix_mut().hit_positions);
 
-                let columns = HitColumns {
-                    tree: inputs.tree(),
-                    kind_words: inputs.kind_words(),
-                    text_kinds: inputs.text_kinds(),
-                    field_words: match inputs.field_words() {
-                        FieldWords::Fixed(words) | FieldWords::File(words) => words,
-                    },
-                };
                 let written = (|| -> Result<(), OperatorFault> {
                     for (branch, &state) in ctx.branches.iter().zip(&resolved.states) {
                         let b_mid = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
@@ -468,16 +451,15 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
                             &mut kind_scratch,
                         );
                         for tuple in tuples.chunks_exact(stride) {
-                            self.validate_hit(&spec, tuple, &columns, resources.source())?;
+                            self.validate_hit(&spec, tuple, inputs, resources.source())?;
                             if fields.is_empty() {
                                 out.row(&[]);
                             } else {
                                 for (field, &col) in fields.iter_mut().zip(spec.output) {
                                     let source = resources.source();
                                     let spelling = &mut buffers.scratch.spelling;
-                                    let value = self.project_hit(
-                                        &spec, col, tuple, &columns, source, spelling,
-                                    )?;
+                                    let value = self
+                                        .project_hit(&spec, col, tuple, inputs, source, spelling)?;
                                     field.push(match value {
                                         ProjectedWord::Ready(word) => word,
                                         ProjectedWord::Text(text) => {
