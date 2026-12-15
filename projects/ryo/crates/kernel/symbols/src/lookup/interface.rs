@@ -1,13 +1,12 @@
-//! Read a frozen dictionary or a live layer.
+//! Read a live or immutable dictionary.
+use super::types::{DictionaryView, TextBytes, TextCount, TextId, TextLookup};
 
-use super::types::{TextBytes, TextCount, TextId, TextLookup};
-
-/// Stable text IDs and spellings in a single dictionary.
-pub trait Lookup {
-    /// Count every slot, including reserved slots.
-    fn count(&self) -> TextCount;
-    /// Look up an ordinary spelling without inserting it.
-    fn find(&self, text: TextBytes<'_>) -> TextLookup;
-    /// Borrow the slot's spelling. Beyond the end, return an empty view.
-    fn text(&self, id: TextId) -> TextBytes<'_>;
+/// Read ordinary and reserved dictionary slots without allocating.
+pub trait LookupServicePort: Clone + Send + Sync + 'static {
+    /// Count all assigned slots.
+    fn count<'a>(&self, words: impl Into<DictionaryView<'a>>) -> TextCount;
+    /// Probe ordinary membership without adding a slot.
+    fn find<'a>(&self, words: impl Into<DictionaryView<'a>>, text: TextBytes<'_>) -> TextLookup;
+    /// Borrow a slot's spelling. A missing ID returns an empty view.
+    fn text<'a>(&self, words: impl Into<DictionaryView<'a>>, id: TextId) -> TextBytes<'a>;
 }
