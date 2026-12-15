@@ -1,11 +1,12 @@
 //! Verify axis traversal helpers execute over native and materialized hierarchies.
 use super::{interface::AxisServicePort, service};
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort as _;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::service as prepare;
 use crate::test_tables::{Store, TestReader, TestWriter};
 use crate::{
-    AxisArguments, Direction, ExistsMark, NativeExtent, NodeTable, OperatorCall, OperatorFault,
-    OperatorName, test_operations, test_worker,
+    AxisArguments, Direction, ExistsMark, NativeExtent, NodeTable, OperatorCall, OperatorName,
+    test_operations, test_worker,
 };
 use instrumentation::{Off, recording::Recorder};
 use ryo_table::{table::schema::Shape, table_write::interface::TableWriteServicePort as _};

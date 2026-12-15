@@ -12,11 +12,12 @@ use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, S
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::service as prepare;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{OperatorCall, OperatorName};
-use crate::{OperatorFault, test_dispatch, test_operations, test_worker};
+use crate::{test_dispatch, test_operations, test_worker};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table_fill::interface::TableFillServicePort;
