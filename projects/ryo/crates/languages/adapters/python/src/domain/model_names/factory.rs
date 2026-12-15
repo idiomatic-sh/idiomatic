@@ -7,6 +7,6 @@ pub(crate) fn new(
     vocabulary: impl ModelNames + Clone + Send + Sync + 'static,
     dictionaries: impl ryo_language::Dictionaries,
     instruments: impl ryo_language::Instruments,
-) -> impl NameBatchServicePort + Send + Sync + 'static {
+) -> impl NameBatchServicePort + 'static {
     super::service::NameBatchService::new(instruments, vocabulary, dictionaries)
 }
