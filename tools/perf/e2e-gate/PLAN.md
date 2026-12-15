@@ -27,7 +27,9 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
-**Standard hash protocol on 9c94d3c76.** TM classified the accumulator Rust supplies to a hash implementation as an injected collaborator. The shared Rust rule now resolves the implemented trait, method and accumulator bound. The focused test failed before the correction and passed afterward. Custom implementations, unrelated methods and additional collaborators still fail. The change propagates through the Rust and workspace specs.
+**Domain test scaffolding.** Reproduced the invalid `--set subject` instruction on the published TM 0.1.8 CLI. The diagnostic now gives the working command from the affected crate directory. On both the domain and adapter fixtures, it generated the contract suite, allocation suite and their two module files. Repeating the command preserved all edits. Four affected specs and all 395 definitions validated. The change affects diagnostic help only. The last integrated baseline remains 9,977 findings and 30 suppressions.
+
+**Standard hash protocol on 9c94d3c76.** [#1021](https://github.com/idiomatic-sh/idiomatic/pull/1021) carries the hash correction. TM classified the accumulator Rust supplies to a hash implementation as an injected collaborator. The shared Rust rule now resolves the implemented trait, method and accumulator bound. The focused test failed before the correction and passed afterward. Custom implementations, unrelated methods and additional collaborators still fail. The change propagates through the Rust and workspace specs.
 
 The integrated scan removed precisely nine findings across table interface (5), RyoQL (2), operators (1) and relations (1). All nine locations were standard hash methods. No new findings or changed suppressions. All 395 definitions passed. The table below reflects this scan. Production code is unchanged.
 

@@ -1,3 +1,7 @@
+## 0.3.5
+
+Give the exact scaffold command and concept capture for missing contract and allocation suites.
+
 ## 0.3.4
 
 Use the crate-owned capture template for replay manifests. Render service replays, contracts and allocation tests. Check Cargo selection and module wiring.

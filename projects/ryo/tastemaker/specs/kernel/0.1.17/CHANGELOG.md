@@ -1,3 +1,7 @@
+## 0.1.17
+
+Keep both kernel placements on the same suite scaffolding guidance.
+
 ## 0.1.16
 
 Render the implementation prompt when scaffolding a selected member. Keep the constructor declaration visible to the checker.

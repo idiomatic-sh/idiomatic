@@ -1,42 +1,42 @@
 ## 0.4.28
 
-Render the implementation prompt when scaffolding a selected member. Keep the constructor declaration visible to the checker.
+Use the corrected scaffold command for missing adapter service suites.
 
 ## 0.4.27
 
-Attribute concrete selections in macro arguments to the calling scope. Resolve imported implementations and preserve calls on injected values.
+Render the implementation prompt when scaffolding a selected member. Keep the constructor declaration visible to the checker.
 
 ## 0.4.26
 
-Accept independently bound fixture values named for the operation while rejecting aliases of the observed result.
+Attribute concrete selections in macro arguments to the calling scope. Resolve imported implementations and preserve calls on injected values.
 
 ## 0.4.25
 
-Check the service port beside each application service, domain concept service, nested service or reader discovered by these placements. Preserve passive contracts without a service.
+Accept independently bound fixture values named for the operation while rejecting aliases of the observed result.
 
 ## 0.4.24
 
-Reject empty data modules in a concept or private sub-concept. Verify discovery through the enclosing workflow.
+Check the service port beside each application service, domain concept service, nested service or reader discovered by these placements. Preserve passive contracts without a service.
 
 ## 0.4.23
 
-Require the generated application checker in the completed test file. Keep the independent workflow check that the test exercises the contract.
+Reject empty data modules in a concept or private sub-concept. Verify discovery through the enclosing workflow.
 
 ## 0.4.22
 
-Generate and check the component-private service, constructor and port implementation for each concept, including nested services.
+Require the generated application checker in the completed test file. Keep the independent workflow check that the test exercises the contract.
 
 ## 0.4.21
 
-Check the generated factory constructor name and visibility while leaving its typed inputs and return contract to the role.
+Generate and check the component-private service, constructor and port implementation for each concept, including nested services.
 
 ## 0.4.20
 
-Check that a borrowed reader exercises the selected worker with local scratch and an independent expected answer.
+Check the generated factory constructor name and visibility while leaving its typed inputs and return contract to the role.
 
 ## 0.4.19
 
-Use the catalog declaration spec at the schema boundary and the domain collection spec everywhere else.
+Check that a borrowed reader exercises the selected worker with local scratch and an independent expected answer.
 
 ## 0.4.18
 
@@ -96,29 +96,29 @@ Use the updated contracts for independently scaffolded roles.
 
 ## 0.4.4
 
-Discover the catalog proof at its owning collection without workspace registration.
+Use the updated contracts for independently scaffolded roles.
 
 ## 0.4.3
 
 Use the updated contracts for independently scaffolded roles.
 
-# domain-crate 0.4.2
+# domain-adapter-crate 0.4.2
 
-Inherit public API enforcement from the domain spec.
+Inherit public API enforcement from the domain-adapter spec.
 
-# domain-crate 0.4.1
+# domain-adapter-crate 0.4.1
 
 Use wiring template placements for concrete selection. Treat ordinary factories, connections and entry points as consumers.
 
-# domain-crate 0.4.0
+# domain-adapter-crate 0.4.0
 
-Expose concept contracts, data, errors and construction. Keep services and nested concepts private.
+Expose construction through a contract and keep concrete implementations private.
 
-# domain-crate 0.3.4
+# domain-adapter-crate 0.3.4
 
 Link the flat module and its roles on first writing. Keep benchmark builder captures separate from source and suite names.
 
-# domain-crate 0.3.3
+# domain-adapter-crate 0.3.3
 
 Require service port implementations throughout the crate.
 
@@ -133,14 +133,6 @@ Check for discarded constructor inputs on services, adapters, use cases and exec
 # 0.3.0
 
 Discover services at any nesting depth and apply the same interface and construction checks in all six crate families.
-
-# 0.2.2
-
-Recognize a borrowed instrument parameter when its generic has an Instruments bound on the same implementation.
-
-# 0.2.1
-
-Classify catalog relation descriptors as checked data declarations.
 
 # 0.2.0
 

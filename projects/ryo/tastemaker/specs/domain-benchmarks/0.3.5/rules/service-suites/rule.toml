@@ -27,7 +27,7 @@ emit gaps subject "path" key("subject","role");
 [diagnostic]
 primary = "path"
 message = "the {subject} subject needs tests/suites/{subject}/{role}.rs"
-help = "Scaffold domain-benchmarks with --set subject={subject} at the crate and wire both Cargo targets."
+help = "Run tm scaffold idiomatic.ryo/domain-benchmarks --set concept={subject} from the crate directory and wire both Cargo targets."
 
 [given]
 include = ["**"]
