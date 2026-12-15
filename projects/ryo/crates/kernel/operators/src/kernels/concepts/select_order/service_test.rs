@@ -67,7 +67,8 @@ fn partner_kept_and_reader_order_preserve_schema_positions() {
     );
 }
 
-fn unfilled_join() -> crate::test_worker::Work<Off> {
+fn unfilled_join()
+-> crate::test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort> {
     let semantic_shape = Shape::from(vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
@@ -111,6 +112,7 @@ fn unfilled_join() -> crate::test_worker::Work<Off> {
     });
     let tree_cols = [0.into(), 1.into()];
     restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&semantic_base, &[PlanInput::Relation(0.into())]),
             (
@@ -141,7 +143,7 @@ fn unfilled_relation_yields_to_selective_partner_until_filled() {
 
     let join_bound = crate::prepare::service::bound_node(&work.plan, 2.into());
     let kit = instrumentation::recording::Recorder::default();
-    let kernels = crate::test_worker::kernels(kit.clone());
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let always_true = Scalar::Value(CellKind::Flag, 1.into());
     assert_eq!(
         usize::from(choose_pair_partner(
@@ -192,11 +194,8 @@ fn choose_paired_first_preserves_fault_order_on_either_side() {
             crate::prepare::types::FaultRisk::MayFault;
         let node = crate::prepare::service::bound_node(&work.plan, 2.into());
         let kit = instrumentation::recording::Recorder::default();
-        let first = crate::test_worker::kernels(kit.clone()).choose_paired_first(
-            &work.plan,
-            node,
-            &work.worker,
-        );
+        let first = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone())
+            .choose_paired_first(&work.plan, node, &work.worker);
         assert_eq!(usize::from(first), 0);
         let snapshot = kit.snapshot().expect("fault-sensitive choice closed");
         let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::select_order::service::choose_paired_first"];

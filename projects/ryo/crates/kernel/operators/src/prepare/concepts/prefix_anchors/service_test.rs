@@ -52,7 +52,11 @@ fn builds_bidirectional_anchor_plans_preferring_upward_parent_hops() {
         mode: PrefixMaterializeMode::Direct,
     };
     let owner = crate::PrepareService::new(
-        crate::test_worker::kernels(instrumentation::Off),
+        crate::test_worker::kernels(
+            ryo_symbols::factory::new(instrumentation::Off),
+            instrumentation::Off,
+        ),
+        ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     );
     let built = owner.build_tree_pattern(&chain).expect("built pattern");

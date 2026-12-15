@@ -3,7 +3,6 @@ use crate::{builder, tables::TestTable};
 use instrumentation::Instruments;
 use ryo_operators::{self as op, NodeTable, ScalarBindings as _};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayError};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 /// Inputs recorded at the original projection callback.
@@ -267,25 +266,29 @@ pub(crate) fn invocation(
 }
 
 /// Build one worker over the captured source tables.
-pub(crate) fn prepare<I>(
+pub(crate) fn prepare<I, Words>(
+    dictionaries: Words,
     cap: &Capture,
     kit: I,
     project: bool,
     op: OperationId,
-) -> Result<Preparation<builder::Work<I>, Oracle>, ReplayError>
+) -> Result<Preparation<builder::Work<I, Words>, Oracle>, ReplayError>
 where
     I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
 {
-    prepare_invocation(invocation(cap, project, op)?, kit)
+    prepare_invocation(dictionaries, invocation(cap, project, op)?, kit)
 }
 
 /// Restore a decoded worker with one supplied source per captured table.
-pub(crate) fn prepare_invocation<I>(
+pub(crate) fn prepare_invocation<I, Words>(
+    dictionaries: Words,
     data: Invocation,
     kit: I,
-) -> Result<Preparation<builder::Work<I>, Oracle>, ReplayError>
+) -> Result<Preparation<builder::Work<I, Words>, Oracle>, ReplayError>
 where
     I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
 {
     let Invocation {
         call,
@@ -295,7 +298,8 @@ where
     } = data;
     let sources = (0..shapes.len()).map(|ordinal| op::PlanInput::Supplied(ordinal.into()));
     Ok(Preparation {
-        prepared: builder::restore(&call, sources, &shapes, tables, kit).map_err(err)?,
+        prepared: builder::restore(dictionaries, &call, sources, &shapes, tables, kit)
+            .map_err(err)?,
         expected: oracle,
     })
 }
@@ -550,12 +554,16 @@ fn partition_steps(
 }
 
 /// Restore and bind all supplied relations before the measured probe.
-pub(crate) fn partition_work(
+pub(crate) fn partition_work<Words>(
+    dictionaries: Words,
     input: PartitionInput,
     kit: ryo_replay::ComponentKit,
-) -> Result<builder::Work<ryo_replay::ComponentKit>, ReplayError> {
+) -> Result<builder::Work<ryo_replay::ComponentKit, Words>, ReplayError>
+where
+    Words: ryo_symbols::intern::interface::InternServicePort,
+{
     use op::{Prepare as _, prepare::service as plan};
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
     let (data_shape, data) = input.data.to_table()?;
     let (driver_shape, driver) = input.driver.to_table()?;
     let catalog = |index: u32, slot: usize| op::PlanInput::Catalog {
@@ -584,16 +592,16 @@ pub(crate) fn partition_work(
         .last()
         .ok_or_else(|| err("missing partition join"))?;
     plan::emit(&mut graph, 0.into(), node, 0.into());
-    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     for symbol in input.symbols {
-        let _word = dictionary.intern(symbol.as_bytes().into());
+        let _word = dictionaries.intern(&mut dictionary, symbol.as_bytes().into());
     }
     let operators = op::OperatorCatalogService::new(op::OperatorItems::all(), kit.clone());
     let compare = op::CompareService::new(op::FunctionItems::all(), kit.clone());
     let stop_policy = op::StopsService::new(compare.selected_functions().clone(), kit.clone());
-    let kernels = op::KernelsService::new(&operators, compare, kit.clone());
-    let plan = op::PrepareService::new(kernels.clone(), kit.clone())
+    let kernels = op::KernelsService::new(&operators, compare, dictionaries.clone(), kit.clone());
+    let plan = op::PrepareService::new(kernels.clone(), dictionaries.clone(), kit.clone())
         .prepare(&graph, &[], &mut dictionary)
         .map_err(err)?;
     Ok(builder::Work {
@@ -613,6 +621,7 @@ pub(crate) fn partition_work(
             extent: op::NativeExtent::Filled,
         },
         context: builder::Context {
+            dictionaries,
             dictionary,
             bytes: b"fixture text".to_vec(),
             rendered: std::collections::BTreeMap::new(),
@@ -650,7 +659,7 @@ impl<K: op::KernelPrepare> op::KernelPrepare for DirectKernel<K> {
         node: op::PlanNodeId,
         inputs: &[&Shape],
         kind_words: &[ryo_table::CellWord],
-        symbols: &mut impl ryo_symbols::Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<op::kernels::types::PreparedStep, op::OperatorFault> {
         self.0.prepare(program, node, inputs, kind_words, symbols)
     }
@@ -670,4 +679,14 @@ impl<S: ryo_table::Tables, K: op::Kernels<S>> op::Kernels<S> for DirectKernel<K>
     {
         self.0.kernel(step, run)
     }
+}
+
+/// Prepare a recording kit and the fixture storage before each sample.
+pub(crate) fn bind_words(
+    kit: ryo_replay::RecordingKit,
+) -> (
+    ryo_replay::RecordingKit,
+    impl ryo_symbols::intern::interface::InternServicePort,
+) {
+    (kit, ryo_symbols::factory::new(instrumentation::Off))
 }

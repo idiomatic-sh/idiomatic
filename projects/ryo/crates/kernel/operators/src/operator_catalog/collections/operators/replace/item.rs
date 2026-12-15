@@ -48,12 +48,14 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 use crate::operator_catalog::concepts::columns::service::{ordinal, row_numbers};
-                use ryo_symbols::{Intern as _, Lookup as _};
+
                 use ryo_table::ColumnRead as _;
                 let column = ordinal(shape, &arguments.text)?;
                 let text = input.column(column);
-                let symbols = resources.symbols();
-                let input_words = u64::from(symbols.count());
+
+                let input_words = u64::from(ryo_symbols::lookup::types::TextCount::from(
+                    resources.words(),
+                ));
                 let mut changed = crate::compare::types::MadeText::default();
                 let mut rewritten = Vec::with_capacity(usize::from(input.rows()));
                 for row in row_numbers(input.rows())? {
@@ -68,19 +70,21 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     let id = u32::try_from(raw)
                         .map_err(|_cause| OperatorFault::ShapeMismatch)?
                         .into();
-                    let bytes = <&[u8]>::from(symbols.text(id));
+                    let bytes = <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
+                        &resources.words()[id],
+                    ));
                     let rewritten_text =
                         replace(regex, bytes.into(), &arguments.replacement, &mut changed);
                     let value = if rewritten_text == Rewrite::Replaced {
-                        symbols.intern(changed.0.as_slice().into())
-                    } else if let ryo_symbols::TextLookup::Found(ordinary) =
-                        symbols.find(bytes.into())
+                        resources.intern_word(changed.0.as_slice().into())
+                    } else if let ryo_symbols::lookup::types::TextLookup::Found(ordinary) =
+                        resources.find_word(bytes.into())
                     {
                         ordinary
                     } else {
                         // The source can be a reserved slot with no ordinary peer.
                         changed.0.extend_from_slice(bytes);
-                        symbols.intern(changed.0.as_slice().into())
+                        resources.intern_word(changed.0.as_slice().into())
                     };
                     rewritten.push(u64::from(u32::from(value)).into());
                 }
@@ -93,7 +97,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
 /// Replace literal bytes. Empty matches advance by a character for valid text and by a byte for binary words.
 fn replace(
     regex: &regex::bytes::Regex,
-    input: ryo_symbols::TextBytes<'_>,
+    input: ryo_symbols::lookup::types::TextBytes<'_>,
     replace_with: &LiteralText,
     output: &mut crate::compare::types::MadeText,
 ) -> Rewrite {
@@ -131,7 +135,7 @@ item!(
     ReplaceItem,
     Replace,
     ReplaceArguments,
-    |arguments: &ReplaceArguments, _, _| {
+    |arguments: &ReplaceArguments, _| {
         Ok(
             crate::kernels::concepts::recipe::types::BoundOperation::Pattern(
                 crate::kernels::concepts::binding::service::compile(&arguments.pattern),

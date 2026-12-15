@@ -23,6 +23,6 @@ pub(crate) trait SlotsServicePort {
     fn reference_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_>,
     ) -> impl Iterator<Item = ryo_language::ReferenceRow> + 'a;
 }

@@ -29,7 +29,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I> + Send + Sync + 'st
         method SourceLocationItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            _words: &mut ryo_language::Dictionary<I>,
+            _words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::SourceLocationRow>,
         ) {
             for row in self.views.source_location_rows(&file.tree, &mut file.scratch.line_starts) {

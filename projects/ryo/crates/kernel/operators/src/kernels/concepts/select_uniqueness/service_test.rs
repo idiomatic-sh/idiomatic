@@ -5,7 +5,8 @@ use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::test_operations::workload;
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{CellKind, ColumnNumber, Shape, ShapeColumn};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 
@@ -24,7 +25,7 @@ fn shape_of(cols: &[(&str, CellKind)]) -> Shape {
 fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_when_blind() {
     let mut work = workload(OperatorName::Select, 3, Off).expect("select workload");
     let kit = instrumentation::recording::Recorder::default();
-    let kernels = crate::test_worker::kernels(kit.clone());
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let enrich_left = shape_of(&[("node", CellKind::Node), ("kind", CellKind::Symbol)]);
     let syntax_right = shape_of(&[("id", CellKind::Node), ("text", CellKind::Symbol)]);
     let condition = Scalar::Compare(
@@ -104,9 +105,9 @@ fn work_from_prepared(
     plan: crate::PreparedProgram,
     node: crate::PlanNodeId,
     tables: Vec<crate::test_tables::TestTable>,
-    dictionary: ryo_symbols::Dictionary<Off>,
-) -> crate::test_worker::Work<Off> {
-    let kernels = crate::test_worker::kernels(Off);
+    dictionary: ryo_symbols::intern::types::Dictionary,
+) -> crate::test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort> {
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     crate::test_worker::Work {
         driver: crate::run::service::RunService::new(
             kernels,
@@ -128,6 +129,7 @@ fn work_from_prepared(
             extent: crate::NativeExtent::Filled,
         },
         context: crate::test_worker::Context {
+            dictionaries: ryo_symbols::factory::new(Off),
             rendered: std::collections::BTreeMap::new(),
             dictionary,
             bytes: Vec::new(),
@@ -152,11 +154,13 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once()
         CaptureArguments, ExpressionColumn, GroupCountArguments, LiteralText, OperatorCall,
         PlanExpression, SelectArguments, SourceAlias,
     };
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
 
-    let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let path_word = u64::from(u32::from(dictionary.intern(b"xyz".as_slice().into())));
+    let symbols = ryo_symbols::factory::new(Off);
+    let mut dictionary = symbols.layer(&FrozenDictionary::default());
+    let path_word = u64::from(u32::from(
+        symbols.intern(&mut dictionary, "xyz".as_bytes().into()),
+    ));
     let tree_shape = shape_of(&[("id", CellKind::Node), ("path", CellKind::Symbol)]);
     let cols = [ColumnNumber::from(0_u32), ColumnNumber::from(1_u32)];
     let tree_input = PlanInput::Tree(TreeInput {
@@ -228,8 +232,8 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once()
     );
     preparing::emit(&mut logical, 0.into(), cnt_id, 0.into());
 
-    let kernels = crate::test_worker::kernels(Off);
-    let prepare = PrepareService::new(kernels, Off);
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let prepare = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off);
     let plan = prepare.prepare(&logical, &[], &mut dictionary)?;
     let input_table =
         crate::test_tables::TestTable::from_rows(&tree_shape, &[&[10_u64, path_word]]);
@@ -322,7 +326,7 @@ fn build_group_min_pair_plan(
     (
         crate::PreparedProgram,
         crate::PlanNodeId,
-        ryo_symbols::Dictionary<Off>,
+        ryo_symbols::intern::types::Dictionary,
     ),
     crate::OperatorFault,
 > {
@@ -381,10 +385,9 @@ fn build_group_min_pair_plan(
         },
     );
     preparing::emit(&mut logical, 0.into(), anti_id, 0.into());
-    let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let kernels = crate::test_worker::kernels(Off);
-    let prepare = PrepareService::new(kernels, Off);
+    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let prepare = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off);
     let plan = prepare.prepare(&logical, &[], &mut dictionary)?;
     Ok((plan, join_id, dictionary))
 }

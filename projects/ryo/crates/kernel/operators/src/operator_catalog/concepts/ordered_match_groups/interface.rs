@@ -4,7 +4,7 @@ use crate::operands::types::OutputColumn;
 use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{CellWord, RowNumber, TableColumns};
 
 /// Pair either the next unused row or the nearest point on an ordered timeline.
@@ -15,7 +15,7 @@ pub(crate) trait OrderedPairing {
         left: &Input<'_, Rows>,
         right: &Input<'_, Rows>,
         output: &[OutputColumn],
-        pairing: Pairing<'_, impl instrumentation::Instruments>,
+        pairing: Pairing<'_>,
         excluded: Option<&[CellWord]>,
         writer: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>
@@ -28,7 +28,7 @@ pub(crate) trait OrderedPairing {
         right: &Input<'a, Rows>,
         left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
         right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-        dictionary: &Dictionary<impl instrumentation::Instruments>,
+        dictionary: &Dictionary,
         emit: impl FnMut(RowNumber, RowNumber),
     ) -> Result<(), OperatorFault>
     where

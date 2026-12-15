@@ -79,12 +79,27 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     let subject_dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/intern");
     let mut suite = Suite::from_env(io::stdout())?;
-    suite.run_corpus_matrix::<intern::InternReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<lookup::LookupReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<history::HistoryReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<intern::InsertReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<lookup::FindReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<history::PublishReplay>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<intern::InternReplay, _>(
+        &subject_dir,
+        ryo_symbols::factory::new,
+    )?;
+    suite.run_corpus_matrix_with::<lookup::LookupReplay, _>(
+        &subject_dir,
+        ryo_symbols::factory::new,
+    )?;
+    suite.run_corpus_matrix_with::<history::HistoryReplay, _>(
+        &subject_dir,
+        ryo_symbols::factory::new,
+    )?;
+    suite.run_corpus_matrix_with::<intern::InsertReplay, _>(&subject_dir, |kit| {
+        ryo_symbols::factory::new(kit.at_point("symbols.intern"))
+    })?;
+    suite.run_corpus_matrix_with::<lookup::FindReplay, _>(&subject_dir, |kit| {
+        ryo_symbols::factory::new(kit.at_point("symbols.find"))
+    })?;
+    suite.run_corpus_matrix_with::<history::PublishReplay, _>(&subject_dir, |kit| {
+        ryo_symbols::factory::new(kit.at_point("symbols.history.publish"))
+    })?;
     suite.finish()
 }
 

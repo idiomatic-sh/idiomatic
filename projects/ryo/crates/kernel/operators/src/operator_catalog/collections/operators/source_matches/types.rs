@@ -15,7 +15,7 @@ pub(super) struct Search<'a> {
     /// Absolute byte offset of the first searched byte.
     pub start: ryo_table::Count,
     /// Source bytes in the checked interval.
-    pub text: ryo_symbols::TextBytes<'a>,
+    pub text: ryo_symbols::lookup::types::TextBytes<'a>,
     /// Byte classification immediately beyond the interval.
     pub following: FollowingByte,
     /// Starting source line.

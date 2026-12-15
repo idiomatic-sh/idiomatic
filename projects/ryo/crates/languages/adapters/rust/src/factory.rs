@@ -37,9 +37,15 @@ use ryo_language::{Instruments, ProjectInputsServicePort as _, RootPath};
 /// Select preorder traversal for a Rust worker.
 pub(crate) fn file_view(
     instruments: impl Instruments,
+    dictionaries: impl ryo_language::Dictionaries,
     elements: impl ryo_language::ElementReads + Clone + Send + Sync,
 ) -> impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync {
-    crate::domain::file_view::factory::new(instruments, elements, ryo_language::SymbolTableService)
+    crate::domain::file_view::factory::new(
+        instruments,
+        dictionaries,
+        elements,
+        ryo_language::SymbolTableService,
+    )
 }
 
 /// Lend shape construction only the worker's derived spelling operation.
@@ -290,6 +296,7 @@ where
 /// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, L>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     language: impl Fn(I) -> L + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
@@ -303,7 +310,7 @@ where
         build_worker(
             instruments.clone(),
             language(instruments.clone()),
-            file_view(instruments.clone(), elements),
+            file_view(instruments.clone(), dictionaries.clone(), elements),
             elements,
             ryo_language::CellsService,
             crate::domain::scopes::service::ScopesService,
@@ -480,7 +487,11 @@ where
     C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone(), crate::domain::language::factory::new);
+    let walk = build_walk(
+        instruments.clone(),
+        dictionaries.clone(),
+        crate::domain::language::factory::new,
+    );
     let project = build_project(instruments.clone(), dependencies);
     ryo_language::link!(
         crate::domain::language::constants::NAME,

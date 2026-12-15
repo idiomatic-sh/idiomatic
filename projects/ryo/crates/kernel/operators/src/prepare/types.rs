@@ -198,7 +198,7 @@ pub struct StepTest {
     /// Bound scalar predicate.
     pub function: crate::compare::types::Function,
     /// Literal words in the owner dictionary.
-    pub literals: Box<[ryo_symbols::TextId]>,
+    pub literals: Box<[ryo_symbols::lookup::types::TextId]>,
 }
 
 /// Input requirements and provenance for a prepared step.

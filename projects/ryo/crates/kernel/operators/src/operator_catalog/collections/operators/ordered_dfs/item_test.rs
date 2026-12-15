@@ -6,8 +6,8 @@ use crate::cases::check;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{Intern as _, Lookup as _, TextLookup};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextLookup};
 use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
 
 const DFS: &str = "crates/ryo/crates/derived/src/domain/dfs/service_test.rs";
@@ -119,23 +119,25 @@ fn refuses() {
 
 #[test]
 fn domain_physical_plan_collections_kernels_ordered_walk_item_test_succeeds() {
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     check(
         WALK,
         "a_union_does_not_run_it",
         &Ok(false),
         &crate::test_dispatch::union_entered("operators.kernel.ordered-dfs"),
     );
-    let mut dict = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
-    let made = dict.intern(b"made".as_slice().into());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let made = fixture_words.intern(&mut dict, b"made".as_slice().into());
     // The original Name was resolved through its bytes, independently of the made symbol.
     let name_bytes = [b"ma".as_slice(), b"de".as_slice()].concat();
-    let TextLookup::Found(name) = dict.find(name_bytes.as_slice().into()) else {
+    let TextLookup::Found(name) = fixture_words.find(&dict, name_bytes.as_slice().into()) else {
         panic!("missing canonical name")
     };
     let symbol = u64::from(u32::from(made));
     let from_name = u64::from(u32::from(name));
-    let reserved = u64::from(u32::from(dict.reserve(name_bytes.as_slice().into())));
+    let reserved = u64::from(u32::from(
+        fixture_words.reserve(&mut dict, name_bytes.as_slice().into()),
+    ));
     assert_ne!(reserved, from_name);
     let rows = walk(
         CellKind::Symbol,

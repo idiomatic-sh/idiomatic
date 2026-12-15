@@ -18,7 +18,7 @@ use core::cmp::Ordering;
 use ryo_language::{SourcePath, ToolMessage};
 use ryo_operators::{FileBuffers, NodeTable};
 use ryo_relations::cells::types::{FileId, Flag, Integer};
-use ryo_symbols::{Lookup, TextBytes, TextId};
+use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::{
     AnswerLocation, AnswerWrite as _, ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber,
     ColumnRead as _, Half, Offset, Position, RowCount, RowNumber, Shape, ShapeColumn,
@@ -282,7 +282,7 @@ pub(crate) fn type_cell<L>(
     dict: &mut AnswerWordsStorage,
 ) -> Result<TypedWord, FileRefusal>
 where
-    L: Lookup,
+    L: core::ops::Index<TextId, Output = [u8]>,
 {
     let raw = u64::from(cell);
     if raw == NULL_WORD {
@@ -323,7 +323,7 @@ where
                 return Ok(TypedWord::from(NULL_WORD));
             }
             let answer_id = dict
-                .intern_symbol_bytes(source.text(sym_id))
+                .intern_symbol_bytes(TextBytes::from(&source[sym_id]))
                 .map_err(FileRefusal::Answer)?;
             Ok(TypedWord::from(u64::from(u32::from(answer_id))))
         }
@@ -447,7 +447,7 @@ where
         place: impl FnMut(RowNumber) -> Result<AnswerPlace, FileRefusal>,
     ) -> Result<S::Answers, FileRefusal>
     where
-        L: Lookup,
+        L: core::ops::Index<TextId, Output = [u8]>,
     {
         let PublishAnswers {
             words,

@@ -5,7 +5,6 @@ use crate::{
     SelectedColumns, test_streams, test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[derive(Clone, Copy)]
@@ -78,6 +77,7 @@ fn graph(source: Edges, dir: Direction) -> Result<Vec<Vec<u64>>, OperatorFault> 
         stored
     };
     let mut work = test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &steps,
         &[id.clone(), id, source_shape],
         vec![from.clone(), domain.clone(), stored_table],
@@ -142,9 +142,11 @@ enum Traversal {
     Join,
 }
 fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>>), OperatorFault> {
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_table::{StoredRead as _, Tables as _};
     use ryo_tree::TreeWrite as _;
+
+    let fixture_words = ryo_symbols::factory::new(Off);
     let elements = shape(&[
         ("id", CellKind::Node),
         ("kind", CellKind::Symbol),
@@ -193,11 +195,21 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
         }
         Traversal::Join => steps.push((&joined, join_inputs.as_slice())),
     }
-    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let kinds = ["", "root", "token"]
-        .map(|spelling| u64::from(u32::from(words.intern(spelling.as_bytes().into()))).into());
-    let mut worker =
-        test_worker::using_dictionary(&steps, &[edges, elements, by_kind], vec![], Off, words)?;
+    let mut words = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let kinds = ["", "root", "token"].map(|spelling| {
+        u64::from(u32::from(
+            fixture_words.intern(&mut words, spelling.as_bytes().into()),
+        ))
+        .into()
+    });
+    let mut worker = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
+        &steps,
+        &[edges, elements, by_kind],
+        vec![],
+        Off,
+        words,
+    )?;
     let mut writer = ryo_tree::tree_write::service::writer(&mut worker.input.tree, 1.into());
     writer.enter_node(1.into(), 0.into(), 0.into());
     writer.token(2.into(), 0.into(), 0.into(), 1.into());

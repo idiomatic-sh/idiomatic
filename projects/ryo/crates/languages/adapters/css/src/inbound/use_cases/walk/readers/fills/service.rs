@@ -35,7 +35,7 @@ macro_rules! dispatch {
             fn $method(
                 &self,
                 file: &mut CssFile<'_, I>,
-                words: &mut Dictionary<I>,
+                words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {

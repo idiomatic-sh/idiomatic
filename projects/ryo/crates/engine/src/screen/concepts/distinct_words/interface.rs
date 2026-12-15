@@ -1,7 +1,7 @@
 //! Lazy scan over distinct words in a column.
 
 use crate::screen::concepts::evaluate::types::BitHit;
-use ryo_symbols::TextId;
+use ryo_symbols::lookup::types::TextId;
 
 /// Lazy scan over distinct words in a column.
 pub(crate) trait DistinctWords {

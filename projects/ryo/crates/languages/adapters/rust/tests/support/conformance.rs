@@ -309,8 +309,8 @@ pub(crate) fn read_catalog_fixture(
                 .facts
                 .fill(relation, &demand, file.fact_words, &mut sink);
             out = validate_fill(relation, &answer, &sink, kinds.len()).map(|()| {
-                let lookup = ryo_language::share(file.fact_words);
-                let decoded = decode_columns(&sink, kinds, &lookup, source, shown, unknowns);
+                let lookup = &*file.fact_words;
+                let decoded = decode_columns(&sink, kinds, lookup, source, shown, unknowns);
                 remap_nodes(decoded, &dfs_map)
             });
         })
@@ -367,8 +367,8 @@ pub(super) fn read_mention_fixture(
                 matches!(answers.as_slice(), [Ok(ryo_language::FileRows::Complete)]),
                 "expected a complete mention fill, got {answers:?}"
             );
-            let lookup = ryo_language::share(file.named_words);
-            let decoded = decode_columns(&sink, &col_kinds, &lookup, source, shown, unknowns);
+            let lookup = &*file.named_words;
+            let decoded = decode_columns(&sink, &col_kinds, lookup, source, shown, unknowns);
             out = remap_nodes(decoded, &dfs_map);
         })
         .map_err(|err| format!("walk of {shown} for mention failed: {err:?}"))?;

@@ -6,7 +6,7 @@ use super::service::{
     record,
 };
 use super::types::{Diagnostics, SyntaxCompleteness};
-use crate::{Dictionaries as _, DictionaryFactory};
+use crate::Dictionaries as _;
 use crate::{FileTreeFactory, FileTrees as _};
 use ryo_relations::row_writer::types::ReportText;
 use ryo_table::{Count, Offset};
@@ -243,12 +243,12 @@ impl ryo_relations::row_writer::interface::Rows<ryo_relations::catalog::types::S
 #[test]
 fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
     use super::interface::DiagnosticRows as _;
-    use ryo_symbols::Lookup as _;
+    use ryo_symbols::lookup::interface::LookupServicePort as _;
     let probe = BatchProbe::default();
-    let service = super::service::DiagnosticRowsService::new(&probe);
+    let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
+    let service = super::service::DiagnosticRowsService::new(probe.clone(), dictionaries.clone());
     let file = ryo_relations::cells::types::FileId::from(7);
-    let mut words = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let mut rows = Kept::default();
     let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     service.write_diagnostics(&tree, file, &mut words, &mut rows);
@@ -281,7 +281,10 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
         panic!("two diagnostics")
     };
     let text = |id: ryo_relations::terms::types::Symbol| {
-        <&[u8]>::from(words.text(ryo_symbols::TextId::from(u32::from(id))))
+        <&[u8]>::from(dictionaries.text(
+            &words,
+            ryo_symbols::lookup::types::TextId::from(u32::from(id)),
+        ))
     };
     assert_eq!(u64::from(first.id), 0x0000_0007_8000_0000);
     assert_eq!(u64::from(second.id), 0x0000_0007_8000_0001);

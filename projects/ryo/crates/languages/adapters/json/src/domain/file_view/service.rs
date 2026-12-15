@@ -8,8 +8,7 @@ use super::types::{
 };
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
-    ByteSpan, Count, Dictionary, Intern as _, NodeId, Offset, Position, Symbol, TextBytes,
-    TreeRead as _,
+    ByteSpan, Count, Dictionary, NodeId, Offset, Position, Symbol, TextBytes, TreeRead as _,
 };
 
 /// Opens the finished syntax tree and resolves its source text and relation cells.
@@ -21,17 +20,23 @@ pub(super) struct FileViewService<I, State> {
     state: State,
 }
 
-impl<I: ryo_language::Instruments, C> FileViewService<I, ViewPorts<C>> {
+impl<D: ryo_language::Dictionaries<Instruments = I>, I: ryo_language::Instruments, C>
+    FileViewService<I, ViewPorts<C, D>>
+{
     /// Bind the collaborators selected by the provider.
-    pub(super) const fn new(instruments: I, grammar: C) -> Self {
+    pub(super) const fn new(instruments: I, dictionaries: D, grammar: C) -> Self {
         Self {
             instruments,
-            state: ViewPorts { grammar },
+            state: ViewPorts {
+                dictionaries,
+                grammar,
+            },
         }
     }
 }
 
-impl<I, C> FileViewServicePort<I> for FileViewService<I, ViewPorts<C>>
+impl<D: ryo_language::Dictionaries<Instruments = I>, I, C> FileViewServicePort<I>
+    for FileViewService<I, ViewPorts<C, D>>
 where
     I: ryo_language::Instruments,
     C: ryo_language::walk::interface::SyntaxServicePort + Clone + Send + Sync + 'static,
@@ -89,8 +94,11 @@ where
         self.state.grammar.node(syntax.file, at)
     }
 
-    fn word(&self, words: &mut Dictionary<I>, text: ElementText<'_>) -> Symbol {
-        let id = words.intern(TextBytes::from(text.0.as_bytes()));
+    fn word(&self, words: &mut Dictionary, text: ElementText<'_>) -> Symbol {
+        let id = self
+            .state
+            .dictionaries
+            .intern(words, TextBytes::from(text.0.as_bytes()));
         Symbol::from(u32::from(id))
     }
 
@@ -110,15 +118,15 @@ where
     }
 }
 
-impl<'worker, 'f, I, C>
+impl<'worker, 'f, I, D, C>
     From<(
-        &'worker FileViewService<I, ViewPorts<C>>,
+        &'worker FileViewService<I, ViewPorts<C, D>>,
         &'f mut JsonScratch,
     )> for FileViewService<&'worker I, &'f mut JsonScratch>
 {
     fn from(
         (worker, scratch): (
-            &'worker FileViewService<I, ViewPorts<C>>,
+            &'worker FileViewService<I, ViewPorts<C, D>>,
             &'f mut JsonScratch,
         ),
     ) -> Self {

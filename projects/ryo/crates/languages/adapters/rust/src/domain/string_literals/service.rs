@@ -61,7 +61,7 @@ impl<
     fn string_literal_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<StringLiteralRow>,
     ) {
         let start_point = self

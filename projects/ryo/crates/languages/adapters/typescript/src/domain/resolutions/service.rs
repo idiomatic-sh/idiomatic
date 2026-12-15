@@ -54,7 +54,7 @@ where
     fn resolves_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::ResolvesRow>,
     ) {
         let start = self

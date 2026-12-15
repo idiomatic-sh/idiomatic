@@ -41,7 +41,7 @@ use ryo_relations::{
     },
     description::interface::Description,
 };
-use ryo_symbols::{FrozenDictionary, Lookup as _};
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{CellKind, ColumnNumber, Count};
 use ryo_tree::{FieldCode, Presence};
 use std::collections::BTreeSet;
@@ -364,7 +364,7 @@ pub(crate) fn exact_literal_globs(
     }
     let mut literals = Vec::with_capacity(test.literals.len());
     for &word in &test.literals {
-        let raw: &[u8] = symbols.text(word).into();
+        let raw: &[u8] = ryo_symbols::lookup::types::TextBytes::from(&symbols[word]).into();
         if raw
             .iter()
             .any(|&byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'{' | b'}' | b'\\'))
@@ -385,7 +385,7 @@ pub(crate) fn build_pattern_key(test: &StepTest, symbols: &FrozenDictionary) -> 
         Function::GlobAny => {
             let mut globs = Vec::with_capacity(test.literals.len());
             for &word in &test.literals {
-                let raw: &[u8] = symbols.text(word).into();
+                let raw: &[u8] = ryo_symbols::lookup::types::TextBytes::from(&symbols[word]).into();
                 globs.push(LiteralText::from(String::from_utf8_lossy(raw).into_owned()));
             }
             if globs.is_empty() {
@@ -396,7 +396,7 @@ pub(crate) fn build_pattern_key(test: &StepTest, symbols: &FrozenDictionary) -> 
         }
         Function::Matches => {
             let first = *test.literals.first()?;
-            let raw: &[u8] = symbols.text(first).into();
+            let raw: &[u8] = ryo_symbols::lookup::types::TextBytes::from(&symbols[first]).into();
             Some(PatternKey::Regex(PatternText(
                 String::from_utf8_lossy(raw).into_owned().into_boxed_str(),
             )))
@@ -407,7 +407,7 @@ pub(crate) fn build_pattern_key(test: &StepTest, symbols: &FrozenDictionary) -> 
         | Function::NaturalLess
         | Function::FloatTextGreaterOrEqual => {
             let first = *test.literals.first()?;
-            let raw: &[u8] = symbols.text(first).into();
+            let raw: &[u8] = ryo_symbols::lookup::types::TextBytes::from(&symbols[first]).into();
             Some(PatternKey::Bound {
                 function: test.function,
                 literal: PatternText(String::from_utf8_lossy(raw).into_owned().into_boxed_str()),
@@ -1326,7 +1326,9 @@ where
                         continue;
                     }
                     if let [word] = test.literals.as_ref()
-                        && <&[u8]>::from(symbols.text(*word)) == expected
+                        && <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
+                            &symbols[*word],
+                        )) == expected
                     {
                         if let Some(slot) = consumed.get_mut(idx) {
                             *slot = Presence::Present;
@@ -1353,7 +1355,11 @@ where
                     let mut actual: Vec<&[u8]> = test
                         .literals
                         .iter()
-                        .map(|&word| <&[u8]>::from(symbols.text(word)))
+                        .map(|&word| {
+                            <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
+                                &symbols[word],
+                            ))
+                        })
                         .collect();
                     actual.sort_unstable();
                     if actual == expected {
@@ -1392,7 +1398,8 @@ where
                     continue;
                 }
                 if let [word] = test.literals.as_ref()
-                    && <&[u8]>::from(symbols.text(*word)) == expected
+                    && <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(&symbols[*word]))
+                        == expected
                 {
                     if let Some(slot) = consumed.get_mut(idx) {
                         *slot = Presence::Present;

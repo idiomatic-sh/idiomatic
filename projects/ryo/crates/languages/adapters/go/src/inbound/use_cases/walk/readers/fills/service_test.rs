@@ -64,6 +64,7 @@ fn succeeds() {
     };
     let readers = crate::factory::relation_readers(
         &QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         &crate::domain::string_token::factory::new(QuietKit),
         ryo_language::TermsService,
         crate::domain::file_view::factory::new(QuietKit, |file, at| {
@@ -130,8 +131,12 @@ fn measured_rows(input: &str) -> [usize; 7] {
     };
     let reader = |kit| {
         Reader::new(
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
             crate::factory::build_worker(
-                QuietKit,
+                (
+                    QuietKit,
+                    ryo_language::testing::dictionaries::factory::new(QuietKit),
+                ),
                 crate::domain::language::factory::new(QuietKit),
                 crate::domain::string_token::factory::new(QuietKit),
                 ryo_language::TermsService,

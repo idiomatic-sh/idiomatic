@@ -207,7 +207,7 @@ where
     let walk_arc = Arc::new(
         NumberedWalk::try_from((
             ScanWalkFactory(Arc::clone(&shared_map), kit.clone()),
-            ryo_symbols::DictionaryFactory::new(kit.clone()),
+            ryo_symbols::factory::new(kit.clone()),
             || SymbolTableService,
             kit.clone(),
         ))
@@ -215,7 +215,7 @@ where
     );
     let conn_walk = NumberedWalk::try_from((
         ScanWalkFactory(shared_map, kit.clone()),
-        ryo_symbols::DictionaryFactory::new(kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
         || SymbolTableService,
         kit.clone(),
     ))
@@ -243,7 +243,7 @@ where
         symbols: SymbolTableService,
         openers: ScanOpeners(walk_arc),
         trees: ryo_tree::FileTreeFactory::new(kit.clone()),
-        dictionaries: ryo_symbols::DictionaryFactory::new(kit.clone()),
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit,
     });
     Ok(ScanPrepared(svc, programs, conn, files))

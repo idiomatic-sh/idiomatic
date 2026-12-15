@@ -44,7 +44,13 @@ fn subject(text: Input) -> Value {
         env!("CARGO_CRATE_NAME"),
         "::domain::walked_model::service::FileViews.settle"
     ));
-    let service = super::factory::new(point.worker(), build_view(point.worker()));
+    let service = super::factory::new(
+        point.worker(),
+        build_view(
+            point.worker(),
+            ryo_language::testing::dictionaries::factory::new(point.worker()),
+        ),
+    );
     let (tree, decodings) = parse(point.storage(), text.as_bytes());
     let syntax = MarkdownSyntax {
         table: &tree,
@@ -108,7 +114,13 @@ fn succeeds() {
         ),
         6
     );
-    check(&super::factory::new(QuietKit, build_view(QuietKit)));
+    check(&super::factory::new(
+        QuietKit,
+        build_view(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
+    ));
     run(CASES, Word::Succeeds, |text| Ok(subject(text)));
 }
 

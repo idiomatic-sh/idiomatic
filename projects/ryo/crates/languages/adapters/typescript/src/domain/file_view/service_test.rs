@@ -26,11 +26,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(scenario: Scenario) -> bool {
-    let service = super::factory::new(QuietKit);
+    let service = super::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::DiagnosticRowsService::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
+    );
     match scenario {
         Scenario::IdempotentIntern => {
             let mut words = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(QuietKit),
+                &ryo_language::testing::dictionaries::factory::new(QuietKit),
                 &FrozenDictionary::default(),
             );
             let first = service.word(&mut words, NameText::from("alpha"));
@@ -43,13 +50,35 @@ fn subject(scenario: Scenario) -> bool {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit), QuietKit);
+    check(
+        &super::factory::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_language::DiagnosticRowsService::new(
+                QuietKit,
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ),
+        ),
+        QuietKit,
+    );
     let point = ryo_replay::PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::file_view::service::DiagnosticWriter.syntax_error_rows"
     ));
     point
-        .verify_once(|| check(&super::factory::new(point.worker()), point.storage()))
+        .verify_once(|| {
+            check(
+                &super::factory::new(
+                    point.worker(),
+                    ryo_language::testing::dictionaries::factory::new(point.worker()),
+                    ryo_language::DiagnosticRowsService::new(
+                        point.worker(),
+                        ryo_language::testing::dictionaries::factory::new(point.worker()),
+                    ),
+                ),
+                point.storage(),
+            );
+        })
         .expect("one projection recorded by the worker");
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

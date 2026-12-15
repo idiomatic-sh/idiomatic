@@ -2,6 +2,7 @@
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, W>(
+    facts: impl crate::domain::shape_facts::interface::ShapeFacts + Send + Sync + 'static,
     instruments: I,
     writer: W,
 ) -> impl for<'a> ryo_language::KeyedFillItem<
@@ -18,5 +19,5 @@ where
         + Sync
         + 'static,
 {
-    super::item::ExpressionShapeItem::new(instruments, writer)
+    super::item::ExpressionShapeItem::new(facts, instruments, writer)
 }

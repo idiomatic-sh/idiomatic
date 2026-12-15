@@ -79,7 +79,7 @@ use ryo_relations::{
     description::types::{KindVocabularies, RelationName},
 };
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};
+use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes, TextId}, intern::interface::InternServicePort as _};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
 };
@@ -498,7 +498,7 @@ impl PointsCrossFile {
                 ryo_relations::RowWriterService::new(rec.clone()),
                 rec.clone(),
             ),
-            dictionaries: ryo_symbols::DictionaryFactory::new(rec.clone()),
+            dictionaries: ryo_symbols::factory::new(rec.clone()),
             trees: ryo_tree::FileTreeFactory::new(rec.clone()),
             instruments: rec,
         })
@@ -540,16 +540,16 @@ impl CrossFile for PointsCrossFile {
         prefix: &FrozenDictionary,
         absent: ryo_engine::AbsentWord,
         vocabularies: &[ryo_engine::TransferVocabulary<'_>],
-    ) -> Handover<Self::Store, Self::Instruments> {
+    ) -> Handover<Self::Store> {
         self.backend().handover(prefix, absent, vocabularies)
     }
 
-    fn receive(&self, _handover: &mut Handover<Self::Store, Self::Instruments>) {}
+    fn receive(&self, _handover: &mut Handover<Self::Store>) {}
 
     fn cross_file<O>(
         &self,
         run: CrossFileRun<'_, Self::Host, O>,
-        _handed: Handovers<Self::Store, Self::Instruments>,
+        _handed: Handovers<Self::Store>,
         _retained: &mut ClosedPopulations<PointsAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
@@ -664,7 +664,7 @@ fn build_points_plan(planned_rules: Vec<PlannedRule>) -> Plan {
 fn admit_planned_rules(
     plan: &Plan,
     is_cross_file_by_ord: &BTreeMap<RuleOrdinal, bool>,
-    dictionary: &mut ryo_symbols::Dictionary<InnerOff>,
+    dictionary: &mut ryo_symbols::intern::types::Dictionary,
     entries: &mut Vec<LoadEntry>,
 ) {
     let lower = ryo_plan::factory::new(LowerParts {
@@ -761,8 +761,8 @@ fn admit_planned_rules(
 
 impl Load for PointsProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
-        let mut dictionary = ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(InnerOff),
+        let mut dictionary = ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(InnerOff),
             &FrozenDictionary::default(),
         );
         let _empty = dictionary.intern(TextBytes::from(&[][..]));
@@ -1066,7 +1066,7 @@ fn exercise_spread_point(kit: &TestInstruments) {
             ryo_relations::RowWriterService::new(kit.clone()),
             kit.clone(),
         ),
-        dictionaries: ryo_symbols::DictionaryFactory::new(kit.clone()),
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
         trees: ryo_tree::FileTreeFactory::new(kit.clone()),
         instruments: kit.clone(),
     });

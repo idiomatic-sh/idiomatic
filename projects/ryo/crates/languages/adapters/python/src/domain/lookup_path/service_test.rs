@@ -4,7 +4,6 @@ use super::interface::LookupPathServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::service::NodeService;
 use crate::domain::{
     model_flow::types::FlowContext,
@@ -195,7 +194,7 @@ fn check(service: &impl LookupPathServicePort) {
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &ryo_language::FrozenDictionary::default(),
     );
 
@@ -226,10 +225,14 @@ fn check(service: &impl LookupPathServicePort) {
 #[test]
 fn succeeds() {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
-    let facts = crate::factory::lexical_facts(NodeService, &lookups);
+    let facts = crate::factory::lexical_facts(
+        crate::fixtures::contracts::spelling(),
+        NodeService,
+        &lookups,
+    );
     check(&super::factory::new(
+        crate::fixtures::contracts::spelling(),
         ModelLexicalService,
-        ModelNamesService,
         facts,
         lookups.declarations,
         lookups.definitions,

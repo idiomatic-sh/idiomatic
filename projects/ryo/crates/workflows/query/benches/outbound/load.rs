@@ -370,7 +370,7 @@ pub(crate) fn real_loader() -> impl ryo_programs::Load {
             InnerOff,
         ),
         TermsService,
-        ryo_symbols::DictionaryFactory::new(InnerOff),
+        ryo_symbols::factory::new(InnerOff),
         InnerOff,
     )
 }

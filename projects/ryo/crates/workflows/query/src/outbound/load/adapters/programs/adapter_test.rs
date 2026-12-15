@@ -249,7 +249,7 @@ impl CountingRealLoad {
                     lower,
                     prepare,
                     TermsService,
-                    ryo_symbols::DictionaryFactory::new(Off),
+                    ryo_symbols::factory::new(Off),
                     Off,
                 ),
                 calls: Arc::clone(&calls),

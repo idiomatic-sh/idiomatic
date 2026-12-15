@@ -38,7 +38,7 @@ use ryo_relations::{
     catalog::types::{FilesystemFile, NameRef, Relation, RelationLookup, RowScope},
     cells::types::FileId,
 };
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, RowNumber, StoredRead as _,
     TableColumns as _, TableFill as _, Tables,
@@ -294,11 +294,13 @@ where
 /// Sub-service owning catalog, operator catalog, joined table materialization, last-reader
 /// counting, and instrumentation for work-group planning and per-entry input framing.
 #[derive(Debug)]
-pub(crate) struct FramingService<Cat, Op, I> {
+pub(crate) struct FramingService<Cat, Op, I, D> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
     /// Joined project table materialization sub-service.
-    joined: JoinedService<Cat, I>,
+    joined: JoinedService<Cat, I, D>,
+    /// Resolve host text in the evaluation dictionary.
+    hosts: crate::scan::concepts::file_relations::service::RelationWords<D>,
     /// Readiness and closed-plan validation sub-service.
     readiness: ReadinessService<Cat, Op>,
     /// Last-reader reference counting sub-service.
@@ -307,20 +309,30 @@ pub(crate) struct FramingService<Cat, Op, I> {
     instruments: I,
 }
 
-impl<Cat, Op, I> FramingService<Cat, Op, I>
+impl<Cat, Op, I, D: ryo_symbols::intern::interface::InternServicePort> FramingService<Cat, Op, I, D>
 where
     Cat: Catalog,
     Op: OperatorCatalog,
     I: Instruments + Clone,
 {
     /// Constructs a framing service owning `catalog`, `operators`, and `instruments`.
-    pub(crate) fn new(catalog: Arc<Cat>, operators: Arc<Op>, instruments: I) -> Self {
-        let joined = JoinedService::new(Arc::clone(&catalog), instruments.clone());
+    pub(crate) fn new(
+        catalog: Arc<Cat>,
+        operators: Arc<Op>,
+        dictionaries: D,
+        instruments: I,
+    ) -> Self {
+        let joined = JoinedService::new(
+            Arc::clone(&catalog),
+            dictionaries.clone(),
+            instruments.clone(),
+        );
         let readiness = ReadinessService::new(Arc::clone(&catalog), operators);
         let last_reader = LastReaderService::new(instruments.clone());
         Self {
             catalog,
             joined,
+            hosts: crate::scan::concepts::file_relations::service::RelationWords::new(dictionaries),
             readiness,
             last_reader,
             instruments,
@@ -353,7 +365,7 @@ where
         &self,
         run: &CrossFileRun<'_, H, O>,
         request_pop_slots: &[ProjectPopulationSlot],
-        joined: &JoinedHandovers<S, I>,
+        joined: &JoinedHandovers<S>,
     ) -> WorkPlan
     where
         S: Tables,
@@ -472,7 +484,7 @@ where
         &self,
         req: &HostBindRequest<'_, H>,
         buffers: &mut FileBuffers<S>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         table_cache: &mut ShardTableCache<S>,
     ) -> Result<FxHashMap<HostedNumber, S::Table>, FileRefusal>
     where
@@ -512,7 +524,10 @@ where
             };
             let prepared = ryo_operators::run::service::prepare(buffers, shape);
             let mut filler = ryo_operators::run::service::write_filled(buffers, &prepared);
-            if let Err(err) = host.fill(source.table, words, &mut filler) {
+            if let Err(err) = self
+                .hosts
+                .fill_host(host.columns(source.table), words, &mut filler)
+            {
                 self.instruments.leave(start, &[]);
                 return Err(err);
             }
@@ -564,7 +579,7 @@ where
         &self,
         input: &FactBindInput<'_, S>,
         shard_paths: &mut ShardPaths<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         buffers: &mut FileBuffers<S>,
         table_cache: &mut ShardTableCache<S>,
     ) -> Result<BoundRequestFacts<S::Table>, FileRefusal>
@@ -686,7 +701,7 @@ where
     /// Returns [`FileRefusal`] if path validation, host/frontier/fact binding, or plan verification fails.
     pub(crate) fn frame_ready_entry<'a, S, H, O, L>(
         &self,
-        input: &FrameEntryInput<'a, S, H, O, I>,
+        input: &FrameEntryInput<'a, S, H, O>,
         scratch: &mut ShardScratch<'_, S, L, I>,
     ) -> Result<FramedEval<'a, S>, FileRefusal>
     where

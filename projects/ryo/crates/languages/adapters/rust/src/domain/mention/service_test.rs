@@ -65,7 +65,7 @@ impl<
         );
         self.complete = matches!(results.as_slice(), [Ok(FileRows::Complete)]);
         self.columns = sink.columns.len();
-        let lookup = ryo_language::freeze(words);
+        let lookup = words;
         self.rows = decode_columns(&sink, &self.kinds, &lookup, self.source, self.shown, &[]);
     }
 }
@@ -92,7 +92,7 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
     );
     let mut visitor = MentionVisitor {
         worker: &instance,
-        dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+        dictionaries: ryo_language::testing::dictionaries::factory::new(kit.clone()),
         source: source.as_bytes(),
         shown,
         kinds: MENTION.columns.iter().map(|col| col.kind).collect(),
@@ -342,13 +342,17 @@ fn detached_identifiers_do_not_produce_mentions() -> Value {
         symbols: &mut symbols,
         model: &mut crate::domain::model::types::ReadIndexes::default(),
     };
-    let mut words = ryo_language::DictionaryFactory::new(QuietKit)
+    let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
         .layer(&ryo_language::FrozenDictionary::default());
     let mut baseline = ColumnSink::default();
     let mut swapped = ColumnSink::default();
     let selected = super::factory::new(
         QuietKit,
-        crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
+        crate::factory::file_view(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_language::ElementReadsService,
+        ),
         Detached(ryo_language::ElementReadsService),
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,
@@ -356,7 +360,11 @@ fn detached_identifiers_do_not_produce_mentions() -> Value {
     assert!(matches!(
         super::factory::new(
             QuietKit,
-            crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
+            crate::factory::file_view(
+                QuietKit,
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+                ryo_language::ElementReadsService
+            ),
             ryo_language::ElementReadsService,
             ryo_language::CellsService,
             crate::domain::scopes::service::ScopesService

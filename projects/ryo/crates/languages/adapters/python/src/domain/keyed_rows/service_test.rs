@@ -14,8 +14,8 @@ use crate::fixtures::contracts::{Positions, REBIND, node};
 use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{
-    BindingReadRow, CellWord, Cells as _, CellsService, FileId, FrozenDictionary, Intern as _,
-    Missing, Position, ReportText, Rows, ScopeRow, TextBytes,
+    BindingReadRow, CellWord, Cells as _, CellsService, FileId, FrozenDictionary, Missing,
+    Position, ReportText, Rows, ScopeRow, TextBytes,
 };
 use std::sync::{
     Arc,
@@ -54,8 +54,21 @@ fn reader(
 ) -> Arc<impl KeyedRowsServicePort> {
     let lookups = crate::factory::model_lookups(ModelLexicalService, instruments);
     crate::factory::semantic_rows(
+        crate::domain::model_names::factory::new(
+            ModelNamesService,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            QuietKit,
+        ),
         NodeService,
-        crate::factory::lexical_facts(NodeService, &lookups),
+        crate::factory::lexical_facts(
+            crate::domain::model_names::factory::new(
+                ModelNamesService,
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+                QuietKit,
+            ),
+            NodeService,
+            &lookups,
+        ),
         names,
         &lookups,
     )
@@ -107,12 +120,20 @@ fn check_index(names: impl FindName + Clone + Send + Sync + 'static) {
         FileId::from(0_u32),
         &mut |view| {
             let mut words = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(point.storage()),
+                &ryo_language::testing::dictionaries::factory::new(point.storage()),
                 &FrozenDictionary::default(),
             );
             let key = |id: ryo_language::TextId| CellWord::from(u64::from(u32::from(id)));
-            let valid = key(words.intern(TextBytes::from(b"x".as_slice())));
-            let invalid = key(words.intern(TextBytes::from(b"x\xff".as_slice())));
+            let valid = key(ryo_language::Dictionaries::intern(
+                &ryo_language::testing::dictionaries::factory::new(QuietKit),
+                &mut words,
+                TextBytes::from(b"x".as_slice()),
+            ));
+            let invalid = key(ryo_language::Dictionaries::intern(
+                &ryo_language::testing::dictionaries::factory::new(QuietKit),
+                &mut words,
+                TextBytes::from(b"x\xff".as_slice()),
+            ));
             for (text, expected) in [(invalid, 0), (CellWord::from(u64::MAX), 0), (valid, 1)] {
                 let mut rows = KeyedSink::<BindingReadRow>(Vec::new());
                 point
@@ -138,14 +159,16 @@ fn check(service: &impl KeyedRowsServicePort) {
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
 
     let key = |at| CellWord::from(u64::from(node(at)));
-    let name = CellWord::from(u64::from(u32::from(
-        words.intern(TextBytes::from(b"x".as_slice())),
-    )));
+    let name = CellWord::from(u64::from(u32::from(ryo_language::Dictionaries::intern(
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &mut words,
+        TextBytes::from(b"x".as_slice()),
+    ))));
 
     let expected_scope = Positions(vec![node(0)]);
     let mut scope = Positions::default();
@@ -187,18 +210,34 @@ fn check(service: &impl KeyedRowsServicePort) {
 #[test]
 fn succeeds() {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
-    let facts = crate::factory::lexical_facts(NodeService, &lookups);
+    let facts = crate::factory::lexical_facts(
+        crate::domain::model_names::factory::new(
+            ModelNamesService,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            QuietKit,
+        ),
+        NodeService,
+        &lookups,
+    );
     let lookup = Arc::new(crate::domain::lookup_path::factory::new(
+        crate::domain::model_names::factory::new(
+            ModelNamesService,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            QuietKit,
+        ),
         ModelLexicalService,
-        ModelNamesService,
         Arc::clone(&facts),
         lookups.declarations,
         lookups.definitions,
         QuietKit,
     ));
     let bindings = Arc::new(crate::domain::binding_facts::factory::new(
+        crate::domain::model_names::factory::new(
+            ModelNamesService,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            QuietKit,
+        ),
         ModelLexicalService,
-        ModelNamesService,
         Arc::clone(&facts),
         Arc::clone(&lookup),
         QuietKit,

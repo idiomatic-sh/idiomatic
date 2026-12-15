@@ -11,7 +11,9 @@ use crate::types::IndexedFile;
 use crate::domain::node::types::Numbered;
 
 /// Reads the `annotates` rows of one Python file from its syntax tree.
-pub(super) struct AnnotatesItem<I, G, C> {
+pub(super) struct AnnotatesItem<I, G, C, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Worker recorder.
     instruments: I,
     /// Worker node reader.
@@ -20,10 +22,13 @@ pub(super) struct AnnotatesItem<I, G, C> {
     children: C,
 }
 
-impl<I, G, C> AnnotatesItem<I, G, C> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, C>
+    AnnotatesItem<I, G, C, Voc>
+{
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, nodes: G, children: C) -> Self {
+    pub(super) const fn new(spelling: Voc, instruments: I, nodes: G, children: C) -> Self {
         Self {
+            spelling,
             instruments,
             nodes,
             children,
@@ -32,10 +37,11 @@ impl<I, G, C> AnnotatesItem<I, G, C> {
 }
 
 impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: ryo_language::Instruments,
     G: crate::domain::node::interface::NodeServicePort,
     C: NodeCategoriesServicePort,
-> ryo_language::FillItem for AnnotatesItem<I, G, C>
+> ryo_language::FillItem for AnnotatesItem<I, G, C, Voc>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -44,7 +50,7 @@ impl<
         method AnnotatesItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::AnnotatesRow>,
         ) {
             /// One row of the relation.
@@ -68,7 +74,7 @@ impl<
                     rows.write(Row {
                         occurrence: self.nodes.node_cell(&file.syntax, annotation),
                         owner: self.nodes.node_cell(&file.syntax, target),
-                        annotation: self.nodes.word(words, self.nodes.text_between(&file.syntax, span.start, span.end)),
+                        annotation: self.spelling.word(words, self.nodes.text_between(&file.syntax, span.start, span.end)),
                         file: file.syntax.file,
                         span,
                     });

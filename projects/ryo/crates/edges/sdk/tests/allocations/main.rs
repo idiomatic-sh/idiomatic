@@ -105,7 +105,7 @@ impl Fillers for AllocDemoWalk {
     fn function(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<InstrumentsOff>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {

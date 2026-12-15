@@ -101,6 +101,9 @@ fn adapter_tree(text: &str) -> Walked {
             crate::fixtures::contract::QuietKit,
             crate::domain::file_view::factory::new(
                 crate::fixtures::contract::QuietKit,
+                ryo_language::testing::dictionaries::factory::new(
+                    crate::fixtures::contract::QuietKit,
+                ),
                 ryo_language::CellsService,
             ),
         ),

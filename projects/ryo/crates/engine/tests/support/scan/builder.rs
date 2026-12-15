@@ -39,7 +39,7 @@ impl HostTables for DemoHost {
     fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary<K>,
+        _words: &mut Dictionary,
         _fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -63,7 +63,7 @@ impl<K: Instruments> ProjectTables<K> for DemoProjectTables {
         _relation: Relation,
         _path: SourcePath<'_>,
         _file: FileId,
-        _words: &mut Dictionary<K>,
+        _words: &mut Dictionary,
         _fill: &mut W,
     ) -> WitnessAvailability
     where
@@ -97,7 +97,7 @@ impl<I: Instruments> DemoOpeners<I> {
             walk: Arc::new(
                 NumberedWalk::try_from((
                     DemoWalkFactory(kit.clone()),
-                    ryo_symbols::DictionaryFactory::new(kit.clone()),
+                    ryo_symbols::factory::new(kit.clone()),
                     || SymbolTableService,
                     kit,
                 ))
@@ -199,7 +199,7 @@ where
         symbols: SymbolTableService,
         openers: DemoOpeners::new(instruments.clone()),
         trees: ryo_tree::FileTreeFactory::new(instruments.clone()),
-        dictionaries: ryo_symbols::DictionaryFactory::new(instruments.clone()),
+        dictionaries: ryo_symbols::factory::new(instruments.clone()),
         instruments,
     })
 }

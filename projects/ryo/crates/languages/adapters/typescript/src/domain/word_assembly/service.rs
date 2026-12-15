@@ -4,48 +4,47 @@ use super::constants::SELECTION;
 use super::interface::WordAssemblyServicePort;
 use super::types::NameMark;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{
-    ByteSlice, Intern as _, Lookup as _, NameText, Offset, Symbol, TextBytes, TextId,
-};
+use ryo_language::{ByteSlice, NameText, Offset, Symbol, TextBytes, TextId};
 
 /// Assembles composite words on one worker.
 #[derive(Clone, Debug)]
-pub(super) struct WordAssemblyService<I> {
+pub(super) struct WordAssemblyService<I, D> {
+    /// Resolve worker-local spellings.
+    dictionaries: D,
     /// Recorder selected by the worker.
     instruments: I,
 }
 
-impl<I> WordAssemblyService<I>
+impl<D: ryo_language::Dictionaries, I> WordAssemblyService<I, D>
 where
     I: ryo_language::Instruments,
 {
     /// Bind the recorder once for this worker.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, dictionaries: D) -> Self {
+        Self {
+            dictionaries,
+            instruments,
+        }
     }
 }
 
-impl<I> WordAssemblyServicePort for WordAssemblyService<I>
+impl<D: ryo_language::Dictionaries, I> WordAssemblyServicePort for WordAssemblyService<I, D>
 where
     I: ryo_language::Instruments,
 {
     type Instruments = I;
 
-    fn begin_name(&self, words: &mut WordSink<'_, impl ryo_language::Instruments>) -> NameMark {
+    fn begin_name(&self, words: &mut WordSink<'_>) -> NameMark {
         NameMark(words.built.0.len())
     }
 
-    fn push_text(
-        &self,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    ) {
+    fn push_text(&self, words: &mut WordSink<'_>, text: NameText<'_>) {
         words.built.0.push_str(<&str>::from(text));
     }
 
     fn push_span(
         &self,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
+        words: &mut WordSink<'_>,
         source: ByteSlice<'_>,
         start: Offset,
         end: Offset,
@@ -53,30 +52,23 @@ where
         self.push_text(words, source.row_text(start, end));
     }
 
-    fn push_name(&self, words: &mut WordSink<'_, impl ryo_language::Instruments>, symbol: Symbol) {
-        let bytes = words.words.text(TextId::from(u32::from(symbol)));
+    fn push_name(&self, words: &mut WordSink<'_>, symbol: Symbol) {
+        let bytes = TextBytes::from(&words.words[TextId::from(u32::from(symbol))]);
         if let Ok(spelling) = std::str::from_utf8(<&[u8]>::from(bytes)) {
             words.built.0.push_str(spelling);
         }
     }
 
-    fn end_name(
-        &self,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
-        from: NameMark,
-    ) -> Symbol {
+    fn end_name(&self, words: &mut WordSink<'_>, from: NameMark) -> Symbol {
         let text = words.built.0.get(from.0..).unwrap_or_default();
-        let id = words.words.intern(TextBytes::from(text.as_bytes()));
+        let id = self
+            .dictionaries
+            .intern(words.words, TextBytes::from(text.as_bytes()));
         words.built.0.truncate(from.0);
         Symbol::from(u32::from(id))
     }
 
-    fn selection(
-        &self,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
-        left: Symbol,
-        right: Symbol,
-    ) -> Symbol {
+    fn selection(&self, words: &mut WordSink<'_>, left: Symbol, right: Symbol) -> Symbol {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

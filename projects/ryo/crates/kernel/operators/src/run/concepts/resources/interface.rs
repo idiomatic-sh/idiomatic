@@ -11,20 +11,32 @@ pub trait Resources {
     where
         Self: 'a;
     /// Borrow the spelling of a file identifier.
-    fn path(&self, file: ryo_table::CellWord) -> ryo_symbols::TextBytes<'_>;
+    fn path(&self, file: ryo_table::CellWord) -> ryo_symbols::lookup::types::TextBytes<'_>;
     /// Resolve a path for matching capture rows.
     ///
     /// # Errors
     /// Returns the provider fault when this file has no readable capture path.
     fn capture_path(&self, file: ryo_table::CellWord) -> Result<CapturePath, OperatorFault>;
     /// Return the dictionary’s absent-word ID.
-    fn absent_word(&self) -> ryo_symbols::TextId;
+    fn absent_word(&self) -> ryo_symbols::lookup::types::TextId;
     /// Borrow the syntax renderer for this batch.
     fn renderer(&mut self) -> Self::Render<'_>;
     /// Borrow the open file’s original bytes.
     fn source(&self) -> OpenFileBytes<'_>;
-    /// Borrow the worker’s dictionary for lookups or interning.
-    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary<Self::Instruments>;
+    /// Resolve a spelling in the worker dictionary.
+    fn find_word(
+        &self,
+        text: ryo_symbols::lookup::types::TextBytes<'_>,
+    ) -> ryo_symbols::lookup::types::TextLookup;
+    /// Retain a spelling in the worker dictionary.
+    fn intern_word(
+        &mut self,
+        text: ryo_symbols::lookup::types::TextBytes<'_>,
+    ) -> ryo_symbols::lookup::types::TextId;
+    /// Read the worker’s dictionary without mutating it.
+    fn words(&self) -> &ryo_symbols::intern::types::Dictionary;
+    /// Borrow the dictionary for preparing a kernel.
+    fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary;
 }
 /// Renders syntax with the caller’s per-file resources.
 pub trait RenderRows {

@@ -6,7 +6,7 @@ use crate::run::types::{NodeTable, RunPhase};
 use crate::test_operations::workload;
 use crate::{OperatorName, StepScope};
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 #[test]
@@ -97,12 +97,14 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     preparing::emit(&mut logical, 0.into(), n2, 0.into());
 
     let mut context = Context {
+        dictionaries: ryo_symbols::factory::new(Off),
         rendered: std::collections::BTreeMap::new(),
-        dictionary: DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default()),
+        dictionary: ryo_symbols::factory::new(Off)
+            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
         bytes: Vec::new(),
     };
-    let kernels = test_worker::kernels(Off);
-    let plan = crate::PrepareService::new(kernels.clone(), Off)
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let plan = crate::PrepareService::new(kernels.clone(), ryo_symbols::factory::new(Off), Off)
         .prepare(&logical, &[], context.symbols())
         .expect("chain prepares");
     let driver = crate::RunService::new(
@@ -146,7 +148,9 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
 fn prepare_cross_file_chain<K>(
     shape: &ryo_table::Shape,
     kernels: K,
-    context: &mut crate::test_worker::Context,
+    context: &mut crate::test_worker::Context<
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
 ) -> (crate::PreparedProgram, [crate::PlanNodeId; 3])
 where
     K: crate::kernels::concepts::binding::interface::KernelPrepare,
@@ -191,7 +195,7 @@ where
         },
     );
     preparing::emit(&mut logical, 0.into(), n2, 0.into());
-    let plan = crate::PrepareService::new(kernels, Off)
+    let plan = crate::PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off)
         .prepare(&logical, &[], context.symbols())
         .expect("cross-file chain prepares");
     (plan, [n0, n1, n2])
@@ -215,11 +219,13 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     let large_table = TestTable::from_rows(&shape, &large_refs);
 
     let mut context = Context {
+        dictionaries: ryo_symbols::factory::new(Off),
         rendered: std::collections::BTreeMap::new(),
-        dictionary: DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default()),
+        dictionary: ryo_symbols::factory::new(Off)
+            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
         bytes: Vec::new(),
     };
-    let kernels = test_worker::kernels(Off);
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let (plan, [n0, n1, n2]) = prepare_cross_file_chain(&shape, kernels.clone(), &mut context);
     let driver = crate::RunService::new(
         kernels,

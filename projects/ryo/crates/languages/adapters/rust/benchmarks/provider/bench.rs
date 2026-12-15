@@ -4,13 +4,12 @@ use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     ByteSlice, Catalog, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    Dictionaries, DictionaryFactory, FactAnswer, FactSource, FieldRequest, FileId, FileRows,
-    FileTree, FileTreeFactory, FileTrees as _, Instruments, LanguageBuild, LanguageName,
-    LanguageNaming, LanguageRegistration, MeasurementCount, NamedRequest, NoteRequest,
-    NumberedConsumer, NumberedFile, NumberedWalk, OutcomeName, PointName, ProjectEngine,
-    RegistrationServicePort, Relation, SourcePath, SymbolTable, SymbolTableService, Symbols,
-    TableFill, TypedReader, VisitRequest, WalkEngine, WalkError, WalkFactoryServicePort,
-    WalkRequest, WordRequest,
+    Dictionaries, FactAnswer, FactSource, FieldRequest, FileId, FileRows, FileTree,
+    FileTreeFactory, FileTrees as _, Instruments, LanguageBuild, LanguageName, LanguageNaming,
+    LanguageRegistration, MeasurementCount, NamedRequest, NoteRequest, NumberedConsumer,
+    NumberedFile, NumberedWalk, OutcomeName, PointName, ProjectEngine, RegistrationServicePort,
+    Relation, SourcePath, SymbolTable, SymbolTableService, Symbols, TableFill, TypedReader,
+    VisitRequest, WalkEngine, WalkError, WalkFactoryServicePort, WalkRequest, WordRequest,
 };
 
 /// Item count of the smaller generated input.
@@ -360,7 +359,7 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::factory::new(kit).files(),
         context: ryo_language::factory::new(kit).context(),
     };
-    let dictionaries = DictionaryFactory::new(kit);
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     let mut registrar = BenchRegistration(
         Some(BenchInputs {
             workload,

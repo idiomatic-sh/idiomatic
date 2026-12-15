@@ -8,7 +8,6 @@ use crate::subject::{
     TreeRead as _, TypedReader as _, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::FixtureWalk;
-use ryo_language::DictionaryFactory;
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeSet, HashMap};
@@ -42,7 +41,7 @@ impl NumberedConsumer for WordCollector<'_> {
 /// Walks `samples` through `FixtureWalk` and returns `(declared_carries_kinds, observed_with_text_kinds)`.
 fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BTreeSet<String>) {
     let kit = PointLog::default();
-    let factory = FixtureWalk::factory(kit.clone());
+    let factory = FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone()));
     let provider = factory();
     let vocab = provider.vocabulary();
     let spelled: BTreeSet<String> = vocab
@@ -59,7 +58,7 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
 
     let walk = NumberedWalk::try_from((
         factory,
-        DictionaryFactory::new(kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
         || ryo_language::SymbolTableService,
         kit.clone(),
     ))

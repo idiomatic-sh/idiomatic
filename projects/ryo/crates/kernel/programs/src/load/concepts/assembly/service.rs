@@ -33,26 +33,13 @@ use ryo_relations::{
     terms::interface::Terms,
     terms::types::DeclaredTerm,
 };
-use ryo_symbols::{Dictionaries, FrozenDictionary, TextBytes, TextId};
+use ryo_symbols::{
+    intern::interface::InternServicePort as Dictionaries,
+    lookup::types::{FrozenDictionary, TextBytes, TextId},
+};
 use ryo_table::Count;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-
-/// Seed the load dictionary with ordinary empty, link words, declared terms, and the absent sentinel.
-pub(crate) fn seed_dictionary(
-    dictionary: &mut impl ryo_symbols::Intern,
-    declared_terms: impl Iterator<Item = DeclaredTerm>,
-) -> TextId {
-    let _empty = dictionary.intern(TextBytes::from(EMPTY_BYTES));
-    for word in LINK_WORDS {
-        let _link = dictionary.intern(TextBytes::from(word));
-    }
-    for term in declared_terms {
-        let spelling: &str = term.text.into();
-        let _word = dictionary.intern(TextBytes::from(spelling.as_bytes()));
-    }
-    dictionary.reserve(TextBytes::from(EMPTY_BYTES))
-}
 
 /// Convert a prepared graph [`PlanNodeId`] into a [`StepNumber`] index for `PlanEmit` and `Crossing`.
 fn node_to_step(node: PlanNodeId) -> StepNumber {
@@ -299,6 +286,28 @@ pub(crate) struct LoadAssembly<L, P, T, D: Dictionaries> {
     instruments: D::Instruments,
 }
 impl<L: Lower, P: Prepare, T: Terms, D: Dictionaries> LoadAssembly<L, P, T, D> {
+    /// Seed the load dictionary with ordinary empty, link words, declared terms, and the absent sentinel.
+    pub(super) fn seed_dictionary(
+        &self,
+        dictionary: &mut ryo_symbols::intern::types::Dictionary,
+        declared_terms: impl Iterator<Item = DeclaredTerm>,
+    ) -> TextId {
+        let _empty = self
+            .dictionaries
+            .intern(dictionary, TextBytes::from(EMPTY_BYTES));
+        for word in LINK_WORDS {
+            let _link = self.dictionaries.intern(dictionary, TextBytes::from(word));
+        }
+        for term in declared_terms {
+            let spelling: &str = term.text.into();
+            let _word = self
+                .dictionaries
+                .intern(dictionary, TextBytes::from(spelling.as_bytes()));
+        }
+        self.dictionaries
+            .reserve(dictionary, TextBytes::from(EMPTY_BYTES))
+    }
+
     /// Construct the assembly owner when the application creates a loader.
     pub(crate) fn new(
         lower: L,
@@ -389,7 +398,7 @@ impl<L: Lower, P: Prepare, T: Terms, D: Dictionaries> LoadAssembly<L, P, T, D> {
         hosted_declarations: &[HostedRelation],
     ) -> AssembledLoad {
         let mut dictionary = self.dictionaries.layer(&FrozenDictionary::default());
-        let absent = seed_dictionary(&mut dictionary, self.terms.declared_terms());
+        let absent = self.seed_dictionary(&mut dictionary, self.terms.declared_terms());
         let ClassifiedCandidates { slots, workers } =
             self.admission
                 .classify_load_candidates(&plan, order, pre_refused);
@@ -459,7 +468,7 @@ impl<L: Lower, P: Prepare, T: Terms, D: Dictionaries> LoadAssembly<L, P, T, D> {
             entries.push(entry);
         }
 
-        let frozen = ryo_symbols::intern::service::freeze(dictionary);
+        let frozen = self.dictionaries.freeze(dictionary);
         let catalogs = vec![compact];
         let reusable_build = shared_build.and_then(|build| {
             let Ok(shared_plan) = build.prepared else {

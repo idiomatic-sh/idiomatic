@@ -19,7 +19,10 @@ use super::types::{
 };
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_symbols::{Dictionaries, FrozenDictionary, Intern as _, Lookup as _, TextBytes};
+use ryo_symbols::{
+    intern::interface::InternServicePort as Dictionaries,
+    lookup::types::{FrozenDictionary, TextBytes},
+};
 use ryo_table::{NameText, Offset};
 use ryo_tree::KindBits;
 use std::sync::Arc;
@@ -343,17 +346,23 @@ impl<'i, I: Instruments, D: Dictionaries<Instruments = I>> FixedVocabulary<'i, I
             .instruments
             .enter(PointName::from(LanguagePoint::VocabularyFreeze));
         let mut words = self.dictionaries.layer(&FrozenDictionary::default());
-        let _empty = words.intern(TextBytes::from(EMPTY_STR.as_bytes()));
+        let _empty = self
+            .dictionaries
+            .intern(&mut words, TextBytes::from(EMPTY_STR.as_bytes()));
         for &name in names.as_slice() {
             let text: &str = name.into();
-            let _id = words.intern(TextBytes::from(text.as_bytes()));
+            let _id = self
+                .dictionaries
+                .intern(&mut words, TextBytes::from(text.as_bytes()));
         }
-        let base = words.freeze();
+        let base = self.dictionaries.freeze(words);
         self.instruments.leave(
             start,
             &[MeasurementCount {
                 name: CountName::from(LanguageCount::Entries),
-                value: CountAmount::from(u64::from(base.count())),
+                value: CountAmount::from(u64::from(ryo_symbols::lookup::types::TextCount::from(
+                    &base,
+                ))),
             }],
         );
         base

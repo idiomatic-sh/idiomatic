@@ -4,16 +4,17 @@ use crate::recorder::PointLog;
 use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, CellKind, CellWord, Cells as _, CellsService, Column,
-    Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary, ElementForm,
-    Expansions, FLOAT_TEXT_BYTES, FieldNames, FileColumn, FileCompleteness, FileId, FilePath,
-    FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, Fill, FillCompleteness,
-    FillExtent, Fillers, FixedNames, FixedWord, Function, FunctionRow, Intern as _, KindBits,
-    Missing, NO_FIELD, NameRef, NameText, NodeId, ObservedEntries, ObservedEntryState, Offset,
-    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, Position,
-    ProjectSearchScope, ProjectUse, ReasonName, Recognition, Relation, ReportText, Rows,
-    SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, SyntaxErrorRow,
-    TextBytes, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, ToolMessage, TreeRead as _,
-    TreeWrite as _, UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    Connection as _, ConnectionService, Count, Coverage, Demand, DiagnosticRows as _,
+    DiagnosticRowsService, Dictionaries, Dictionary, ElementForm, Expansions, FLOAT_TEXT_BYTES,
+    FieldNames, FileColumn, FileCompleteness, FileId, FilePath, FileProject, FileRelation,
+    FileRows, FileTree, FileTreeWriter, Fill, FillCompleteness, FillExtent, Fillers, FixedNames,
+    FixedWord, Function, FunctionRow, KindBits, Missing, NO_FIELD, NameRef, NameText, NodeId,
+    ObservedEntries, ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity,
+    ParsedFile, ParsedVisitServicePort, Position, ProjectSearchScope, ProjectUse, ReasonName,
+    Recognition, Relation, ReportText, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    SyntaxCompleteness, SyntaxErrorRow, TextBytes, TextCarriage, TokenLink, TokenLinkColumn,
+    TokenLinkRow, ToolMessage, TreeRead as _, TreeWrite as _, UnknownName, UnknownReason,
+    WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_table::{Shape, ShapeColumn};
 use std::path::Path;
@@ -87,31 +88,43 @@ pub(crate) fn named_shape(relation: &FileRelation) -> Shape {
 
 /// Primary local fixture language walk supporting `Function`, keyed `TokenLink`, `SyntaxError`, and `fixture_tag`.
 #[derive(Clone)]
-pub(crate) struct FixtureWalk {
+pub(crate) struct FixtureWalk<D> {
+    /// Function reader bound to the selected dictionary implementation.
+    functions: FixtureFunction<PointLog, D>,
+    /// Diagnostic writer recording on this worker.
+    diagnostics: std::sync::Arc<DiagnosticRowsService<PointLog, D>>,
     /// Selected recorder shared with the worker.
     kit: PointLog,
     /// Optional forced refusal returned from `walk`.
     force_error: Option<WalkError>,
 }
 
-impl FixtureWalk {
+impl<D: Dictionaries> FixtureWalk<D> {
     /// Builds a fresh fixture worker.
-    pub(crate) fn factory(kit: PointLog) -> impl Fn() -> Self {
-        move || Self::new(kit.clone())
+    pub(crate) fn factory(kit: PointLog, dictionaries: D) -> impl Fn() -> Self {
+        move || Self::new(kit.clone(), dictionaries.clone())
     }
 
     /// Creates a healthy fixture worker.
-    pub(crate) const fn new(kit: PointLog) -> Self {
+    pub(crate) fn new(kit: PointLog, dictionaries: D) -> Self {
         Self {
+            diagnostics: std::sync::Arc::new(DiagnosticRowsService::new(
+                kit.clone(),
+                dictionaries.clone(),
+            )),
+            functions: FixtureFunction {
+                dictionaries,
+                instruments: kit.clone(),
+            },
             kit,
             force_error: None,
         }
     }
     /// Creates workers that refuse every file with `error`.
-    pub(crate) fn refusing(error: WalkError, kit: PointLog) -> impl Fn() -> Self {
+    pub(crate) fn refusing(error: WalkError, kit: PointLog, dictionaries: D) -> impl Fn() -> Self {
         move || Self {
-            kit: kit.clone(),
             force_error: Some(error),
+            ..Self::new(kit.clone(), dictionaries.clone())
         }
     }
 }
@@ -170,17 +183,20 @@ fn emit_token_links(
 }
 
 /// Whole-relation filler for `Function`.
-struct FixtureFunction<'a, I> {
-    instruments: &'a I,
+#[derive(Clone)]
+struct FixtureFunction<I, D> {
+    /// Word operations selected for this worker.
+    dictionaries: D,
+    instruments: I,
 }
 ryo_language::fills! {
-    FixtureFunction<'_, I> => Function, file<'f>(<FixtureWalk as Fillers>::File<'f>) |file, words, rows| {
+    FixtureFunction<I,D:Dictionaries> => Function, file<'f>(FixtureFile<'f>) |file, words, rows,_kit,owner| {
         let raw = <&[u8]>::from(file.source);
         for at in token_positions(file.tree) {
             let span = file.tree.span_of(at);
             let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(0_usize);
-            let sym = Symbol::from(u32::from(words.intern(TextBytes::from(raw.get(start..end).unwrap_or(&[])))));
+            let sym = Symbol::from(u32::from(owner.dictionaries.intern(words,TextBytes::from(raw.get(start..end).unwrap_or(&[])))));
             rows.write(FunctionRow { id: CellsService.node_id(file.file, at), name: sym, file: file.file, span });
         }
         if file.mark_partial {
@@ -194,7 +210,7 @@ struct FixtureTokenLink<'a, I> {
     instruments: &'a I,
 }
 ryo_language::fills! {
-    FixtureTokenLink<'_, I> => TokenLink, file<'f>(<FixtureWalk as Fillers>::File<'f>) |file, _words, rows| {
+    FixtureTokenLink<'_, I> => TokenLink, file<'f>(FixtureFile<'f>) |file, _words, rows| {
         emit_token_links(file, rows, |_, _| true);
     }
     key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, rows| {
@@ -226,7 +242,7 @@ macro_rules! compact_methods {
     };
 }
 
-impl Fillers for FixtureWalk {
+impl<D: Dictionaries> Fillers for FixtureWalk<D> {
     type Instruments = PointLog;
     fn instruments(&self) -> &Self::Instruments {
         &self.kit
@@ -236,14 +252,14 @@ impl Fillers for FixtureWalk {
     ryo_language::each_relation!(fixture_default_fillers);
 
     compact_methods! {
-        fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ryo_language::FillDispatch::filled(&FixtureFunction { instruments: &self.kit }, file, words, demand, rows)
+        fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
+            ryo_language::FillDispatch::filled(&self.functions, file, words, demand, rows)
         }
-        fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
+        fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
             ryo_language::KeyedFillDispatch::filled_keyed(&FixtureTokenLink { instruments: &self.kit }, file, words, demand, rows)
         }
-        fn syntax_error(&self,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
-            ConnectionService.syntax_error_rows(file.tree, file.file, words, rows);
+        fn syntax_error(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
+            self.diagnostics.syntax_error_rows(file.tree, file.file, words, rows);
             Fill::Written(match demand { Demand::Columns(_) | Demand::Exists => FillExtent::Asked, Demand::Key { .. } => FillExtent::Whole })
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
@@ -280,7 +296,7 @@ impl Fillers for FixtureWalk {
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Provider(|file, request, out| {
+        ryo_language::NamedFills::Provider(|worker, file, request, out| {
             let (tokens, expected_name) = (token_positions(file.tree), fixture_tag().name);
             let mut replies = Vec::with_capacity(request.relations.len());
             for (index, schema) in request.relations.iter().enumerate() {
@@ -289,7 +305,10 @@ impl Fillers for FixtureWalk {
                     continue;
                 };
                 let (mut col_nodes, mut col_labels) = (sink.take(), sink.take());
-                let label = request.words.intern(TextBytes::from(&b"tag"[..]));
+                let label = worker
+                    .functions
+                    .dictionaries
+                    .intern(request.words, TextBytes::from(&b"tag"[..]));
                 for &at in &tokens {
                     col_nodes.push(CellWord::from(u64::from(
                         CellsService.node_id(file.file, at),
@@ -323,7 +342,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl WalkProviderServicePort for FixtureWalk {
+impl<D: Dictionaries> WalkProviderServicePort for FixtureWalk<D> {
     type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
         &'a Self,
         &'a mut FileTreeWriter<'tree, Self::Instruments>,
@@ -353,9 +372,9 @@ impl WalkProviderServicePort for FixtureWalk {
     }
 }
 
-impl<V: ParsedVisitServicePort<FixtureWalk>> WalkUseCase
+impl<D: Dictionaries, V: ParsedVisitServicePort<FixtureWalk<D>>> WalkUseCase
     for WalkUseCaseImpl<(
-        &FixtureWalk,
+        &FixtureWalk<D>,
         &mut FileTreeWriter<'_, PointLog>,
         &mut (),
         &mut V,

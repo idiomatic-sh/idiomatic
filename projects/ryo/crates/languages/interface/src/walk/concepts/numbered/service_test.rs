@@ -20,7 +20,7 @@ use crate::connection::types::{
 };
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
-use crate::{DictionaryFactory, FactSource, NumberedConsumer, NumberedFile};
+use crate::{FactSource, NumberedConsumer, NumberedFile};
 use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
@@ -170,7 +170,7 @@ stub_walk!(
 fn a_parser_failure_propagates_library_error_through_numbered_walk() {
     let walk = NumberedWalk::try_from((
         || SpelledWalk,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         || crate::SymbolTableService,
         Off,
     ))
@@ -211,7 +211,7 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
 fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
     let walk = NumberedWalk::try_from((
         || ZeroVisitWalk,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         || crate::SymbolTableService,
         Off,
     ))
@@ -466,7 +466,7 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
             observed_resets_before_walk: Arc::clone(&seen),
             observed_buf_cap_before_walk: Arc::default(),
         },
-        DictionaryFactory::new(kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
         || crate::SymbolTableService,
         kit.clone(),
     ))
@@ -531,7 +531,7 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
                 observed_buf_cap_before_walk: Arc::default(),
             }
         },
-        DictionaryFactory::new(kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
         || crate::SymbolTableService,
         kit.clone(),
     ))
@@ -600,7 +600,7 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
                     observed_buf_cap_before_walk: Arc::default(),
                 }
             },
-            DictionaryFactory::new(kit.clone()),
+            ryo_symbols::factory::new(kit.clone()),
             || crate::SymbolTableService,
             kit.clone(),
         ))
@@ -636,7 +636,7 @@ fn explicit_vocabulary_reads_still_execute_the_registered_provider() {
             observed_resets_before_walk: Arc::default(),
             observed_buf_cap_before_walk: Arc::default(),
         },
-        DictionaryFactory::new(kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
         || crate::SymbolTableService,
         kit,
     ))
@@ -663,7 +663,7 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
                 observed_resets_before_walk: Arc::default(),
                 observed_buf_cap_before_walk: Arc::default(),
             },
-            DictionaryFactory::new(kit.clone()),
+            ryo_symbols::factory::new(kit.clone()),
             || crate::SymbolTableService,
             kit,
         ))
@@ -693,7 +693,8 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
     );
 
     for (walk, expected, carries) in [(&plain, b"root", false), (&words, b"word", true)] {
-        use crate::{Intern as _, TextBytes};
+        use crate::{Dictionaries as _, TextBytes};
+        let dictionaries = ryo_symbols::factory::new(Off);
         let mut reader = walk.open();
         let mut visit = test_visit("ok.demo", 0_u32, LanguageNaming::Detected);
         visit.words = WordRequest::Wanted;
@@ -704,7 +705,8 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
                 visited = true;
                 assert_eq!(file.words.len(), 1);
                 assert_eq!(file.words.first() != Some(&crate::NO_SYMBOL), carries);
-                let fixed = file.fact_words.intern(TextBytes::from(expected.as_slice()));
+                let fixed =
+                    dictionaries.intern(file.fact_words, TextBytes::from(expected.as_slice()));
                 assert_eq!(
                     fixed,
                     ConnectionService.fixed(&walk.vocabulary().fixed, FixedWord::from(0_u32))
@@ -732,7 +734,7 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
             observed_resets_before_walk: Arc::clone(&resets),
             observed_buf_cap_before_walk: Arc::clone(&capacity),
         },
-        DictionaryFactory::new(kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
         || crate::SymbolTableService,
         kit.clone(),
     ))

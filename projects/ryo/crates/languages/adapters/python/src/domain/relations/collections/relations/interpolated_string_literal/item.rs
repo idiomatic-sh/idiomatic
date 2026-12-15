@@ -30,7 +30,7 @@ impl<I: ryo_language::Instruments, W: crate::domain::literal_facts::interface::W
         method InterpolatedStringLiteralItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::InterpolatedStringLiteralRow>,
         ) {
             self.writer.interpolated_string_literal_rows(&file.syntax, words, rows);

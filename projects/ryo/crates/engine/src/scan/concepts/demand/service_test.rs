@@ -11,7 +11,7 @@ use ryo_operators::{
 };
 use ryo_programs::{BoundPrograms, InputSource};
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
-use ryo_symbols::FrozenDictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{CellWord, ColumnName, ColumnNumber, Shape, ShapeColumn};
 use ryo_tree::Presence;
 use std::borrow::Cow;
@@ -72,8 +72,8 @@ fn bound_with_tree_column_subsets(subsets: &[&[u32]]) -> BoundPrograms {
         );
         sources.push(InputSource::Filled(Relation::Function));
     }
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let prepare = crate::scan::service_test::test_prepare();

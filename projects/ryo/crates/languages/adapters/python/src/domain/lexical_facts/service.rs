@@ -140,7 +140,7 @@ impl<
     fn defines_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FactWords,
         definition: &NameDefinition,
     ) -> DefinesRow {
@@ -148,10 +148,10 @@ impl<
             id: self.node(read, definition.at),
             kind: definition.kind,
             refinement: self
-                .names
+                .batch
                 .fixed_word(words, &mut known.fixed, refinement(definition.word)),
             name: self
-                .names
+                .batch
                 .name_word(&read.model.names, words, &mut known.names, definition.name),
             owner: self.node(read, definition.owner),
             file: read.file,
@@ -273,7 +273,7 @@ impl<
     fn reference_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         path: &mut QualifiedPath,
         at: Position,
     ) -> Option<ReferenceRow> {
@@ -309,7 +309,7 @@ impl<
         Some(ReferenceRow {
             occurrence: self.node(read, at),
             owner: self.node(read, self.lexical.scope_at(lexical, at)),
-            target: self.names.word(words, NameText::from(path.0.as_ref())),
+            target: self.batch.word(words, NameText::from(path.0.as_ref())),
             file: read.file,
             span: self.span_at(read, at),
         })
@@ -318,7 +318,7 @@ impl<
     fn resolves_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FactWords,
         at: Position,
         source: ResolutionSource,
@@ -342,7 +342,7 @@ impl<
         Some(ResolvesRow {
             occurrence: self.node(read, at),
             owner: self.node(read, self.lexical.scope_at(lexical, at)),
-            name: self.names.name_word(
+            name: self.batch.name_word(
                 &read.model.names,
                 words,
                 &mut known.names,
@@ -425,7 +425,7 @@ impl<
     fn defines_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<DefinesRow>,
     ) where
         V: SemanticsAccess,
@@ -447,7 +447,7 @@ impl<
     fn reference_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<ReferenceRow>,
     ) where
         V: SemanticsAccess,
@@ -471,7 +471,7 @@ impl<
     fn resolves_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<ResolvesRow>,
     ) where
         V: SemanticsAccess,
@@ -499,7 +499,7 @@ impl<
     fn qualified_name_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         labels: ProvenanceWords,
         path: &mut QualifiedPath,
         at: Position,
@@ -527,7 +527,7 @@ impl<
         Some(QualifiedNameRow {
             id: self.node(read, at),
             path: if has_path {
-                self.names.word(words, NameText::from(path.0.as_ref()))
+                self.batch.word(words, NameText::from(path.0.as_ref()))
             } else {
                 self.origins.unknown_path()
             },
@@ -542,7 +542,7 @@ impl<
     fn qualified_name_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<QualifiedNameRow>,
     ) where
         V: SemanticsAccess,
@@ -594,7 +594,7 @@ impl<
     fn implicit_symbol_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<ImplicitSymbolRow>,
     ) where
         V: SemanticsAccess,
@@ -610,10 +610,10 @@ impl<
         let scope = self.node(read, MODULE);
         let held = &mut read.model.words.borrow_mut().fixed;
         let builtin = self
-            .names
+            .batch
             .fixed_word(words, held, NameText::from(implicit::BUILTIN));
         self.builtins.builtin_rows(&mut ImplicitBuiltins {
-            names: &self.names,
+            names: &self.batch,
             scope,
             file: read.file,
             kind: builtin,
@@ -622,7 +622,7 @@ impl<
             rows,
         });
         let module_global =
-            self.names
+            self.batch
                 .fixed_word(words, held, NameText::from(implicit::MODULE_GLOBAL));
         for (catalog, kind) in [
             (BUILTIN_ATTRIBUTES, builtin),
@@ -630,7 +630,7 @@ impl<
         ] {
             for entry in catalog {
                 rows.write(ImplicitSymbolRow {
-                    name: self.names.fixed_word(words, held, entry.name),
+                    name: self.batch.fixed_word(words, held, entry.name),
                     kind,
                     scope,
                     since_major: entry.major,
@@ -641,10 +641,10 @@ impl<
         }
         rows.write(ImplicitSymbolRow {
             name: self
-                .names
+                .batch
                 .fixed_word(words, held, NameText::from(implicit::WINDOWSERROR)),
             kind: self
-                .names
+                .batch
                 .fixed_word(words, held, NameText::from(implicit::PLATFORM_BUILTIN)),
             scope,
             since_major: ryo_language::integer_from_le_bytes((3_i64).to_le_bytes()),
@@ -655,8 +655,8 @@ impl<
     }
 }
 
-impl<R, I: ryo_language::Instruments, N: ModelNames>
-    crate::domain::qualification::interface::BuiltinRows for ImplicitBuiltins<'_, R, I, N>
+impl<R, N: NameBatchServicePort> crate::domain::qualification::interface::BuiltinRows
+    for ImplicitBuiltins<'_, R, N>
 where
     R: Rows<ImplicitSymbolRow>,
 {

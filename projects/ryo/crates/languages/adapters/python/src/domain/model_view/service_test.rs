@@ -564,7 +564,11 @@ fn nested_lookups() -> Value {
     let point = ryo_replay::PointProbe::new(POINT);
     let lookups = crate::factory::model_lookups(probe.clone(), point.worker().at_point(POINT));
     let builder = crate::factory::model_builder(&lookups);
-    let facts = crate::factory::lexical_facts(crate::domain::node::factory::new(), &lookups);
+    let facts = crate::factory::lexical_facts(
+        crate::fixtures::contracts::spelling(),
+        crate::domain::node::factory::new(),
+        &lookups,
+    );
     let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
     let parsed = module(crate::fixtures::contracts::REBIND, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);

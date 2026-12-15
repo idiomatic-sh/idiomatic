@@ -7,7 +7,7 @@ use ryo_plan::{
     partition::types::RuleCut,
 };
 use ryo_relations::{catalog::types::Relation, description::types::RelationName};
-use ryo_symbols::TextId;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::{CellWord, ColumnNumber, Count};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};

@@ -3,7 +3,6 @@
 mod recognition;
 use crate::test_tables::TestTable;
 use crate::{Comparator, TreeForm};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 const TREE_PROBE: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/tree_probe/item_test.rs";
@@ -82,6 +81,7 @@ fn projected_file_and_span_reads_preserve_duplicate_drivers_and_exact_endpoints(
     ] {
         let recorder = instrumentation::recording::Recorder::default();
         let mut work = builder::restore_graph(
+            ryo_symbols::factory::new(instrumentation::Off),
             &[(&call, &[PlanInput::Supplied(0.into()), source])],
             &[driver.clone(), projected.clone()],
             vec![table.clone(), fallback.clone()],
@@ -156,6 +156,7 @@ fn native_join(
     });
     let driving = TestTable::from_rows(&driver, wanted);
     let mut work = builder::restore_graph(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[(&call, &[PlanInput::Supplied(0.into()), source])],
         &[driver, projected.clone()],
         vec![driving],
@@ -292,12 +293,16 @@ fn no_match_preserves_projection_and_grammar_refusals() {
 #[test]
 fn decoded_spelling_ids_include_unmatched_preceding_tree_rows() -> Result<(), crate::OperatorFault>
 {
-    use ryo_symbols::Intern as _;
-    let mut expected = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
-    let _root = expected.intern(b"".as_slice().into());
-    let _discarded = expected.intern(b"discarded".as_slice().into());
-    let selected = u64::from(u32::from(expected.intern(b"selected".as_slice().into())));
+    use ryo_symbols::intern::interface::InternServicePort as _;
+
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
+    let mut expected =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let _root = fixture_words.intern(&mut expected, b"".as_slice().into());
+    let _discarded = fixture_words.intern(&mut expected, b"discarded".as_slice().into());
+    let selected = u64::from(u32::from(
+        fixture_words.intern(&mut expected, b"selected".as_slice().into()),
+    ));
     let projection = shape(&[("id", CellKind::Node), ("text", CellKind::Symbol)]);
     for full in [false, true] {
         let rows = native_join(
@@ -322,15 +327,19 @@ fn decoded_spelling_ids_include_unmatched_preceding_tree_rows() -> Result<(), cr
 #[test]
 fn native_kind_bucket_scan_reads_only_matching_elements() {
     use crate::{PlanInput, TreeInput, test_worker as builder};
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_tree::TreeWrite as _;
 
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
-    let mut dict = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let kind_words = ["root", "fn", "id", "call", "lit"]
         .iter()
-        .map(|name| u64::from(u32::from(dict.intern(name.as_bytes().into()))))
+        .map(|name| {
+            u64::from(u32::from(
+                fixture_words.intern(&mut dict, name.as_bytes().into()),
+            ))
+        })
         .collect::<Vec<_>>();
     let elem_call = crate::OperatorCall::Select(crate::SelectArguments {
         sources: vec![crate::SelectSource {
@@ -361,6 +370,7 @@ fn native_kind_bucket_scan_reads_only_matching_elements() {
     let elem_cols = [0.into(), 1.into()];
     let recorder = instrumentation::recording::Recorder::default();
     let mut work = builder::using_dictionary(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[(
             &elem_call,
             &[PlanInput::Tree(TreeInput {
@@ -408,19 +418,23 @@ fn native_kind_bucket_scan_reads_only_matching_elements() {
 #[test]
 fn native_field_bucket_scan_reads_only_matching_edges() {
     use crate::{PlanInput, TreeInput, test_worker as builder};
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_tree::TreeWrite as _;
 
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let edge_shape = shape(&[
         ("parent", CellKind::Node),
         ("child", CellKind::Node),
         ("field", CellKind::Symbol),
     ]);
-    let mut dict = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let field_words = ["", "body", "name"]
         .iter()
-        .map(|name| u64::from(u32::from(dict.intern(name.as_bytes().into()))))
+        .map(|name| {
+            u64::from(u32::from(
+                fixture_words.intern(&mut dict, name.as_bytes().into()),
+            ))
+        })
         .collect::<Vec<_>>();
     let edge_call = crate::OperatorCall::Select(crate::SelectArguments {
         sources: vec![crate::SelectSource {
@@ -447,6 +461,7 @@ fn native_field_bucket_scan_reads_only_matching_edges() {
     let edge_cols = [0.into(), 1.into(), 3.into()];
     let recorder = instrumentation::recording::Recorder::default();
     let mut work = builder::using_dictionary(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[(
             &edge_call,
             &[PlanInput::Tree(TreeInput {
@@ -490,14 +505,18 @@ fn native_field_bucket_scan_reads_only_matching_edges() {
 #[test]
 fn native_keyed_projects_kind_and_field_under_multi_conjunct_predicate() {
     use crate::{PlanInput, TreeInput, test_worker as builder};
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_tree::TreeWrite as _;
 
-    let mut dict = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let kind_words = ["root", "fn", "id"]
         .iter()
-        .map(|name| u64::from(u32::from(dict.intern(name.as_bytes().into()))))
+        .map(|name| {
+            u64::from(u32::from(
+                fixture_words.intern(&mut dict, name.as_bytes().into()),
+            ))
+        })
         .collect::<Vec<_>>();
     let driver_shape = shape(&[("wanted", CellKind::Node)]);
     let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
@@ -518,6 +537,7 @@ fn native_keyed_projects_kind_and_field_under_multi_conjunct_predicate() {
     let cols = [0.into(), 1.into()];
     let recorder = instrumentation::recording::Recorder::default();
     let mut work = builder::using_dictionary(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[(
             &call,
             &[
@@ -564,15 +584,19 @@ fn native_keyed_projects_kind_and_field_under_multi_conjunct_predicate() {
 #[test]
 fn base_wrapped_tree_select_uses_bucket_without_materializing_base() {
     use crate::{PlanInput, TreeInput, test_worker as builder};
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_tree::TreeWrite as _;
 
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
-    let mut dict = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let kind_words = ["root", "fn", "id", "call", "lit"]
         .iter()
-        .map(|name| u64::from(u32::from(dict.intern(name.as_bytes().into()))))
+        .map(|name| {
+            u64::from(u32::from(
+                fixture_words.intern(&mut dict, name.as_bytes().into()),
+            ))
+        })
         .collect::<Vec<_>>();
 
     let eq_kind = |name: &str| {
@@ -607,6 +631,7 @@ fn base_wrapped_tree_select_uses_bucket_without_materializing_base() {
     let elem_cols = [0.into(), 1.into()];
     let recorder = instrumentation::recording::Recorder::default();
     let mut work = builder::using_dictionary(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[
             (
                 &base_call,
@@ -672,6 +697,7 @@ fn base_wrapped_tree_partner_join_fires_without_materializing_base() {
     let edge_cols = [0.into(), 1.into()];
     let recorder = instrumentation::recording::Recorder::default();
     let mut work = builder::restore_graph(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[
             (
                 &base_call,
@@ -724,16 +750,16 @@ fn base_wrapped_tree_partner_join_fires_without_materializing_base() {
 #[test]
 fn folded_28_leaf_or_over_base_tree_triggers_select_bucket() {
     use crate::{PlanInput, TreeInput, test_worker as builder};
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_tree::TreeWrite as _;
 
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
-    let mut dict = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let mut kind_words = Vec::with_capacity(30);
     for idx in 0..30_usize {
         kind_words.push(u64::from(u32::from(
-            dict.intern(format!("kind_{idx}").as_bytes().into()),
+            fixture_words.intern(&mut dict, format!("kind_{idx}").as_bytes().into()),
         )));
     }
     let eq_kind = |idx: usize| {
@@ -769,6 +795,7 @@ fn folded_28_leaf_or_over_base_tree_triggers_select_bucket() {
     let elem_cols = [0.into(), 1.into()];
     let recorder = instrumentation::recording::Recorder::default();
     let mut work = builder::using_dictionary(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[
             (
                 &base_call,

@@ -142,7 +142,7 @@ where
         files: ryo_language::factory::new(kit.clone()).files(),
         context: ryo_language::factory::new(kit.clone()).context(),
     };
-    let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
     ryo_python::factory::new(
         kit,
         dependencies,

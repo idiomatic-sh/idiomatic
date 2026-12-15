@@ -9,9 +9,9 @@ use crate::fixtures::contract::{Collect, QuietKit};
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::script::table_of;
 use ryo_language::{
-    ByteSlice, CellsService, Dictionaries as _, Dictionary, DictionaryFactory, ElementReadsService,
-    FileId, FillItem as _, FrozenDictionary, Instruments, Missing, NumericLiteral,
-    NumericLiteralRow, PointName, Relation, ReportText, Tree,
+    ByteSlice, CellsService, Dictionaries as _, Dictionary, ElementReadsService, FileId,
+    FillItem as _, FrozenDictionary, Missing, NumericLiteral, NumericLiteralRow, PointName,
+    Relation, ReportText, Tree,
 };
 use std::sync::atomic::Ordering;
 
@@ -46,7 +46,7 @@ impl NumericLiteralsServicePort for UnreadNumbers {
     fn numeric_literal_rows(
         &self,
         file: FileParts<'_>,
-        _words: &mut Dictionary<impl Instruments>,
+        _words: &mut Dictionary,
     ) -> impl Iterator<Item = Result<NumericLiteralRow, ReportText<'static>>> {
         assert_eq!(file.tree.file, FileId::from(17_u32));
         std::iter::once(Err(ReportText::from("numbers unavailable")))
@@ -74,7 +74,8 @@ fn fill_with(writer: impl NumericLiteralsServicePort + Send + Sync + 'static) ->
         symbols: &mut symbols,
         model: &mut model,
     };
-    let mut words = DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
+    let mut words = ryo_language::testing::dictionaries::factory::new(kit.clone())
+        .layer(&FrozenDictionary::default());
     let mut rows = Collect::default();
     assert_eq!(kit.enters.load(Ordering::Relaxed), 0);
     reader.fill(&mut file, &mut words, &mut rows);
@@ -87,7 +88,11 @@ fn fill_with(writer: impl NumericLiteralsServicePort + Send + Sync + 'static) ->
 fn check_writer_selection() {
     let writer = crate::domain::numeric_literals::factory::new(
         QuietKit,
-        crate::factory::file_view(QuietKit, ElementReadsService),
+        crate::factory::file_view(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ElementReadsService,
+        ),
         ElementReadsService,
         CellsService,
         ryo_language::DecodedService,

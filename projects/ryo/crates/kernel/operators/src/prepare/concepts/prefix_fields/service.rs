@@ -10,7 +10,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix_predicates::service::{
     condition_needs, extract_kinds, resolve_col_map, simplify_for_kinds,
 };
-use ryo_symbols::{Lookup, TextLookup};
+
 use ryo_table::CellKind;
 use ryo_tree::Presence;
 
@@ -44,14 +44,6 @@ pub(crate) fn field_is_false(cond: &FieldCondition) -> Presence {
             matches_empty: Presence::Absent,
         } if words.is_empty() => Presence::Present,
         FieldCondition::Positive { .. } | FieldCondition::Negative { .. } => Presence::Absent,
-    }
-}
-
-/// Look up the dictionary word of the empty string `""` if already interned.
-pub(crate) fn empty_symbol_word(symbols: &impl Lookup) -> Option<LiteralWord> {
-    match symbols.find([].as_slice().into()) {
-        TextLookup::Found(id) => Some(LiteralWord(u64::from(u32::from(id)))),
-        TextLookup::Missing => None,
     }
 }
 
@@ -240,9 +232,8 @@ pub(crate) struct RegFieldCond {
 pub(crate) fn compile_field_scalar(
     scalar: &Scalar,
     cols: PrefixColMap<'_>,
-    symbols: &impl Lookup,
+    empty_word: Option<LiteralWord>,
 ) -> Option<RegFieldCond> {
-    let empty_word = empty_symbol_word(symbols);
     compile_field_inner(scalar, cols, empty_word)
 }
 

@@ -45,7 +45,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads, C: C
     fn fill(
         &self,
         file: &mut RustFile<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         sink: &mut (impl TableFill + ?Sized),
     ) -> FileRows {
         let start = self

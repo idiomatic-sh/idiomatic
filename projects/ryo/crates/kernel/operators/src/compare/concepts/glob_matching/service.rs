@@ -6,7 +6,7 @@ use crate::compare::concepts::glob_pattern::types::{
 };
 use crate::compare::constants::{OPTIONAL_DIRECTORY, REGEX_GROUP, REGEX_STAR, REGEX_START};
 use crate::compare::types::PredicateOutcome;
-use ryo_symbols::TextBytes;
+use ryo_symbols::lookup::types::TextBytes;
 
 /// Translate a complete ASCII glob when its semantics can be represented by the set.
 fn translate(pattern: GlobText<'_>) -> Option<GlobRegex> {

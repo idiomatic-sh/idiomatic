@@ -24,7 +24,7 @@ use crate::run::types::{
     WriterSlot,
 };
 use crate::steps::types::PlanNodeId;
-use ryo_symbols::Intern as _;
+
 use ryo_table::{
     CellWord, ColumnNumber, Count, Position, RowCount, StoredRead as _, TableWrite as _, Tables,
 };
@@ -146,7 +146,7 @@ where
             else {
                 return Err(OperatorFault::ShapeMismatch);
             };
-            let id = resources.symbols().intern(bytes.0.as_ref().into());
+            let id = resources.intern_word(bytes.0.as_ref().into());
             return Ok(u64::from(u32::from(id)).into());
         }
         PrefixOutCol::ChildCount(slot_reg, spec_idx) => {
@@ -192,7 +192,7 @@ where
                 .get(usize::from(u16::from(tree.field_of(at))))
                 .copied()
                 .unwrap_or_else(|| {
-                    let id = resources.symbols().intern([].as_slice().into());
+                    let id = resources.intern_word([].as_slice().into());
                     u64::from(u32::from(id)).into()
                 }))
         }
@@ -201,9 +201,7 @@ where
             if inputs.text_kinds().get(kind) == Some(&TextCarriage::Carries) {
                 match tree.decoded_of(at) {
                     TokenText::Decoded(text) => {
-                        let id = resources
-                            .symbols()
-                            .intern(<&str>::from(text).as_bytes().into());
+                        let id = resources.intern_word(<&str>::from(text).as_bytes().into());
                         Ok(u64::from(u32::from(id)).into())
                     }
                     TokenText::AsWritten => {
@@ -217,14 +215,13 @@ where
                         };
                         buffers.as_mut().spelling.0.clear();
                         buffers.as_mut().spelling.0.extend_from_slice(bytes);
-                        let id = resources
-                            .symbols()
-                            .intern(buffers.as_ref().spelling.0.as_slice().into());
+                        let id =
+                            resources.intern_word(buffers.as_ref().spelling.0.as_slice().into());
                         Ok(u64::from(u32::from(id)).into())
                     }
                 }
             } else {
-                let id = resources.symbols().intern([].as_slice().into());
+                let id = resources.intern_word([].as_slice().into());
                 Ok(u64::from(u32::from(id)).into())
             }
         }

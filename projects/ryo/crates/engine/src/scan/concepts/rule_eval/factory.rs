@@ -15,7 +15,7 @@ use ryo_table::{ByteSpan, Tables};
 pub(crate) fn new<'a, Nodes, S, F, Loc, I>(
     eval: &'a Nodes,
     ctx: &'a NodeEvalContext<'a, S, I>,
-    worker_group: &'a mut GroupWorkerState<S, I>,
+    worker_group: &'a mut GroupWorkerState<S>,
     lent: &'a mut Option<LentFile<'_, F, I>>,
     locate: &'a mut Loc,
 ) -> impl RuleEvalServicePort<S>
@@ -29,15 +29,24 @@ where
     Nodes::Worker::new(eval, ctx, worker_group, lent, locate)
 }
 
-impl<Runner, Op, S, I> NodeFactoryServicePort<S, I> for RuleEvalService<Runner, Op, I>
+impl<Runner, Op, S, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
+    NodeFactoryServicePort<S, I> for RuleEvalService<Runner, Op, I, D>
 where
     S: Tables,
     Runner: Run<S>,
     Op: OperatorCatalog,
     I: Instruments,
 {
+    /// Resolve a crossing key in this worker's dictionary.
+    fn find_word(
+        &self,
+        words: &ryo_symbols::intern::types::Dictionary,
+        key: ryo_symbols::lookup::types::TextBytes<'_>,
+    ) -> ryo_symbols::lookup::types::TextLookup {
+        self.catalog_words.relations.dictionaries.find(words, key)
+    }
     type Worker<'a, 'f, F, Loc>
-        = NodeExecutionService<'a, 'f, Runner, Op, S, F, Loc, I>
+        = NodeExecutionService<'a, 'f, Runner, Op, S, F, Loc, I, D>
     where
         Self: 'a,
         S: 'a,
@@ -47,14 +56,23 @@ where
         'f: 'a;
 }
 
-impl<'a, 'f, Runner, Op, S: Tables, F: FactAccess<I>, Loc, I>
-    NodeWorkerServicePort<'a, 'f, RuleEvalService<Runner, Op, I>, S, F, Loc, I>
-    for NodeExecutionService<'a, 'f, Runner, Op, S, F, Loc, I>
+impl<
+    'a,
+    'f,
+    Runner,
+    Op,
+    S: Tables,
+    F: FactAccess<I>,
+    Loc,
+    I,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+> NodeWorkerServicePort<'a, 'f, RuleEvalService<Runner, Op, I, D>, S, F, Loc, I>
+    for NodeExecutionService<'a, 'f, Runner, Op, S, F, Loc, I, D>
 {
     fn new(
-        factory: &'a RuleEvalService<Runner, Op, I>,
+        factory: &'a RuleEvalService<Runner, Op, I, D>,
         ctx: &'a NodeEvalContext<'a, S, I>,
-        worker_group: &'a mut GroupWorkerState<S, I>,
+        worker_group: &'a mut GroupWorkerState<S>,
         lent: &'a mut Option<LentFile<'f, F, I>>,
         locate: &'a mut Loc,
     ) -> Self {

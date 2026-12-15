@@ -34,7 +34,7 @@ use ryo_relations::{
     description::types::{LanguageName, RelationName},
     row_writer::types::Missing,
 };
-use ryo_symbols::FrozenDictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnName, Count, RowCount, Shape, ShapeColumn,
     StoreFactory as _, StoredRead as _, TableWrite as _, WorkerShare,
@@ -158,8 +158,8 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
     );
     let kernels = crate::scan::service_test::test_kernels();
     let prepare = PrepareService::new(kernels, Off);
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
@@ -242,8 +242,8 @@ fn prepare_antijoin_plan(right_input: PlanInput<'_>) -> (PreparedProgram, PlanNo
     );
     let kernels = crate::scan::service_test::test_kernels();
     let prepare = PrepareService::new(kernels, Off);
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
@@ -282,7 +282,7 @@ fn with_antijoin(
     language: crate::scan::types::FileLanguage,
     check: impl FnOnce(
         NodeEvalContext<'_, TestStore, Off>,
-        &mut GroupWorkerState<TestStore, Off>,
+        &mut GroupWorkerState<TestStore>,
         PlanNodeId,
     ),
 ) {
@@ -300,12 +300,12 @@ fn with_antijoin(
     let group = antijoin_group(bound, &walk);
     let factory = Store::default();
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
-    let mut worker_group = GroupWorkerState::<TestStore, Off> {
+    let mut worker_group = GroupWorkerState::<TestStore> {
         buffers: ryo_operators::FileBuffers::from(
             factory.worker(WorkerShare(Count::from(1_usize))),
         ),
-        dictionary: ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(Off),
+        dictionary: ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(Off),
             &FrozenDictionary::default(),
         ),
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),

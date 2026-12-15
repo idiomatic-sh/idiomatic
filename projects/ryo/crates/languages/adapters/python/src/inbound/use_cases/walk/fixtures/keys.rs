@@ -7,7 +7,7 @@ use crate::fixtures::walking::{declared_keys, walk_words, walked_with, whole_dem
 use crate::outbound::syntax::fixtures::library::fixture_sources;
 use ryo_language::{
     CellWord, ColumnNumber, Demand, Dictionary, FactAnswer, FactSource as _, FillExtent, Relation,
-    WalkError, clear,
+    WalkError,
 };
 
 /// Mode of a keyed-fill equivalence check.
@@ -51,7 +51,7 @@ struct KeyChecker<'a, W> {
     /// Check mode.
     asked: KeyCheck,
     /// Shared words dictionary.
-    words: &'a mut Dictionary<QuietKit>,
+    words: &'a mut Dictionary,
     /// Accumulated mismatch messages.
     faults: &'a mut Vec<String>,
 }
@@ -156,7 +156,10 @@ pub(in super::super) fn check_keys(asked: KeyCheck) -> Result<String, WalkError>
         .into_iter()
         .take(60_usize)
     {
-        clear(&mut words);
+        ryo_language::Dictionaries::clear(
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &mut words,
+        );
         let mut checker = KeyChecker {
             worker: &walk,
             path: &path,
@@ -188,19 +191,21 @@ use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{FileId, FrozenDictionary, Missing, NameText, PartialRows, SyntaxCompleteness};
 
 /// Dispatch through the real worker and keep every emitted column, including partial fills.
-fn class_fill<U>(
+fn class_fill<U, Voc>(
     reader: &crate::types::PythonWalk<
         QuietKit,
         impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,
         U,
+        Voc,
     >,
-    file: &mut DirectFile<'_, QuietKit, U>,
+    file: &mut DirectFile<'_, QuietKit>,
     relation: Relation,
     demand: &Demand,
-    words: &mut Dictionary<QuietKit>,
+    words: &mut Dictionary,
 ) -> (FactAnswer, ColumnSink)
 where
     U: crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
 {
     let mut sink = ColumnSink::default();
     let answer = ryo_language::connection::factory::new(reader, file)
@@ -223,12 +228,8 @@ fn check_class_refusal(relation: Relation, reason: &str) {
             visits = visits.saturating_add(1);
             let target = view.model.target;
             let mut file = DirectFile {
-                indentation: &walk.ports.direct.indentation,
                 indexed: PythonFile {
-                    renderer: &walk.ports.renderer,
                     builder: &walk.ports.builder,
-                    terminals: &walk.ports.terminals,
-                    shapes: &walk.ports.shapes,
                     types: &walk.ports.types,
                     syntax: SyntaxFile {
                         table: view.table,
@@ -250,7 +251,7 @@ fn check_class_refusal(relation: Relation, reason: &str) {
             };
 
             let mut words = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(QuietKit),
+                &ryo_language::testing::dictionaries::factory::new(QuietKit),
                 &FrozenDictionary::default(),
             );
             let whole = whole_demand(relation);

@@ -31,7 +31,7 @@ impl<I: ryo_language::Instruments, W: VisibilitiesServicePort> FillItem for Visi
         method VisibilityItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut Dictionary<I>,
+            words: &mut Dictionary,
             rows: &mut impl Rows<VisibilityRow>,
         ) {
             self.writer.visibility_rows(file.into(), words, rows);

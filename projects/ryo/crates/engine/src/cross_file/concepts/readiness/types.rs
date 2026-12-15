@@ -46,7 +46,7 @@ pub(crate) enum ReadinessVerdict {
 }
 
 /// Inputs describing one rule's readiness check in a cross-file request.
-pub(crate) struct ReadinessRequest<'a, S, I>
+pub(crate) struct ReadinessRequest<'a, S>
 where
     S: Tables,
 {
@@ -69,7 +69,7 @@ where
     /// Optional closed project population collected for this request.
     pub population: Option<&'a CollectedPopulation<S::Packed>>,
     /// Coordinator-joined handovers holding per-file frontiers.
-    pub joined: &'a JoinedHandovers<S, I>,
+    pub joined: &'a JoinedHandovers<S>,
 }
 
 /// Per-file `Locate` table owning the template locator and measuring adapter.

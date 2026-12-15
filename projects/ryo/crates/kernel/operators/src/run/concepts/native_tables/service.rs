@@ -6,7 +6,6 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent, TextCarriage};
 
-use ryo_symbols::Intern as _;
 use ryo_table::{CellWord, ColumnNumber, Count, Offset, Position, TableWrite as _, Tables};
 use ryo_tree::{TokenText, TreeRead as _, TreeText as _};
 
@@ -52,8 +51,11 @@ fn location(
 }
 
 /// Intern one source spelling and return its table word.
-fn symbol(resources: &mut impl Resources, bytes: ryo_symbols::TextBytes<'_>) -> CellWord {
-    u64::from(u32::from(resources.symbols().intern(bytes))).into()
+fn symbol(
+    resources: &mut impl Resources,
+    bytes: ryo_symbols::lookup::types::TextBytes<'_>,
+) -> CellWord {
+    u64::from(u32::from(resources.intern_word(bytes))).into()
 }
 
 /// Slice sorted tree positions to the visible file extent.
@@ -98,7 +100,6 @@ where
     P: PlanInputs<S>,
     P::Tree: 'a,
 {
-    use ryo_symbols::Lookup as _;
     let tree = inputs.tree();
     let limit = match extent {
         NativeExtent::Own => tree.own_end(),
@@ -130,8 +131,8 @@ where
             }
         }
         TreeForm::Edges => {
-            if let ryo_symbols::TextLookup::Found(empty_id) =
-                resources.symbols().find([].as_slice().into())
+            if let ryo_symbols::lookup::types::TextLookup::Found(empty_id) =
+                resources.find_word([].as_slice().into())
             {
                 let empty_word = crate::compare::types::LiteralWord(u64::from(u32::from(empty_id)));
                 if required.binary_search(&empty_word).is_ok() {

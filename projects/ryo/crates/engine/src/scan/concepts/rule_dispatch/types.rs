@@ -73,7 +73,7 @@ pub(crate) struct PopulatedLayouts<T> {
 }
 
 /// Disjointly borrowed prepared group, worker state, layout, and binding number for one rule.
-pub(crate) struct ResolvedRuleGroup<'a, 's, S, I>
+pub(crate) struct ResolvedRuleGroup<'a, 's, S>
 where
     S: Tables,
 {
@@ -84,7 +84,7 @@ where
     /// Immutable prepared group.
     pub group: &'s PreparedGroup,
     /// Mutable per-worker group state.
-    pub worker_group: &'a mut GroupWorkerState<S, I>,
+    pub worker_group: &'a mut GroupWorkerState<S>,
     /// Dense per-group binding ordinal.
     pub binding_num: BindingNumber,
 }
@@ -170,7 +170,7 @@ where
     /// Immutable shared scan preparation.
     pub shared: &'s FrozenScan<'s, H, I>,
     /// Per-group worker state map.
-    pub groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S, I>>,
+    pub groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S>>,
     /// Empty fallback tree for files without a language lend.
     pub empty_tree: &'a FileTree<I>,
     /// Lightweight store handle.

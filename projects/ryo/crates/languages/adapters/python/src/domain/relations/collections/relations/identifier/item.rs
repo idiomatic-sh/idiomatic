@@ -1,24 +1,24 @@
 //! Emit parser-normalized spelling without changing lossless source tokens.
-use crate::domain::node::interface::WriteNode as _;
 use crate::types::IndexedFile;
 
 /// Python lexical identifier occurrences.
-pub(super) struct IdentifierItem<I, G> {
+pub(super) struct IdentifierItem<I, W> {
     /// Worker recorder.
     instruments: I,
-    /// Worker node reader.
-    nodes: G,
+    /// Worker identifier writer.
+    writer: W,
 }
-
-impl<I, G> IdentifierItem<I, G> {
-    /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, nodes: G) -> Self {
-        Self { instruments, nodes }
+impl<I, W> IdentifierItem<I, W> {
+    /// Bind the selected identifier writer.
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
+        Self {
+            instruments,
+            writer,
+        }
     }
 }
-
-impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
-    ryo_language::FillItem for IdentifierItem<I, G>
+impl<I: ryo_language::Instruments, W: crate::domain::node::interface::WriteNode>
+    ryo_language::FillItem for IdentifierItem<I, W>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -27,10 +27,10 @@ impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServic
         method IdentifierItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
         ) {
-            self.nodes.writer(kit).identifier_rows(&file.syntax, words, rows);
+            self.writer.identifier_rows(&file.syntax, words, rows);
         }
     }
 }

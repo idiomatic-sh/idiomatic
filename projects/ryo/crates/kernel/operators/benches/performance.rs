@@ -32,74 +32,122 @@ fn replay() -> Result<(), ReplayError> {
         ryo_replay::Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
     run::historical_worker_replays(&mut suite, &kernels_dir)?;
     let partition = ryo_replay::Capture::manifest(&kernels_dir.join("heavy-partition"));
-    suite.run::<run::PartitionReplay<false>>(&partition)?;
-    suite.run::<run::PartitionReplay<true>>(&partition)?;
+    suite.run_with::<run::PartitionReplay<false>, _>(&partition, fixtures::bind_words)?;
+    suite.run_with::<run::PartitionReplay<true>, _>(&partition, fixtures::bind_words)?;
     syntax_replays(&mut suite, &kernels_dir)?;
     let native_kind = ryo_replay::Capture::manifest(&kernels_dir.join("native-kind"));
-    suite.run::<run::KindReplay<false>>(&native_kind)?;
-    suite.run::<run::KindReplay<true>>(&native_kind)?;
-    suite.run::<run::PlacesReplay>(&ryo_replay::Capture::manifest(
-        &kernels_dir.join("native-places"),
-    ))?;
+    suite.run_with::<run::KindReplay<false>, _>(&native_kind, fixtures::bind_words)?;
+    suite.run_with::<run::KindReplay<true>, _>(&native_kind, fixtures::bind_words)?;
+    suite.run_with::<run::PlacesReplay, _>(
+        &ryo_replay::Capture::manifest(&kernels_dir.join("native-places")),
+        fixtures::bind_words,
+    )?;
     compare::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
     suite.run::<compare::CompareReplay>(&scalar_manifest)?;
     suite.run_corpus_matrix::<operator_catalog::CatalogReplay>(&run_dir)?;
-    suite.run_corpus_matrix::<prepare::PrepareReplay>(&run_dir)?;
-    suite.run_corpus_matrix::<prepare::DemandReplay>(&run_dir)?;
-    suite.run_corpus_matrix::<prepare::BindingReplay<prepare::Graph>>(&run_dir)?;
-    suite.run_corpus_matrix::<prepare::BindingReplay<prepare::Project>>(&run_dir)?;
-    suite.run_corpus_matrix::<stops::StopsReplay>(&run_dir)?;
-    suite.run_corpus_matrix::<kernels::ProjectReplay>(&run_dir)?;
+    suite.run_corpus_matrix_with::<prepare::PrepareReplay, _>(&run_dir, fixtures::bind_words)?;
+    suite.run_corpus_matrix_with::<prepare::DemandReplay, _>(&run_dir, fixtures::bind_words)?;
+    suite.run_corpus_matrix_with::<prepare::BindingReplay<prepare::Graph>, _>(
+        &run_dir,
+        fixtures::bind_words,
+    )?;
+    suite.run_corpus_matrix_with::<prepare::BindingReplay<prepare::Project>, _>(
+        &run_dir,
+        fixtures::bind_words,
+    )?;
+    suite.run_corpus_matrix_with::<stops::StopsReplay, _>(&run_dir, fixtures::bind_words)?;
+    suite.run_corpus_matrix_with::<kernels::ProjectReplay, _>(&run_dir, fixtures::bind_words)?;
+    suite.run_corpus_matrix_with::<run::IsolatedReplay<kernels::ProjectReplay, run::Install>, _>(
+        &run_dir,
+        fixtures::bind_words,
+    )?;
+    suite.run_corpus_matrix_with::<run::IsolatedReplay<kernels::ProjectReplay, run::ResolveInput>,_>(
+        &run_dir,fixtures::bind_words)?;
     suite
-        .run_corpus_matrix::<run::IsolatedReplay<kernels::ProjectReplay, run::Install>>(&run_dir)?;
-    suite.run_corpus_matrix::<run::IsolatedReplay<kernels::ProjectReplay, run::ResolveInput>>(
-        &run_dir,
-    )?;
-    suite.run_corpus_matrix::<run::IsolatedReplay<kernels::ProjectReplay, run::FirstRows>>(
-        &run_dir,
-    )?;
-    suite.run_corpus_matrix::<run::UnionReplay>(&run_dir)?;
-    suite.run_corpus_matrix::<run::BoundItemReplay<true>>(&run_dir)?;
-    suite.run_corpus_matrix::<run::BoundItemReplay<false>>(&run_dir)?;
-    let select = ryo_replay::Capture::manifest(&kernels_dir.join("select"));
-    suite.run::<kernels::SelectReplay>(&select)?;
-    suite.run::<prepare::SelectionPlanReplay<prepare::StopMetadata>>(&select)?;
-    suite.run::<prepare::SelectionPlanReplay<prepare::Partitions>>(&select)?;
-    let band = ryo_replay::Capture::manifest(&kernels_dir.join("band"));
-    suite.run::<prepare::BindingReplay<prepare::Expressions>>(&band)?;
-    suite.run::<prepare::BindingReplay<prepare::Selection>>(&band)?;
-    suite.run::<prepare::BindingReplay<prepare::Multiplicity>>(&band)?;
-    suite.run::<prepare::BindingReplay<prepare::Candidates>>(&band)?;
-    suite.run::<kernels::BandReplay>(&ryo_replay::Capture::manifest(&kernels_dir.join("band")))?;
-    suite.run::<kernels::AxisReplay>(&ryo_replay::Capture::manifest(&kernels_dir.join("axis")))?;
-    suite.run::<kernels::AntijoinReplay>(&ryo_replay::Capture::manifest(
-        &kernels_dir.join("antijoin"),
-    ))?;
-    suite.run::<kernels::CaptureReplay>(&ryo_replay::Capture::manifest(
-        &kernels_dir.join("capture"),
-    ))?;
-    suite.run::<run::IsolatedReplay<kernels::BandReplay>>(&ryo_replay::Capture::manifest(
-        &kernels_dir.join("band"),
-    ))?;
-    suite.run::<run::IsolatedReplay<kernels::AxisReplay>>(&ryo_replay::Capture::manifest(
-        &kernels_dir.join("axis"),
-    ))?;
-    suite.run::<run::IsolatedReplay<kernels::CaptureReplay>>(&ryo_replay::Capture::manifest(
-        &kernels_dir.join("capture"),
-    ))?;
-    suite.run::<run::IsolatedReplay<kernels::AntijoinReplay>>(&ryo_replay::Capture::manifest(
-        &kernels_dir.join("antijoin"),
-    ))?;
-    suite.run::<run::IsolatedReplay<kernels::AxisReplay, run::AxisWalk>>(
-        &ryo_replay::Capture::manifest(&kernels_dir.join("axis")),
-    )?;
-    suite.run::<run::IsolatedReplay<kernels::BandReplay, run::Pair>>(
-        &ryo_replay::Capture::manifest(&kernels_dir.join("band")),
-    )?;
-    suite.run::<run::IsolatedReplay<kernels::BandReplay, run::Projection>>(&band)?;
+        .run_corpus_matrix_with::<run::IsolatedReplay<kernels::ProjectReplay, run::FirstRows>, _>(
+            &run_dir,
+            fixtures::bind_words,
+        )?;
+    suite.run_corpus_matrix_with::<run::UnionReplay, _>(&run_dir, fixtures::bind_words)?;
+    suite
+        .run_corpus_matrix_with::<run::BoundItemReplay<true>, _>(&run_dir, fixtures::bind_words)?;
+    suite
+        .run_corpus_matrix_with::<run::BoundItemReplay<false>, _>(&run_dir, fixtures::bind_words)?;
+    selection_replays(&mut suite, &kernels_dir)?;
     suite.finish()
 }
 
+/// Measure each selection and physical operator against its recorded fixture.
+fn selection_replays(
+    suite: &mut ryo_replay::Suite,
+    kernels_dir: &std::path::Path,
+) -> Result<(), ReplayError> {
+    let select = ryo_replay::Capture::manifest(&kernels_dir.join("select"));
+    suite.run_with::<kernels::SelectReplay, _>(&select, fixtures::bind_words)?;
+    suite.run_with::<prepare::SelectionPlanReplay<prepare::StopMetadata>, _>(
+        &select,
+        fixtures::bind_words,
+    )?;
+    suite.run_with::<prepare::SelectionPlanReplay<prepare::Partitions>, _>(
+        &select,
+        fixtures::bind_words,
+    )?;
+    let band = ryo_replay::Capture::manifest(&kernels_dir.join("band"));
+    suite
+        .run_with::<prepare::BindingReplay<prepare::Expressions>, _>(&band, fixtures::bind_words)?;
+    suite.run_with::<prepare::BindingReplay<prepare::Selection>, _>(&band, fixtures::bind_words)?;
+    suite.run_with::<prepare::BindingReplay<prepare::Multiplicity>, _>(
+        &band,
+        fixtures::bind_words,
+    )?;
+    suite
+        .run_with::<prepare::BindingReplay<prepare::Candidates>, _>(&band, fixtures::bind_words)?;
+    suite.run_with::<kernels::BandReplay, _>(
+        &ryo_replay::Capture::manifest(&kernels_dir.join("band")),
+        fixtures::bind_words,
+    )?;
+    suite.run_with::<kernels::AxisReplay, _>(
+        &ryo_replay::Capture::manifest(&kernels_dir.join("axis")),
+        fixtures::bind_words,
+    )?;
+    suite.run_with::<kernels::AntijoinReplay, _>(
+        &ryo_replay::Capture::manifest(&kernels_dir.join("antijoin")),
+        fixtures::bind_words,
+    )?;
+    suite.run_with::<kernels::CaptureReplay, _>(
+        &ryo_replay::Capture::manifest(&kernels_dir.join("capture")),
+        fixtures::bind_words,
+    )?;
+    suite.run_with::<run::IsolatedReplay<kernels::BandReplay>, _>(
+        &ryo_replay::Capture::manifest(&kernels_dir.join("band")),
+        fixtures::bind_words,
+    )?;
+    suite.run_with::<run::IsolatedReplay<kernels::AxisReplay>, _>(
+        &ryo_replay::Capture::manifest(&kernels_dir.join("axis")),
+        fixtures::bind_words,
+    )?;
+    suite.run_with::<run::IsolatedReplay<kernels::CaptureReplay>, _>(
+        &ryo_replay::Capture::manifest(&kernels_dir.join("capture")),
+        fixtures::bind_words,
+    )?;
+    suite.run_with::<run::IsolatedReplay<kernels::AntijoinReplay>, _>(
+        &ryo_replay::Capture::manifest(&kernels_dir.join("antijoin")),
+        fixtures::bind_words,
+    )?;
+    suite.run_with::<run::IsolatedReplay<kernels::AxisReplay, run::AxisWalk>, _>(
+        &ryo_replay::Capture::manifest(&kernels_dir.join("axis")),
+        fixtures::bind_words,
+    )?;
+    suite.run_with::<run::IsolatedReplay<kernels::BandReplay, run::Pair>, _>(
+        &ryo_replay::Capture::manifest(&kernels_dir.join("band")),
+        fixtures::bind_words,
+    )?;
+    suite.run_with::<run::IsolatedReplay<kernels::BandReplay, run::Projection>, _>(
+        &band,
+        fixtures::bind_words,
+    )?;
+    Ok(())
+}
 /// Rows in the first growth input; the second contains four times as many.
 const SIZE: u32 = 256;
 /// Register each public service workload at both input sizes.
@@ -241,7 +289,7 @@ macro_rules! syntax_case {
             const OPERATION: OperationId = OperationId::new($op);
             const POINT: &'static str = $point;
         }
-        $suite.run::<$replay<$case>>(&$manifest)?;
+        $suite.run_with::<$replay<$case>, _>(&$manifest, crate::fixtures::bind_words)?;
     };
 }
 

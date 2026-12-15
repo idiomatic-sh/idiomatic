@@ -70,7 +70,7 @@ where
     fn written(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         literal: Position,
     ) -> Option<Symbol> {
         let token = self
@@ -94,7 +94,7 @@ where
     fn directive_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::DirectiveRow>,
     ) {
         let start = self
@@ -128,7 +128,7 @@ where
     fn directive(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol> {
         let literal = self.literal_of(tree, at)?;
@@ -159,7 +159,7 @@ where
         self.written(tree, symbols, literal)
     }
 
-    fn argument(&self, symbols: &mut WordSink<'_, impl ryo_language::Instruments>) -> Symbol {
+    fn argument(&self, symbols: &mut WordSink<'_>) -> Symbol {
         self.syntax.derived(symbols, NameText::from(NO_ARGUMENT))
     }
 }

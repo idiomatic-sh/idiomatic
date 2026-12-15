@@ -133,19 +133,14 @@ where
         }
     }
 
-    fn spanned(
-        &self,
-        syntax: &JsonSyntax<'_, I>,
-        words: &mut Dictionary<I>,
-        at: Position,
-    ) -> Symbol {
+    fn spanned(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol {
         self.view.word(words, self.view.written(syntax, at))
     }
 
     fn decoded_name(
         &self,
         syntax: &JsonSyntax<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         at: Position,
     ) -> Symbol {
         match self.view.decoded(syntax, at) {
@@ -154,7 +149,7 @@ where
         }
     }
 
-    fn said(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary<I>, at: Position) -> Symbol {
+    fn said(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol {
         if self.view.kind(syntax, at) == Kind::Token(Token::String) {
             self.view
                 .decoded(syntax, at)
@@ -183,7 +178,7 @@ where
         Integer::from(0_i64)
     }
 
-    fn float(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary<I>, at: Position) -> Symbol {
+    fn float(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol {
         if self.value_kind(syntax, at) != Some(ValueKind::Float) {
             return NO_SYMBOL;
         }
@@ -207,7 +202,7 @@ where
     fn comment_text(
         &self,
         syntax: &JsonSyntax<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         at: Position,
     ) -> Symbol {
         let text = self.view.written(syntax, at).0;

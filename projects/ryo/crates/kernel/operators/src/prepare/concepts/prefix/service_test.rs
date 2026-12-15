@@ -8,21 +8,23 @@ use super::types::{
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix_anchors::service::build_kind_dispatch;
 use crate::prepare::types::BoundGraph;
-use ryo_symbols::FrozenDictionary;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::CellWord;
 use ryo_tree::Presence;
 
 #[test]
 fn empty_graph_compiles_empty_program_and_csr_dispatch_indexes_kinds() {
-    let dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let dict = ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let kit = instrumentation::Off;
     let owner = crate::PrepareService::new(
         crate::KernelsService::new(
             &crate::OperatorCatalogService::new(crate::OperatorItems::all(), kit),
             crate::CompareService::new(crate::FunctionItems::all(), kit),
+            ryo_symbols::factory::new(kit),
             kit,
         ),
+        ryo_symbols::factory::new(kit),
         kit,
     );
     let empty = owner.compile_program(&BoundGraph::default(), &[], &dict);

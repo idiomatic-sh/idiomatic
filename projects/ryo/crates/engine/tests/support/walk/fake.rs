@@ -139,7 +139,7 @@ impl<I: Instruments> Fillers for DemoWalk<I> {
     fn function(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
@@ -380,7 +380,7 @@ where
     let mut registrar = ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService);
     let walk = NumberedWalk::try_from((
         DemoWalkFactory(kit.clone()),
-        ryo_symbols::DictionaryFactory::new(kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
         || ryo_language::LanguageRegistration::<I>::symbol_table(&registrar),
         kit,
     ))

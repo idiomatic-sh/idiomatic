@@ -16,7 +16,10 @@ use crate::screen::types::{
 };
 use ryo_language::{NameText, SyntaxCompleteness};
 use ryo_programs::TreeNeed;
-use ryo_symbols::{Dictionary, Intern as _, TextBytes, TextId};
+use ryo_symbols::{
+    intern::types::Dictionary,
+    lookup::types::{TextBytes, TextId},
+};
 use ryo_table::Count;
 use ryo_tree::Presence;
 use std::collections::BTreeMap;
@@ -60,32 +63,6 @@ where
                 words: ProjectionCoverage::Complete,
             },
         },
-    }
-}
-
-/// Interns per-file grammar field words when the language does not have a fixed field vocabulary.
-pub(crate) fn refresh_file_fields<F, I>(
-    lend: &FileLend<'_, '_, F, I>,
-    vocab: FieldVocabulary,
-    dict: &mut Dictionary<I>,
-    buf: &mut WordSlice,
-) where
-    I: instrumentation::Instruments,
-    F: FactAccess<I>,
-{
-    if vocab == FieldVocabulary::Fixed {
-        return;
-    }
-    if let FileLend::Lent(num_file) = lend {
-        let ids: Vec<_> = num_file
-            .fields
-            .0
-            .iter()
-            .map(|name| dict.intern(TextBytes::from(<&str>::from(*name).as_bytes())))
-            .collect();
-        *buf = WordSlice::from_ids(ids);
-    } else {
-        *buf = WordSlice::default();
     }
 }
 
@@ -246,5 +223,47 @@ where
             crate::scan::types::ScanPoint::ScanGroupEntries.into(),
             || group_entries_for_file(shared, file),
         )
+    }
+}
+
+/// Bind spelling translation for this worker's file relations.
+#[derive(Debug)]
+pub(crate) struct FieldWords<D> {
+    /// Worker vocabulary.
+    dictionaries: D,
+}
+impl<D: ryo_symbols::intern::interface::InternServicePort> FieldWords<D> {
+    /// Install the selected dictionary operations once.
+    pub(crate) fn new(dictionaries: D) -> Self {
+        Self { dictionaries }
+    }
+    /// Interns per-file grammar field words when the language does not have a fixed field vocabulary.
+    pub(crate) fn refresh_file_fields<F, I>(
+        &self,
+        lend: &FileLend<'_, '_, F, I>,
+        vocab: FieldVocabulary,
+        dict: &mut Dictionary,
+        buf: &mut WordSlice,
+    ) where
+        I: instrumentation::Instruments,
+        F: FactAccess<I>,
+    {
+        if vocab == FieldVocabulary::Fixed {
+            return;
+        }
+        if let FileLend::Lent(num_file) = lend {
+            let ids: Vec<_> = num_file
+                .fields
+                .0
+                .iter()
+                .map(|name| {
+                    self.dictionaries
+                        .intern(dict, TextBytes::from(<&str>::from(*name).as_bytes()))
+                })
+                .collect();
+            *buf = WordSlice::from_ids(ids);
+        } else {
+            *buf = WordSlice::default();
+        }
     }
 }

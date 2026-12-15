@@ -28,7 +28,7 @@ pub(crate) trait RawFormatServicePort {
         &self,
         segments: impl Iterator<Item = Option<RawSegment>>,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         memo: &mut FixedWords,
         rows: &mut impl Rows<RawFormatFieldRow>,
     );

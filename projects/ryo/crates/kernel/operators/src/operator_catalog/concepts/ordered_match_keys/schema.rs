@@ -1,6 +1,6 @@
 //! Data contracts for ordered-match and as-of join keys.
 use crate::operator_catalog::collections::operators::ordered_match::types::KeyHash;
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{CellKind, ColumnRead, RowNumber};
 use std::hash::{Hash, Hasher};
 
@@ -89,11 +89,11 @@ impl<Cursor: ColumnRead> PartialEq for Key<'_, Cursor> {
 impl<Cursor: ColumnRead> Eq for Key<'_, Cursor> {}
 
 /// A validated ordered key uses the worker dictionary to resolve symbol comparisons.
-pub(crate) struct SemanticKey<'a, Cursor, I> {
+pub(crate) struct SemanticKey<'a, Cursor> {
     /// Original row and key ordinals.
     pub key: Key<'a, Cursor>,
     /// Dictionary used for both join sides.
-    pub symbols: &'a Dictionary<I>,
+    pub symbols: &'a Dictionary,
     /// Kinds bound from the logical source shapes before the scan.
     pub kinds: &'a [CellKind],
 }

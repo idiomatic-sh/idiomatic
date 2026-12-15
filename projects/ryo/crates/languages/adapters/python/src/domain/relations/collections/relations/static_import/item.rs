@@ -19,7 +19,9 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 
 /// Reads the `static-import` rows of one Python file from its syntax tree.
-pub(super) struct StaticImportItem<I, G, W> {
+pub(super) struct StaticImportItem<I, G, W, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Worker recorder.
     instruments: I,
     /// Worker node reader.
@@ -28,10 +30,13 @@ pub(super) struct StaticImportItem<I, G, W> {
     writer: W,
 }
 
-impl<I, G, W> StaticImportItem<I, G, W> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, W>
+    StaticImportItem<I, G, W, Voc>
+{
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, nodes: G, writer: W) -> Self {
+    pub(super) const fn new(spelling: Voc, instruments: I, nodes: G, writer: W) -> Self {
         Self {
+            spelling,
             instruments,
             nodes,
             writer,
@@ -40,10 +45,11 @@ impl<I, G, W> StaticImportItem<I, G, W> {
 }
 
 impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: ryo_language::Instruments,
     G: crate::domain::node::interface::NodeServicePort,
     W: crate::domain::name_facts::interface::WriteNameFacts,
-> ryo_language::FillItem for StaticImportItem<I, G, W>
+> ryo_language::FillItem for StaticImportItem<I, G, W, Voc>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -52,7 +58,7 @@ impl<
         method StaticImportItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
         ) {
             /// One row of the relation.
@@ -68,8 +74,8 @@ impl<
                         owner: self.nodes.node_cell(&file.syntax, owned.get(usize::from(self.nodes.index_of(id))).copied().unwrap_or(ryo_language::Position::from(0))),
                         binding: found
                             .binding
-                            .map_or(UnresolvedNamesService.unknown(Unresolved::WildcardImport), |name| self.nodes.word(words, name)),
-                        target: self.nodes.word(words, found.target),
+                            .map_or(UnresolvedNamesService.unknown(Unresolved::WildcardImport), |name| self.spelling.word(words, name)),
+                        target: self.spelling.word(words, found.target),
                         file: file.syntax.file,
                         span: self.nodes.span_at(&file.syntax, id),
                     });

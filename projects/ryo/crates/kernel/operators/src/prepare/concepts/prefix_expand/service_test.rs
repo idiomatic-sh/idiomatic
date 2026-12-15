@@ -1,31 +1,25 @@
 //! Unit tests for Wave C3d prefix expansion helpers (`Extend`, `GroupCount`, `Union`).
 
-use super::service::{compile_extend_values, intern_text};
+use super::interface::PrefixExpansion as _;
+use super::service::intern_text;
 use crate::compare::types::{LiteralText, PlanConstant, PlanNumber};
 use crate::operands::types::ExtendedValue;
 use crate::operator_catalog::types::ExtendArguments;
 use crate::prepare::concepts::prefix::schema::PrefixCompiler;
 use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixTextId};
 use crate::steps::types::StepNumber;
-use ryo_symbols::{Lookup, TextBytes, TextCount, TextId, TextLookup};
 use ryo_table::{CellKind, CellWord, ColumnName};
-
-struct EmptyLookup;
-
-impl Lookup for EmptyLookup {
-    fn find(&self, _text: TextBytes<'_>) -> TextLookup {
-        TextLookup::Missing
-    }
-    fn text(&self, _id: TextId) -> TextBytes<'_> {
-        TextBytes::from([].as_slice())
-    }
-    fn count(&self) -> TextCount {
-        TextCount::from(0_u64)
-    }
-}
 
 #[test]
 fn extend_values_handle_number_flag_text_and_reject_absent() {
+    let binder = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
+    let dictionary = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(instrumentation::Off),
+        &ryo_symbols::lookup::types::FrozenDictionary::default(),
+    );
     let mut compiler = PrefixCompiler::default();
     let args = ExtendArguments {
         from: StepNumber::from(0_usize),
@@ -44,7 +38,9 @@ fn extend_values_handle_number_flag_text_and_reject_absent() {
             },
         ],
     };
-    let cols = compile_extend_values(&args, &EmptyLookup, &mut compiler).expect("valid extend");
+    let cols = binder
+        .compile_extend_values(&args, &dictionary, &mut compiler)
+        .expect("valid extend");
     assert_eq!(
         cols,
         vec![
@@ -65,14 +61,26 @@ fn extend_values_handle_number_flag_text_and_reject_absent() {
             value: PlanConstant::Absent,
         }],
     };
-    assert!(compile_extend_values(&invalid, &EmptyLookup, &mut compiler).is_none());
+    assert!(
+        binder
+            .compile_extend_values(&invalid, &dictionary, &mut compiler)
+            .is_none()
+    );
 }
 
 #[test]
 fn register_union_matcher_declines_an_empty_union_without_visiting_branches() {
     use super::interface::UnionRegistration as _;
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let owner = crate::PrepareService::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
+        kit.clone(),
+    );
+    let _dictionary = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(instrumentation::Off),
+        &ryo_symbols::lookup::types::FrozenDictionary::default(),
+    );
     let mut compiler = PrefixCompiler::default();
     let binding = owner.register_union_matcher(&[], &mut compiler, |_, _| {
         panic!("empty union has no branches to bind")

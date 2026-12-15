@@ -54,7 +54,7 @@ impl<
         method AssignsItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            _words: &mut ryo_language::Dictionary<I>,
+            _words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
         ) {
             /// One row of the relation.

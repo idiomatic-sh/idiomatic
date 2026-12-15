@@ -209,14 +209,14 @@ impl crate::subject::HostTables for LargeTextHost {
     fn fill<W, K>(
         &self,
         relation: ryo_operators::HostedNumber,
-        words: &mut ryo_language::Dictionary<K>,
+        words: &mut ryo_language::Dictionary,
         fill: &mut W,
     ) -> Result<(), crate::subject::FileRefusal>
     where
         W: ryo_language::TableFill,
         K: instrumentation::Instruments,
     {
-        use ryo_symbols::{Intern as _, TextBytes};
+        use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::TextBytes};
         use ryo_table::CellWord;
         if relation != ryo_operators::HostedNumber::from(0_u32) {
             return Err(crate::subject::FileRefusal::Operator(
@@ -326,7 +326,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
 
     ScanService::new(ScanParts {
         trees: ryo_tree::FileTreeFactory::new(Off),
-        dictionaries: ryo_symbols::DictionaryFactory::new(Off),
+        dictionaries: ryo_symbols::factory::new(Off),
         pass: ScreeningPassService::new(screen_service(Off), SymbolTableService, Off),
         run: RunService::new(
             KernelsService::new(
@@ -349,7 +349,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
             walk: Arc::new(
                 NumberedWalk::try_from((
                     DemoWalkFactory(Off),
-                    ryo_symbols::DictionaryFactory::new(Off),
+                    ryo_symbols::factory::new(Off),
                     || SymbolTableService,
                     Off,
                 ))

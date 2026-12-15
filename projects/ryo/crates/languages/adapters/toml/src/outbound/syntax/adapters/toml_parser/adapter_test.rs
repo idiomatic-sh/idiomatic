@@ -291,6 +291,9 @@ fn against(bytes: &[u8], dump: &str) -> Option<String> {
             crate::fixtures::contract::QuietKit,
             crate::domain::file_view::factory::new(
                 crate::fixtures::contract::QuietKit,
+                ryo_language::testing::dictionaries::factory::new(
+                    crate::fixtures::contract::QuietKit,
+                ),
                 ryo_language::CellsService,
             ),
         ),
@@ -351,6 +354,9 @@ fn subject(given: Input) -> Result<Value, Failure> {
                     crate::fixtures::contract::QuietKit,
                     crate::domain::file_view::factory::new(
                         crate::fixtures::contract::QuietKit,
+                        ryo_language::testing::dictionaries::factory::new(
+                            crate::fixtures::contract::QuietKit,
+                        ),
                         ryo_language::CellsService,
                     ),
                 ),
@@ -366,6 +372,9 @@ fn subject(given: Input) -> Result<Value, Failure> {
                     crate::fixtures::contract::QuietKit,
                     crate::domain::file_view::factory::new(
                         crate::fixtures::contract::QuietKit,
+                        ryo_language::testing::dictionaries::factory::new(
+                            crate::fixtures::contract::QuietKit,
+                        ),
                         ryo_language::CellsService,
                     ),
                 ),
@@ -433,8 +442,11 @@ impl ryo_language::Instruments for PrefixLog {
 fn check_source_reader() {
     use ryo_language::{SourceTextService, TreesService};
 
-    let recording =
-        crate::domain::file_view::factory::new(PrefixLog::default(), ryo_language::CellsService);
+    let recording = crate::domain::file_view::factory::new(
+        PrefixLog::default(),
+        ryo_language::testing::dictionaries::factory::new(PrefixLog::default()),
+        ryo_language::CellsService,
+    );
     let plain = parse_with(TreesService, recording.clone());
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = CountedTokens {
@@ -447,7 +459,11 @@ fn check_source_reader() {
     let log = PrefixLog::default();
     let measured = parse_with(
         SourceTextService::owned(log.clone()),
-        crate::domain::file_view::factory::new(PrefixLog::default(), ryo_language::CellsService),
+        crate::domain::file_view::factory::new(
+            PrefixLog::default(),
+            ryo_language::testing::dictionaries::factory::new(PrefixLog::default()),
+            ryo_language::CellsService,
+        ),
     );
     assert_eq!(log.0.load(Ordering::Relaxed), 1);
     assert!(usize::from(plain.element_count()) > 1);
@@ -516,7 +532,7 @@ impl<T: FileViewServicePort<PrefixLog>> FileViewServicePort<PrefixLog> for Count
     }
     fn word(
         &self,
-        words: &mut ryo_language::Dictionary<PrefixLog>,
+        words: &mut ryo_language::Dictionary,
         text: ryo_language::NameText<'_>,
     ) -> ryo_language::Symbol {
         self.inner.word(words, text)
@@ -593,6 +609,7 @@ fn check_depth_boundaries() {
         crate::fixtures::contract::QuietKit,
         crate::domain::file_view::factory::new(
             crate::fixtures::contract::QuietKit,
+            ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
             ryo_language::CellsService,
         ),
     );
@@ -640,6 +657,7 @@ fn succeeds() {
         crate::fixtures::contract::QuietKit,
         crate::domain::file_view::factory::new(
             crate::fixtures::contract::QuietKit,
+            ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
             ryo_language::CellsService,
         ),
     ));

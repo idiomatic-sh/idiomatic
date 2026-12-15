@@ -31,7 +31,7 @@ impl<I: ryo_language::Instruments, W: WriteBindings> FillItem for ParameterItem<
         method ParameterItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut Dictionary<I>,
+            words: &mut Dictionary,
             rows: &mut impl Rows<ParameterRow>,
         ) {
             self.writer.parameter_rows(file.into(), words, rows);

@@ -2,6 +2,7 @@
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I>(
+    spelling: impl crate::domain::model_names::interface::NameBatchServicePort,
     instruments: I,
     evaluations: impl crate::domain::annotation_evaluation::interface::AnnotationEvaluationServicePort
     + Send
@@ -17,5 +18,5 @@ pub(crate) fn new<I>(
 where
     I: ryo_language::Instruments,
 {
-    super::item::AnnotationEvaluationItem::new(instruments, evaluations)
+    super::item::AnnotationEvaluationItem::new(spelling, instruments, evaluations)
 }

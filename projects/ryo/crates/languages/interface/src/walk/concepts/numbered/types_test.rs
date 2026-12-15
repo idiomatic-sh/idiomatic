@@ -127,7 +127,7 @@ impl<V: ParsedVisitServicePort<StubWalk>> WalkUseCase
 fn numbered_walk_accessors_and_debug() {
     let numbered = NumberedWalk::try_from((
         || StubWalk,
-        crate::DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         || crate::SymbolTableService,
         Off,
     ))

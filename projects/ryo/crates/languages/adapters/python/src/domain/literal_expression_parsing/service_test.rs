@@ -22,8 +22,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject((): Input) -> &'static str {
-    use ryo_language::Lookup as _;
     let service = super::factory::new(
+        crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,
     );
@@ -54,9 +54,10 @@ fn subject((): Input) -> &'static str {
         .rows
         .iter()
         .map(|row| {
-            let bytes: &[u8] = words
-                .text(ryo_language::TextId::from(u32::from(row.outcome)))
-                .into();
+            let bytes: &[u8] = ryo_language::TextBytes::from(
+                &words[ryo_language::TextId::from(u32::from(row.outcome))],
+            )
+            .into();
             std::str::from_utf8(bytes).expect("literal outcome label")
         })
         .collect::<Vec<_>>();
@@ -147,6 +148,7 @@ fn succeeds() {
         )],
     );
     check(&super::factory::new(
+        crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,
     ));

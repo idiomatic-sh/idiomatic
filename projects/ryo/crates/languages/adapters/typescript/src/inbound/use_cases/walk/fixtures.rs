@@ -63,19 +63,34 @@ where
             WalkQuietInstruments,
             crate::factory::relation_readers(
                 &WalkQuietInstruments,
-                crate::factory::tree_readers(WalkQuietInstruments),
+                ryo_language::testing::dictionaries::factory::new(WalkQuietInstruments),
+                crate::factory::tree_readers(
+                    WalkQuietInstruments,
+                    ryo_language::testing::dictionaries::factory::new(WalkQuietInstruments),
+                ),
                 indexes,
                 keys,
             ),
         ),
         language: crate::domain::language::factory::new(WalkQuietInstruments),
-        views: crate::domain::file_view::factory::new(WalkQuietInstruments),
+        views: crate::domain::file_view::factory::new(
+            WalkQuietInstruments,
+            ryo_language::testing::dictionaries::factory::new(WalkQuietInstruments),
+            ryo_language::DiagnosticRowsService::new(
+                WalkQuietInstruments,
+                ryo_language::testing::dictionaries::factory::new(WalkQuietInstruments),
+            ),
+        ),
         syntax,
         vue,
         svelte,
         notes: WalkNotes {
             facts: crate::domain::fact_notes::factory::new(
-                crate::factory::tree_readers(WalkQuietInstruments).1,
+                crate::factory::tree_readers(
+                    WalkQuietInstruments,
+                    ryo_language::testing::dictionaries::factory::new(WalkQuietInstruments),
+                )
+                .1,
                 WalkQuietInstruments,
             ),
             codec: NotesFake,

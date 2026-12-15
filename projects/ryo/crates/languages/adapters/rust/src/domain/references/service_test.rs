@@ -91,7 +91,11 @@ fn succeeds() {
     early_drop();
     let service = super::factory::new(
         QuietKit,
-        crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
+        crate::factory::file_view(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_language::ElementReadsService,
+        ),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         ryo_language::NamesService,
@@ -153,8 +157,8 @@ fn check(service: &impl ReferencesServicePort) {
     use crate::domain::file_view::types::FileParts;
     use crate::domain::model::types::ReadIndexes;
     use ryo_language::{
-        ByteSlice, Dictionaries as _, DictionaryFactory, FileId, FrozenDictionary, Intern as _,
-        NameText, SymbolTable as _, SymbolTableService, TextBytes,
+        ByteSlice, Dictionaries as _, FileId, FrozenDictionary, NameText, SymbolTable as _,
+        SymbolTableService, TextBytes,
     };
     attribute_spellings(service);
     qualified_paths(service);
@@ -202,9 +206,15 @@ fn check(service: &impl ReferencesServicePort) {
     );
     assert_eq!(service.passed(&tree, pos(23)), argument);
     assert_eq!(service.passed(&tree, pos(11)), ryo_language::NO_SYMBOL);
-    let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
-    let [attr, target, arg, blank] = ["x", "a::b", "y", ""]
-        .map(|text| Symbol::from(u32::from(words.intern(TextBytes::from(text.as_bytes())))));
+    let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
+        .layer(&FrozenDictionary::default());
+    let [attr, target, arg, blank] = ["x", "a::b", "y", ""].map(|text| {
+        Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &mut words,
+            TextBytes::from(text.as_bytes()),
+        )))
+    });
     let mut input = FileParts {
         tree,
         symbols: &mut symbols,
@@ -350,8 +360,7 @@ fn early_drop() {
     use crate::domain::model::types::ReadIndexes;
     use crate::inbound::use_cases::walk::fixtures::CountingKit;
     use ryo_language::{
-        ByteSlice, Dictionaries as _, DictionaryFactory, ElementReadsService, FileId,
-        FrozenDictionary, NodeId,
+        ByteSlice, Dictionaries as _, ElementReadsService, FileId, FrozenDictionary, NodeId,
     };
     use std::sync::atomic::Ordering;
     let kit = CountingKit {
@@ -360,7 +369,11 @@ fn early_drop() {
     };
     let service = super::factory::new(
         kit.clone(),
-        crate::factory::file_view(kit.clone(), ElementReadsService),
+        crate::factory::file_view(
+            kit.clone(),
+            ryo_language::testing::dictionaries::factory::new(kit.clone()),
+            ElementReadsService,
+        ),
         ElementReadsService,
         ryo_language::CellsService,
         ryo_language::NamesService,
@@ -374,7 +387,8 @@ fn early_drop() {
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
-    let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
+    let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
+        .layer(&FrozenDictionary::default());
     let input = FileParts {
         tree,
         symbols: &mut symbols,

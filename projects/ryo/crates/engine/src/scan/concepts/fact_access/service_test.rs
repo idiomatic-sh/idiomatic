@@ -8,7 +8,7 @@ use ryo_language::{
 };
 use ryo_operators::{Demand, RenderContext, RenderOutcome, RenderRequest};
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::FrozenDictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
 
 use ryo_table::{Position, Shape, Tables};
 
@@ -25,8 +25,8 @@ fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
 
     let mut store: Store = Store::default();
     let frozen = FrozenDictionary::default();
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(instrumentation::Off),
         &frozen,
     );
     let prepared = Tables::prepare(&mut store, &Shape::from(Vec::new()));
@@ -74,8 +74,8 @@ fn bound_facts_preserves_provider_refusal() {
     let mut store = Store::default();
     let prepared = Tables::prepare(&mut store, &Shape::from(Vec::new()));
     let mut filler = Tables::write_filled(&mut store, &prepared);
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(instrumentation::Off),
         &FrozenDictionary::default(),
     );
     let answer = bound.fill(

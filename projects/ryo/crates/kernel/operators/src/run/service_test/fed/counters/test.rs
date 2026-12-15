@@ -3,18 +3,23 @@
 use crate::run::service::{counts, ended};
 use crate::test_streams::{equals, node, output, project, relation, with_definitions};
 use instrumentation::{Instruments, Off, recording::Recorder};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/fed/counters/test.rs";
 fn observed<I>(kit: I) -> ([(u64, u64); 2], Vec<usize>)
 where
     I: Instruments,
 {
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
+
+    let fixture_words = ryo_symbols::factory::new(Off);
     let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let [kind, first, second, name_a, name_b, _never] = ["kind", "r1", "r2", "a", "b", "zzz"]
-        .map(|word| u64::from(u32::from(dictionary.intern(word.as_bytes().into()))));
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let [kind, first, second, name_a, name_b, _never] =
+        ["kind", "r1", "r2", "a", "b", "zzz"].map(|word| {
+            u64::from(u32::from(
+                fixture_words.intern(&mut dictionary, word.as_bytes().into()),
+            ))
+        });
     let physical = [
         [0, kind, first, name_a, 0, 0, 0],
         [1, kind, second, name_b, 1, 0, 0],
@@ -26,7 +31,14 @@ where
         (crate::run::service_test::all_selected(), vec![node(1)]),
         (equals("name", "zzz"), vec![node(0)]),
     ];
-    let mut w = with_definitions(&calls, &physical, kit, dictionary).unwrap();
+    let mut w = with_definitions(
+        ryo_symbols::factory::new(Off),
+        &calls,
+        &physical,
+        kit,
+        dictionary,
+    )
+    .unwrap();
     let mut delivered = Vec::new();
     let mut per_file = [(0, 0); 2];
     for (file, total) in per_file.iter_mut().enumerate() {

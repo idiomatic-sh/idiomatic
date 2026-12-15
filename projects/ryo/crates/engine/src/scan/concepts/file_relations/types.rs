@@ -13,7 +13,7 @@ use ryo_relations::{
     cells::types::FileId,
     description::types::{LanguageName, RelationName},
 };
-use ryo_symbols::{Dictionary, FrozenDictionary};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
 use ryo_table::{CellKind, Count, Half, ReservedWords, Shape, Tables};
 
 /// Classification of the five built-in engine filesystem relations without naming enum variants.
@@ -158,14 +158,14 @@ impl<T> Default for NamedReadResult<T> {
 }
 
 /// Mutable worker handles borrowed during [`super::service::read_named_tables`].
-pub(crate) struct NamedReadBuffers<'a, S, I>
+pub(crate) struct NamedReadBuffers<'a, S>
 where
     S: Tables,
 {
     /// Per-file named relation dictionary written by the language provider.
-    pub named_words: &'a mut Dictionary<I>,
+    pub named_words: &'a mut Dictionary,
     /// Worker run dictionary receiving interned symbols.
-    pub run_words: &'a mut Dictionary<I>,
+    pub run_words: &'a mut Dictionary,
     /// Reserved symbol-to-run translations for this group.
     pub reserved: &'a ReservedWords,
     /// Worker named-word translation cache.
@@ -197,7 +197,7 @@ pub(crate) struct CatalogFillMeta<'a> {
 }
 
 /// Borrowed source table, schema, and dictionary metadata for copying a filled table across groups.
-pub(crate) struct GroupTableCopy<'a, S, I>
+pub(crate) struct GroupTableCopy<'a, S>
 where
     S: Tables,
 {
@@ -208,7 +208,7 @@ where
     /// Table schema describing column cell kinds.
     pub shape: &'a Shape,
     /// Source group's run dictionary decoding `CellKind::Symbol` cells.
-    pub src_dict: &'a Dictionary<I>,
+    pub src_dict: &'a Dictionary,
     /// Source group's reserved absent word identity.
     pub src_absent: AbsentWord,
     /// Destination group's reserved absent word identity.
@@ -225,11 +225,20 @@ pub(crate) struct PackedHostTable<P> {
 }
 
 /// Mutable dictionaries and translation cache borrowed during fill validation.
-pub(crate) struct FillWordState<'a, I> {
+pub(crate) struct FillWordState<'a> {
     /// Per-file source dictionary written by the provider.
-    pub file_dict: &'a Dictionary<I>,
+    pub file_dict: &'a Dictionary,
     /// Worker run dictionary receiving interned symbols.
-    pub run_dict: &'a mut Dictionary<I>,
+    pub run_dict: &'a mut Dictionary,
     /// Worker word translation cache.
     pub word_cache: &'a mut WordTranslationCache,
+}
+
+/// A single host cell before assigning worker-local word IDs.
+#[derive(Clone, Copy, Debug)]
+pub enum HostValue<'a> {
+    /// The supplied value is already a cell word.
+    Word(ryo_table::CellWord),
+    /// The receiving worker assigns the ordinary ID of this spelling.
+    Text(ryo_symbols::lookup::types::TextBytes<'a>),
 }

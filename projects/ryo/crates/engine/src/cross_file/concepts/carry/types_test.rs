@@ -13,9 +13,9 @@ use ryo_relations::{
     cells::types::FileId,
     terms::types::{ReasonName, UnknownName, UnknownReason},
 };
-use ryo_symbols::Dictionaries as _;
-use ryo_symbols::DictionaryFactory;
-use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextLookup};
+use ryo_symbols::intern::interface::InternServicePort as _;
+
+use ryo_symbols::{lookup::{types::{FrozenDictionary, TextBytes, TextLookup}, interface::LookupServicePort as _}, intern::interface::InternServicePort as _};
 use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn, TableError,
@@ -27,11 +27,11 @@ type TestStore = Store;
 #[test]
 fn handover_keeps_nothing_of_a_silent_file() {
     let prefix = FrozenDictionary::default();
-    let mut handover = Handover::<TestStore, Off>::new(
+    let mut handover = Handover::<TestStore>::new(
         &prefix,
         AbsentWord::Missing,
         &[],
-        &DictionaryFactory::new(Off),
+        &ryo_symbols::factory::new(Off),
     );
     {
         let _silent = handover.file();
@@ -43,8 +43,8 @@ fn handover_keeps_nothing_of_a_silent_file() {
 
 #[test]
 fn transfer_vocabulary_reserves_distinct_ids_for_equal_spellings_across_languages() {
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let _ordinary = ryo_symbols::Intern::intern(&mut dict, TextBytes::from(&b"ambiguous"[..]));
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let _ordinary = ryo_symbols::intern::interface::InternServicePort::intern(&mut dict, TextBytes::from(&b"ambiguous"[..]));
     let frozen = ryo_symbols::intern::service::freeze(dict);
 
     let r0 = UnknownName {
@@ -61,18 +61,18 @@ fn transfer_vocabulary_reserves_distinct_ids_for_equal_spellings_across_language
             reasons: std::slice::from_ref(&r0),
         },
     ];
-    let handover = Handover::<TestStore, Off>::new(
+    let handover = Handover::<TestStore>::new(
         &frozen,
         AbsentWord::Missing,
         &vocabs,
-        &DictionaryFactory::new(Off),
+        &ryo_symbols::factory::new(Off),
     );
     let lang0 = &handover.reserved_reasons[&LanguageNumber::from(0_u32)];
     let lang1 = &handover.reserved_reasons[&LanguageNumber::from(1_u32)];
     assert_ne!(lang0[0], lang1[0]);
     assert_eq!(
         handover.words.find(TextBytes::from(&b"ambiguous"[..])),
-        TextLookup::Found(ryo_symbols::TextId::from(0_u32))
+        TextLookup::Found(ryo_symbols::lookup::types::TextId::from(0_u32))
     );
 }
 
@@ -81,7 +81,7 @@ fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error()
     let factory = Store::default();
     let mut buf =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut base_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut base_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent_id = base_dict.reserve(TextBytes::from(&b""[..]));
     let frozen = ryo_symbols::intern::service::freeze(base_dict);
     let reason = UnknownName {
@@ -108,14 +108,14 @@ fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error()
     let table = wr.finish();
     let paths = [SourcePath::from("only.txt")];
     let retained = [ColumnNumber::from(0_u32), ColumnNumber::from(1_u32)];
-    let dict = DictionaryFactory::new(Off).layer(&frozen);
+    let dict = ryo_symbols::factory::new(Off).layer(&frozen);
 
     // Reserved-reason length mismatch is rejected instead of silently truncated.
-    let mut h_mismatch = Handover::<TestStore, Off>::new(
+    let mut h_mismatch = Handover::<TestStore>::new(
         &frozen,
         AbsentWord::Known(absent_id),
         &vocabs,
-        &DictionaryFactory::new(Off),
+        &ryo_symbols::factory::new(Off),
     );
     let bad_source = CarrySource {
         paths: &paths,
@@ -137,13 +137,13 @@ fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error()
     assert!(matches!(res, Err(TableError::UnboundWord { .. })));
 
     // Calling file() after finalize refuses carry and commits nothing on drop.
-    let mut h_final = Handover::<TestStore, Off>::new(
+    let mut h_final = Handover::<TestStore>::new(
         &frozen,
         AbsentWord::Known(absent_id),
         &[],
-        &DictionaryFactory::new(Off),
+        &ryo_symbols::factory::new(Off),
     );
-    CarryService::new(Off, DictionaryFactory::new(Off)).finalize_handover(&mut h_final);
+    CarryService::new(Off, ryo_symbols::factory::new(Off)).finalize_handover(&mut h_final);
     let ok_source = CarrySource {
         paths: &paths,
         symbols: &dict,

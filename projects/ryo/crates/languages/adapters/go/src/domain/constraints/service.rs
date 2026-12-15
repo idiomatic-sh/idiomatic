@@ -10,15 +10,19 @@ use crate::domain::syntax::service::{end_at, start_at};
 use ryo_language::{NameText, Position};
 
 /// Classifies build constraints for the worker.
-pub(super) struct ConstraintsService<I> {
+pub(super) struct ConstraintsService<I, N> {
     /// Worker recorder.
     instruments: I,
+    /// Assign IDs for build constraints.
+    names: N,
 }
 
-impl<I: ryo_language::Instruments> ConstraintsService<I> {
+impl<I: ryo_language::Instruments, N: crate::domain::go_names::interface::GoNamesServicePort>
+    ConstraintsService<I, N>
+{
     /// Bind before projecting any files.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, names: N) -> Self {
+        Self { instruments, names }
     }
 }
 
@@ -83,7 +87,9 @@ fn content(line: ConstraintBytes<'_>, block: &mut BlockComment) -> Content {
     Content::Comments
 }
 
-impl<I: ryo_language::Instruments> ConstraintsServicePort for ConstraintsService<I> {
+impl<I: ryo_language::Instruments, N: crate::domain::go_names::interface::GoNamesServicePort>
+    ConstraintsServicePort for ConstraintsService<I, N>
+{
     fn written(&self, line: ConstraintBytes<'_>) -> Constraint {
         let line = trimmed(line).0;
         if let Some(rest) = line.strip_prefix(GO_BUILD.as_bytes())
@@ -184,9 +190,9 @@ impl<I: ryo_language::Instruments> ConstraintsServicePort for ConstraintsService
     fn directive_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_>,
     ) -> impl Iterator<Item = ryo_language::DirectiveRow> + 'a {
-        use crate::domain::syntax::service::{kind_bits, span_of, word, written};
+        use crate::domain::syntax::service::{kind_bits, span_of, written};
         use crate::domain::syntax::types::Kind;
         use crate::domain::tokens::types::Token;
         use ryo_language::TreeRead as _;
@@ -209,8 +215,8 @@ impl<I: ryo_language::Instruments> ConstraintsServicePort for ConstraintsService
                 Some(ryo_language::DirectiveRow {
                     file: tree.file,
                     span: span_of(tree, at),
-                    kind: word(words, self.kind_of(kind)),
-                    text: word(words, self.argument(NameText::from(line))),
+                    kind: self.names.named(words, self.kind_of(kind)),
+                    text: self.names.named(words, self.argument(NameText::from(line))),
                 })
             })
     }

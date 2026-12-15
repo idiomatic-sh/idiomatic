@@ -65,7 +65,7 @@ pub trait ScanEnv: Sized + Send + Sync {
     /// Measuring adapter for `execute.*` points and outcomes.
     type Instruments: Instruments;
     /// Create writable dictionaries for worker groups.
-    type Dictionaries: ryo_symbols::Dictionaries<Instruments = Self::Instruments>;
+    type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// Open worker-local file trees.
     type Trees: ryo_tree::FileTrees<Instruments = Self::Instruments>;
 }
@@ -131,10 +131,16 @@ type EnvFileVisitService<E> = FileVisitService<
 /// Constructed [`FileLendService`] specialized for [`ScanEnv`].
 type EnvFileLendService<E> = FileLendService<
     <E as ScanEnv>::ScreeningPass,
-    RuleEvalService<<E as ScanEnv>::Run, <E as ScanEnv>::Operators, <E as ScanEnv>::Instruments>,
+    RuleEvalService<
+        <E as ScanEnv>::Run,
+        <E as ScanEnv>::Operators,
+        <E as ScanEnv>::Instruments,
+        <E as ScanEnv>::Dictionaries,
+    >,
     <E as ScanEnv>::Symbols,
     <E as ScanEnv>::Locate,
     <E as ScanEnv>::Instruments,
+    <E as ScanEnv>::Dictionaries,
 >;
 
 /// Concrete [`Scan`] service holding its constructed sub-services and openers.
@@ -197,12 +203,12 @@ where
             locate,
             catalog,
             terms,
-            dictionaries,
+            dictionaries.clone(),
             trees,
             instruments.clone(),
         );
-        let nodes = RuleEvalService::new(run, operators, instruments.clone());
-        let lend = FileLendService::new(pass, nodes, symbols, instruments.clone());
+        let nodes = RuleEvalService::new(run, operators, dictionaries.clone(), instruments.clone());
+        let lend = FileLendService::new(pass, nodes, symbols, dictionaries, instruments.clone());
         Self {
             demand: FileDemandService::new(instruments.clone()),
             visit,

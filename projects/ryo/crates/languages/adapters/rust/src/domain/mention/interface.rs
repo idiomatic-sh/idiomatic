@@ -9,7 +9,7 @@ pub(crate) trait MentionServicePort {
     fn fill(
         &self,
         file: &mut RustFile<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         sink: &mut (impl TableFill + ?Sized),
     ) -> FileRows;
 }

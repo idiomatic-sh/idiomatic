@@ -21,6 +21,8 @@ pub trait CrossFile: Send + Sync {
     type Host: HostTables;
     /// Measuring adapter retained by owned per-file project populations.
     type Instruments: Instruments;
+    /// Project population word operations.
+    type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// Language symbol table reader retained by owned per-file project populations.
     type Symbols: SymbolTable + Send + Sync;
     /// Selected projector for live typed project batches.
@@ -37,6 +39,7 @@ pub trait CrossFile: Send + Sync {
         Self::Instruments,
         Self::Symbols,
         Self::Projector,
+        Self::Dictionaries,
     >
     where
         O: FileProject;
@@ -44,13 +47,19 @@ pub trait CrossFile: Send + Sync {
     /// Opens one worker handover with the injected dictionary factory.
     fn handover(
         &self,
-        prefix: &ryo_symbols::FrozenDictionary,
+        prefix: &ryo_symbols::lookup::types::FrozenDictionary,
         absent: crate::scan::concepts::answers::types::AbsentWord,
         vocabularies: &[super::concepts::carry::types::TransferVocabulary<'_>],
-    ) -> Handover<Self::Store, Self::Instruments>;
+    ) -> Handover<Self::Store>;
+
+    /// Open the worker's per-file intake and borrow its handover until the sink drops.
+    fn file<'a>(
+        &'a self,
+        handover: &'a mut Handover<Self::Store>,
+    ) -> impl crate::scan::interface::CrossFileSink<Self::Store, Self::Instruments> + 'a;
 
     /// Finalizes one shard's transfer dictionary suffix after all file sink borrows have ended.
-    fn receive(&self, handover: &mut Handover<Self::Store, Self::Instruments>);
+    fn receive(&self, handover: &mut Handover<Self::Store>);
 
     /// Joins worker handovers in file order, collects or reuses closed project populations,
     /// spreads cross-file evaluation across shards, and releases carried tables inside the call.
@@ -62,7 +71,7 @@ pub trait CrossFile: Send + Sync {
     fn cross_file<O>(
         &self,
         run: CrossFileRun<'_, Self::Host, O>,
-        handed: Handovers<Self::Store, Self::Instruments>,
+        handed: Handovers<Self::Store>,
         retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where

@@ -40,7 +40,7 @@ pub(crate) trait LexicalFactsServicePort {
     fn reference_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         path: &mut QualifiedPath,
         at: Position,
     ) -> Option<ReferenceRow>;
@@ -50,7 +50,7 @@ pub(crate) trait LexicalFactsServicePort {
     fn resolves_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FactWords,
         at: Position,
         source: ResolutionSource,
@@ -74,7 +74,7 @@ pub(crate) trait LexicalFactsServicePort {
     fn defines_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<DefinesRow>,
     ) where
         V: SemanticsAccess;
@@ -83,7 +83,7 @@ pub(crate) trait LexicalFactsServicePort {
     fn reference_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<ReferenceRow>,
     ) where
         V: SemanticsAccess;
@@ -92,7 +92,7 @@ pub(crate) trait LexicalFactsServicePort {
     fn resolves_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<ResolvesRow>,
     ) where
         V: SemanticsAccess;
@@ -102,7 +102,7 @@ pub(crate) trait LexicalFactsServicePort {
     fn qualified_name_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         labels: ProvenanceWords,
         path: &mut QualifiedPath,
         at: Position,
@@ -112,7 +112,7 @@ pub(crate) trait LexicalFactsServicePort {
     fn qualified_name_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<QualifiedNameRow>,
     ) where
         V: SemanticsAccess;
@@ -121,7 +121,7 @@ pub(crate) trait LexicalFactsServicePort {
     fn implicit_symbol_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<ImplicitSymbolRow>,
     ) where
         V: SemanticsAccess;

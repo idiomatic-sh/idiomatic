@@ -11,14 +11,14 @@ use ryo_operators::{
     Demand, OperatorFault, RenderOutcome, RenderRefusal, RenderRequest, RenderRows,
 };
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::{Dictionary, Intern as _, Lookup as _};
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{Count, TableFill};
 use ryo_tree::FileTree;
 
 /// Calls `FactSource::named` with a slice of mutable filler references without naming `dyn TableFill`.
 fn invoke_named_fill<F, W, I>(
     facts: &mut F,
-    request: NamedRequest<'_, '_, I>,
+    request: NamedRequest<'_, '_>,
     fillers: &mut [W],
 ) -> Vec<Result<FileRows, WalkError>>
 where
@@ -58,7 +58,7 @@ where
         &mut self,
         relation: Relation,
         demand: &Demand,
-        words: &mut Dictionary<F::Instruments>,
+        words: &mut Dictionary,
         out: &mut W,
     ) -> FactAnswer
     where
@@ -73,7 +73,7 @@ where
 
     fn named<W>(
         &mut self,
-        request: NamedRequest<'_, '_, F::Instruments>,
+        request: NamedRequest<'_, '_>,
         fillers: &mut [W],
     ) -> Vec<Result<FileRows, WalkError>>
     where
@@ -89,7 +89,7 @@ where
     fn render(
         &mut self,
         request: RenderRequest<'_>,
-        words: &mut Dictionary<F::Instruments>,
+        words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         FactSource::render(self, request, words)
     }
@@ -110,7 +110,7 @@ where
         &mut self,
         _relation: Relation,
         _demand: &Demand,
-        _words: &mut Dictionary<I>,
+        _words: &mut Dictionary,
         _out: &mut W,
     ) -> FactAnswer
     where
@@ -125,7 +125,7 @@ where
 
     fn named<W>(
         &mut self,
-        _request: NamedRequest<'_, '_, I>,
+        _request: NamedRequest<'_, '_>,
         _fillers: &mut [W],
     ) -> Vec<Result<FileRows, WalkError>>
     where
@@ -139,15 +139,14 @@ where
     fn render(
         &mut self,
         _request: RenderRequest<'_>,
-        _words: &mut Dictionary<I>,
+        _words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         Ok(RenderOutcome::NotApplicable)
     }
 }
 
-impl<F: FactAccess<I>, I> RenderRows for StepRenderer<'_, '_, F, I>
-where
-    I: instrumentation::Instruments,
+impl<D: ryo_symbols::intern::interface::InternServicePort, F: FactAccess<D::Instruments>> RenderRows
+    for StepRenderer<'_, '_, F, D>
 {
     fn render<'a>(
         &mut self,
@@ -171,8 +170,9 @@ where
                 Ok(RenderOutcome::Rendered(file_id)) => {
                     let run_id = {
                         let file_words = file_words_cell.borrow();
-                        let spelling = file_words.text(file_id);
-                        self.run_words.intern(spelling)
+                        let spelling =
+                            ryo_symbols::lookup::types::TextBytes::from(&file_words[file_id]);
+                        self.dictionaries.intern(self.run_words, spelling)
                     };
                     RenderOutcome::Rendered(run_id)
                 }
@@ -219,7 +219,7 @@ where
         &mut self,
         relation: Relation,
         demand: &Demand,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         out: &mut W,
     ) -> FactAnswer
     where
@@ -237,7 +237,7 @@ where
 
     fn named<W>(
         &mut self,
-        request: NamedRequest<'_, '_, I>,
+        request: NamedRequest<'_, '_>,
         fillers: &mut [W],
     ) -> Vec<Result<FileRows, WalkError>>
     where
@@ -253,7 +253,7 @@ where
     fn render(
         &mut self,
         request: RenderRequest<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         self.source.render(request, words)
     }

@@ -17,8 +17,8 @@ use ryo_operators::{
     TreeForm, TreeInput,
 };
 use ryo_relations::{CatalogService, catalog::types::Relation};
-use ryo_symbols::FrozenDictionary;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::{intern::interface::InternServicePort as _};
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::KindBits;
 
@@ -259,7 +259,7 @@ fn build_b4_propagation_plan() -> (
         },
     );
     let prepare = crate::scan::service_test::test_prepare();
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     (plan, n_proj, n_anti, n_diff, n_sel)
 }
@@ -385,7 +385,7 @@ fn build_clause_extraction_plan() -> (
     ryo_operators::PlanNodeId,
     ryo_operators::PlanNodeId,
 ) {
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
 
     let cols: Vec<ColumnNumber> = (0_u32..5_u32).map(ColumnNumber::from).collect();
     let tree_in = PlanInput::Tree(TreeInput {
@@ -470,8 +470,8 @@ fn build_clause_extraction_plan() -> (
         },
     );
     let prepare = crate::scan::service_test::test_prepare();
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let _absent = dict.reserve(ryo_symbols::TextBytes::from(b"".as_slice()));
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let _absent = dict.reserve(ryo_symbols::lookup::types::TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     (
         plan,
@@ -534,17 +534,17 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
 #[test]
 fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
     use ryo_language::{SegmentSeparator, Spelling};
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
 
     let analyzer = exact_service();
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let _absent = dict.reserve(ryo_symbols::TextBytes::from(b"".as_slice()));
-    let pat_star_dot = dict.reserve(ryo_symbols::TextBytes::from(b"*.system".as_slice()));
-    let pat_star_colon = dict.reserve(ryo_symbols::TextBytes::from(b"*::unwrap".as_slice()));
-    let pat_ends_dot = dict.reserve(ryo_symbols::TextBytes::from(b".popen".as_slice()));
-    let pat_ends_colon = dict.reserve(ryo_symbols::TextBytes::from(b"::expect".as_slice()));
-    let pat_wildcard_last = dict.reserve(ryo_symbols::TextBytes::from(b"os.*".as_slice()));
-    let pat_braces = dict.reserve(ryo_symbols::TextBytes::from(b"{a.b,c}".as_slice()));
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let _absent = dict.reserve(ryo_symbols::lookup::types::TextBytes::from(b"".as_slice()));
+    let pat_star_dot = dict.reserve(ryo_symbols::lookup::types::TextBytes::from(b"*.system".as_slice()));
+    let pat_star_colon = dict.reserve(ryo_symbols::lookup::types::TextBytes::from(b"*::unwrap".as_slice()));
+    let pat_ends_dot = dict.reserve(ryo_symbols::lookup::types::TextBytes::from(b".popen".as_slice()));
+    let pat_ends_colon = dict.reserve(ryo_symbols::lookup::types::TextBytes::from(b"::expect".as_slice()));
+    let pat_wildcard_last = dict.reserve(ryo_symbols::lookup::types::TextBytes::from(b"os.*".as_slice()));
+    let pat_braces = dict.reserve(ryo_symbols::lookup::types::TextBytes::from(b"{a.b,c}".as_slice()));
     let frozen = ryo_symbols::intern::service::freeze(dict);
 
     let dot = SegmentSeparator::DOT;

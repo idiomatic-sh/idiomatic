@@ -1,10 +1,10 @@
 //! Calls on each catalog item and its own typed arguments.
-use crate::kernels::concepts::recipe::types::BoundOperation;
+
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
-use ryo_symbols::Intern;
+
 use ryo_table::Shape;
 
 /// Row-free operations supplied by each private kernel item.
@@ -22,7 +22,7 @@ use ryo_table::Shape;
 /// # }
 /// # impl<K: KernelPrepare> KernelPrepare for MissingKernel<K> {
 /// #     fn prepare(&self, p: &PreparedProgram, n: PlanNodeId, shapes: &[&ryo_table::Shape],
-/// #         kinds: &[ryo_table::CellWord], words: &mut impl ryo_symbols::Intern)
+/// #         kinds: &[ryo_table::CellWord], words: &mut ryo_symbols::intern::types::Dictionary)
 /// #         -> Result<PreparedStep, OperatorFault> {
 /// #         self.0.prepare(p, n, shapes, kinds, words)
 /// #     }
@@ -85,18 +85,17 @@ pub(crate) trait OperatorsItem {
     fn inputs(&self) -> StepInputs;
     /// Output schema for this call over these source schemas.
     fn shape(&self, inputs: &[&Shape]) -> Result<Shape, OperatorFault>;
-    /// Bind the kernel's reusable recipe against this plan's names and dictionary.
+    /// Bind the kernel's reusable recipe against this plan's names.
     fn prepare(
         &self,
         inputs: &[&Shape],
-        symbols: &mut impl Intern,
-    ) -> Result<BoundOperation, OperatorFault>;
+    ) -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault>;
 }
 
 /// Bind one typed call without cloning the authored arguments.
 macro_rules! item {
     ($owner:ident, $name:ident, $arguments:ident) => {
-        item!(@impl $owner, $name, $arguments, |_, _, _| Ok(crate::kernels::concepts::recipe::types::BoundOperation::Read));
+        item!(@impl $owner, $name, $arguments, |_, _| Ok(crate::kernels::concepts::recipe::types::BoundOperation::Read));
     };
     ($owner:ident, $name:ident, $arguments:ident, $bind:expr) => {
         item!(@impl $owner, $name, $arguments, $bind);
@@ -119,9 +118,8 @@ macro_rules! item {
             fn prepare(
                 &self,
                 inputs: &[&ryo_table::Shape],
-                symbols: &mut impl ryo_symbols::Intern,
-            ) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, crate::operator_catalog::errors::OperatorFault> {
-                ($bind)(self.0, inputs, symbols)
+                    ) -> Result<crate::operator_catalog::types::SelectedRecipe, crate::operator_catalog::errors::OperatorFault> {
+                ($bind)(self.0, inputs).map(|data| crate::operator_catalog::types::SelectedRecipe::Ready(crate::kernels::concepts::select::service::wrap_step(self.name(), data)))
             }
         }
     };
@@ -245,7 +243,7 @@ pub(crate) trait ExtendKernel {
         &self,
         arguments: &Self::Arguments,
         count: ryo_table::RowCount,
-        symbols: &mut impl Intern,
+        resources: &mut impl Resources,
         writer: &mut impl ryo_table::TableWrite,
     ) -> Result<(), OperatorFault>;
 }
@@ -532,7 +530,7 @@ pub(crate) trait OrderedMatchKernel {
         arguments: &Self::Arguments,
         left: ShapedInput<'_, T>,
         right: ShapedInput<'_, T>,
-        dictionary: &ryo_symbols::Dictionary<impl instrumentation::Instruments>,
+        dictionary: &ryo_symbols::intern::types::Dictionary,
         out: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>
     where
@@ -542,7 +540,11 @@ pub(crate) trait OrderedMatchKernel {
 /// Write a bound table of symbol literals.
 pub(crate) trait RowsKernel {
     /// Write a bound table of symbol literals.
-    fn write_rows(&self, rows: &[Box<[ryo_symbols::TextId]>], out: &mut impl RowWrite);
+    fn write_rows(
+        &self,
+        rows: &[Box<[ryo_symbols::lookup::types::TextId]>],
+        out: &mut impl RowWrite,
+    );
 }
 
 /// Graph traversal implemented by the worker over its reusable adjacency and search storage.
@@ -736,7 +738,7 @@ pub trait OperatorBindings<Call> {
     /// # Errors
     /// Rejects incompatible source schemas or operator arguments.
     fn shape_of(&self, call: &Call, inputs: &[&Shape]) -> Result<Shape, OperatorFault>;
-    /// Bind a non-select operation to the prepared input schema and dictionary.
+    /// Bind a non-select operation to the prepared input schema.
     ///
     /// # Errors
     /// Returns the selected operator’s preparation fault.
@@ -744,8 +746,7 @@ pub trait OperatorBindings<Call> {
         &self,
         call: &Call,
         inputs: &[&Shape],
-        symbols: &mut impl Intern,
-    ) -> Result<crate::kernels::concepts::recipe::types::PreparedStep, OperatorFault>;
+    ) -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault>;
 }
 
 /// Resolve an operator schema while preparing a logical graph.
@@ -764,6 +765,6 @@ pub(crate) trait OperatorRecipe<Call> {
         &self,
         call: &Call,
         inputs: &[&Shape],
-        symbols: &mut impl Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<crate::kernels::concepts::recipe::types::PreparedStep, OperatorFault>;
 }

@@ -12,7 +12,7 @@ pub(crate) fn linked()
         files: ryo_language::factory::new(kit).files(),
         context: ryo_language::factory::new(kit).context(),
     };
-    let dictionaries = ryo_language::DictionaryFactory::new(kit);
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     crate::factory::new(
         kit,
         dependencies,
@@ -27,7 +27,11 @@ pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServiceP
     Instruments = QuietKit,
     Scratch = TomlScratch,
 > {
-    crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
+    crate::factory::build_worker(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        crate::domain::language::factory::new(QuietKit),
+    )
 }
 
 /// A caller that selects a single file outside the native extension set.
@@ -45,5 +49,9 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort {
-    crate::factory::build_worker(QuietKit, SelectedFile)
+    crate::factory::build_worker(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        SelectedFile,
+    )
 }

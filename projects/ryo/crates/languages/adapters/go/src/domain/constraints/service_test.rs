@@ -41,13 +41,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((bytes, at): Input) -> Value {
-    super::factory::new(QuietKit).constraint(ConstraintBytes(bytes), At(at))
+    super::factory::new(QuietKit, crate::fixtures::contracts::names())
+        .constraint(ConstraintBytes(bytes), At(at))
 }
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit));
-    let service = super::factory::new(QuietKit);
+    check(&super::factory::new(
+        QuietKit,
+        crate::fixtures::contracts::names(),
+    ));
+    let service = super::factory::new(QuietKit, crate::fixtures::contracts::names());
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     for (line, kind, argument) in [
         ("//go:build linux && arm64", "go:build", "linux && arm64"),

@@ -50,7 +50,7 @@ where
     fn pattern_parse_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternParseRow>,
     ) {
         let start = self
@@ -95,7 +95,7 @@ where
     fn pattern_syntax_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternSyntaxRow>,
     ) {
         let start = self
@@ -130,7 +130,7 @@ where
     fn pattern_child_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternChildRow>,
     ) {
         let start = self
@@ -162,7 +162,7 @@ where
     fn text(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         element: &PatternElementFact,
     ) -> Symbol {
         self.syntax.derived(
@@ -183,11 +183,7 @@ where
         }
     }
 
-    fn field(
-        &self,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
-        element: &PatternElementFact,
-    ) -> Symbol {
+    fn field(&self, symbols: &mut WordSink<'_>, element: &PatternElementFact) -> Symbol {
         let name = match self.role(element) {
             PatternRole::Body => BODY,
             PatternRole::Min => MIN,

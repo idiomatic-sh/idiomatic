@@ -76,7 +76,6 @@ fn prepared(
     how: OrderKind,
     word: ryo_table::CellWord,
 ) -> Key {
-    use ryo_symbols::Lookup as _;
     let number = u64::from(word);
     if number == u64::MAX {
         return Key::Null;
@@ -88,7 +87,10 @@ fn prepared(
         CellKind::Symbol => {
             let [first, second, third, fourth, ..] = number.to_le_bytes();
             let id = u32::from_le_bytes([first, second, third, fourth]);
-            <&[u8]>::from(resources.symbols().text(id.into())).to_vec()
+            <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
+                &resources.symbols()[id.into()],
+            ))
+            .to_vec()
         }
         CellKind::File => <&[u8]>::from(resources.path(word)).to_vec(),
         CellKind::Number => number.cast_signed().to_string().into_bytes(),

@@ -44,7 +44,14 @@ fn read(
         .collect::<Vec<_>>();
     let sources = (0..u32::try_from(tables.len()).expect("fixture relation count"))
         .map(|index| PlanInput::Relation(index.into()));
-    let work = test_worker::restore(operation, sources, &shapes, tables, Off)?;
+    let work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
+        operation,
+        sources,
+        &shapes,
+        tables,
+        Off,
+    )?;
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
     let mut buffers = crate::FileBuffers::from(Store::<true>::default());
     let mut context = work.context;

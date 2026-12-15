@@ -1,7 +1,7 @@
 //! Concat text construction for query expressions.
 /// Join the original bytes of all operands in the worker's reused scratch.
 pub(super) fn make<'a>(
-    parts: impl Iterator<Item = ryo_symbols::TextBytes<'a>>,
+    parts: impl Iterator<Item = ryo_symbols::lookup::types::TextBytes<'a>>,
     scratch: &mut crate::compare::types::MadeText,
 ) {
     scratch.0.clear();

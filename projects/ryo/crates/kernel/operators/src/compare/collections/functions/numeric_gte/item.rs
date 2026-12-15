@@ -1,6 +1,6 @@
 //! The numeric gte comparison.
 /// Parse the normalized numeric spelling accepted by the original expression evaluator.
-fn number(text: ryo_symbols::TextBytes<'_>) -> Option<NumericValue> {
+fn number(text: ryo_symbols::lookup::types::TextBytes<'_>) -> Option<NumericValue> {
     let Ok(value) = std::str::from_utf8(text.into()) else {
         return None;
     };
@@ -48,8 +48,8 @@ impl<Owner: OperationInstruments> FunctionsItem for NumericGreaterOrEqualItem<Ow
 }
 
 use crate::compare::types::BoundNumeric;
-impl From<ryo_symbols::TextBytes<'_>> for BoundNumeric {
-    fn from(text: ryo_symbols::TextBytes<'_>) -> Self {
+impl From<ryo_symbols::lookup::types::TextBytes<'_>> for BoundNumeric {
+    fn from(text: ryo_symbols::lookup::types::TextBytes<'_>) -> Self {
         Self(number(text))
     }
 }

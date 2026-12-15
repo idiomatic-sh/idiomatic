@@ -40,9 +40,9 @@ use ryo_operators::{
 };
 use ryo_programs::BoundEmit;
 use ryo_relations::{CatalogService, cells::types::FileId};
-use ryo_symbols::Dictionaries as _;
-use ryo_symbols::DictionaryFactory;
-use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
+use ryo_symbols::intern::interface::InternServicePort as _;
+
+use ryo_symbols::{intern::types::Dictionary, lookup::types::{FrozenDictionary, TextId}};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount,
     Shape, ShapeColumn, StoreFactory as _, TableFill, TableWrite as _, Tables as _, WorkerShare,
@@ -61,7 +61,7 @@ impl HostTables for NoHost {
     fn fill<W, K>(
         &self,
         _: HostedNumber,
-        _: &mut Dictionary<K>,
+        _: &mut Dictionary,
         _: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -145,7 +145,7 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         LocateService::new(Off),
         ConstBudget(Ok(BudgetCheck::Fits)),
         Off,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         ryo_tree::FileTreeFactory::new(Off),
     );
     let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
@@ -170,7 +170,7 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         },
     );
     let prepare = crate::scan::service_test::test_prepare();
-    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut words).expect("prepare");
     let emit = BoundEmit {
         node: PlanNodeId::from(0_u32),
@@ -262,8 +262,8 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         bindings: &[],
         registered_work: Count::from(1_usize),
     };
-    let joined = JoinedHandovers::<TestStore, Off> {
-        words: DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
+    let joined = JoinedHandovers::<TestStore> {
+        words: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
@@ -296,7 +296,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         LocateService::new(Off),
         ConstBudget(Ok(BudgetCheck::Exceeds)),
         Off,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         ryo_tree::FileTreeFactory::new(Off),
     );
     let ans = svc_exceeds
@@ -320,7 +320,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         LocateService::new(Off),
         ConstBudget(Err(ToolMessage::from("procfs unreadable".to_owned()))),
         Off,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         ryo_tree::FileTreeFactory::new(Off),
     );
     let err = svc_err
@@ -335,7 +335,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
 }
 
 struct ObserveReleaseBudget<'a> {
-    joined: &'a JoinedHandovers<TestStore, Off>,
+    joined: &'a JoinedHandovers<TestStore>,
     snapshots: Arc<Mutex<Vec<(RuleOrdinal, Count, Count)>>>,
 }
 
@@ -351,7 +351,7 @@ impl RuleBudget for ObserveReleaseBudget<'_> {
     }
 }
 
-fn build_one_block_joined(stores: &Store) -> JoinedHandovers<TestStore, Off> {
+fn build_one_block_joined(stores: &Store) -> JoinedHandovers<TestStore> {
     let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
@@ -365,8 +365,8 @@ fn build_one_block_joined(stores: &Store) -> JoinedHandovers<TestStore, Off> {
         .pack(&tbl, CellWord::from(0_u64), [PackedColumn::Original])
         .expect("pack");
 
-    let mut joined = JoinedHandovers::<TestStore, Off> {
-        words: DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
+    let mut joined = JoinedHandovers::<TestStore> {
+        words: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
@@ -400,7 +400,7 @@ fn build_one_block_joined(stores: &Store) -> JoinedHandovers<TestStore, Off> {
 
 fn build_release_tracker(
     inv: &[FilePath],
-    joined: &JoinedHandovers<TestStore, Off>,
+    joined: &JoinedHandovers<TestStore>,
 ) -> ReaderTracker {
     let file0 = FileId::from(0_u32);
     let items = [
@@ -483,7 +483,7 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
         LocateService::new(Off),
         budget,
         Off,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         ryo_tree::FileTreeFactory::new(Off),
     );
     let data = ShardData {

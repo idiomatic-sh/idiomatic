@@ -50,6 +50,7 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     check(&super::factory::new(
         QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         ryo_language::TermsService,
         crate::domain::string_token::factory::new(QuietKit),
         crate::domain::literals::factory::new(

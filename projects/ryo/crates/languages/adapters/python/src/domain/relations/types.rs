@@ -11,12 +11,6 @@ use ryo_language::{FileId, FileTree};
 pub(crate) struct PythonFile<'f, I, M, G> {
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f M,
-    /// File-level terminals writer.
-    pub(crate) terminals: &'f crate::domain::terminal_facts::service::TerminalFactsService<I, G>,
-    /// Whole-file expression shapes.
-    pub(crate) shapes: &'f crate::domain::shape_facts::service::ShapeFactsService<I, G>,
-    /// Renderer for individual syntax requests.
-    pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
     pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I, G>,
     /// The file tree, the typed node of each syntax node and the text.
@@ -35,17 +29,9 @@ pub(crate) struct PythonFile<'f, I, M, G> {
 
 /// One walked file paired with the walk's borrowed ports (composed once at link time).
 #[derive(Debug)]
-pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M, G, U> {
+pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M, G> {
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f M,
-    /// Named regions lent by the linked walk.
-    pub(crate) indentation: &'f U,
-    /// File-level terminals writer.
-    pub(crate) terminals: &'f crate::domain::terminal_facts::service::TerminalFactsService<I, G>,
-    /// Whole-file expression shapes.
-    pub(crate) shapes: &'f crate::domain::shape_facts::service::ShapeFactsService<I, G>,
-    /// Renderer for individual syntax requests.
-    pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
     pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I, G>,
     /// Finalized engine node table.

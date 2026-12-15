@@ -52,11 +52,14 @@ fn subject(service: &impl DecorationsServicePort, (): ()) -> String {
         decoded: &decoded,
     };
     let mut dict = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
-    let (_, syntax) = crate::factory::tree_readers(QuietKit);
+    let (_, syntax) = crate::factory::tree_readers(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+    );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let sym = service.arguments(&file, &mut sink, Position::from(0_u32));
     syntax
@@ -67,7 +70,10 @@ fn subject(service: &impl DecorationsServicePort, (): ()) -> String {
 #[test]
 fn succeeds() {
     let (views, syntax, names) = fixture::names();
-    let assembly = crate::domain::word_assembly::factory::new(QuietKit);
+    let assembly = crate::domain::word_assembly::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+    );
     check(&super::factory::new(
         QuietKit,
         views.clone(),

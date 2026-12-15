@@ -50,7 +50,7 @@ use ryo_relations::{
     description::types::{KindVocabularies, LanguageName, RelationName},
 };
 use ryo_symbols::DictionaryFactory;
-use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::{FrozenDictionary, TextId}};
 use ryo_table::{ColumnNumber, Count, Shape, TableFill};
 use ryo_tree::LocateService;
 use std::collections::HashMap;
@@ -68,7 +68,7 @@ impl HostTables for TestHost {
     fn fill<W, K>(
         &self,
         _: HostedNumber,
-        _: &mut Dictionary<K>,
+        _: &mut Dictionary,
         _: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -306,7 +306,7 @@ where
 {
     CrossFileService::new(CrossFileParts {
         populations: crate::ProjectPopulationFactory::default(),
-        dictionaries: DictionaryFactory::new(Off),
+        dictionaries: ryo_symbols::factory::new(Off),
         trees: ryo_tree::FileTreeFactory::new(Off),
         language: TestLang(populations),
         stores: Store::default(),
@@ -399,12 +399,12 @@ fn make_programs(rule_count: u32) -> Programs {
     )
 }
 
-fn handover_with_empty_frontier() -> Handover<TestStore, Off> {
-    let mut handover = Handover::<TestStore, Off>::new(
+fn handover_with_empty_frontier() -> Handover<TestStore> {
+    let mut handover = Handover::<TestStore>::new(
         &FrozenDictionary::default(),
         AbsentWord::Missing,
         &[],
-        &DictionaryFactory::new(Off),
+        &ryo_symbols::factory::new(Off),
     );
     {
         let mut sink = handover.file();
@@ -692,7 +692,7 @@ fn make_counting_service(
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0_usize));
     let svc = CrossFileService::<CountingEnv>::new(CrossFileParts {
         populations: crate::ProjectPopulationFactory::default(),
-        dictionaries: DictionaryFactory::new(Off),
+        dictionaries: ryo_symbols::factory::new(Off),
         trees: ryo_tree::FileTreeFactory::new(Off),
         language: CountingLang {
             calls: std::sync::Arc::clone(&calls),

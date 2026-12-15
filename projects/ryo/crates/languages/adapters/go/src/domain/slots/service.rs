@@ -176,7 +176,7 @@ impl<
     fn reference_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_>,
     ) -> impl Iterator<Item = ryo_language::ReferenceRow> + 'a {
         let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),

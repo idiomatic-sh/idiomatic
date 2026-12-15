@@ -42,6 +42,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Classifies `path` via `SemanticSyntaxService::typing_form`.
 fn subject(path: Input) -> Value {
     super::factory::new(
+        crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,
     )
@@ -139,6 +140,7 @@ fn succeeds() {
         )],
     );
     check(&super::factory::new(
+        crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,
     ));

@@ -4,15 +4,14 @@
 
 use super::types::{Kind, Leaf, Rootness, SiblingOrder, Spelled, Text};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{WalkWords, WalkedTree};
+use crate::domain::file_view::types::WalkedTree;
 use crate::domain::literals::interface::Literals as _;
 use crate::domain::literals::service::LiteralsService;
 use crate::domain::literals::types::{Unquoted, Written};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Intern as _, NameText, NodeId, Offset, Position, Symbol,
-    TextBytes, TreeRead as _,
+    ByteSpan, Cells as _, CellsService, NameText, NodeId, Offset, Position, TreeRead as _,
 };
 
 ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Token(Token::Illegal));
@@ -179,37 +178,14 @@ pub(crate) fn decoded_at<'f>(
     LiteralsService.unquoted(Written(written(tree, at).0))
 }
 
-/// A text as a name of the file.
-pub(crate) fn word(
-    words: &WalkWords<'_, impl ryo_language::Instruments>,
-    text: NameText<'_>,
-) -> Symbol {
-    let raw: &str = text.into();
-    let text_id = words
-        .dictionary
-        .borrow_mut()
-        .intern(TextBytes::from(raw.as_bytes()));
-    Symbol::from(u32::from(text_id))
-}
-
-/// The text the element at `at` spans, as a name.
-pub(crate) fn spanned(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    words: &WalkWords<'_, impl ryo_language::Instruments>,
-    at: Position,
-) -> Symbol {
-    word(words, NameText::from(written(tree, at).0))
-}
-
 /// The text of the first token among the children of the element at `of`: the name a node that holds one holds.
-pub(crate) fn first_token_text(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    words: &WalkWords<'_, impl ryo_language::Instruments>,
+pub(crate) fn first_token_text<'f>(
+    tree: &WalkedTree<'f, impl ryo_language::Instruments>,
     of: Position,
-) -> Option<Symbol> {
+) -> Option<NameText<'f>> {
     children(tree, of)
         .find(|each| is_token(tree, *each) == Leaf::Token)
-        .map(|each| word(words, NameText::from(written(tree, each).0)))
+        .map(|each| NameText::from(written(tree, each).0))
 }
 
 /// The element `at` as a row's node cell.

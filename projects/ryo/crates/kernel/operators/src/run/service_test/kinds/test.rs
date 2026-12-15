@@ -8,7 +8,6 @@ use crate::{
     TreeForm, TreeInput, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::{Intern as _, Lookup as _};
 use ryo_table::{CellKind, CellWord, Shape, ShapeColumn, StoredRead as _};
 use ryo_tree::TreeWrite as _;
 use ryo_tree::{FileTreeFactory, FileTrees as _};
@@ -48,7 +47,10 @@ fn both(left: PlanExpression, right: PlanExpression) -> PlanExpression {
 }
 
 /// Compile once for the complete Elements row. Keep the output column order as authored.
-fn prepared(condition: PlanExpression, kept: &[&str]) -> test_worker::Work<Off> {
+fn prepared(
+    condition: PlanExpression,
+    kept: &[&str],
+) -> test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
     let fields = [
         ("id", CellKind::Node),
         ("kind", CellKind::Symbol),
@@ -89,12 +91,23 @@ fn prepared(condition: PlanExpression, kept: &[&str]) -> test_worker::Work<Off> 
         form: TreeForm::Elements,
         columns: &[],
     };
-    test_worker::restore(&select, [PlanInput::Tree(input)], &[shape], vec![], Off)
-        .expect("valid Elements filter")
+    test_worker::restore(
+        ryo_symbols::factory::new(Off),
+        &select,
+        [PlanInput::Tree(input)],
+        &[shape],
+        vec![],
+        Off,
+    )
+    .expect("valid Elements filter")
 }
 
 /// Provide the language-specific kind names and the exact original source bytes for a new file.
-fn file(work: &mut test_worker::Work<Off>, names: &[&str], tokens: &[u16]) {
+fn file(
+    work: &mut test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    names: &[&str],
+    tokens: &[u16],
+) {
     crate::run::service::ended(&mut work.worker);
     work.input.extent = NativeExtent::Whole;
     work.context.bytes = b"abcd".to_vec();
@@ -110,7 +123,7 @@ fn file(work: &mut test_worker::Work<Off>, names: &[&str], tokens: &[u16]) {
     work.input.grammar_kinds =
         crate::test_tables::TestTable::vocabulary(names.iter().map(|name| {
             CellWord::from(u64::from(u32::from(
-                work.context.symbols().intern(name.as_bytes().into()),
+                work.context.intern_word(name.as_bytes().into()),
             )))
         }));
     work.input.text_policy = (0..names.len())
@@ -124,7 +137,9 @@ fn file(work: &mut test_worker::Work<Off>, names: &[&str], tokens: &[u16]) {
         .collect();
 }
 
-fn ids(work: &mut test_worker::Work<Off>) -> Vec<u64> {
+fn ids(
+    work: &mut test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+) -> Vec<u64> {
     match test_worker::execute(work).expect("valid kind predicate") {
         NodeTable::Materialized(table) => table
             .rows_as_words()
@@ -203,7 +218,10 @@ fn kinds_succeeds() {
                             panic!("three authored columns")
                         };
                         let id = u32::try_from(*spelling).expect("source word");
-                        let text: &[u8] = work.context.symbols().text(id.into()).into();
+                        let text: &[u8] = ryo_symbols::lookup::types::TextBytes::from(
+                            &work.context.symbols()[id.into()],
+                        )
+                        .into();
                         (*start, text.to_vec(), *end)
                     })
                     .collect::<Vec<_>>()

@@ -200,8 +200,8 @@ pub(super) fn read_relation_file(
                 kinds.len(),
             );
             assert!(shape.is_ok(), "{shown}: {shape:?}");
-            let lookup = ryo_language::share(file.fact_words);
-            let decoded = reading(&sink.columns, kinds, &lookup, source, shown, unknowns);
+            let lookup = &*file.fact_words;
+            let decoded = reading(&sink.columns, kinds, lookup, source, shown, unknowns);
             actual = remap_nodes(decoded, &dfs);
         })
         .map_err(|err| format!("walk of {shown} for {relation:?} failed: {err:?}"))?;

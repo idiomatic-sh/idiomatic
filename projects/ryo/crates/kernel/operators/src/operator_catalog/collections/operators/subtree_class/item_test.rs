@@ -35,6 +35,7 @@ fn subtree_class_case_table() {
         output: "class".to_owned().into(),
     });
     let mut job = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &call,
         (0_usize..4).map(|i| PlanInput::Supplied(i.into())),
         &shapes,

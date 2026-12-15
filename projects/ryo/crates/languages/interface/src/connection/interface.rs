@@ -8,14 +8,12 @@ use super::types::{
 use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord};
 use instrumentation::Instruments;
 use ryo_operators::{Demand, RenderOutcome, RenderRequest, TextCarriage};
-use ryo_relations::catalog::types::SyntaxErrorRow;
 use ryo_relations::{
     catalog::interface::RelationsItem,
     catalog::types::{CatalogMembership, Column, Relation},
-    cells::types::FileId,
     row_writer::interface::Rows,
 };
-use ryo_symbols::{Dictionary, TextId};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
 use ryo_table::{CellWord, TableFill};
 use ryo_tree::{FileTree, KindBits};
 
@@ -23,15 +21,6 @@ use ryo_tree::{FileTree, KindBits};
 pub trait Connection {
     /// Returns the `TextId` of a language's fixed word (its place after the empty text).
     fn fixed(&self, names: &FixedNames, word: FixedWord) -> TextId;
-
-    /// Emits `syntax-error` rows for every diagnostic recorded on `tree`.
-    fn syntax_error_rows(
-        &self,
-        tree: &FileTree<impl Instruments>,
-        file: FileId,
-        words: &mut Dictionary<impl Instruments>,
-        rows: &mut impl Rows<SyntaxErrorRow>,
-    );
 }
 
 /// Expands one `Fillers` method for every `Filled` relation of the catalog.
@@ -47,20 +36,17 @@ macro_rules! filler_methods {
 /// `ProviderFactSource` wrapper enforces a single uniform `RenderOutcome::Unsupported` response without
 /// per-adapter boilerplate or `NotApplicable`/`Unsupported` drift.
 pub trait SyntaxRenderer<W: Fillers + ?Sized>: Send + Sync {
-    /// Static rendering support declared by this renderer.
-    const SUPPORT: super::types::RenderSupport;
-
-    /// Renders one requested node in the given syntax context into `words`.
-    ///
-    /// # Errors
-    ///
-    /// Returns `WalkError` if rendering fails due to a parser or language refusal.
-    fn render(
-        file: &mut W::File<'_>,
-        request: RenderRequest<'_>,
-        words: &mut Dictionary<W::Instruments>,
-    ) -> Result<RenderOutcome, WalkError>;
+    /// Provider method, when this worker implements syntax rendering.
+    const RENDER: Option<SyntaxWriter<W>>;
 }
+
+/// Render a single node using the worker's configured readers.
+pub type SyntaxWriter<W> = fn(
+    &W,
+    &mut <W as Fillers>::File<'_>,
+    RenderRequest<'_>,
+    &mut Dictionary,
+) -> Result<RenderOutcome, WalkError>;
 
 /// Marker [`SyntaxRenderer`] for languages that do not implement syntax rendering.
 ///
@@ -72,8 +58,9 @@ pub struct NoSyntaxRenderer;
 
 /// Writes the requested relations in order and returns one answer per relation.
 pub type NamedWriter<W, Sink> = fn(
+    &W,
     &mut <W as Fillers>::File<'_>,
-    NamedRequest<'_, '_, <W as Fillers>::Instruments>,
+    NamedRequest<'_, '_>,
     &mut [&mut Sink],
 ) -> Vec<Result<FileRows, WalkError>>;
 
@@ -166,7 +153,7 @@ pub trait FactSource {
         &mut self,
         relation: Relation,
         demand: &Demand,
-        words: &mut Dictionary<Self::Instruments>,
+        words: &mut Dictionary,
         // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
         out: &mut dyn TableFill,
     ) -> FactAnswer;
@@ -179,7 +166,7 @@ pub trait FactSource {
     /// Writes each requested named relation into its matching sink.
     fn named(
         &mut self,
-        request: NamedRequest<'_, '_, Self::Instruments>,
+        request: NamedRequest<'_, '_>,
         // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>>;
@@ -195,7 +182,7 @@ pub trait FactSource {
     fn render(
         &mut self,
         request: RenderRequest<'_>,
-        words: &mut Dictionary<Self::Instruments>,
+        words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError>;
 }
 
@@ -216,7 +203,7 @@ where
     fn fill(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<Self::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
     );
 }
@@ -233,7 +220,7 @@ where
     fn fill_key(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<Self::Instruments>,
+        words: &mut Dictionary,
         column: Column,
         key: CellWord,
         rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
@@ -249,7 +236,7 @@ where
     fn filled(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<Self::Instruments>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
     ) -> Fill;
@@ -264,7 +251,7 @@ where
     fn filled_keyed(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<Self::Instruments>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
     ) -> Fill;

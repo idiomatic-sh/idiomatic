@@ -26,7 +26,7 @@ use ryo_programs::{
     ProgramBase, Programs, RuleCoverage,
 };
 use ryo_relations::{catalog::types::Relation, description::types::RelationName};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as _}, lookup::types::{FrozenDictionary, TextBytes}};
 use ryo_table::{ColumnName, ColumnNumber, Count};
 
 /// Concrete operator prepare service alias used by program construction.
@@ -130,7 +130,7 @@ fn split_join_call() -> OperatorCall {
 /// Builds the prepared [`LoadEntry`] for split Rule 2 over `token-link` frontier + `workspace-member`.
 fn build_split_entry(
     prepare: &BenchPrepare,
-    dict: &mut Dictionary<Off>,
+    dict: &mut Dictionary,
     base_l: &OperatorCall,
     base_w: &OperatorCall,
     join_call: &OperatorCall,
@@ -200,7 +200,7 @@ fn build_split_entry(
 /// Builds split Rule 2 `(PlannedRule, LoadEntry)`.
 fn build_split_rule(
     prepare: &BenchPrepare,
-    dict: &mut Dictionary<Off>,
+    dict: &mut Dictionary,
 ) -> (PlannedRule, LoadEntry) {
     let (base_l, base_w, join_call) = (
         OperatorCall::Base(RelationInput::from(2)),
@@ -247,7 +247,7 @@ fn admit_local_rule(
     lower: &LowerService<BenchLowerEnv>,
     prepare: &BenchPrepare,
     plan: &Plan,
-    dict: &mut Dictionary<Off>,
+    dict: &mut Dictionary,
     ord: u32,
     base: &str,
 ) -> LoadEntry {
@@ -320,8 +320,8 @@ fn programs_with_filter(present_word: &str, filter_name: PlanExpression) -> Prog
             Off,
         ),
     );
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));

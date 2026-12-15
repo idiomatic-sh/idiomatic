@@ -58,7 +58,7 @@ impl Fillers for CompleteLanguage {
     fn function(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<instrumentation::Off>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {

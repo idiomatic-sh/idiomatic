@@ -6,15 +6,24 @@ use crate::{
     Function, FunctionCall, OperatorCall, PlanExpression, PlanInput, SetArguments, StepInputs,
 };
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 type Steps = Vec<(OperatorCall, Vec<PlanInput<'static>>)>;
-pub(crate) fn paired(calls: &Steps, size: usize) -> Work<Off> {
+pub(crate) fn paired(
+    calls: &Steps,
+    size: usize,
+) -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
     let names = (0..size.div_ceil(2))
         .map(|i| format!("n{i}"))
         .collect::<Vec<_>>();
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-    file(calls, &names, (0..size).map(|i| (names[i / 2], 1)), Off).unwrap()
+    file(
+        ryo_symbols::factory::new(Off),
+        calls,
+        &names,
+        (0..size).map(|i| (names[i / 2], 1)),
+        Off,
+    )
+    .unwrap()
 }
 pub(crate) fn both() -> OperatorCall {
     join(
@@ -49,12 +58,14 @@ pub(crate) fn candidate_rows(size: usize) -> Vec<Vec<u64>> {
         .map(|i| vec![i, i / 2, i / 2, i / 2, i, 0, 1])
         .collect()
 }
-pub(crate) fn wide_tree() -> Work<Off> {
+pub(crate) fn wide_tree() -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort> {
     use crate::test_tables::TestTable;
     use crate::{NativeExtent, TreeForm, TreeInput};
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_table::{CellKind, Shape, ShapeColumn};
     use ryo_tree::TreeWrite as _;
+
+    let fixture_words = ryo_symbols::factory::new(Off);
     let shape = |fields: &[(&str, CellKind)]| {
         Shape::from(
             fields
@@ -82,9 +93,13 @@ pub(crate) fn wide_tree() -> Work<Off> {
         ("field", CellKind::Symbol),
         ("file", CellKind::File),
     ]);
-    let mut dict = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let word = u64::from(u32::from(dict.intern(b"word".as_slice().into())));
-    let field = u64::from(u32::from(dict.intern(b"".as_slice().into())));
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let word = u64::from(u32::from(
+        fixture_words.intern(&mut dict, b"word".as_slice().into()),
+    ));
+    let field = u64::from(u32::from(
+        fixture_words.intern(&mut dict, b"".as_slice().into()),
+    ));
     let positions = (0..5_101_u64)
         .map(|i| [i, word, word, word, i, 0, 0])
         .collect::<Vec<_>>();
@@ -114,6 +129,7 @@ pub(crate) fn wide_tree() -> Work<Off> {
         &[("left", "l", "node"), ("right", "r", "parent")],
     );
     let mut worker = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[
             (&all_selected(), &[relation()][..]),
             (&original, &[node(0), edge][..]),
@@ -198,9 +214,15 @@ pub(crate) fn indexed_inputs(
     tables.extend(std::iter::repeat_with(|| if shared { right.clone() } else { make() }).take(2));
     tables
 }
-pub(crate) fn indexed_worker(calls: &Steps, names: &[&str], shared: bool) -> Work<Off> {
-    use ryo_symbols::{FrozenDictionary, Intern as _};
+pub(crate) fn indexed_worker(
+    calls: &Steps,
+    names: &[&str],
+    shared: bool,
+) -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+    use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
     use ryo_table::{CellKind, Shape, ShapeColumn};
+
+    let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(
         [
             ("node", CellKind::Node),
@@ -217,15 +239,16 @@ pub(crate) fn indexed_worker(calls: &Steps, names: &[&str], shared: bool) -> Wor
         })
         .to_vec(),
     );
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     for name in ["n1", "n2", "a"] {
-        let _key = dict.intern(name.as_bytes().into());
+        let _key = fixture_words.intern(&mut dict, name.as_bytes().into());
     }
     let steps = calls
         .iter()
         .map(|(call, inputs)| (call, inputs.as_slice()))
         .collect::<Vec<_>>();
     test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &steps,
         &vec![shape.clone(); 4],
         indexed_inputs(names, &shape, shared),
@@ -268,7 +291,9 @@ pub(crate) fn join_steps(last: PlanInput<'static>) -> Steps {
     ]
 }
 
-pub(crate) fn populated(worker: &Work<Off>) -> usize {
+pub(crate) fn populated(
+    worker: &Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+) -> usize {
     let mut separate = std::collections::HashSet::new();
     for table in &worker.input.tables[1..] {
         if let Some(postings) = table.reader().postings()[3].get() {
@@ -302,7 +327,10 @@ pub(crate) fn tree_edges() -> Vec<Vec<u64>> {
 }
 
 /// Install a valid posting list from different rows in the same table slot, without altering call inputs.
-pub(crate) fn plant_foreign_postings(worker: &Work<Off>, shape: &ryo_table::Shape) {
+pub(crate) fn plant_foreign_postings(
+    worker: &Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    shape: &ryo_table::Shape,
+) {
     use ryo_table::TableRead as _;
     // Keep the bound plan and the real rows intact, but plant genuine postings from different rows
     // into just the last probe's right table. All stored row positions stay in bounds.

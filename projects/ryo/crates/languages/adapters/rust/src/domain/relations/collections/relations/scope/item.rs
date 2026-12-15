@@ -32,7 +32,7 @@ impl<I: ryo_language::Instruments, W: WriteScopes> FillItem for ScopeItem<I, W> 
         method ScopeItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            _words: &mut Dictionary<I>,
+            _words: &mut Dictionary,
             rows: &mut impl Rows<ScopeRow>,
         ) {
             self.writer.scope_rows(file.into(), rows);

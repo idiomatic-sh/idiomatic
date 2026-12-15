@@ -867,7 +867,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let frozen = FrozenDictionary::default();
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &frozen,
         );
         for &rel in self.relations {
@@ -942,19 +942,34 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
             QuietKit,
             crate::factory::relation_readers(
                 &QuietKit,
-                crate::factory::tree_readers(QuietKit),
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+                crate::factory::tree_readers(
+                    QuietKit,
+                    ryo_language::testing::dictionaries::factory::new(QuietKit),
+                ),
                 indexes,
                 keys,
             ),
         ),
-        views: crate::domain::file_view::factory::new(QuietKit),
+        views: crate::domain::file_view::factory::new(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_language::DiagnosticRowsService::new(
+                QuietKit,
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ),
+        ),
         language: crate::domain::language::factory::new(QuietKit),
         syntax,
         vue: EmbeddedFake,
         svelte: EmbeddedFake,
         notes: WalkNotes {
             facts: crate::domain::fact_notes::factory::new(
-                crate::factory::tree_readers(QuietKit).1,
+                crate::factory::tree_readers(
+                    QuietKit,
+                    ryo_language::testing::dictionaries::factory::new(QuietKit),
+                )
+                .1,
                 QuietKit,
             ),
             codec: NotesFake,
@@ -999,8 +1014,8 @@ fn verify_ts_declared_columns(
     columns: &[ryo_language::DeclaredColumn],
 ) -> usize {
     use ryo_language::{
-        Lookup as _, NO_SYMBOL, NameText, Spelling, SymbolTable as _, SymbolTableService,
-        SymbolText, TextId, TextLookup, WordForm,
+        NO_SYMBOL, NameText, Spelling, SymbolTable as _, SymbolTableService, SymbolText, TextId,
+        TextLookup, WordForm,
     };
     use std::collections::HashSet;
 
@@ -1038,8 +1053,13 @@ fn verify_ts_declared_columns(
                 continue;
             };
             let id = TextId::from(id_u32);
-            let bytes: &[u8] = file.fact_words.text(id).into();
-            if file.fact_words.find(file.fact_words.text(id)) != TextLookup::Found(id) {
+            let bytes: &[u8] = ryo_language::TextBytes::from(&file.fact_words[id]).into();
+            if ryo_language::Lookup::find(
+                &ryo_language::testing::dictionaries::factory::new(QuietKit),
+                &*file.fact_words,
+                ryo_language::TextBytes::from(&file.fact_words[id]),
+            ) != TextLookup::Found(id)
+            {
                 continue;
             }
             let Ok(raw) = core::str::from_utf8(bytes) else {

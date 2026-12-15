@@ -5,7 +5,7 @@ use crate::load::types::{
 };
 use ryo_operators::{OperatorFault, PreparedProgram, RuleOrdinal};
 use ryo_plan::lower::types::{BindingSlice, PlanEmit, StepNodes};
-use ryo_symbols::{FrozenDictionary, TextId};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use std::sync::Arc;
 
 /// Output of preparing the shared logical graph for all valid rules inside `Lower::logical`.

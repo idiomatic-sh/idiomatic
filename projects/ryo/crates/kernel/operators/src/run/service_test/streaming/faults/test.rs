@@ -106,6 +106,7 @@ fn malformed_join_precedes_later_work() {
         }
         let count = if middle_fault { 1_024_usize } else { 2 };
         let mut work = file(
+            ryo_symbols::factory::new(instrumentation::Off),
             &calls,
             &["a", "b", "late"],
             (0..count).map(|i| {
@@ -176,6 +177,7 @@ fn upstream_probe_visits_all_pairs() {
         (test, vec![node(1)]),
     ];
     let mut w = file(
+        ryo_symbols::factory::new(instrumentation::Off),
         &calls,
         &vocabulary,
         vocabulary.iter().flat_map(|spelling| [(*spelling, 1); 2]),
@@ -219,14 +221,28 @@ fn unavailable_later_relation_is_unread() {
             vec![node(2), crate::PlanInput::Hosted(0.into())],
         ),
     ];
-    let mut bad = file(&calls, &["["], [("[", 0)], instrumentation::Off).unwrap();
+    let mut bad = file(
+        ryo_symbols::factory::new(instrumentation::Off),
+        &calls,
+        &["["],
+        [("[", 0)],
+        instrumentation::Off,
+    )
+    .unwrap();
     let refusal = output(&mut bad, 3).unwrap_err();
     let OperatorFault::InvalidPattern(detail) = refusal else {
         panic!("{refusal:?}");
     };
     let pattern = detail.pattern;
     assert!(matches!(rows(&bad.worker, 0.into()), NodeRows::Absent));
-    let mut good = file(&calls, &["a"], [("a", 0)], instrumentation::Off).unwrap();
+    let mut good = file(
+        ryo_symbols::factory::new(instrumentation::Off),
+        &calls,
+        &["a"],
+        [("a", 0)],
+        instrumentation::Off,
+    )
+    .unwrap();
     assert_eq!(output(&mut good, 2).unwrap(), [vec![0]]);
     assert_eq!(output(&mut good, 3), Err(OperatorFault::Withheld(0.into())));
     crate::cases::check(

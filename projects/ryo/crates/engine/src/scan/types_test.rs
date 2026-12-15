@@ -184,5 +184,5 @@ fn borrowed_scan_handles_do_not_require_a_copyable_or_debug_recorder() {
     {
     }
     require_traits::<super::types::ScanLanguage<'_, Opaque>>();
-    require_traits::<super::concepts::crossing_origins::types::CarrySource<'_, Opaque>>();
+    require_traits::<super::concepts::crossing_origins::types::CarrySource<'_>>();
 }

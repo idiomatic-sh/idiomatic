@@ -6,8 +6,7 @@ use crate::{
     test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::Intern as _;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 
 const ORIGIN: &str =
@@ -62,7 +61,14 @@ fn execute(call: &OperatorCall, input: &[[u64; 3]]) -> Result<Vec<Vec<u64>>, Ope
     } else {
         vec![PlanInput::Relation(0.into()), PlanInput::Relation(0.into())]
     };
-    let mut work = test_worker::restore(call, sources, &[schema()], vec![table(input)], Off)?;
+    let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
+        call,
+        sources,
+        &[schema()],
+        vec![table(input)],
+        Off,
+    )?;
     published(test_worker::execute(&mut work)?)
 }
 fn published(rows: NodeTable<TestTable>) -> Result<Vec<Vec<u64>>, OperatorFault> {
@@ -175,14 +181,19 @@ fn refuses() {
     );
 }
 fn two_walks() -> Result<Vec<u64>, OperatorFault> {
-    let mut dict = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let [string, integer] =
-        ["string", "integer"].map(|word| u64::from(u32::from(dict.intern(word.as_bytes().into()))));
+    let fixture_words = ryo_symbols::factory::new(Off);
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let [string, integer] = ["string", "integer"].map(|word| {
+        u64::from(u32::from(
+            fixture_words.intern(&mut dict, word.as_bytes().into()),
+        ))
+    });
     let shape = schema();
     let graph = TestTable::from_rows(&shape, &[&[1, 1, 7, string, 0], &[2, 2, 9, integer, 0]]);
     let roots = TestTable::from_rows(&shape, &[&[1, 1, 0, integer, 0], &[1, 1, 0, string, 0]]);
     let first = walk("field", "field", "field", "ordinal");
     let mut work = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[
             (
                 &first,
@@ -248,6 +259,7 @@ fn extrema() -> Result<Vec<Vec<u64>>, OperatorFault> {
             right: Box::new(test_streams::column("other")),
         }));
         let mut work = test_worker::restore_graph(
+            ryo_symbols::factory::new(Off),
             &[
                 (&join, &[base, base]),
                 (&select, &[test_streams::node(0)]),

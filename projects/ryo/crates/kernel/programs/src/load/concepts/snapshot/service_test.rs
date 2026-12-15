@@ -24,36 +24,46 @@ use ryo_plan::{
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;
 use ryo_ryoql::{ParseService, QueryText, RuleText, SyntaxService};
-use ryo_symbols::Lookup as _;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::Count;
 use std::sync::Arc;
 
 /// Concrete `LoadEnv` wired with real kernel services for snapshot round-trip tests.
-struct RealLoadEnv;
+struct RealLoadEnv<D>(std::marker::PhantomData<D>);
 
-impl LoadEnv for RealLoadEnv {
-    type Dictionaries = DictionaryFactory<Self::Instruments>;
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> LoadEnv
+    for RealLoadEnv<D>
+{
+    type Dictionaries = D;
     type Parse = ParseService<SyntaxService<TestEnv>, Off>;
     type Lower = LowerService<TestEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Terms = TermsService;
     type Instruments = Off;
 }
 
 /// Concrete `BindEnv` wired with real kernel services for `try_reuse_shared_plan` verification.
-struct RealBindEnv;
+struct RealBindEnv<D>(std::marker::PhantomData<D>);
 
-impl BindEnv for RealBindEnv {
-    type Dictionaries = DictionaryFactory<Self::Instruments>;
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> BindEnv
+    for RealBindEnv<D>
+{
+    type Dictionaries = D;
     type Lower = LowerService<TestEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Catalog = CatalogService;
     type Instruments = Off;
 }
 
 /// Construct a real [`LoadService`] and [`BindService`] backed by all kernel services.
-fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
+fn real_services() -> (
+    LoadService<
+        RealLoadEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
+    >,
+    BindService<
+        RealBindEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
+    >,
+) {
     let syntax = SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off);
     let parse = ParseService::new(syntax, Off);
     let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
@@ -102,16 +112,20 @@ fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             compare.clone(),
+            ryo_symbols::factory::new(Off),
             Off,
         ),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let prepare_bind = PrepareService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             compare,
+            ryo_symbols::factory::new(Off),
             Off,
         ),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     (
@@ -120,14 +134,14 @@ fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
             lower_load,
             prepare_load,
             TermsService,
-            DictionaryFactory::new(Off),
+            ryo_symbols::factory::new(Off),
             Off,
         ),
         BindService::new(
             lower_bind,
             prepare_bind,
             CatalogService,
-            DictionaryFactory::new(Off),
+            ryo_symbols::factory::new(Off),
             Off,
         ),
     )
@@ -135,7 +149,9 @@ fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
 
 /// Compiles two valid `syntax-tree` rules using `loader` and returns the loaded `Programs`.
 fn load_two_sample_rules(
-    loader: &LoadService<RealLoadEnv>,
+    loader: &LoadService<
+        RealLoadEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
+    >,
     language: &crate::load::types::LinkedLanguage,
 ) -> crate::Programs {
     let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
@@ -189,7 +205,11 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
 
     let kit = instrumentation::recording::Recorder::default();
     let plan_kit = instrumentation::recording::Recorder::default();
-    let selected = ProgramSnapshotService::new(prepared_snapshots(plan_kit.clone()), kit.clone());
+    let selected = ProgramSnapshotService::new(
+        prepared_snapshots(plan_kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
+        kit.clone(),
+    );
     let snap = selected
         .snapshot_programs(&original)
         .expect("snapshot succeeds");
@@ -222,7 +242,10 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
         1
     );
     assert_eq!(absent_word(&restored), absent_word(&original));
-    assert_eq!(symbols(&restored).count(), symbols(&original).count());
+    assert_eq!(
+        ryo_symbols::lookup::types::TextCount::from(symbols(&restored)),
+        ryo_symbols::lookup::types::TextCount::from(symbols(&original))
+    );
 
     // Verify Arc sharing between shared_build.plan and every admitted[i].plan.
     let state = restored.as_ref();
@@ -253,7 +276,7 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
     }
 
     // Verify Bind::bind hits try_reuse_shared_plan on restored Programs and shares the exact PreparedProgram pointer.
-    let mut words = DictionaryFactory::new(Off).layer(symbols(&restored));
+    let mut words = ryo_symbols::factory::new(Off).layer(symbols(&restored));
     let merge_rules = vec![
         WorkerRule {
             rule: RuleOrdinal::from(0_u32),
@@ -312,9 +335,13 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
     assert!(!refused_load.refused.is_empty());
     let kit = instrumentation::recording::Recorder::default();
     assert_eq!(
-        ProgramSnapshotService::new(prepared_snapshots(kit.clone()), kit.clone())
-            .snapshot_programs(&refused_load.programs)
-            .unwrap_err(),
+        ProgramSnapshotService::new(
+            prepared_snapshots(kit.clone()),
+            ryo_symbols::factory::new(kit.clone()),
+            kit.clone()
+        )
+        .snapshot_programs(&refused_load.programs)
+        .unwrap_err(),
         ProgramsSnapshotFault::HasRefusals
     );
 
@@ -349,14 +376,15 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
         hosted: &[],
         languages: &languages,
     });
-    let valid = ProgramSnapshotService::new(prepared_snapshots(Off), Off)
-        .snapshot_programs(&ok_load.programs)
-        .expect("valid snapshot");
+    let valid =
+        ProgramSnapshotService::new(prepared_snapshots(Off), ryo_symbols::factory::new(Off), Off)
+            .snapshot_programs(&ok_load.programs)
+            .expect("valid snapshot");
 
     let mut bad_absent = valid.clone();
-    bad_absent.absent = ryo_symbols::TextId::from(u32::MAX);
+    bad_absent.absent = ryo_symbols::lookup::types::TextId::from(u32::MAX);
     assert_eq!(
-        ProgramSnapshotService::new(prepared_snapshots(Off), Off)
+        ProgramSnapshotService::new(prepared_snapshots(Off), ryo_symbols::factory::new(Off), Off)
             .restore_programs(bad_absent)
             .unwrap_err(),
         ProgramsRestoreFault::InvalidAbsentWord
@@ -365,7 +393,7 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
     let mut bad_plan_idx = valid.clone();
     bad_plan_idx.admitted[0].plan_id = PlanPoolId(99_u32);
     assert_eq!(
-        ProgramSnapshotService::new(prepared_snapshots(Off), Off)
+        ProgramSnapshotService::new(prepared_snapshots(Off), ryo_symbols::factory::new(Off), Off)
             .restore_programs(bad_plan_idx)
             .unwrap_err(),
         ProgramsRestoreFault::InvalidPlanIndex
@@ -378,7 +406,7 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
         planned_index: Count::from(0_usize),
     }];
     assert_eq!(
-        ProgramSnapshotService::new(prepared_snapshots(Off), Off)
+        ProgramSnapshotService::new(prepared_snapshots(Off), ryo_symbols::factory::new(Off), Off)
             .restore_programs(bad_loc)
             .unwrap_err(),
         ProgramsRestoreFault::InvalidIndexTable

@@ -6,7 +6,7 @@ use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::screening_pass::types::{FieldVocabulary, FileLend};
 use crate::screen::types::{NonAsciiBareWord, ParseRecovery, ProjectionCoverage};
 use ryo_language::NameText;
-use ryo_symbols::FrozenDictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
 
 #[test]
 fn not_lent_produces_complete_lend_state_and_empty_field_projections() {
@@ -15,8 +15,8 @@ fn not_lent_produces_complete_lend_state_and_empty_field_projections() {
     assert_eq!(state.parse, ParseRecovery::Whole);
     assert_eq!(state.completeness.kinds, ProjectionCoverage::Complete);
 
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(instrumentation::Off),
         &FrozenDictionary::default(),
     );
     let mut fields = WordSlice::default();

@@ -30,7 +30,10 @@ use ryo_relations::{
     description::types::RelationName,
     row_writer::types::Missing,
 };
-use ryo_symbols::{BodyMatch, Dictionary, Intern as _, Lookup as _, TextBytes, TextId};
+use ryo_symbols::{
+    intern::types::Dictionary,
+    lookup::types::{BodyMatch, TextBytes, TextId},
+};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead as _, Count, Half, PackedColumn,
     ReservedWords, RowCount, RowNumber, Shape, ShapeColumn, StoredRead as _, TableColumns,
@@ -222,128 +225,6 @@ impl WordTranslationCache {
         }
         self.clear_file();
     }
-
-    /// Synchronizes cached translations with `file_dict` and builds an immutable [`WordMap`]
-    /// snapshot for one validated fill slot.
-    pub(crate) fn snapshot<I>(
-        &mut self,
-        file_dict: &Dictionary<I>,
-        run_dict: &mut Dictionary<I>,
-        reserved: &ReservedWords,
-    ) -> WordMap
-    where
-        I: instrumentation::Instruments,
-    {
-        let base = ryo_symbols::intern::service::base(file_dict);
-        let base_len = u64::from(base.count());
-        let same_base = match &self.base_snapshot {
-            Some(prev) => ryo_symbols::lookup::service::same(prev, base) == BodyMatch::Shared,
-            None => false,
-        };
-        if !same_base {
-            self.base_words.clear();
-            self.base_words
-                .reserve(usize::try_from(base_len).unwrap_or(0_usize));
-            for offset in 0_u64..base_len {
-                let id = TextId::from(u32::try_from(offset).unwrap_or(u32::MAX));
-                let run_id = run_dict.intern(base.text(id));
-                self.base_words.push(Half::from(u32::from(run_id)));
-            }
-            self.base_snapshot = Some(base.clone());
-            self.own_words.clear();
-        }
-        let end = u64::from(file_dict.count());
-        let next_start = base_len.saturating_add(u64::try_from(self.own_words.len()).unwrap_or(0));
-        if end > next_start {
-            for offset in next_start..end {
-                let id = TextId::from(u32::try_from(offset).unwrap_or(u32::MAX));
-                let run_id = run_dict.intern(file_dict.text(id));
-                self.own_words.push(Half::from(u32::from(run_id)));
-            }
-        }
-        let mut map = ryo_table::table::service::word_map(
-            WordRenumbering(&self.base_words),
-            reserved.clone(),
-        );
-        for (idx, &run_half) in self.own_words.iter().enumerate() {
-            let file_offset = base_len.saturating_add(u64::try_from(idx).unwrap_or(0_u64));
-            ryo_table::table::service::own(
-                &mut map,
-                CellWord::from(file_offset),
-                CellWord::from(u64::from(u32::from(run_half))),
-            );
-        }
-        map
-    }
-}
-
-/// Translates one `Symbol` cell word from `copy.src_dict` into `dst_dict`, remapping the absent sentinel.
-fn translate_symbol_cell<S, I>(
-    copy: &GroupTableCopy<'_, S, I>,
-    cell: CellWord,
-    dst_dict: &mut Dictionary<I>,
-) -> CellWord
-where
-    I: instrumentation::Instruments,
-    S: Tables,
-{
-    let raw = u64::from(cell);
-    if raw == NULL_WORD {
-        return cell;
-    }
-    let Ok(src_u32) = u32::try_from(raw) else {
-        return CellWord::from(NULL_WORD);
-    };
-    let src_id = TextId::from(src_u32);
-    if copy.src_absent == AbsentWord::Known(src_id) {
-        return match copy.dst_absent {
-            AbsentWord::Known(dst_id) => CellWord::from(u64::from(u32::from(dst_id))),
-            AbsentWord::Missing => CellWord::from(NULL_WORD),
-        };
-    }
-    let dst_id = dst_dict.intern(copy.src_dict.text(src_id));
-    CellWord::from(u64::from(u32::from(dst_id)))
-}
-
-/// Copies an already-filled table into another group's buffers, translating `Symbol` cells
-/// from the source group's dictionary into the destination group's dictionary without re-filling.
-#[must_use = "Store the translated table in the destination group's cache or named table map."]
-pub(crate) fn copy_table_across_groups<S, I>(
-    copy: &GroupTableCopy<'_, S, I>,
-    dst_buffers: &mut FileBuffers<S>,
-    dst_dict: &mut Dictionary<I>,
-) -> S::Table
-where
-    I: instrumentation::Instruments,
-    S: Tables,
-{
-    let reader = copy.reader_store.read(copy.src_table);
-    let row_count = usize::from(reader.rows());
-    let columns = ryo_table::table::service::columns(copy.shape);
-    let prepared = ryo_operators::run::service::prepare(dst_buffers, copy.shape);
-    let mut writer =
-        ryo_operators::run::service::write(dst_buffers, &prepared, RowCount::from(row_count));
-    if row_count == 0_usize {
-        return writer.finish();
-    }
-    let width = columns.len();
-    let mut row_cells = Vec::with_capacity(width);
-    for row_idx in 0_usize..row_count {
-        row_cells.clear();
-        let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
-        for (col_idx, col) in columns.iter().enumerate() {
-            let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
-            let cell = reader.cell(rn, cn);
-            let translated = if col.kind == CellKind::Symbol {
-                translate_symbol_cell(copy, cell, dst_dict)
-            } else {
-                cell
-            };
-            row_cells.push(translated);
-        }
-        writer.row(&row_cells);
-    }
-    writer.finish()
 }
 
 /// Builds the table [`Shape`] of a language-declared [`FileRelation`].
@@ -431,53 +312,6 @@ where
     }
 }
 
-/// Validates a validated catalog relation fill, binding symbol words on the first nonempty `Symbol`
-/// column and preserving interning before any subsequent extent fault.
-///
-/// # Errors
-///
-/// Returns [`FileRefusal::Provider`] when any `Node`, `Span`, or `File` column violates `bounds`.
-pub(crate) fn validate_and_bind_catalog_fill<S, I>(
-    catalog: &CatalogSnapshot,
-    meta: &CatalogFillMeta<'_>,
-    slot: &S::Validated,
-    words: &mut FillWordState<'_, I>,
-    buffers: &mut FileBuffers<S>,
-) -> Result<S::Table, FileRefusal>
-where
-    I: instrumentation::Instruments,
-    S: Tables,
-{
-    let Some(info) = catalog.info(meta.relation) else {
-        return Ok(ryo_operators::run::service::bound(buffers, slot));
-    };
-    let mut words_bound = false;
-    for (idx, (&kind, &col_name)) in info.kinds.iter().zip(info.column_names.iter()).enumerate() {
-        let col_num = ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
-        let (is_nonempty, fault) = {
-            let raw_reader = ryo_operators::run::service::raw(buffers, slot);
-            let nonempty = usize::from(raw_reader.rows()) > 0_usize;
-            let fault = check_column_extent(kind, col_name, &raw_reader, col_num, meta.bounds);
-            (nonempty, fault)
-        };
-        if kind == CellKind::Symbol && is_nonempty && !words_bound {
-            let map = words
-                .word_cache
-                .snapshot(words.file_dict, words.run_dict, meta.reserved);
-            ryo_operators::run::service::bind_words(buffers, slot, || map);
-            words_bound = true;
-        }
-        if let Some(provider_fault) = fault {
-            return Err(FileRefusal::Provider {
-                language: meta.language.clone(),
-                relation: RelationName::from(<&str>::from(info.name).to_owned()),
-                fault: provider_fault,
-            });
-        }
-    }
-    Ok(ryo_operators::run::service::bound(buffers, slot))
-}
-
 /// Counts lines in a file byte slice: number of `\n` plus one if the last byte is not `\n`.
 #[must_use = "Write the computed line count into the engine line-count relation."]
 pub(crate) fn count_lines(bytes: FileBytes<'_>) -> Count {
@@ -512,421 +346,6 @@ where
         table: writer.finish(),
         partial: Some(partial),
     }
-}
-
-/// Populates the on-demand `filesystem.line` table for `bytes`, stripping LF and CRLF endings.
-fn fill_lines_table<S, I>(
-    file_word: CellWord,
-    bytes: FileBytes<'_>,
-    prepared: &S::Prepared,
-    buffers: &mut FileBuffers<S>,
-    run_words: &mut Dictionary<I>,
-) -> S::Table
-where
-    I: instrumentation::Instruments,
-    S: Tables,
-{
-    let raw: &[u8] = bytes.into();
-    let line_count = usize::from(count_lines(bytes));
-    let mut writer =
-        ryo_operators::run::service::write(buffers, prepared, RowCount::from(line_count));
-    let mut push_line = |line_num: Count, start: Count, end: Count| {
-        let start_idx = usize::from(start);
-        let end_idx = usize::from(end);
-        let line_slice = raw.get(start_idx..end_idx).unwrap_or(&[]);
-        let sym = if core::str::from_utf8(line_slice).is_ok() {
-            run_words.intern(TextBytes::from(line_slice))
-        } else {
-            let normalized = String::from_utf8_lossy(line_slice);
-            run_words.intern(TextBytes::from(normalized.as_bytes()))
-        };
-        let span_start = u32::try_from(start_idx).unwrap_or(u32::MAX);
-        let span_end = u32::try_from(end_idx).unwrap_or(u32::MAX);
-        let span_word = (u64::from(span_start) << 32_u32) | u64::from(span_end);
-        let line_word = u64::try_from(usize::from(line_num)).unwrap_or(u64::MAX);
-        writer.row(&[
-            file_word,
-            CellWord::from(line_word),
-            CellWord::from(span_word),
-            CellWord::from(u64::from(u32::from(sym))),
-        ]);
-    };
-    let mut line_start = 0_usize;
-    let mut line_num = 1_usize;
-    for (idx, &byte) in raw.iter().enumerate() {
-        if byte == b'\n' {
-            let line_end = if idx > line_start && raw.get(idx - 1_usize) == Some(&b'\r') {
-                idx - 1_usize
-            } else {
-                idx
-            };
-            push_line(
-                Count::from(line_num),
-                Count::from(line_start),
-                Count::from(line_end),
-            );
-            line_num = line_num.saturating_add(1_usize);
-            line_start = idx + 1_usize;
-        }
-    }
-    if line_start < raw.len() {
-        push_line(
-            Count::from(line_num),
-            Count::from(line_start),
-            Count::from(raw.len()),
-        );
-    }
-    writer.finish()
-}
-
-/// Synthesizes one built-in engine filesystem relation for the visited file.
-pub(crate) fn fill_engine_relation<S, I>(
-    catalog: &CatalogSnapshot,
-    req: EngineFillRequest<'_>,
-    buffers: &mut FileBuffers<S>,
-    run_words: &mut Dictionary<I>,
-) -> EngineFillResult<S::Table>
-where
-    I: instrumentation::Instruments,
-    S: Tables,
-{
-    let empty_shape = Shape::from(Vec::new());
-    let shape = catalog.shape(req.relation).unwrap_or(&empty_shape);
-    let prepared = ryo_operators::run::service::prepare(buffers, shape);
-    let file_word = CellWord::from(u64::from(u32::from(req.file_id)));
-    match req.kind {
-        EngineRelationKind::File => match req.read {
-            FileRead::Available { .. } | FileRead::Unreadable(_) => {
-                let mut writer =
-                    ryo_operators::run::service::write(buffers, &prepared, RowCount::from(1_usize));
-                writer.row(&[file_word]);
-                EngineFillResult {
-                    table: writer.finish(),
-                    partial: None,
-                }
-            }
-            FileRead::Missing(reason) => {
-                empty_with_partial(buffers, &prepared, req.relation, reason)
-            }
-        },
-        EngineRelationKind::Executable => match req.executable {
-            Ok(perm) => {
-                let flag = u64::from(perm == ExecutablePermission::Executable);
-                let mut writer =
-                    ryo_operators::run::service::write(buffers, &prepared, RowCount::from(1_usize));
-                writer.row(&[file_word, CellWord::from(flag)]);
-                EngineFillResult {
-                    table: writer.finish(),
-                    partial: None,
-                }
-            }
-            Err(failure) => empty_with_partial(buffers, &prepared, req.relation, failure),
-        },
-        EngineRelationKind::Line => match req.read {
-            FileRead::Available { bytes, .. } => EngineFillResult {
-                table: fill_lines_table(file_word, bytes, &prepared, buffers, run_words),
-                partial: None,
-            },
-            FileRead::Missing(reason) | FileRead::Unreadable(reason) => {
-                empty_with_partial(buffers, &prepared, req.relation, reason)
-            }
-        },
-        EngineRelationKind::LineCount => match req.read {
-            FileRead::Available { bytes, .. } => {
-                let lines = u64::try_from(usize::from(count_lines(bytes))).unwrap_or(u64::MAX);
-                let mut writer =
-                    ryo_operators::run::service::write(buffers, &prepared, RowCount::from(1_usize));
-                writer.row(&[file_word, CellWord::from(lines)]);
-                EngineFillResult {
-                    table: writer.finish(),
-                    partial: None,
-                }
-            }
-            FileRead::Missing(reason) | FileRead::Unreadable(reason) => {
-                empty_with_partial(buffers, &prepared, req.relation, reason)
-            }
-        },
-        EngineRelationKind::ReadFailure => match req.read {
-            FileRead::Available { .. } => {
-                let writer =
-                    ryo_operators::run::service::write(buffers, &prepared, RowCount::from(0_usize));
-                EngineFillResult {
-                    table: writer.finish(),
-                    partial: None,
-                }
-            }
-            FileRead::Missing(reason) | FileRead::Unreadable(reason) => {
-                let sym = run_words.intern(TextBytes::from(reason.as_ref().as_bytes()));
-                let mut writer =
-                    ryo_operators::run::service::write(buffers, &prepared, RowCount::from(1_usize));
-                writer.row(&[
-                    file_word,
-                    CellWord::from(u64::from(u32::from(sym))),
-                    CellWord::from(0_u64),
-                ]);
-                EngineFillResult {
-                    table: writer.finish(),
-                    partial: None,
-                }
-            }
-        },
-    }
-}
-
-/// Materializes and packs each unique [`HostSource`] in `referenced` once into sendable
-/// `S::Packed` tables, interning text into `words` so every worker shares exact `TextId`s and
-/// cell buffers without repeating `HostTables::fill`.
-pub(crate) fn fill_shared_host_tables<S, H, I>(
-    referenced: &[HostSource],
-    suppliers: &[H],
-    store: &mut S,
-    words: &mut Dictionary<I>,
-) -> BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>>
-where
-    I: instrumentation::Instruments,
-    S: Tables,
-    H: HostTables,
-{
-    let mut results: BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>> =
-        BTreeMap::new();
-    for &source in referenced {
-        if results.contains_key(&source) {
-            continue;
-        }
-        let supplier_idx = usize::from(source.supplier);
-        let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
-        let result = match suppliers.get(supplier_idx) {
-            Some(host) => match host.shapes().get(table_idx) {
-                Some(shape) => {
-                    let prepared = store.prepare(shape);
-                    let mut filler = store.write_filled(&prepared);
-                    match host.fill(source.table, words, &mut filler) {
-                        Ok(()) => match store.filled(filler) {
-                            Ok(validated) => {
-                                let table = store.bound(&validated);
-                                let width = ryo_table::table::service::columns(shape).len();
-                                let mut cols = Vec::with_capacity(width);
-                                cols.resize_with(width, || PackedColumn::Original);
-                                let packed = store
-                                    .pack(&table, CellWord::from(0_u64), cols)
-                                    .map_err(FileRefusal::Table);
-                                store.release(table);
-                                packed.map(|block| PackedHostTable {
-                                    shape: shape.clone(),
-                                    packed: block,
-                                })
-                            }
-                            Err(table_err) => Err(FileRefusal::Table(table_err)),
-                        },
-                        Err(refusal) => Err(refusal),
-                    }
-                }
-                None => Err(FileRefusal::Operator(
-                    ryo_operators::OperatorFault::MissingInput,
-                )),
-            },
-            None => Err(FileRefusal::Operator(
-                ryo_operators::OperatorFault::MissingInput,
-            )),
-        };
-        let _old = results.insert(source, result);
-    }
-    results
-}
-
-/// Fills only the [`HostSource`] tables referenced by this worker job, retaining per-source
-/// refusals for dependent bindings without aborting unrelated bindings.
-#[cfg(test)]
-pub(crate) fn fill_job_host_tables<S, H, I>(
-    referenced: &[HostSource],
-    suppliers: &[H],
-    buffers: &mut FileBuffers<S>,
-    words: &mut Dictionary<I>,
-) -> BTreeMap<HostSource, Result<S::Table, FileRefusal>>
-where
-    I: instrumentation::Instruments,
-    S: Tables,
-    H: HostTables,
-{
-    let mut results: BTreeMap<HostSource, Result<S::Table, FileRefusal>> = BTreeMap::new();
-    for &source in referenced {
-        if results.contains_key(&source) {
-            continue;
-        }
-        let supplier_idx = usize::from(source.supplier);
-        let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
-        let result = match suppliers.get(supplier_idx) {
-            Some(host) => match host.shapes().get(table_idx) {
-                Some(shape) => {
-                    let prepared = ryo_operators::run::service::prepare(buffers, shape);
-                    let mut filler = ryo_operators::run::service::write_filled(buffers, &prepared);
-                    match host.fill(source.table, words, &mut filler) {
-                        Ok(()) => match ryo_operators::run::service::filled(buffers, filler) {
-                            Ok(validated) => {
-                                Ok(ryo_operators::run::service::bound(buffers, &validated))
-                            }
-                            Err(table_err) => Err(FileRefusal::Table(table_err)),
-                        },
-                        Err(refusal) => Err(refusal),
-                    }
-                }
-                None => Err(FileRefusal::Operator(
-                    ryo_operators::OperatorFault::MissingInput,
-                )),
-            },
-            None => Err(FileRefusal::Operator(
-                ryo_operators::OperatorFault::MissingInput,
-            )),
-        };
-        let _old = results.insert(source, result);
-    }
-    results
-}
-
-/// Validates one named relation filler against `ctx.bounds`, binding words on its first symbol column.
-fn finish_named_schema<S, I>(
-    schema: &FileRelation,
-    rel_name: RelationName,
-    filler: S::Filler,
-    ctx: &NamedReadContext<'_>,
-    reserved: &ReservedWords,
-    words: &mut FillWordState<'_, I>,
-    buffers: &mut FileBuffers<S>,
-) -> Result<S::Table, FileRefusal>
-where
-    I: instrumentation::Instruments,
-    S: Tables,
-{
-    let validated = ryo_operators::run::service::filled(buffers, filler).map_err(|table_err| {
-        FileRefusal::Fill {
-            relation: rel_name.clone(),
-            error: table_err,
-        }
-    })?;
-    let mut words_bound = false;
-    for (idx, col) in schema.columns.iter().enumerate() {
-        let col_num = ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
-        let (nonempty, fault) = {
-            let raw_reader = ryo_operators::run::service::raw(buffers, &validated);
-            let nonempty = usize::from(raw_reader.rows()) > 0_usize;
-            let fault = check_column_extent(col.kind, col.name, &raw_reader, col_num, ctx.bounds);
-            (nonempty, fault)
-        };
-        if col.kind == CellKind::Symbol && nonempty && !words_bound {
-            let map = words
-                .word_cache
-                .snapshot(words.file_dict, words.run_dict, reserved);
-            ryo_operators::run::service::bind_words(buffers, &validated, || map);
-            words_bound = true;
-        }
-        if let Some(found) = fault {
-            return Err(FileRefusal::Provider {
-                language: ctx.language.clone(),
-                relation: rel_name,
-                fault: found,
-            });
-        }
-    }
-    Ok(ryo_operators::run::service::bound(buffers, &validated))
-}
-
-/// Reads all surviving language-declared named relations once in name order, retaining separate
-/// results, errors, and partials per schema.
-pub(crate) fn read_named_tables<S, F, I>(
-    facts: &mut F,
-    ctx: &NamedReadContext<'_>,
-    state: &mut NamedReadBuffers<'_, S, I>,
-) -> NamedReadResult<S::Table>
-where
-    I: instrumentation::Instruments,
-    S: Tables,
-    F: FactAccess<I>,
-{
-    let mut out = NamedReadResult::default();
-    if ctx.schemas.is_empty() {
-        return out;
-    }
-    let mut fillers = Vec::with_capacity(ctx.schemas.len());
-    for schema in ctx.schemas {
-        let shape = named_shape(schema);
-        let prepared = ryo_operators::run::service::prepare(state.buffers, &shape);
-        fillers.push(ryo_operators::run::service::write_filled(
-            state.buffers,
-            &prepared,
-        ));
-    }
-    let request = NamedRequest {
-        relations: ctx.schemas,
-        words: state.named_words,
-    };
-    let answers = facts.named(request, &mut fillers);
-    if answers.len() != ctx.schemas.len() {
-        for schema in ctx.schemas {
-            let rel_name = RelationName::from(<&str>::from(schema.name).to_owned());
-            out.errors.push(NamedEntry {
-                relation: rel_name.clone(),
-                value: FileRefusal::Relation {
-                    relation: rel_name,
-                    cause: PartialCause::from(WRONG_NAMED_TABLE_COUNT.to_owned()),
-                },
-            });
-        }
-        return out;
-    }
-    for ((schema, filler), answer) in ctx.schemas.iter().zip(fillers).zip(answers) {
-        let rel_name = RelationName::from(<&str>::from(schema.name).to_owned());
-        let rows_status = match answer {
-            Ok(status) => status,
-            Err(err) => {
-                out.errors.push(NamedEntry {
-                    relation: rel_name.clone(),
-                    value: FileRefusal::Relation {
-                        relation: rel_name,
-                        cause: PartialCause::from(err.to_string()),
-                    },
-                });
-                continue;
-            }
-        };
-        if let FileRows::Partial(message) = rows_status {
-            out.partials.push(NamedEntry {
-                relation: rel_name.clone(),
-                value: PartialRead::named(
-                    rel_name.clone(),
-                    PartialCause::from(message.as_ref().to_owned()),
-                    Missing::Any,
-                ),
-            });
-        }
-        let mut word_state = FillWordState {
-            file_dict: state.named_words,
-            run_dict: state.run_words,
-            word_cache: state.named_cache,
-        };
-        match finish_named_schema(
-            schema,
-            rel_name.clone(),
-            filler,
-            ctx,
-            state.reserved,
-            &mut word_state,
-            state.buffers,
-        ) {
-            Ok(table) => {
-                out.tables.push(NamedEntry {
-                    relation: rel_name,
-                    value: table,
-                });
-            }
-            Err(refusal) => {
-                out.errors.push(NamedEntry {
-                    relation: rel_name,
-                    value: refusal,
-                });
-            }
-        }
-    }
-    out
 }
 
 /// Catalog for resolving named relations and freezing worker metadata.
@@ -964,5 +383,651 @@ where
         name: NameRef<'_>,
     ) -> ryo_relations::catalog::types::RelationLookup {
         self.catalog.relation_named(name)
+    }
+}
+
+/// Bind spelling translation for this worker's file relations.
+#[derive(Debug)]
+pub(crate) struct RelationWords<D> {
+    /// Resolve spellings in a worker dictionary.
+    pub(crate) dictionaries: D,
+}
+impl<D: ryo_symbols::intern::interface::InternServicePort> RelationWords<D> {
+    /// Fill the selected host columns with this worker's dictionary numbering.
+    pub(crate) fn fill_host<'a>(
+        &self,
+        columns: Result<
+            impl Iterator<Item = impl ExactSizeIterator<Item = super::types::HostValue<'a>>>,
+            FileRefusal,
+        >,
+        words: &mut Dictionary,
+        fill: &mut impl ryo_table::TableFill,
+    ) -> Result<(), FileRefusal> {
+        for column in columns? {
+            let mut cells = fill.take();
+            cells.clear();
+            cells.reserve(column.len());
+            for value in column {
+                cells.push(match value {
+                    super::types::HostValue::Word(word) => word,
+                    super::types::HostValue::Text(text) => {
+                        CellWord::from(u64::from(u32::from(self.dictionaries.intern(words, text))))
+                    }
+                });
+            }
+            fill.column(cells);
+        }
+        Ok(())
+    }
+    /// Materializes and packs each unique [`HostSource`] in `referenced` once into sendable
+    /// `S::Packed` tables, interning text into `words` so every worker shares exact `TextId`s and
+    /// cell buffers without repeating `HostTables::columns`.
+    pub(crate) fn fill_shared_host_tables<S, H>(
+        &self,
+        referenced: &[HostSource],
+        suppliers: &[H],
+        store: &mut S,
+        words: &mut Dictionary,
+    ) -> BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>>
+    where
+        S: Tables,
+        H: HostTables,
+    {
+        let mut results: BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>> =
+            BTreeMap::new();
+        for &source in referenced {
+            if results.contains_key(&source) {
+                continue;
+            }
+            let supplier_idx = usize::from(source.supplier);
+            let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
+            let result = match suppliers.get(supplier_idx) {
+                Some(host) => match host.shapes().get(table_idx) {
+                    Some(shape) => {
+                        let prepared = store.prepare(shape);
+                        let mut filler = store.write_filled(&prepared);
+                        match self.fill_host(host.columns(source.table), words, &mut filler) {
+                            Ok(()) => match store.filled(filler) {
+                                Ok(validated) => {
+                                    let table = store.bound(&validated);
+                                    let width = ryo_table::table::service::columns(shape).len();
+                                    let mut cols = Vec::with_capacity(width);
+                                    cols.resize_with(width, || PackedColumn::Original);
+                                    let packed = store
+                                        .pack(&table, CellWord::from(0_u64), cols)
+                                        .map_err(FileRefusal::Table);
+                                    store.release(table);
+                                    packed.map(|block| PackedHostTable {
+                                        shape: shape.clone(),
+                                        packed: block,
+                                    })
+                                }
+                                Err(table_err) => Err(FileRefusal::Table(table_err)),
+                            },
+                            Err(refusal) => Err(refusal),
+                        }
+                    }
+                    None => Err(FileRefusal::Operator(
+                        ryo_operators::OperatorFault::MissingInput,
+                    )),
+                },
+                None => Err(FileRefusal::Operator(
+                    ryo_operators::OperatorFault::MissingInput,
+                )),
+            };
+            let _old = results.insert(source, result);
+        }
+        results
+    }
+
+    /// Fills only the [`HostSource`] tables referenced by this worker job, retaining per-source
+    /// refusals for dependent bindings without aborting unrelated bindings.
+    #[cfg(test)]
+    pub(crate) fn fill_job_host_tables<S, H>(
+        &self,
+        referenced: &[HostSource],
+        suppliers: &[H],
+        buffers: &mut FileBuffers<S>,
+        words: &mut Dictionary,
+    ) -> BTreeMap<HostSource, Result<S::Table, FileRefusal>>
+    where
+        S: Tables,
+        H: HostTables,
+    {
+        let mut results: BTreeMap<HostSource, Result<S::Table, FileRefusal>> = BTreeMap::new();
+        for &source in referenced {
+            if results.contains_key(&source) {
+                continue;
+            }
+            let supplier_idx = usize::from(source.supplier);
+            let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
+            let result = match suppliers.get(supplier_idx) {
+                Some(host) => match host.shapes().get(table_idx) {
+                    Some(shape) => {
+                        let prepared = ryo_operators::run::service::prepare(buffers, shape);
+                        let mut filler =
+                            ryo_operators::run::service::write_filled(buffers, &prepared);
+                        match self.fill_host(host.columns(source.table), words, &mut filler) {
+                            Ok(()) => match ryo_operators::run::service::filled(buffers, filler) {
+                                Ok(validated) => {
+                                    Ok(ryo_operators::run::service::bound(buffers, &validated))
+                                }
+                                Err(table_err) => Err(FileRefusal::Table(table_err)),
+                            },
+                            Err(refusal) => Err(refusal),
+                        }
+                    }
+                    None => Err(FileRefusal::Operator(
+                        ryo_operators::OperatorFault::MissingInput,
+                    )),
+                },
+                None => Err(FileRefusal::Operator(
+                    ryo_operators::OperatorFault::MissingInput,
+                )),
+            };
+            let _old = results.insert(source, result);
+        }
+        results
+    }
+    /// Install the selected dictionary operations once.
+    pub(crate) fn new(dictionaries: D) -> Self {
+        Self { dictionaries }
+    }
+    /// Synchronizes cached translations with `file_dict` and builds an immutable [`WordMap`]
+    /// snapshot for one validated fill slot.
+    pub(crate) fn snapshot(
+        &self,
+        cache: &mut WordTranslationCache,
+        file_dict: &Dictionary,
+        run_dict: &mut Dictionary,
+        reserved: &ReservedWords,
+    ) -> WordMap
+where {
+        let base = file_dict.as_ref();
+        let base_len = u64::from(ryo_symbols::lookup::types::TextCount::from(base));
+        let same_base = match &cache.base_snapshot {
+            Some(prev) => BodyMatch::from((prev, base)) == BodyMatch::Shared,
+            None => false,
+        };
+        if !same_base {
+            cache.base_words.clear();
+            cache
+                .base_words
+                .reserve(usize::try_from(base_len).unwrap_or(0_usize));
+            for offset in 0_u64..base_len {
+                let id = TextId::from(u32::try_from(offset).unwrap_or(u32::MAX));
+                let run_id = self
+                    .dictionaries
+                    .intern(run_dict, TextBytes::from(&base[id]));
+                cache.base_words.push(Half::from(u32::from(run_id)));
+            }
+            cache.base_snapshot = Some(base.clone());
+            cache.own_words.clear();
+        }
+        let end = u64::from(ryo_symbols::lookup::types::TextCount::from(file_dict));
+        let next_start = base_len.saturating_add(u64::try_from(cache.own_words.len()).unwrap_or(0));
+        if end > next_start {
+            for offset in next_start..end {
+                let id = TextId::from(u32::try_from(offset).unwrap_or(u32::MAX));
+                let run_id = self
+                    .dictionaries
+                    .intern(run_dict, TextBytes::from(&file_dict[id]));
+                cache.own_words.push(Half::from(u32::from(run_id)));
+            }
+        }
+        let mut map = ryo_table::table::service::word_map(
+            WordRenumbering(&cache.base_words),
+            reserved.clone(),
+        );
+        for (idx, &run_half) in cache.own_words.iter().enumerate() {
+            let file_offset = base_len.saturating_add(u64::try_from(idx).unwrap_or(0_u64));
+            ryo_table::table::service::own(
+                &mut map,
+                CellWord::from(file_offset),
+                CellWord::from(u64::from(u32::from(run_half))),
+            );
+        }
+        map
+    }
+    /// Translates one `Symbol` cell word from `copy.src_dict` into `dst_dict`, remapping the absent sentinel.
+    fn translate_symbol_cell<S>(
+        &self,
+        copy: &GroupTableCopy<'_, S>,
+        cell: CellWord,
+        dst_dict: &mut Dictionary,
+    ) -> CellWord
+    where
+        S: Tables,
+    {
+        let raw = u64::from(cell);
+        if raw == NULL_WORD {
+            return cell;
+        }
+        let Ok(src_u32) = u32::try_from(raw) else {
+            return CellWord::from(NULL_WORD);
+        };
+        let src_id = TextId::from(src_u32);
+        if copy.src_absent == AbsentWord::Known(src_id) {
+            return match copy.dst_absent {
+                AbsentWord::Known(dst_id) => CellWord::from(u64::from(u32::from(dst_id))),
+                AbsentWord::Missing => CellWord::from(NULL_WORD),
+            };
+        }
+        let dst_id = self
+            .dictionaries
+            .intern(dst_dict, TextBytes::from(&copy.src_dict[src_id]));
+        CellWord::from(u64::from(u32::from(dst_id)))
+    }
+    /// Copies an already-filled table into another group's buffers, translating `Symbol` cells
+    /// from the source group's dictionary into the destination group's dictionary without re-filling.
+    #[must_use = "Store the translated table in the destination group's cache or named table map."]
+    pub(crate) fn copy_table_across_groups<S>(
+        &self,
+        copy: &GroupTableCopy<'_, S>,
+        dst_buffers: &mut FileBuffers<S>,
+        dst_dict: &mut Dictionary,
+    ) -> S::Table
+    where
+        S: Tables,
+    {
+        let reader = copy.reader_store.read(copy.src_table);
+        let row_count = usize::from(reader.rows());
+        let columns = ryo_table::table::service::columns(copy.shape);
+        let prepared = ryo_operators::run::service::prepare(dst_buffers, copy.shape);
+        let mut writer =
+            ryo_operators::run::service::write(dst_buffers, &prepared, RowCount::from(row_count));
+        if row_count == 0_usize {
+            return writer.finish();
+        }
+        let width = columns.len();
+        let mut row_cells = Vec::with_capacity(width);
+        for row_idx in 0_usize..row_count {
+            row_cells.clear();
+            let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+            for (col_idx, col) in columns.iter().enumerate() {
+                let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                let cell = reader.cell(rn, cn);
+                let translated = if col.kind == CellKind::Symbol {
+                    self.translate_symbol_cell(copy, cell, dst_dict)
+                } else {
+                    cell
+                };
+                row_cells.push(translated);
+            }
+            writer.row(&row_cells);
+        }
+        writer.finish()
+    }
+    /// Validates a validated catalog relation fill, binding symbol words on the first nonempty `Symbol`
+    /// column and preserving interning before any subsequent extent fault.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileRefusal::Provider`] when any `Node`, `Span`, or `File` column violates `bounds`.
+    pub(crate) fn validate_and_bind_catalog_fill<S>(
+        &self,
+        catalog: &CatalogSnapshot,
+        meta: &CatalogFillMeta<'_>,
+        slot: &S::Validated,
+        words: &mut FillWordState<'_>,
+        buffers: &mut FileBuffers<S>,
+    ) -> Result<S::Table, FileRefusal>
+    where
+        S: Tables,
+    {
+        let Some(info) = catalog.info(meta.relation) else {
+            return Ok(ryo_operators::run::service::bound(buffers, slot));
+        };
+        let mut words_bound = false;
+        for (idx, (&kind, &col_name)) in info.kinds.iter().zip(info.column_names.iter()).enumerate()
+        {
+            let col_num = ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            let (is_nonempty, fault) = {
+                let raw_reader = ryo_operators::run::service::raw(buffers, slot);
+                let nonempty = usize::from(raw_reader.rows()) > 0_usize;
+                let fault = check_column_extent(kind, col_name, &raw_reader, col_num, meta.bounds);
+                (nonempty, fault)
+            };
+            if kind == CellKind::Symbol && is_nonempty && !words_bound {
+                let map = self.snapshot(
+                    words.word_cache,
+                    words.file_dict,
+                    words.run_dict,
+                    meta.reserved,
+                );
+                ryo_operators::run::service::bind_words(buffers, slot, || map);
+                words_bound = true;
+            }
+            if let Some(provider_fault) = fault {
+                return Err(FileRefusal::Provider {
+                    language: meta.language.clone(),
+                    relation: RelationName::from(<&str>::from(info.name).to_owned()),
+                    fault: provider_fault,
+                });
+            }
+        }
+        Ok(ryo_operators::run::service::bound(buffers, slot))
+    }
+    /// Populates the on-demand `filesystem.line` table for `bytes`, stripping LF and CRLF endings.
+    fn fill_lines_table<S>(
+        &self,
+        file_word: CellWord,
+        bytes: FileBytes<'_>,
+        prepared: &S::Prepared,
+        buffers: &mut FileBuffers<S>,
+        run_words: &mut Dictionary,
+    ) -> S::Table
+    where
+        S: Tables,
+    {
+        let raw: &[u8] = bytes.into();
+        let line_count = usize::from(count_lines(bytes));
+        let mut writer =
+            ryo_operators::run::service::write(buffers, prepared, RowCount::from(line_count));
+        let mut push_line = |line_num: Count, start: Count, end: Count| {
+            let start_idx = usize::from(start);
+            let end_idx = usize::from(end);
+            let line_slice = raw.get(start_idx..end_idx).unwrap_or(&[]);
+            let sym = if core::str::from_utf8(line_slice).is_ok() {
+                self.dictionaries
+                    .intern(run_words, TextBytes::from(line_slice))
+            } else {
+                let normalized = String::from_utf8_lossy(line_slice);
+                self.dictionaries
+                    .intern(run_words, TextBytes::from(normalized.as_bytes()))
+            };
+            let span_start = u32::try_from(start_idx).unwrap_or(u32::MAX);
+            let span_end = u32::try_from(end_idx).unwrap_or(u32::MAX);
+            let span_word = (u64::from(span_start) << 32_u32) | u64::from(span_end);
+            let line_word = u64::try_from(usize::from(line_num)).unwrap_or(u64::MAX);
+            writer.row(&[
+                file_word,
+                CellWord::from(line_word),
+                CellWord::from(span_word),
+                CellWord::from(u64::from(u32::from(sym))),
+            ]);
+        };
+        let mut line_start = 0_usize;
+        let mut line_num = 1_usize;
+        for (idx, &byte) in raw.iter().enumerate() {
+            if byte == b'\n' {
+                let line_end = if idx > line_start && raw.get(idx - 1_usize) == Some(&b'\r') {
+                    idx - 1_usize
+                } else {
+                    idx
+                };
+                push_line(
+                    Count::from(line_num),
+                    Count::from(line_start),
+                    Count::from(line_end),
+                );
+                line_num = line_num.saturating_add(1_usize);
+                line_start = idx + 1_usize;
+            }
+        }
+        if line_start < raw.len() {
+            push_line(
+                Count::from(line_num),
+                Count::from(line_start),
+                Count::from(raw.len()),
+            );
+        }
+        writer.finish()
+    }
+    /// Synthesizes one built-in engine filesystem relation for the visited file.
+    pub(crate) fn fill_engine_relation<S>(
+        &self,
+        catalog: &CatalogSnapshot,
+        req: EngineFillRequest<'_>,
+        buffers: &mut FileBuffers<S>,
+        run_words: &mut Dictionary,
+    ) -> EngineFillResult<S::Table>
+    where
+        S: Tables,
+    {
+        let empty_shape = Shape::from(Vec::new());
+        let shape = catalog.shape(req.relation).unwrap_or(&empty_shape);
+        let prepared = ryo_operators::run::service::prepare(buffers, shape);
+        let file_word = CellWord::from(u64::from(u32::from(req.file_id)));
+        match req.kind {
+            EngineRelationKind::File => match req.read {
+                FileRead::Available { .. } | FileRead::Unreadable(_) => {
+                    let mut writer = ryo_operators::run::service::write(
+                        buffers,
+                        &prepared,
+                        RowCount::from(1_usize),
+                    );
+                    writer.row(&[file_word]);
+                    EngineFillResult {
+                        table: writer.finish(),
+                        partial: None,
+                    }
+                }
+                FileRead::Missing(reason) => {
+                    empty_with_partial(buffers, &prepared, req.relation, reason)
+                }
+            },
+            EngineRelationKind::Executable => match req.executable {
+                Ok(perm) => {
+                    let flag = u64::from(perm == ExecutablePermission::Executable);
+                    let mut writer = ryo_operators::run::service::write(
+                        buffers,
+                        &prepared,
+                        RowCount::from(1_usize),
+                    );
+                    writer.row(&[file_word, CellWord::from(flag)]);
+                    EngineFillResult {
+                        table: writer.finish(),
+                        partial: None,
+                    }
+                }
+                Err(failure) => empty_with_partial(buffers, &prepared, req.relation, failure),
+            },
+            EngineRelationKind::Line => match req.read {
+                FileRead::Available { bytes, .. } => EngineFillResult {
+                    table: self.fill_lines_table(file_word, bytes, &prepared, buffers, run_words),
+                    partial: None,
+                },
+                FileRead::Missing(reason) | FileRead::Unreadable(reason) => {
+                    empty_with_partial(buffers, &prepared, req.relation, reason)
+                }
+            },
+            EngineRelationKind::LineCount => match req.read {
+                FileRead::Available { bytes, .. } => {
+                    let lines = u64::try_from(usize::from(count_lines(bytes))).unwrap_or(u64::MAX);
+                    let mut writer = ryo_operators::run::service::write(
+                        buffers,
+                        &prepared,
+                        RowCount::from(1_usize),
+                    );
+                    writer.row(&[file_word, CellWord::from(lines)]);
+                    EngineFillResult {
+                        table: writer.finish(),
+                        partial: None,
+                    }
+                }
+                FileRead::Missing(reason) | FileRead::Unreadable(reason) => {
+                    empty_with_partial(buffers, &prepared, req.relation, reason)
+                }
+            },
+            EngineRelationKind::ReadFailure => match req.read {
+                FileRead::Available { .. } => {
+                    let writer = ryo_operators::run::service::write(
+                        buffers,
+                        &prepared,
+                        RowCount::from(0_usize),
+                    );
+                    EngineFillResult {
+                        table: writer.finish(),
+                        partial: None,
+                    }
+                }
+                FileRead::Missing(reason) | FileRead::Unreadable(reason) => {
+                    let sym = self
+                        .dictionaries
+                        .intern(run_words, TextBytes::from(reason.as_ref().as_bytes()));
+                    let mut writer = ryo_operators::run::service::write(
+                        buffers,
+                        &prepared,
+                        RowCount::from(1_usize),
+                    );
+                    writer.row(&[
+                        file_word,
+                        CellWord::from(u64::from(u32::from(sym))),
+                        CellWord::from(0_u64),
+                    ]);
+                    EngineFillResult {
+                        table: writer.finish(),
+                        partial: None,
+                    }
+                }
+            },
+        }
+    }
+    /// Validates one named relation filler against `ctx.bounds`, binding words on its first symbol column.
+    fn finish_named_schema<S>(
+        &self,
+        schema: &FileRelation,
+        rel_name: RelationName,
+        filler: S::Filler,
+        ctx: &NamedReadContext<'_>,
+        reserved: &ReservedWords,
+        words: &mut FillWordState<'_>,
+        buffers: &mut FileBuffers<S>,
+    ) -> Result<S::Table, FileRefusal>
+    where
+        S: Tables,
+    {
+        let validated =
+            ryo_operators::run::service::filled(buffers, filler).map_err(|table_err| {
+                FileRefusal::Fill {
+                    relation: rel_name.clone(),
+                    error: table_err,
+                }
+            })?;
+        let mut words_bound = false;
+        for (idx, col) in schema.columns.iter().enumerate() {
+            let col_num = ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            let (nonempty, fault) = {
+                let raw_reader = ryo_operators::run::service::raw(buffers, &validated);
+                let nonempty = usize::from(raw_reader.rows()) > 0_usize;
+                let fault =
+                    check_column_extent(col.kind, col.name, &raw_reader, col_num, ctx.bounds);
+                (nonempty, fault)
+            };
+            if col.kind == CellKind::Symbol && nonempty && !words_bound {
+                let map =
+                    self.snapshot(words.word_cache, words.file_dict, words.run_dict, reserved);
+                ryo_operators::run::service::bind_words(buffers, &validated, || map);
+                words_bound = true;
+            }
+            if let Some(found) = fault {
+                return Err(FileRefusal::Provider {
+                    language: ctx.language.clone(),
+                    relation: rel_name,
+                    fault: found,
+                });
+            }
+        }
+        Ok(ryo_operators::run::service::bound(buffers, &validated))
+    }
+    /// Reads all surviving language-declared named relations once in name order, retaining separate
+    /// results, errors, and partials per schema.
+    pub(crate) fn read_named_tables<S, F, I>(
+        &self,
+        facts: &mut F,
+        ctx: &NamedReadContext<'_>,
+        state: &mut NamedReadBuffers<'_, S>,
+    ) -> NamedReadResult<S::Table>
+    where
+        I: instrumentation::Instruments,
+        S: Tables,
+        F: FactAccess<I>,
+    {
+        let mut out = NamedReadResult::default();
+        if ctx.schemas.is_empty() {
+            return out;
+        }
+        let mut fillers = Vec::with_capacity(ctx.schemas.len());
+        for schema in ctx.schemas {
+            let shape = named_shape(schema);
+            let prepared = ryo_operators::run::service::prepare(state.buffers, &shape);
+            fillers.push(ryo_operators::run::service::write_filled(
+                state.buffers,
+                &prepared,
+            ));
+        }
+        let request = NamedRequest {
+            relations: ctx.schemas,
+            words: state.named_words,
+        };
+        let answers = facts.named(request, &mut fillers);
+        if answers.len() != ctx.schemas.len() {
+            for schema in ctx.schemas {
+                let rel_name = RelationName::from(<&str>::from(schema.name).to_owned());
+                out.errors.push(NamedEntry {
+                    relation: rel_name.clone(),
+                    value: FileRefusal::Relation {
+                        relation: rel_name,
+                        cause: PartialCause::from(WRONG_NAMED_TABLE_COUNT.to_owned()),
+                    },
+                });
+            }
+            return out;
+        }
+        for ((schema, filler), answer) in ctx.schemas.iter().zip(fillers).zip(answers) {
+            let rel_name = RelationName::from(<&str>::from(schema.name).to_owned());
+            let rows_status = match answer {
+                Ok(status) => status,
+                Err(err) => {
+                    out.errors.push(NamedEntry {
+                        relation: rel_name.clone(),
+                        value: FileRefusal::Relation {
+                            relation: rel_name,
+                            cause: PartialCause::from(err.to_string()),
+                        },
+                    });
+                    continue;
+                }
+            };
+            if let FileRows::Partial(message) = rows_status {
+                out.partials.push(NamedEntry {
+                    relation: rel_name.clone(),
+                    value: PartialRead::named(
+                        rel_name.clone(),
+                        PartialCause::from(message.as_ref().to_owned()),
+                        Missing::Any,
+                    ),
+                });
+            }
+            let mut word_state = FillWordState {
+                file_dict: state.named_words,
+                run_dict: state.run_words,
+                word_cache: state.named_cache,
+            };
+            match self.finish_named_schema(
+                schema,
+                rel_name.clone(),
+                filler,
+                ctx,
+                state.reserved,
+                &mut word_state,
+                state.buffers,
+            ) {
+                Ok(table) => {
+                    out.tables.push(NamedEntry {
+                        relation: rel_name,
+                        value: table,
+                    });
+                }
+                Err(refusal) => {
+                    out.errors.push(NamedEntry {
+                        relation: rel_name,
+                        value: refusal,
+                    });
+                }
+            }
+        }
+        out
     }
 }
