@@ -1,8 +1,6 @@
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
 
 use super::contract::{KindName, KindSample, Sample, SampleText, Why};
-use crate::domain::extras::constants::DECODING;
-use crate::domain::extras::fixtures::content;
 use crate::domain::extras::types::{Content, Extra};
 use crate::domain::nodes::constants::STRUCTURE;
 use crate::domain::nodes::types::Node;
@@ -64,6 +62,19 @@ const fn token(token: Token) -> Sample {
     }
 }
 
+/// What the decoding drops.
+const DECODING: &str =
+    "a byte order mark, which the decoding drops: `syntax_tree` holds it as it stands";
+
+/// What `extra` is to the readers.
+#[must_use = "discarding the returned value drops computed data"]
+const fn content(extra: Extra) -> Content {
+    match extra {
+        Extra::Comment => Content::Read,
+        Extra::ByteOrderMark | Extra::Error => Content::Kept,
+    }
+}
+
 /// How the language shows an extra: a comment by its source, and why no relation reads the others.
 const fn extra(extra: Extra) -> Sample {
     match (extra, content(extra)) {
@@ -82,5 +93,49 @@ pub(crate) const fn sample(kind: Kind) -> Sample {
         Kind::Node(each) => node(each),
         Kind::Token(each) => token(each),
         Kind::Extra(each) => extra(each),
+    }
+}
+
+/// Verify the classification that selects each extra kind sample.
+#[cfg(test)]
+mod extra_cases {
+
+    use super::{Content, Extra, content};
+
+    use crate::cases::{Case, CaseName, Expect, Word, run};
+
+    /// An extra.
+    type Input = Extra;
+    /// What it is to the readers.
+    type Value = Content;
+    /// Infallible unit test.
+    type Failure = ();
+
+    /// The rows of this part's cases.
+    const CASES: &[Case<Input, Value, Failure>] = &[
+        Case {
+            name: CaseName("a_comment_is_read"),
+            word: Word::Succeeds,
+            input: || Extra::Comment,
+            expect: Expect::Value(Content::Read),
+        },
+        Case {
+            name: CaseName("a_byte_order_mark_is_kept"),
+            word: Word::Succeeds,
+            input: || Extra::ByteOrderMark,
+            expect: Expect::Value(Content::Kept),
+        },
+    ];
+
+    /// Runs the extras content classifier.
+    const fn subject(extra: Input) -> Value {
+        content(extra)
+    }
+
+    #[test]
+    fn succeeds() {
+        run(CASES, Word::Succeeds, |extra| {
+            Ok::<Value, Failure>(subject(extra))
+        });
     }
 }

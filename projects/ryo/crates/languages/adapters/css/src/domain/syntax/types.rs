@@ -5,7 +5,7 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo_language::NameText;
+use ryo_language::{FieldCode, NameText};
 
 /// What an element of a CSS syntax tree is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -93,4 +93,22 @@ pub(crate) struct Word<'a> {
     pub spelled: NameText<'a>,
     /// What the library decoded of it.
     pub decoded: Option<NameText<'a>>,
+}
+
+impl From<Field> for FieldCode {
+    fn from(field: Field) -> Self {
+        let raw: u16 = match field {
+            Field::None => 0_u16,
+            Field::Name => 1_u16,
+            Field::Value => 2_u16,
+            Field::Important => 3_u16,
+        };
+        FieldCode(raw)
+    }
+}
+
+impl From<Field> for NameText<'static> {
+    fn from(field: Field) -> Self {
+        Self::from(<&'static str>::from(field))
+    }
 }

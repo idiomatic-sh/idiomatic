@@ -1,76 +1,97 @@
-//! The `syntax` service: free functions named by verb over the domain's types, with no IO and no ports. It maps a kind to the number
-//! the file tree holds and back, says its name, and says the role a node of a kind has under its parent.
+//! Assemble the CSS vocabulary and convert between grammar and tree codes.
 
-use super::constants::{BANG, IMPORTANT};
-use super::types::{
-    ColonPresence, Field, Importance, Kind, NamePresence, Word, WordPosition, WordTotal, kind_name,
-    kinds,
-};
-use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, NameText};
+use super::types::{Field, kind_name, kind_of, kinds};
+use ryo_language::NameText;
+use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::{ByteSlice, FileColumns, FileId, Instruments, NodeId, Position};
 use strum::IntoEnumIterator as _;
 
-ryo_language::kinds!(@names pub(crate));
+ryo_language::kinds!(@names pub(super));
 
-/// The number the file tree holds for a role.
-#[must_use = "discarding the returned value drops computed data"]
-pub(crate) const fn field_bits(field: Field) -> FieldCode {
-    let raw: u16 = match field {
-        Field::None => 0_u16,
-        Field::Name => 1_u16,
-        Field::Value => 2_u16,
-        Field::Important => 3_u16,
-    };
-    FieldCode(raw)
+/// Builds the ordered names under the registering worker's instruments.
+#[derive(Clone)]
+pub(super) struct SyntaxService<I, C, Q> {
+    /// Encoder selected for this provider.
+    cells: C,
+    /// Resolves the element form in the published file.
+    lookup: Q,
+    /// Measures collection of the kind names.
+    instruments: I,
 }
 
-/// A role's name, in kebab case: text that leaves the engine.
-#[must_use = "discarding the returned value drops computed data"]
-pub(crate) fn field_name(field: Field) -> NameText<'static> {
-    NameText::from(<&'static str>::from(field))
-}
-
-/// Every role, in the order of their numbers.
-pub(crate) fn fields() -> impl Iterator<Item = Field> {
-    Field::iter()
-}
-
-/// Reports whether `(bang, word)` forms CSS `!important`.
-#[must_use = "discarding the returned value drops computed data"]
-pub(crate) fn is_important_pair(bang: Word<'_>, word: Word<'_>) -> Importance {
-    let bang_text: &str = bang.spelled.into();
-    let word_text: &str = word.decoded.unwrap_or(word.spelled).into();
-    if bang.kind == Kind::Token(Token::Delim)
-        && bang_text == BANG
-        && word.kind == Kind::Token(Token::Ident)
-        && word_text.eq_ignore_ascii_case(IMPORTANT)
-    {
-        Importance::Important
-    } else {
-        Importance::Regular
+impl<Q: ryo_language::TreeLookup, I: Instruments, C: ryo_language::Cells> SyntaxService<I, C, Q> {
+    /// Bind the registering worker.
+    pub(super) const fn new(instruments: I, cells: C, lookup: Q) -> Self {
+        Self {
+            cells,
+            lookup,
+            instruments,
+        }
     }
 }
 
-/// Returns the field role of the `place`-th non-trivia word of a declaration.
-#[must_use = "discarding the returned value drops computed data"]
-pub(crate) const fn declaration_word_field(
-    place: WordPosition,
-    word_count: WordTotal,
-    name: NamePresence,
-    colon: ColonPresence,
-    importance: Importance,
-) -> Field {
-    let value_end = match importance {
-        Importance::Important => word_count.0.saturating_sub(2),
-        Importance::Regular => word_count.0,
-    };
-    if place.0 == 0 && matches!(name, NamePresence::Present) {
-        Field::Name
-    } else if matches!(importance, Importance::Important) && place.0 + 1 == word_count.0 {
-        Field::Important
-    } else if place.0 >= 2 && place.0 < value_end && matches!(colon, ColonPresence::Present) {
-        Field::Value
-    } else {
-        Field::None
+impl<Q: ryo_language::TreeLookup, I: Instruments, C: ryo_language::Cells> SyntaxServicePort
+    for SyntaxService<I, C, Q>
+{
+    fn node(&self, file: FileId, at: Position) -> NodeId {
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.node)
+            )
+            .into(),
+            || self.cells.node_id(file, at),
+        )
+    }
+
+    fn kind(&self, table: &FileColumns, at: Position) -> NameText<'static> {
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.kind)
+            )
+            .into(),
+            || kind_name(kind_of(ryo_language::Element::from((table, at)).kind)),
+        )
+    }
+
+    fn token_text<'a>(
+        &self,
+        table: &FileColumns,
+        source: ByteSlice<'a>,
+        at: Position,
+    ) -> ByteSlice<'a> {
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.token_text)
+            )
+            .into(),
+            || {
+                if self.lookup.form_of(table, at) != ryo_language::ElementForm::Token {
+                    return ByteSlice::default();
+                }
+                let span = ryo_language::Element::from((table, at)).span;
+                let (Ok(from), Ok(to)) = (
+                    usize::try_from(u32::from(span.start)),
+                    usize::try_from(u32::from(span.end)),
+                ) else {
+                    return ByteSlice::default();
+                };
+                let bytes = <&[u8]>::from(source);
+                ByteSlice::from(bytes.get(from..to).unwrap_or_default())
+            },
+        )
+    }
+
+    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+        ryo_language::WalkVocabulary {
+            kinds: kind_names(&self.instruments),
+            fields: ryo_language::FieldNames(Field::iter().map(NameText::from).collect()),
+            fixed: ryo_language::FixedNames(Vec::new()),
+        }
     }
 }
