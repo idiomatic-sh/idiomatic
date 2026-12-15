@@ -27,6 +27,8 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Selected program behavior.** The shared service proof and programs tests check the chosen loader, binder, snapshots and restored programs. The focused programs scan went from 54 findings to 50 with no additions or suppressions. The 491 native rule scenarios and all ten affected definitions passed, as did 96 programs tests, strict Clippy and formatting. Opus review led to explicit refused loads, distinct loader assertions and new controls for result impostors and unchecked projections. The workspace totals below still refer to the earlier full scan.
+
 **Single-function composition for CLI commands and SDK entries.** The caller chooses implementations. The only function in an operation’s `composition.rs` is `build`. It forwards the same inputs, once each and in order, to the adjacent `factory::new`. Substitution tests call that production function. Generated both pairs of files with TM and compiled and ran both documentation examples with warnings denied. The product migration is still open. In particular, `query/run/composition.rs` in the CLI contains 14 functions including nine builders.
 
 The full TM scan on `601141c31` before these stricter rules found 8,892 issues and 30 suppressions across 19 crates. It confirmed the duplicate service names are gone. The complete Asymptote workspace tests, component replays and replay audit on #1083 passed locally. Remote PR checks are tracked separately.
