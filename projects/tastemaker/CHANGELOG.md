@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.7...idiomatic-sh-tastemaker-v0.1.8) - 2026-12-15
+
+### Bug fixes
+
+- *(tastemaker)* refresh cross-file findings and preserve syntax tree joins ([#944](https://github.com/idiomatic-sh/idiomatic/pull/944))
+
 ## [0.1.7](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.6...idiomatic-sh-tastemaker-v0.1.7) - 2026-12-14
 
 ### Bug fixes
