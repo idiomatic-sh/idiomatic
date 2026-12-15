@@ -64,8 +64,7 @@ where
     Model: FnOnce(I) -> M,
     Values: FnOnce(I, F, Decoded) -> V,
     Readers: FnOnce(I, Diagnostics, F, V) -> Items,
-    G: Clone,
-    G: SyntaxServicePort + Send + Sync + 'static,
+    G: SyntaxServicePort + Clone + Send + Sync + 'static,
     F: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     R: FillsServicePort<I>,
 {

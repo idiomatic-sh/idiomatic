@@ -131,9 +131,14 @@ fn registration(text: &mut String, provider: &Path, name: &str) -> std::fmt::Res
                         ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason)
                     },
                 }",
+        "go" => "ryo_language::TermsService",
         "json" => "ryo_language::DecodedService",
         "markdown" => "ryo_language::TargetsService",
         "toml" => "()",
+        "typescript" => "ryo_language::FlowRoles {
+                    keys: ryo_language::KeysService,
+                    flow_source: ryo_language::LosslessTreesService,
+                }",
         "html" => "ryo_language::BaseRoles {
                     links: ryo_language::TargetsService,
                     base: ryo_language::author::concepts::targets::service::TargetResolutionService::owned(observer),
@@ -168,7 +173,8 @@ fn registration(text: &mut String, provider: &Path, name: &str) -> std::fmt::Res
         writeln!(
             text,
             "        let words = dictionaries.clone();
-        let lookup = ryo_language::FileTrees::lookup(&registrar.1).clone();
+        let trees = ryo_language::LanguageRegistration::<I>::trees(registrar);
+        let lookup = ryo_language::FileTrees::lookup(trees).clone();
         let selected = ryo_language::factory::new(ryo_language::WalkSelection {{
             instruments: self.kit.clone(),
             project,

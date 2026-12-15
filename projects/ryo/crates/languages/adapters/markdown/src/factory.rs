@@ -100,11 +100,11 @@ where
     crate::inbound::use_cases::project::factory::new(instruments, dependencies)
 }
 
-/// Registers MARKDOWN's concrete walk and project reader with `registrar`.
+/// Registers Markdown's concrete walk and project reader with `registrar`.
 ///
 /// # Errors
 ///
-/// Returns `FixedNamesError` if MARKDOWN's fixed vocabulary contains an empty or duplicate entry.
+/// Returns `FixedNamesError` if Markdown's fixed vocabulary contains an empty or duplicate entry.
 pub fn new<I, F, C, R, D, Words, Lookup, Cells, Text, Targets, Diagnostics>(
     instruments: I,
     dependencies: D,
