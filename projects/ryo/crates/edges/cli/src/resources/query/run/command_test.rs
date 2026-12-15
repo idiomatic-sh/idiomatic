@@ -410,21 +410,24 @@ fn subject(input: Input) -> Result<Value, Failure> {
     let (resolved_root, _guard) = resolve_root(parsed.root.as_deref());
     let format = parsed.output.format();
     let edge = edge_of(resolved_root, format, Off);
-    let checked = parsed
-        .arguments
-        .checked(edge.start.as_ref().to_owned())
+    let options = parsed.arguments.select();
+    let request = options
+        .input
+        .checked(edge.project.start.as_ref().to_owned())
         .map_err(|_refused| Outcome::Failure)?;
     let printed = Arc::new(Mutex::new(Vec::new()));
     let out = Shared(Arc::clone(&printed));
-    let ran = crate::factory::rows(&edge, checked.memory)
+    let ran = crate::factory::rows(&edge.project, options.memory)
         .map_err(|_failed| Outcome::Error)
         .and_then(|operation| {
             super::composition::build(
                 operation,
                 report_writer(edge.render.document(), Off),
                 edge.render,
+                edge.project.start,
+                Off,
             )
-            .answer(checked.request, out)
+            .answer(request, out)
             .map_err(|_failed| Outcome::Error)
         });
     if matches!(ran, Err(Outcome::Error)) && format == Format::Json {
@@ -472,16 +475,19 @@ fn printed(line: &[&'static str]) -> Printed {
     let edge = edge_of(resolved_root, format, Off);
     let bytes = Arc::new(Mutex::new(Vec::new()));
     let out = Shared(Arc::clone(&bytes));
-    let checked = parsed
-        .arguments
-        .checked(edge.start.as_ref().to_owned())
+    let options = parsed.arguments.select();
+    let request = options
+        .input
+        .checked(edge.project.start.as_ref().to_owned())
         .map_err(|refused| refused.to_string())?;
     super::composition::build(
-        crate::factory::rows(&edge, checked.memory).map_err(|error| error.to_string())?,
+        crate::factory::rows(&edge.project, options.memory).map_err(|error| error.to_string())?,
         report_writer(edge.render.document(), Off),
         edge.render,
+        edge.project.start,
+        Off,
     )
-    .answer(checked.request, out)
+    .answer(request, out)
     .map_err(|error| error.to_string())?;
     let text = bytes
         .lock()
@@ -692,8 +698,12 @@ impl SchedulerOutboundPort for RecordingScheduler {
 fn query_run_records_refusal_declarations() {
     let kit = instrumentation::recording::Recorder::default();
     let edge = edge_of(SAMPLE.to_owned(), Format::Quiet, kit.clone());
-    let ports = query_ports(&edge, MemoryBudget::Machine, Arc::new(RecordingScheduler))
-        .expect("compose the CLI run ports");
+    let ports = query_ports(
+        &edge.project,
+        MemoryBudget::Machine,
+        Arc::new(RecordingScheduler),
+    )
+    .expect("compose the CLI run ports");
     let query = RyoQlQuery::try_from(QueryView::from("let = ;")).expect("nonempty query");
     assert!(matches!(
         ports.refusal.refusal(&query, &[]),
@@ -708,7 +718,7 @@ fn query_run_records_refusal_declarations() {
 fn query_run_composes_one_scheduler() {
     let recording = Arc::new(RecordingScheduler);
     let edge = edge_of(SAMPLE.to_owned(), Format::Quiet, Off);
-    let ports = query_ports(&edge, MemoryBudget::Machine, Arc::clone(&recording))
+    let ports = query_ports(&edge.project, MemoryBudget::Machine, Arc::clone(&recording))
         .expect("query_ports succeeds");
     assert!(
         Arc::ptr_eq(&ports.scheduler.0, &recording),
@@ -866,6 +876,8 @@ fn query_run_crosses_lint_once() {
         ok_fake,
         report_writer(text_render().document(), recorder.clone()),
         text_render(),
+        RootPath::from(".".to_owned()),
+        recorder.clone(),
     );
     ok_executor
         .answer(request.clone(), Shared(Arc::clone(&bytes)))
@@ -900,6 +912,8 @@ fn query_run_crosses_lint_once() {
         err_fake,
         report_writer(text_render().document(), recorder.clone()),
         text_render(),
+        RootPath::from(".".to_owned()),
+        recorder.clone(),
     );
     let err = err_executor
         .answer(request, Shared(Arc::clone(&err_bytes)))
@@ -1059,6 +1073,8 @@ fn query_run_preserves_output_errors() {
             },
             report_writer(edge.render.document(), Off),
             edge.render,
+            edge.project.start,
+            Off,
         );
         let fail = |kind| {
             executor

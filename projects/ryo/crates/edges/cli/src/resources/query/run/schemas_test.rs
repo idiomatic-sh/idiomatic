@@ -110,9 +110,10 @@ fn requested(line: Vec<&'static str>) -> Result<Value, Failure> {
         .expect("the row's command line is well formed");
     parsed
         .arguments
+        .select()
+        .input
         .checked(parsed.root.unwrap_or_else(|| ".".to_owned()))
-        .map(|checked| {
-            let request = checked.request;
+        .map(|request| {
             let limit = usize::from(request.limit);
             let named = request.queries.len();
             Answered::Request(limit, named)

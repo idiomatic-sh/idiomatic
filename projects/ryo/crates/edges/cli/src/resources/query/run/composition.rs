@@ -9,6 +9,8 @@ pub(crate) fn build(
     operation: impl RowsUseCase,
     writer: impl ReportWriter,
     render: impl Render,
+    start: ryo_language::RootPath,
+    kit: impl instrumentation::Instruments,
 ) -> impl RunCommandServicePort {
-    super::factory::new(operation, writer, render)
+    super::factory::new(operation, writer, render, start, kit)
 }

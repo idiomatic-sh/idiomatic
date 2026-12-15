@@ -2,7 +2,9 @@
 #[cfg(test)]
 use super::schemas::RunSchemaError as RunRefusal;
 use crate::outcome::Outcome;
-use ryo_query::{MemoryBudget, RunRequest};
+use ryo_query::MemoryBudget;
+#[cfg(test)]
+use ryo_query::RunRequest;
 
 /// The arguments of `query run`.
 #[derive(Clone, Debug, clap::Args)]
@@ -25,8 +27,8 @@ pub(crate) struct RunArguments {
 
 /// A query with its row provider, report writer and destination already selected.
 pub(crate) trait RunCommandServicePort {
-    /// Deliver the checked request, opening the destination only after rows succeed.
-    fn run(&self, request: RunRequest) -> Outcome;
+    /// Check and deliver a query, opening the destination only after rows succeed.
+    fn run(&self, input: RunInput) -> Outcome;
 
     /// Exercise the selected provider and encoder with a fallible test stream.
     #[cfg(test)]
@@ -37,10 +39,18 @@ pub(crate) trait RunCommandServicePort {
     ) -> Result<(), RunRefusal>;
 }
 
-/// Run settings and request after validating all query texts.
-pub(crate) struct CheckedRun {
-    /// Workflow request with its checked queries and row limit.
-    pub(crate) request: RunRequest,
+/// Invocation settings separated from the command's runtime input.
+pub(crate) struct RunOptions {
+    /// Queries and output limit.
+    pub(crate) input: RunInput,
     /// Memory configuration for this invocation.
     pub(crate) memory: MemoryBudget,
+}
+
+/// Runtime values to validate before starting the workflow.
+pub(crate) struct RunInput {
+    /// Query texts supplied at the command line.
+    pub(super) text: Vec<String>,
+    /// Maximum number of rows to display.
+    pub(super) limit: u64,
 }

@@ -11,18 +11,24 @@ use std::fmt;
 /// the directories a walk skips, the selected render adapter, the machine's worker count,
 /// the registered language connections, and the injected instrumentation kit.
 pub(crate) struct Edge<I, R, Words, Trees> {
+    /// Inputs for constructing the selected project workflow.
+    pub(crate) project: QueryProject<I, Words, Trees>,
+    /// The render the command line's format picked, holding the run's progress slot.
+    pub(crate) render: R,
+    /// Injected instrumentation kit for the run.
+    pub(crate) kit: I,
+}
+
+/// Project inputs retained until a valid query needs a worker.
+pub(crate) struct QueryProject<I, Words, Trees> {
     /// The project's directory: where the command reads, with no search in its ancestors.
     pub(crate) start: RootPath,
     /// The directories every walk of the project skips: those the linked languages never read.
     pub(crate) skipped: SkippedDirectories,
-    /// The render the command line's format picked, holding the run's progress slot.
-    pub(crate) render: R,
     /// How many threads the machine can run at once, read once where the process starts.
     pub(crate) machine: WorkerCount,
     /// Paired language connections registered once at startup.
     pub(crate) registered: Registered<I, Words, Trees>,
-    /// Injected instrumentation kit for the run.
-    pub(crate) kit: I,
 }
 
 impl<
@@ -46,12 +52,14 @@ impl<
             .map(|key| FilePath::from(String::from(key)))
             .collect();
         Self {
-            start,
-            skipped: SkippedDirectories(skipped),
             render,
-            machine,
             kit: registered.kit.clone(),
-            registered,
+            project: QueryProject {
+                start,
+                skipped: SkippedDirectories(skipped),
+                machine,
+                registered,
+            },
         }
     }
 }
@@ -59,9 +67,9 @@ impl<
 impl<I, R, Words, Trees> fmt::Debug for Edge<I, R, Words, Trees> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(Edge))
-            .field("start", &self.start)
-            .field("skipped", &self.skipped)
-            .field("machine", &self.machine)
+            .field("start", &self.project.start)
+            .field("skipped", &self.project.skipped)
+            .field("machine", &self.project.machine)
             .finish_non_exhaustive()
     }
 }

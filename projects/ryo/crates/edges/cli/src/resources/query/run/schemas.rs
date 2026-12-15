@@ -59,23 +59,29 @@ pub(super) fn default_limit() -> u64 {
 }
 
 impl super::interface::RunArguments {
-    /// Check the parsed query texts and resolve the memory limit before opening any worker.
+    /// Separate the caller's memory settings without starting any workers.
+    pub(crate) fn select(self) -> super::interface::RunOptions {
+        super::interface::RunOptions {
+            input: super::interface::RunInput {
+                text: self.text,
+                limit: self.limit,
+            },
+            memory: memory(self.memory_budget),
+        }
+    }
+}
+
+impl super::interface::RunInput {
+    /// Check the parsed query texts before opening any worker.
     ///
     /// # Errors
     ///
     /// Returns [`RunSchemaError::BlankText`] on an empty or whitespace-only query.
-    pub(crate) fn checked(
-        self,
-        root: String,
-    ) -> Result<super::interface::CheckedRun, RunSchemaError> {
-        let request = RunRequest::try_from(RunSchema {
+    pub(super) fn checked(self, root: String) -> Result<RunRequest, RunSchemaError> {
+        RunRequest::try_from(RunSchema {
             root,
             texts: self.text,
             limit: self.limit,
-        })?;
-        Ok(super::interface::CheckedRun {
-            request,
-            memory: memory(self.memory_budget),
         })
     }
 }

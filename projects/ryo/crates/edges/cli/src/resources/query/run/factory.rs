@@ -10,6 +10,8 @@ pub(crate) fn new(
     operation: impl RowsUseCase,
     writer: impl ReportWriter,
     render: impl Render,
+    start: ryo_language::RootPath,
+    kit: impl instrumentation::Instruments,
 ) -> impl RunCommandServicePort {
-    RunCommandService::new(operation, writer, render)
+    RunCommandService::new(operation, writer, render, start, kit)
 }

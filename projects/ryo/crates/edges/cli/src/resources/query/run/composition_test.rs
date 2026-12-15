@@ -8,7 +8,7 @@ use crate::output::render::adapters::quiet::adapter::QuietRender;
 use crate::output::render::types::Document;
 use instrumentation::recording::Recorder;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
-use ryo_query::{Message, RowLimit, RowsError, RunReport, RunRequest};
+use ryo_query::{Message, RowsError, RunReport, RunRequest};
 
 /// A selected answer for the same checked request.
 struct SelectedRows(Result<RunReport, RowsError>);
@@ -30,8 +30,10 @@ struct Fixture {
     render: QuietRender<Recorder>,
     /// The selected writer records a successful delivery only.
     kit: Recorder,
-    /// The checked request.
-    request: RunRequest,
+    /// Root selected by the caller.
+    start: ryo_language::RootPath,
+    /// Runtime input.
+    request: super::interface::RunInput,
 }
 
 /// Supply the same request, encoding and destination to both workflows.
@@ -42,16 +44,17 @@ fn fixture(answer: Result<RunReport, RowsError>) -> Fixture {
         writer: RowWriter::new(ryo_relations::CellsService, Document::Lines, kit.clone()),
         render: QuietRender::new(kit.clone(), ProgressSlot::default()),
         kit,
-        request: RunRequest {
-            root: "project".into(),
-            queries: vec![
-                ryo_ryoql::RyoQlQuery::try_from(ryo_ryoql::QueryView::from(
-                    r#"let f = select file from "function"; emit f subject "file" key("file");"#,
-                ))
-                .expect("valid query"),
+        start: ryo_language::RootPath::from("project".to_owned()),
+        request: super::interface::RunArguments {
+            text: vec![
+                r#"let f = select file from "function"; emit f subject "file" key("file");"#
+                    .to_owned(),
             ],
-            limit: RowLimit::default(),
-        },
+            limit: super::schemas::default_limit(),
+            memory_budget: 0,
+        }
+        .select()
+        .input,
     }
 }
 
@@ -84,9 +87,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Call the same build and command as production.
 fn subject(input: Input) -> Result<Value, Failure> {
-    let command = super::composition::build(input.operation, input.writer, input.render);
+    let command = super::composition::build(
+        input.operation,
+        input.writer,
+        input.render,
+        input.start,
+        input.kit.clone(),
+    );
     let outcome = command.run(input.request);
     let snapshot = input.kit.snapshot()?;
+    let calls = snapshot
+        .threads
+        .values()
+        .filter_map(|thread| thread.points.get("cli.query.run"))
+        .map(|point| point.calls)
+        .sum::<u64>();
+    assert_eq!(calls, 1);
     let writes = snapshot
         .threads
         .values()

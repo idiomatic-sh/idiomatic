@@ -52,12 +52,11 @@ use crate::resources::query::run::connections::{
     SharedLanguage, SharedLower, SharedMemory, SharedScheduler, SharedScreen, SharedSyntax,
 };
 
+use crate::edge::QueryProject;
 use crate::outcome::Outcome;
-use crate::output::PresentationServicePort as _;
 use crate::output::render::interface::Render;
 use crate::resources;
 use crate::resources::query::run::interface::RunCommandServicePort as _;
-use crate::resources::query::run::schemas::RunSchemaError as RunRefusal;
 use crate::resources::query::validate::interface::ValidateCommandServicePort;
 use crate::resources::query::{QueryCommand, run, validate};
 use ryo_language::ProjectInputsServicePort as _;
@@ -103,7 +102,7 @@ where
     match command {
         QueryCommand::Run(arguments) => run_query(edge, arguments),
         QueryCommand::Validate(arguments) => {
-            validation(edge.registered.languages, edge.kit, edge.render).run(arguments)
+            validation(edge.project.registered.languages, edge.kit, edge.render).run(arguments)
         }
     }
 }
@@ -119,32 +118,48 @@ where
     Words: ryo_language::Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
 {
-    let kit = edge.kit.clone();
-    kit.measure(crate::edge::CommandPoint::Run.into(), || {
-        let checked = match arguments.checked(edge.start.as_ref().to_owned()) {
-            Ok(checked) => checked,
-            Err(error) => return edge.render.fail(&error, Outcome::Failure),
-        };
-        match rows(&edge, checked.memory) {
-            Ok(operation) => run::composition::build(
-                operation,
-                report_writer(edge.render.document(), edge.kit),
-                edge.render,
-            )
-            .run(checked.request),
-            Err(error) => edge.render.fail(&RunRefusal::Failed(error), Outcome::Error),
-        }
-    })
+    let options = arguments.select();
+    let start = edge.project.start.clone();
+    let operation = CliRowsUseCaseImpl {
+        project: edge.project,
+        memory: options.memory,
+    };
+    run::composition::build(
+        operation,
+        report_writer(edge.render.document(), edge.kit.clone()),
+        edge.render,
+        start,
+        edge.kit,
+    )
+    .run(options.input)
+}
+
+/// Open workers only once the command has accepted the query text.
+struct CliRowsUseCaseImpl<I, Words, Trees> {
+    /// Registered providers and process settings.
+    project: QueryProject<I, Words, Trees>,
+    /// Memory ceiling chosen by the caller.
+    memory: MemoryBudget,
+}
+
+impl<I, Words, Trees> RowsUseCase for CliRowsUseCaseImpl<I, Words, Trees>
+where
+    I: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = I>,
+    Trees: TreesServicePort,
+{
+    fn rows(&self, request: ryo_query::RunRequest) -> Result<ryo_query::RunReport, RowsError> {
+        rows(&self.project, self.memory)?.rows(request)
+    }
 }
 
 /// Use the same scheduler for reading files and spreading cross-file jobs.
-pub(crate) fn rows<I, R, Words, Trees>(
-    edge: &crate::edge::Edge<I, R, Words, Trees>,
+pub(crate) fn rows<I, Words, Trees>(
+    edge: &QueryProject<I, Words, Trees>,
     memory: MemoryBudget,
-) -> Result<impl RowsUseCase + use<I, R, Words, Trees>, RowsError>
+) -> Result<impl RowsUseCase + use<I, Words, Trees>, RowsError>
 where
     I: Instruments,
-    R: Render,
     Words: ryo_language::Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
 {
@@ -543,19 +558,18 @@ where
 }
 
 /// Wire a query using the supplied project, memory limit and shared scheduler.
-pub(crate) fn query_ports<I, R, Words, Trees, S>(
-    edge: &crate::edge::Edge<I, R, Words, Trees>,
+pub(crate) fn query_ports<I, Words, Trees, S>(
+    edge: &QueryProject<I, Words, Trees>,
     memory: MemoryBudget,
     scheduler: Arc<S>,
 ) -> Result<
     RowsPorts<
-        impl RowsEnv<Instruments = I, Scheduler = SharedScheduler<S>> + use<I, R, Words, Trees, S>,
+        impl RowsEnv<Instruments = I, Scheduler = SharedScheduler<S>> + use<I, Words, Trees, S>,
     >,
     RowsError,
 >
 where
     I: Instruments,
-    R: Render,
     Words: ryo_language::Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
     S: SchedulerOutboundPort + 'static,

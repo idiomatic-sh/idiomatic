@@ -121,7 +121,8 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
             kit.clone(),
         ),
     );
-    let rows_use_case = rows(&edge, MemoryBudget::Machine).expect("query run composition builds");
+    let rows_use_case =
+        rows(&edge.project, MemoryBudget::Machine).expect("query run composition builds");
     let query = RyoQlQuery::try_from(QueryView::from(
         "let f = select file from \"function\"; emit f subject \"file\" key(\"file\");",
     ))
@@ -304,7 +305,7 @@ fn source_locations_report_the_html_fragment_file() {
             Off,
         ),
     );
-    let reader = rows(&edge, MemoryBudget::Machine).expect("query worker");
+    let reader = rows(&edge.project, MemoryBudget::Machine).expect("query worker");
     let query = RyoQlQuery::try_from(QueryView::from(
         r#"let f = select file from "source-location"; emit f subject "file" key("file");"#,
     ))
