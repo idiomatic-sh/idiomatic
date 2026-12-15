@@ -43,6 +43,7 @@ use ryo_language::{
     LanguagePort, LanguagePortService, Languages, LinkedNames, ManifestReading, ProjectAnswer,
     ProjectEntries, ProjectToRead, RootPath, SymbolTableService, Symbols, UnknownReasons,
 };
+use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
     RunService, StopsService,
@@ -286,14 +287,15 @@ type SdkProjectPopulation<K, Words, Stores> =
     ProjectPopulation<Stores, K, SymbolTableService, SdkProjector<K>, Words>;
 
 /// Concrete operator runner type wired into scan and cross-file services.
-type SdkRun<K, Words> = RunService<KernelsService<CompareService<K>, K, Words>, StopsService<K>, K>;
+type SdkRun<K, Words, Prefix> =
+    RunService<KernelsService<CompareService<K>, K, Words>, StopsService<K, Prefix>, K>;
 
 /// Concrete operator preparer type wired into program loading and binding.
 type SdkPrepare<K, Words> = PrepareService<KernelsService<CompareService<K>, K, Words>, K, Words>;
 
 /// Concrete cross-file service specialized for the SDK composition root.
-type SdkCrossFileService<K, Words, Trees, Stores, B, CS, M> =
-    CrossFileService<SdkCrossFileEnv<K, Words, Trees, Stores, B, CS, M>>;
+type SdkCrossFileService<K, Words, Trees, Prefix, Stores, B, CS, M> =
+    CrossFileService<SdkCrossFileEnv<K, Words, Trees, Prefix, Stores, B, CS, M>>;
 
 /// Static [`BindEnv`] binding lowering, preparation, relation catalog, and kit `K`.
 #[derive(Debug)]
@@ -402,18 +404,19 @@ impl<
 
 /// Static [`ScanEnv`] binding all scan collaborators, stores, and per-worker language openers.
 #[derive(Debug)]
-pub(super) struct SdkScanEnv<K, Words, L, Trees, Table, Stores>(
-    PhantomData<(K, Words, L, Trees, Table, Stores)>,
+pub(super) struct SdkScanEnv<K, Words, L, Trees, Prefix, Table, Stores>(
+    PhantomData<(K, Words, L, Trees, Prefix, Table, Stores)>,
 );
 
 impl<
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
     L: LowerServicePort + 'static,
-> ScanEnv for SdkScanEnv<K, Words, L, Trees, Table, Stores>
+> ScanEnv for SdkScanEnv<K, Words, L, Trees, Prefix, Table, Stores>
 {
     type Dictionaries = Words;
     type Table = Table;
@@ -424,7 +427,7 @@ impl<
     type Locate = Trees::Locate;
     type Openers = RegisteredOpeners<LanguagePortService<K>>;
     type ScreeningPass = ScreeningPassService<SdkPassEnv<K, Words, Trees, Table>>;
-    type Run = SdkRun<K, Words>;
+    type Run = SdkRun<K, Words, Prefix>;
     type Bind = BindService<SdkBindEnv<K, Words, L>>;
     type PrepareScreens = SharedScreen<ScreenService<SdkScreenEnv<K, Words>>>;
     type Catalog = CatalogService;
@@ -437,9 +440,9 @@ impl<
 /// Static [`CrossFileEnv`] parameterized over kit `K`, rule budget `B`, cross-file spread
 /// `CS`, and missing-contribution resolver `M`.
 #[derive(Debug)]
-struct SdkCrossFileEnv<K, Words, Trees, Stores, B, CS, M> {
+struct SdkCrossFileEnv<K, Words, Trees, Prefix, Stores, B, CS, M> {
     /// Measuring kit type marker.
-    kit: PhantomData<(K, Words, Trees, Stores)>,
+    kit: PhantomData<(K, Words, Trees, Prefix, Stores)>,
     /// Rule budget type marker.
     budget: PhantomData<B>,
     /// Cross-file spread type marker.
@@ -448,12 +451,13 @@ struct SdkCrossFileEnv<K, Words, Trees, Stores, B, CS, M> {
     missing: PhantomData<M>,
 }
 
-impl<K, Words, Trees, Stores, B, CS, M> CrossFileEnv
-    for SdkCrossFileEnv<K, Words, Trees, Stores, B, CS, M>
+impl<K, Words, Trees, Prefix, Stores, B, CS, M> CrossFileEnv
+    for SdkCrossFileEnv<K, Words, Trees, Prefix, Stores, B, CS, M>
 where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Stores: TablesServicePort + Clone + Send + 'static,
     B: RuleBudgetServicePort,
     CS: ryo_engine::CrossFileSpread<Stores::Store>,
@@ -481,7 +485,7 @@ where
     type Operators = OperatorCatalogService<K>;
     type Symbols = SymbolTableService;
     type Projector = SdkProjector<Self::Instruments>;
-    type Run = SdkRun<K, Words>;
+    type Run = SdkRun<K, Words, Prefix>;
     type Locate = Trees::Locate;
     type Spread = CS;
     type Budget = B;
@@ -686,9 +690,9 @@ impl<T: RefusalOutboundPort> RefusalOutboundPort for SharedRefusal<T> {
 }
 
 /// Static `PipelineEnv` over shared once-built engine services and a per-root or memory corpus.
-struct SdkQueryEnv<K, Words, L, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf> {
+struct SdkQueryEnv<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf> {
     /// Measuring kit type marker.
-    kit: PhantomData<(K, Words, L, Trees, Table, Stores)>,
+    kit: PhantomData<(K, Words, L, Trees, Prefix, Table, Stores)>,
     /// Rule budget type marker.
     budget: PhantomData<B>,
     /// Worker scheduler type marker.
@@ -716,6 +720,7 @@ impl<
     Words,
     L: LowerServicePort + 'static,
     Trees,
+    Prefix,
     Table,
     Stores,
     B,
@@ -728,11 +733,13 @@ impl<
     C,
     R,
     Rf,
-> PipelineEnv for SdkQueryEnv<K, Words, L, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
+> PipelineEnv
+    for SdkQueryEnv<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
     B: RuleBudgetServicePort,
@@ -746,8 +753,9 @@ where
     R: SessionReportOutboundPort,
     Rf: RefusalOutboundPort,
 {
-    type CrossFile = SharedCrossFile<SdkCrossFileService<K, Words, Trees, Stores, B, CS, M>>;
-    type Scan = SdkScan<K, Words, L, Trees, Table, Stores>;
+    type CrossFile =
+        SharedCrossFile<SdkCrossFileService<K, Words, Trees, Prefix, Stores, B, CS, M>>;
+    type Scan = SdkScan<K, Words, L, Trees, Prefix, Table, Stores>;
     type Language = SharedLanguage<LanguagePortService<K>>;
     type Load = SharedLoad<Ld>;
     type Corpus = Co;
@@ -761,9 +769,10 @@ where
 
 /// Static `RowsEnv` extending the shared services with a concrete [`MemoryOutboundPort`] and
 /// [`SdkHeadings`].
-struct SdkRowsEnv<K, Words, L, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem> {
+struct SdkRowsEnv<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem>
+{
     /// Measuring kit type marker.
-    kit: PhantomData<(K, Words, L, Trees, Table, Stores)>,
+    kit: PhantomData<(K, Words, L, Trees, Prefix, Table, Stores)>,
     /// Rule budget type marker.
     budget: PhantomData<B>,
     /// Worker scheduler type marker.
@@ -793,6 +802,7 @@ impl<
     Words,
     L: LowerServicePort + 'static,
     Trees,
+    Prefix,
     Table,
     Stores,
     B,
@@ -806,11 +816,32 @@ impl<
     R,
     Rf,
     Mem,
-> RowsEnv for SdkRowsEnv<K, Words, L, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem>
+> RowsEnv
+    for SdkRowsEnv<
+        K,
+        Words,
+        L,
+        Trees,
+        Prefix,
+        Table,
+        Stores,
+        B,
+        S,
+        CS,
+        Co,
+        M,
+        Ld,
+        Pg,
+        C,
+        R,
+        Rf,
+        Mem,
+    >
 where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
     B: RuleBudgetServicePort,
@@ -825,8 +856,9 @@ where
     Rf: RefusalOutboundPort,
     Mem: MemoryOutboundPort,
 {
-    type CrossFile = SharedCrossFile<SdkCrossFileService<K, Words, Trees, Stores, B, CS, M>>;
-    type Scan = SdkScan<K, Words, L, Trees, Table, Stores>;
+    type CrossFile =
+        SharedCrossFile<SdkCrossFileService<K, Words, Trees, Prefix, Stores, B, CS, M>>;
+    type Scan = SdkScan<K, Words, L, Trees, Prefix, Table, Stores>;
     type Language = SharedLanguage<LanguagePortService<K>>;
     type Load = SharedLoad<Ld>;
     type Corpus = Co;
@@ -842,7 +874,8 @@ where
 
 /// Kernel services built once per composition and shared via `Arc` into scan, cross-file, loader,
 /// validator, and headings collaborators without duplicate construction.
-struct KernelServices<L, K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> {
+struct KernelServices<L, Prefix, K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>>
+{
     /// Shared syntax parser service.
     syntax: SharedSyntax<RyoQlSyntaxService<SdkSyntaxEnv<K>>>,
     /// Shared screening service.
@@ -852,7 +885,7 @@ struct KernelServices<L, K: Instruments, Words: ryo_language::Dictionaries<Instr
     /// Kernel preparation service.
     prepare: SdkPrepare<K, Words>,
     /// Operator graph runner service.
-    run: SdkRun<K, Words>,
+    run: SdkRun<K, Words, Prefix>,
     /// Shared plan lowering and typing service.
     lower: SharedLower<L>,
     /// Shared front RyoQL check service.
@@ -860,8 +893,8 @@ struct KernelServices<L, K: Instruments, Words: ryo_language::Dictionaries<Instr
 }
 
 /// A shareable scan with the selected worker services.
-type SdkScan<K, Words, L, Trees, Table, Stores> =
-    SharedScan<ScanService<SdkScanEnv<K, Words, L, Trees, Table, Stores>>>;
+type SdkScan<K, Words, L, Trees, Prefix, Table, Stores> =
+    SharedScan<ScanService<SdkScanEnv<K, Words, L, Trees, Prefix, Table, Stores>>>;
 
 /// All constructed collaborators wired together once by [`compose`].
 pub(crate) struct ComposedParts<
@@ -869,6 +902,7 @@ pub(crate) struct ComposedParts<
     Words,
     L: LowerServicePort + 'static,
     Trees,
+    Prefix,
     Table,
     Stores,
     B,
@@ -881,6 +915,7 @@ pub(crate) struct ComposedParts<
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
     B: RuleBudgetServicePort,
@@ -889,9 +924,9 @@ pub(crate) struct ComposedParts<
     M: MissingContribution,
 {
     /// Constructed per-file scan engine.
-    scan: SdkScan<K, Words, L, Trees, Table, Stores>,
+    scan: SdkScan<K, Words, L, Trees, Prefix, Table, Stores>,
     /// Constructed cross-file engine.
-    cross_file: SharedCrossFile<SdkCrossFileService<K, Words, Trees, Stores, B, CS, M>>,
+    cross_file: SharedCrossFile<SdkCrossFileService<K, Words, Trees, Prefix, Stores, B, CS, M>>,
     /// Linked languages port shared across query and cross-file execution.
     language: SharedLanguage<LanguagePortService<K>>,
     /// Shared program loading, refusal and path matching.
@@ -904,12 +939,30 @@ pub(crate) struct ComposedParts<
     kit: K,
 }
 
-impl<K, Words, L: LowerServicePort + 'static, Trees, Table, Stores, B, S, CS, M, Ld, Pg, C, R, Rf>
+impl<
+    K,
+    Words,
+    L: LowerServicePort + 'static,
+    Trees,
+    Prefix,
+    Table,
+    Stores,
+    B,
+    S,
+    CS,
+    M,
+    Ld,
+    Pg,
+    C,
+    R,
+    Rf,
+>
     ComposedParts<
         K,
         Words,
         L,
         Trees,
+        Prefix,
         Table,
         Stores,
         B,
@@ -923,6 +976,7 @@ where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
     B: RuleBudgetServicePort,
@@ -939,12 +993,31 @@ where
     fn instantiate_query_use_case<Co>(
         &self,
         corpus: Co,
-    ) -> impl QueryUseCase + use<K, Words, L, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
+    ) -> impl QueryUseCase
+    + use<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
     where
         Co: CorpusOutboundPort,
     {
         ryo_query::factory::new(PipelineParts::<
-            SdkQueryEnv<K, Words, L, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>,
+            SdkQueryEnv<
+                K,
+                Words,
+                L,
+                Trees,
+                Prefix,
+                Table,
+                Stores,
+                B,
+                S,
+                CS,
+                Co,
+                M,
+                Ld,
+                Pg,
+                C,
+                R,
+                Rf,
+            >,
         > {
             scan: self.scan.clone(),
             cross_file: self.cross_file.clone(),
@@ -968,6 +1041,7 @@ pub(crate) struct QueryRunParts<
     Words,
     L: LowerServicePort + 'static,
     Trees,
+    Prefix,
     Table,
     Stores,
     B,
@@ -980,13 +1054,14 @@ pub(crate) struct QueryRunParts<
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
 {
     /// Factories selected when registering the providers.
     workers: WorkerFactories<Trees, Words>,
     /// Pre-built kernel services reused across scan, cross-file, load, and validate.
-    kernels: KernelServices<L, K, Words>,
+    kernels: KernelServices<L, Prefix, K, Words>,
     /// Shared store factory.
     stores: Stores,
     /// Table operations shared by screening and file scans.
@@ -1013,14 +1088,15 @@ pub(crate) struct QueryRunParts<
 type SdkClosedScheduler<S, K> = ClosedSpreadScheduler<S, SequentialScheduler<K>>;
 
 /// Wire the scan and cross-file services from the ports chosen by the SDK.
-pub(crate) fn compose<K, Words, L, Trees, Table, Stores, B, S, CS, M, Ports, Outputs>(
-    parts: QueryRunParts<K, Words, L, Trees, Table, Stores, B, S, CS, M, Ports, Outputs>,
-) -> ComposedParts<K, Words, L, Trees, Table, Stores, B, S, CS, M, Ports, Outputs>
+pub(crate) fn compose<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, M, Ports, Outputs>(
+    parts: QueryRunParts<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, M, Ports, Outputs>,
+) -> ComposedParts<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, M, Ports, Outputs>
 where
     L: LowerServicePort + 'static,
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
     B: RuleBudgetServicePort,
@@ -1050,7 +1126,7 @@ where
     let locate = parts.workers.trees.locate();
     let openers = RegisteredOpeners::from_shared(Arc::clone(&parts.language.0));
     let scan = SharedScan(Arc::new(ScanService::<
-        SdkScanEnv<K, Words, L, Trees, Table, Stores>,
+        SdkScanEnv<K, Words, L, Trees, Prefix, Table, Stores>,
     >::new(ScanParts {
         pass,
         run: kernels.run.clone(),
@@ -1069,7 +1145,7 @@ where
         instruments: kit.clone(),
     })));
     let cross_file = SharedCrossFile(Arc::new(CrossFileService::<
-        SdkCrossFileEnv<K, Words, Trees, Stores, B, _, M>,
+        SdkCrossFileEnv<K, Words, Trees, Prefix, Stores, B, _, M>,
     >::new(CrossFileParts {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         language: parts.language.clone(),
@@ -1157,13 +1233,22 @@ impl<K: Instruments> RunComposer<K> {
     }
 
     /// Builds every kernel service once for `self.kit`.
-    fn build_kernel_services<Words>(
+    fn build_kernel_services<Words, Trees>(
         &self,
-        dictionaries: &Words,
-    ) -> KernelServices<impl LowerServicePort + use<K, Words>, K, Words>
+        workers: &WorkerFactories<Trees, Words>,
+    ) -> KernelServices<
+        impl LowerServicePort + use<K, Words>,
+        impl PrefixServicePort + use<K, Words, Trees>,
+        K,
+        Words,
+    >
     where
         Words: ryo_language::Dictionaries<Instruments = K>,
+        Trees: TreesServicePort,
     {
+        let dictionaries = &workers.dictionaries;
+        let prefix =
+            ryo_operators::factory::new(self.kit.clone()).prefix(workers.trees.lookup().clone());
         let syntax = SharedSyntax(Arc::new(build_syntax(self.kit.clone())));
         let operator_items = ryo_operators::OperatorItems::all();
         let function_items = ryo_operators::FunctionItems::all();
@@ -1175,7 +1260,7 @@ impl<K: Instruments> RunComposer<K> {
             dictionaries.clone(),
             self.kit.clone(),
         );
-        let stops = StopsService::new(function_items, self.kit.clone());
+        let stops = StopsService::new(function_items, prefix, self.kit.clone());
         let run = RunService::new(kernels.clone(), stops, self.kit.clone());
         let prepare = PrepareService::new(kernels, dictionaries.clone(), self.kit.clone());
         let lower = SharedLower(Arc::new(
@@ -1259,16 +1344,16 @@ impl<K: Instruments> RunComposer<K> {
     }
 
     /// Constructs the shared load, refusal, and path-glob ports once from `kernels` and `language`.
-    fn build_shared_ports<Words, Trees, L>(
+    fn build_shared_ports<Words, Trees, L, Prefix>(
         &self,
-        kernels: &KernelServices<L, K, Words>,
+        kernels: &KernelServices<L, Prefix, K, Words>,
         language: &SharedLanguage<LanguagePortService<K>>,
         pack_cache: PackCachePolicy,
         workers: &WorkerFactories<Trees, Words>,
     ) -> SharedRunPorts<
-        impl LoadOutboundPort + use<K, Words, Trees, L>,
-        impl RefusalOutboundPort + use<K, Words, Trees, L>,
-        impl PathGlobsOutboundPort + use<K, Words, Trees, L>,
+        impl LoadOutboundPort + use<K, Words, Trees, L, Prefix>,
+        impl RefusalOutboundPort + use<K, Words, Trees, L, Prefix>,
+        impl PathGlobsOutboundPort + use<K, Words, Trees, L, Prefix>,
     >
     where
         L: LowerServicePort + 'static,
@@ -1352,7 +1437,7 @@ impl<K: Instruments> RunComposer<K> {
         let scheduler = PoolScheduler::from_owned_pool(pool, self.kit.clone());
         let table = ryo_table::factory::new(self.kit.clone(), IndexSpare::default());
         let stores = build_stores(self.kit.clone(), table.clone());
-        let kernels = self.build_kernel_services(&workers.dictionaries);
+        let kernels = self.build_kernel_services(&workers);
         let language = SharedLanguage(Arc::new(LanguagePortService::new(linked, self.kit.clone())));
         let shared_ports =
             self.build_shared_ports(&kernels, &language, shared_cache.pack_cache(), &workers);
@@ -1427,7 +1512,7 @@ impl<K: Instruments> RunComposer<K> {
             corpus: PhantomData,
         };
         let missing = SdkMissingContribution::new(disk_factory.clone());
-        let kernels = self.build_kernel_services(&workers.dictionaries);
+        let kernels = self.build_kernel_services(&workers);
         let headings = collect_named_declarations(&linked.0)
             .map(|named| SdkHeadings::new(kernels.check.clone(), kernels.lower.clone(), named));
         let language = SharedLanguage(Arc::new(LanguagePortService::new(linked, self.kit.clone())));
@@ -1460,25 +1545,25 @@ impl<K: Instruments> RunComposer<K> {
         );
         let locate = workers.trees.locate();
         let openers = RegisteredOpeners::from_shared(Arc::clone(&language.0));
-        let scan = SharedScan(Arc::new(
-            ScanService::<SdkScanEnv<K, Words, _, Trees, _, _>>::new(ScanParts {
-                pass,
-                run: kernels.run.clone(),
-                stores: stores.clone(),
-                bind,
-                prepare_screens: screen,
-                locate: locate.clone(),
-                catalog: CatalogService,
-                terms: TermsService,
-                operators: kernels.operators.clone(),
-                symbols: SymbolTableService,
-                openers,
-                table,
-                dictionaries: workers.dictionaries.clone(),
-                trees: workers.trees.clone(),
-                instruments: self.kit.clone(),
-            }),
-        ));
+        let scan = SharedScan(Arc::new(ScanService::<
+            SdkScanEnv<K, Words, _, Trees, _, _, _>,
+        >::new(ScanParts {
+            pass,
+            run: kernels.run.clone(),
+            stores: stores.clone(),
+            bind,
+            prepare_screens: screen,
+            locate: locate.clone(),
+            catalog: CatalogService,
+            terms: TermsService,
+            operators: kernels.operators.clone(),
+            symbols: SymbolTableService,
+            openers,
+            table,
+            dictionaries: workers.dictionaries.clone(),
+            trees: workers.trees.clone(),
+            instruments: self.kit.clone(),
+        })));
         let session_report = SharedSessionReport(Arc::new(
             ryo_query::outbound::session_report::factory::off(self.kit.clone()),
         ));
@@ -1516,6 +1601,7 @@ struct RunEntryService<
     Words,
     L: LowerServicePort + 'static,
     Trees,
+    Prefix,
     Table,
     Stores,
     S,
@@ -1531,6 +1617,7 @@ struct RunEntryService<
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
     S: SchedulerOutboundPort + Clone,
@@ -1539,7 +1626,7 @@ struct RunEntryService<
     F: MissingContribution,
 {
     /// Shared per-file scan engine.
-    scan: SdkScan<K, Words, L, Trees, Table, Stores>,
+    scan: SdkScan<K, Words, L, Trees, Prefix, Table, Stores>,
     /// Shared linked languages port.
     language: SharedLanguage<LanguagePortService<K>>,
     /// Shared rule-group loader port.
@@ -1561,7 +1648,7 @@ struct RunEntryService<
     /// Shared operator catalog.
     operators: OperatorCatalogService<K>,
     /// Shared operator runner.
-    run: SdkRun<K, Words>,
+    run: SdkRun<K, Words, Prefix>,
     /// Shared tree locator.
     locate: Trees::Locate,
     /// Disk corpus factory for per-call roots.
@@ -1578,13 +1665,30 @@ struct RunEntryService<
     kit: K,
 }
 
-impl<K, Words, L: LowerServicePort + 'static, Trees, Table, Stores, S, M, D, F, Ld, Pg, C, R, Rf>
-    RunEntryServicePort
-    for RunEntryService<K, Words, L, Trees, Table, Stores, S, M, D, F, Ld, Pg, C, R, Rf>
+impl<
+    K,
+    Words,
+    L: LowerServicePort + 'static,
+    Trees,
+    Prefix,
+    Table,
+    Stores,
+    S,
+    M,
+    D,
+    F,
+    Ld,
+    Pg,
+    C,
+    R,
+    Rf,
+> RunEntryServicePort
+    for RunEntryService<K, Words, L, Trees, Prefix, Table, Stores, S, M, D, F, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
     S: SchedulerOutboundPort + Clone + 'static,
@@ -1619,7 +1723,7 @@ where
         let corpus = RoundDiskCorpus::new(root_key, self.disk_factory.clone());
 
         let cross_file = SharedCrossFile(Arc::new(CrossFileService::<
-            SdkCrossFileEnv<K, Words, Trees, Stores, _, _, F>,
+            SdkCrossFileEnv<K, Words, Trees, Prefix, Stores, _, _, F>,
         >::new(CrossFileParts {
             populations: ryo_engine::ProjectPopulationFactory::default(),
             language: self.language.clone(),
@@ -1646,7 +1750,26 @@ where
 
         let rows = ryo_query::factory::new((
             RowsPorts::<
-                SdkRowsEnv<K, Words, L, Trees, Table, Stores, _, _, _, _, _, _, _, _, _, _, _>,
+                SdkRowsEnv<
+                    K,
+                    Words,
+                    L,
+                    Trees,
+                    Prefix,
+                    Table,
+                    Stores,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                >,
             > {
                 scan: self.scan.clone(),
                 cross_file,

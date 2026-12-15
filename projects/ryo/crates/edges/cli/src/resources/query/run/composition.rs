@@ -19,6 +19,7 @@ use ryo_engine::{
     ScreeningPassEnv, ScreeningPassService, WitnessRunService,
 };
 use ryo_language::{LanguageConnection, LanguagePortService, RootPath, SymbolTableService};
+use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
     StopsService,
@@ -77,7 +78,8 @@ type CliProjector<I> = ryo_relations::form::service::FormService<
 type CliProjectPopulation<I, Words, Stores> =
     ProjectPopulation<Stores, I, SymbolTableService, CliProjector<I>, Words>;
 /// Concrete operator runner shared by scan and cross-file services.
-type CliRun<I, Words> = RunService<KernelsService<CompareService<I>, I, Words>, StopsService<I>, I>;
+type CliRun<I, Words, Prefix> =
+    RunService<KernelsService<CompareService<I>, I, Words>, StopsService<I, Prefix>, I>;
 /// Concrete operator preparer shared by load and bind services.
 type CliPrepare<I, Words> = PrepareService<KernelsService<CompareService<I>, I, Words>, I, Words>;
 
@@ -280,18 +282,19 @@ impl<
 
 /// Static [`ScanEnv`] binding all scan collaborators, stores, and openers.
 #[derive(Debug)]
-pub(crate) struct CliScanEnv<I, Words, L, Trees, Table, Stores>(
-    WorkerTypes<(I, Words, L, Trees, Table, Stores)>,
+pub(crate) struct CliScanEnv<I, Words, L, Trees, Prefix, Table, Stores>(
+    WorkerTypes<(I, Words, L, Trees, Prefix, Table, Stores)>,
 );
 
 impl<
     I: Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
     L: LowerServicePort + 'static,
-> ScanEnv for CliScanEnv<I, Words, L, Trees, Table, Stores>
+> ScanEnv for CliScanEnv<I, Words, L, Trees, Prefix, Table, Stores>
 {
     type Dictionaries = Words;
     type Table = Table;
@@ -302,7 +305,7 @@ impl<
     type Locate = Trees::Locate;
     type Openers = CliOpeners<LanguagePortService<I>>;
     type ScreeningPass = ScreeningPassService<CliPassEnv<I, Words, Trees, Table>>;
-    type Run = CliRun<I, Words>;
+    type Run = CliRun<I, Words, Prefix>;
     type Bind = BindService<CliBind<I, Words, L>>;
     type PrepareScreens = SharedScreen<ScreenService<CliScreenEnv<I, Words>>>;
     type Catalog = CatalogService;
@@ -314,9 +317,9 @@ impl<
 
 /// Static [`CrossFileEnv`] parameterized over kit `I`, budget `B`, spread `Sp`, and
 /// missing-contribution corpus `Co`.
-struct CliCrossFileEnv<I, Words, Trees, Stores, B, Sp, Co> {
+struct CliCrossFileEnv<I, Words, Trees, Prefix, Stores, B, Sp, Co> {
     /// Measuring kit marker.
-    kit: WorkerTypes<(I, Words, Trees, Stores)>,
+    kit: WorkerTypes<(I, Words, Trees, Prefix, Stores)>,
     /// Per-rule resident budget marker.
     budget: PhantomData<fn() -> B>,
     /// Cross-file spread marker.
@@ -325,12 +328,13 @@ struct CliCrossFileEnv<I, Words, Trees, Stores, B, Sp, Co> {
     corpus: PhantomData<fn() -> Co>,
 }
 
-impl<I, Words, Trees, Stores, B, Sp, Co> CrossFileEnv
-    for CliCrossFileEnv<I, Words, Trees, Stores, B, Sp, Co>
+impl<I, Words, Trees, Prefix, Stores, B, Sp, Co> CrossFileEnv
+    for CliCrossFileEnv<I, Words, Trees, Prefix, Stores, B, Sp, Co>
 where
     I: Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Stores: TablesServicePort + Clone + Send + 'static,
     B: RuleBudgetServicePort,
     Sp: ryo_engine::CrossFileSpread<Stores::Store>,
@@ -358,7 +362,7 @@ where
     type Operators = OperatorCatalogService<I>;
     type Symbols = SymbolTableService;
     type Projector = CliProjector<Self::Instruments>;
-    type Run = CliRun<I, Words>;
+    type Run = CliRun<I, Words, Prefix>;
     type Locate = Trees::Locate;
     type Spread = Sp;
     type Budget = B;
@@ -367,9 +371,9 @@ where
 }
 
 /// Static [`RowsEnv`] binding every composed collaborator for `query run`.
-struct CliRowsEnv<I, Words, L, Trees, Table, Stores, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem> {
+struct CliRowsEnv<I, Words, L, Trees, Prefix, Table, Stores, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem> {
     /// Measuring kit marker.
-    kit: WorkerTypes<(I, Words, L, Trees, Table, Stores)>,
+    kit: WorkerTypes<(I, Words, L, Trees, Prefix, Table, Stores)>,
     /// Rule budget marker.
     budget: PhantomData<fn() -> B>,
     /// Shared scheduler marker.
@@ -397,6 +401,7 @@ impl<
     Words,
     L: LowerServicePort + 'static,
     Trees,
+    Prefix,
     Table,
     Stores,
     B,
@@ -409,11 +414,13 @@ impl<
     R,
     Rf,
     Mem,
-> RowsEnv for CliRowsEnv<I, Words, L, Trees, Table, Stores, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem>
+> RowsEnv
+    for CliRowsEnv<I, Words, L, Trees, Prefix, Table, Stores, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem>
 where
     I: Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
     B: RuleBudgetServicePort,
@@ -427,8 +434,8 @@ where
     Rf: RefusalOutboundPort,
     Mem: MemoryOutboundPort,
 {
-    type CrossFile = CrossFileService<CliCrossFileEnv<I, Words, Trees, Stores, B, Sp, Co>>;
-    type Scan = ScanService<CliScanEnv<I, Words, L, Trees, Table, Stores>>;
+    type CrossFile = CrossFileService<CliCrossFileEnv<I, Words, Trees, Prefix, Stores, B, Sp, Co>>;
+    type Scan = ScanService<CliScanEnv<I, Words, L, Trees, Prefix, Table, Stores>>;
     type Language = SharedLanguage<LanguagePortService<I>>;
     type Load = Ld;
     type Corpus = Co;
@@ -474,11 +481,12 @@ fn collect_named_declarations(
 }
 
 /// Shared inputs passed to [`build_scan`].
-struct ScanBuildInputs<I, Words, L, Trees, Table, Stores>
+struct ScanBuildInputs<I, Words, L, Trees, Prefix, Table, Stores>
 where
     I: Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
 {
@@ -489,7 +497,7 @@ where
     /// Prepared operator builder.
     prepare: CliPrepare<I, Words>,
     /// Operator runner.
-    run: CliRun<I, Words>,
+    run: CliRun<I, Words, Prefix>,
     /// Table store factory.
     stores: Stores,
     /// Table operations shared by screening and file scans.
@@ -503,15 +511,16 @@ where
 }
 
 /// Composes the per-file [`ScanService`] from shared lower, prepare, compare, and operator tools.
-fn build_scan<I, Words, L, Trees, Table, Stores>(
-    inputs: ScanBuildInputs<I, Words, L, Trees, Table, Stores>,
+fn build_scan<I, Words, L, Trees, Prefix, Table, Stores>(
+    inputs: ScanBuildInputs<I, Words, L, Trees, Prefix, Table, Stores>,
     registered: &crate::languages::Registered<I, Words, Trees>,
-) -> ScanService<CliScanEnv<I, Words, L, Trees, Table, Stores>>
+) -> ScanService<CliScanEnv<I, Words, L, Trees, Prefix, Table, Stores>>
 where
     L: LowerServicePort + 'static,
     I: Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
+    Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
 {
@@ -543,7 +552,7 @@ where
         &registered.trees,
         kit.clone(),
     );
-    ScanService::<CliScanEnv<I, Words, L, Trees, Table, Stores>>::new(ScanParts {
+    ScanService::<CliScanEnv<I, Words, L, Trees, Prefix, Table, Stores>>::new(ScanParts {
         pass,
         run: inputs.run,
         stores: inputs.stores,
@@ -565,7 +574,7 @@ where
 }
 
 /// Shared compiler/operator tools reused by `load`, `validate`, `headings`, `scan`, and `cross_file`.
-struct QueryTools<I, Words, L>
+struct QueryTools<I, Words, L, Prefix>
 where
     I: Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
@@ -581,7 +590,7 @@ where
     /// Operator catalog.
     operators: OperatorCatalogService<I>,
     /// Operator runner.
-    run: CliRun<I, Words>,
+    run: CliRun<I, Words, Prefix>,
     /// Prepared operator builder.
     prepare: CliPrepare<I, Words>,
 }
@@ -609,14 +618,22 @@ where
 }
 
 /// Composes the shared RyoQL/plan/operator tools once per run.
-fn build_query_tools<I, Words>(
-    kit: &I,
-    dictionaries: &Words,
-) -> QueryTools<I, Words, impl LowerServicePort + use<I, Words>>
+fn build_query_tools<I, Words, Trees>(
+    registered: &crate::languages::Registered<I, Words, Trees>,
+) -> QueryTools<
+    I,
+    Words,
+    impl LowerServicePort + use<I, Words>,
+    impl PrefixServicePort + use<I, Words, Trees>,
+>
 where
     I: Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
+    Trees: TreesServicePort,
 {
+    let kit = &registered.kit;
+    let dictionaries = &registered.dictionaries;
+    let prefix = ryo_operators::factory::new(kit.clone()).prefix(registered.trees.lookup().clone());
     let syntax = SharedSyntax(Arc::new(build_syntax(kit.clone())));
     let operator_items = ryo_operators::OperatorItems::all();
     let function_items = ryo_operators::FunctionItems::all();
@@ -630,7 +647,7 @@ where
     );
     let run = RunService::new(
         kernels.clone(),
-        StopsService::new(function_items, kit.clone()),
+        StopsService::new(function_items, prefix, kit.clone()),
         kit.clone(),
     );
     let prepare = PrepareService::new(kernels, dictionaries.clone(), kit.clone());
@@ -738,7 +755,7 @@ where
 
     let languages = registered.languages.clone();
     let language = SharedLanguage(Arc::new(LanguagePortService::new(languages, kit.clone())));
-    let tools = build_query_tools(&kit, &registered.dictionaries);
+    let tools = build_query_tools(registered);
 
     let loader = ryo_programs::factory::new(
         ryo_ryoql::factory::new(tools.syntax, kit.clone()),
@@ -782,7 +799,7 @@ where
 
     let shared_scheduler = SharedScheduler(pool.scheduler);
     let cross_file =
-        CrossFileService::<CliCrossFileEnv<I, Words, Trees, _, _, _, _>>::new(CrossFileParts {
+        CrossFileService::<CliCrossFileEnv<I, Words, Trees, _, _, _, _, _>>::new(CrossFileParts {
             populations: ryo_engine::ProjectPopulationFactory::default(),
             language: language.clone(),
             stores,
@@ -810,7 +827,7 @@ where
         });
 
     Ok(
-        RowsPorts::<CliRowsEnv<I, Words, _, Trees, _, _, _, S, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<CliRowsEnv<I, Words, _, Trees, _, _, _, _, S, _, _, _, _, _, _, _, _>> {
             scan,
             cross_file,
             language,
