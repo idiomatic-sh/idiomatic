@@ -50,9 +50,9 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
             ))
         },
     )?;
-    suite.run_corpus_matrix_with::<suites::snapshot::SnapshotReplay<_, _>, _>(
+    suite.run_corpus_matrix_with::<suites::program_snapshot::SnapshotReplay<_, _>, _>(
         &subject_dir,
-        |kit| suites::snapshot::snapshots(&kit),
+        |kit| suites::program_snapshot::snapshots(&kit),
     )?;
     suite.run_corpus_matrix_with::<suites::load::LoadStageReplay<suites::load::ParsePacks, _>, _>(
         &subject_dir,

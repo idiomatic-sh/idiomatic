@@ -2,7 +2,7 @@
 use crate::fixtures;
 #[test]
 fn restores_reserved_ids_and_rejects_refusals() {
-    use ryo_programs::snapshot::interface::SnapshotServicePort as _;
+    use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort as _;
     let codec = fixtures::codec();
     let words = fixtures::seeded();
     let snapshot = codec.snapshot_programs(&words).expect("valid symbols");

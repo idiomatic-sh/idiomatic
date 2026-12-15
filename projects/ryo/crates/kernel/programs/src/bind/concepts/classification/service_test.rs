@@ -562,10 +562,12 @@ fn check(owner: &impl ClassificationServicePort, kit: &instrumentation::recordin
     assert_eq!(classified.attempts.len(), 0);
     assert!(matches!(
         classified.slots.as_slice(),
-        [crate::bind::concepts::merge::types::BindingSlot::Refused {
-            refusal: crate::load::types::RuleRefusal::NoEngineSchema,
-            ..
-        }]
+        [
+            crate::bind::concepts::binding_merge::types::BindingSlot::Refused {
+                refusal: crate::load::types::RuleRefusal::NoEngineSchema,
+                ..
+            }
+        ]
     ));
     let recording = kit.snapshot().unwrap();
     let points = &recording.threads[&std::thread::current().id()].points;

@@ -5,7 +5,7 @@ mod bind;
 mod instruments;
 #[path = "load/allocations_suite.rs"]
 mod load;
+#[path = "program_snapshot/allocations_suite.rs"]
+mod program_snapshot;
 #[path = "selection/allocations_suite.rs"]
 mod selection;
-#[path = "snapshot/allocations_suite.rs"]
-mod snapshot;

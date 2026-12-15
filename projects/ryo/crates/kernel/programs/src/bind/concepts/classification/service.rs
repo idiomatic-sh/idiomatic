@@ -4,10 +4,10 @@ use super::types::{
     BaseScanAction, BindAccum, BindStepReach, CatalogFacts, ClassifiedBindings, FilledCandidate,
     NeedState, PreparedAttempt, StepScan, TailTreeSplit, TreeFlags,
 };
-use crate::bind::concepts::merge::service::{
+use crate::bind::concepts::binding_merge::service::{
     effective_cut, engine_supply, relation_index, step_phase,
 };
-use crate::bind::concepts::merge::types::{BindingSlot, EngineSupply, StepPhase};
+use crate::bind::concepts::binding_merge::types::{BindingSlot, EngineSupply, StepPhase};
 use crate::bind::types::{
     BindLanguage, BindRequest, BoundCrossing, BoundKey, InputSource, TreeNeed,
 };

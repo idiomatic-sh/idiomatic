@@ -1,5 +1,6 @@
 //! Merging prepared bindings, step-phase classification, and entry publishing.
 
+use super::interface::BindingMergeServicePort;
 use super::types::{
     BindingSlot, EngineSupply, FingerprintHasher, GivenOverlap, MergedBuild, PublishedEntry,
     PublishedTailSplit, SeedMatch, SliceCacheHit, SlicePlanEligibility, SliceWorkers, StepPhase,
@@ -255,26 +256,25 @@ fn publish_one_attempt(
 
 /// Reconcile worker attempts with the shared graph, preserving input order.
 #[derive(Debug)]
-pub(super) struct MergeService<I> {
+pub(super) struct BindingMergeService<I> {
     /// Recorder shared with the binding owner.
     instruments: I,
 }
-impl<I: instrumentation::Instruments> MergeService<I> {
+impl<I: instrumentation::Instruments> BindingMergeService<I> {
     /// Construct the publisher once per binding service.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: instrumentation::Instruments> super::interface::MergeServicePort for MergeService<I> {
+impl<I: instrumentation::Instruments> BindingMergeServicePort for BindingMergeService<I> {
     fn publish_entries(
         &self,
         slots: Vec<BindingSlot>,
         attempts: Vec<PreparedAttempt>,
         build: &MergedBuild,
     ) -> Vec<PublishedEntry> {
-        self.instruments.measure(
-            concat!(module_path!(), stringify!(::publish_entries)).into(),
-            || {
+        self.instruments
+            .measure(super::constants::PUBLISH_ENTRIES.into(), || {
                 let merged = &build.prepared;
                 let nodes = &build.nodes;
                 let dense_ordinals = build.dense_ordinals.as_deref();
@@ -340,8 +340,7 @@ impl<I: instrumentation::Instruments> super::interface::MergeServicePort for Mer
                     published.push(item);
                 }
                 published
-            },
-        )
+            })
     }
 }
 

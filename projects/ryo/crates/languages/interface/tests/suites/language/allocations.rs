@@ -14,7 +14,7 @@ use crate::subject::{
     Symbols, SyntaxAcceptance, SyntaxCompleteness, TextCarriage, TreeImpact, TypedReader as _,
     UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest, WalkVocabulary, WordRequest,
 };
-use crate::{blocks, catalog_shape, isolated, live_bytes};
+use crate::{blocks, catalog_shape, live_bytes};
 use instrumentation::Off;
 use ryo_language::FileTrees as _;
 use ryo_table::{
@@ -328,7 +328,6 @@ fn run_baseline(tree: &mut impl ryo_language::TreeRead, source: ByteSlice<'_>) -
 
 /// Runs the allocation row over `language` and returns whether reading allocates no more blocks than the library parse.
 fn held(language: AllocatingLanguage) -> bool {
-    let _profiler = dhat::Profiler::builder().testing().build();
     let Ok(numbered) = NumberedWalk::try_from((
         move || language,
         ryo_symbols::factory::new(Off),
@@ -393,25 +392,29 @@ fn held(language: AllocatingLanguage) -> bool {
     reading_blocks <= parser_blocks
 }
 
-#[test]
-fn reading_allocates_as_the_parser_library_does() {
-    if !isolated(concat!(
-        module_path!(),
-        "::reading_allocates_as_the_parser_library_does"
-    )) {
-        return;
+ryo_replay::allocation_cases! {
+    fn reading_allocates_as_the_parser_library_does() {
+        measure_language();
     }
+}
+
+/// Check both the baseline reader and a deliberately allocating reader.
+fn measure_language() {
+    let baseline = dhat::Profiler::builder().testing().build();
+    let library_only = held(AllocatingLanguage {
+        greedy_reader: false,
+    });
+    drop(baseline);
+
+    let control = dhat::Profiler::builder().testing().build();
+    let extra_allocation = held(AllocatingLanguage {
+        greedy_reader: true,
+    });
+    drop(control);
+
     assert!(
-        held(AllocatingLanguage {
-            greedy_reader: false,
-        }),
-        "a library parse that allocates in every file is the library's, and the row holds"
-    );
-    assert!(
-        !held(AllocatingLanguage {
-            greedy_reader: true,
-        }),
-        "a reader that allocates in every element is not the library's, and the row does not hold"
+        library_only && !extra_allocation,
+        "expected library-only reads to meet the budget ({library_only}) and a reader allocating per element to exceed it ({extra_allocation})"
     );
 }
 

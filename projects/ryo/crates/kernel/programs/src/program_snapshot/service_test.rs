@@ -4,7 +4,7 @@ use super::types::{PlanLocationSnapshot, PlanPoolId, ProgramsRestoreFault, Progr
 use crate::bind::interface::BindServicePort as _;
 use crate::selection::interface::SelectionServicePort as _;
 
-use super::interface::SnapshotServicePort;
+use super::interface::ProgramSnapshotServicePort;
 use crate::bind::types::{BindLanguage, BindRequest};
 use crate::cases::{TestEnv, rule_id, sample_language};
 use crate::load::interface::LoadServicePort as _;
@@ -383,7 +383,7 @@ fn snapshot_rejects_refusals_and_validates_the_reserved_word() {
         Off,
     ));
 }
-fn check(service: &impl SnapshotServicePort) {
+fn check(service: &impl ProgramSnapshotServicePort) {
     use crate::load::service::programs;
     use crate::load::types::{LoadEntry, RuleRefusal};
     use ryo_symbols::lookup::types::{FrozenDictionary, TextId};

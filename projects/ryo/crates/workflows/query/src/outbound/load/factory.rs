@@ -51,7 +51,7 @@ pub fn programs_with_blake3_cache<L, C, X, I>(
 where
     L: LoadServicePort + 'static,
     C: Catalog + Clone + Send + Sync,
-    X: ryo_programs::snapshot::interface::SnapshotServicePort<Instruments = I>
+    X: ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort<Instruments = I>
         + Clone
         + Send
         + Sync,
@@ -86,7 +86,7 @@ where
         cache: PackCachePolicy,
     ) -> Option<PackCacheState<impl PackKey<Instruments = I>, impl FrameCodec<Instruments = I>>>
     where
-        X: ryo_programs::snapshot::interface::SnapshotServicePort<Instruments = I>
+        X: ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort<Instruments = I>
             + Clone
             + Send
             + Sync,
@@ -117,7 +117,9 @@ where
     /// Use the same plan format as the frame restorer.
     fn codec_with<X>(self, snapshots: X) -> impl ProgramCodec<Instruments = I>
     where
-        X: ryo_programs::snapshot::interface::SnapshotServicePort<Instruments = I> + Send + Sync,
+        X: ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort<Instruments = I>
+            + Send
+            + Sync,
     {
         let Self { catalog, kit } = self;
         let wire = PackWireService::new(kit.clone());

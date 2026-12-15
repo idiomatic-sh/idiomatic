@@ -6,17 +6,17 @@ use super::types::{
     BoundRule, BoundState, GateReads, InputSource, RuleReads, SliceCacheOutcome, TailSplit,
     WeakSlicePlan,
 };
-use crate::bind::concepts::classification::interface::ClassificationServicePort;
-use crate::bind::concepts::classification::types::ClassifiedBindings;
-use crate::bind::concepts::merge::interface::MergeServicePort;
-use crate::bind::concepts::merge::service::{
+use crate::bind::concepts::binding_merge::interface::BindingMergeServicePort;
+use crate::bind::concepts::binding_merge::service::{
     bindings_eligible_for_slice_plan, build_slice_workers, lookup_slice_cache, record_slice_cache,
     relation_index, remap_slice_plan, slice_plan_fingerprint, try_reuse_shared_plan,
     words_match_seed,
 };
-use crate::bind::concepts::merge::types::{
+use crate::bind::concepts::binding_merge::types::{
     MergedBuild, PublishedEntry, SeedMatch, SliceCacheHit, SlicePlanEligibility, SliceWorkers,
 };
+use crate::bind::concepts::classification::interface::ClassificationServicePort;
+use crate::bind::concepts::classification::types::ClassifiedBindings;
 use crate::load::service::materialize_plan_for_workers;
 use crate::load::types::{
     CompactCatalog, Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint, RuleRefusal,
@@ -57,7 +57,7 @@ impl<
     L: LowerServicePort,
     P: Prepare + Send,
     C: ClassificationServicePort,
-    M: MergeServicePort,
+    M: BindingMergeServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
 > BindService<L, P, C, M, D, I>
@@ -214,7 +214,7 @@ impl<
     L: LowerServicePort,
     P: Prepare + Send,
     C: ClassificationServicePort,
-    M: MergeServicePort,
+    M: BindingMergeServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
 > BindServicePort for BindService<L, P, C, M, D, I>

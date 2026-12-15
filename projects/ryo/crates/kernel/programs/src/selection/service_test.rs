@@ -10,7 +10,7 @@ use crate::cases::{
     ordinary_worker,
 };
 
-use crate::snapshot::interface::SnapshotServicePort as _;
+use crate::program_snapshot::interface::ProgramSnapshotServicePort as _;
 use instrumentation::Off;
 use ryo_relations::{CatalogService, TermsService};
 use ryo_symbols::intern::interface::InternServicePort as _;

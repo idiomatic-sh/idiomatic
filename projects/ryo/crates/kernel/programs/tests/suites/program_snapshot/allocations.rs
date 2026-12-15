@@ -1,6 +1,6 @@
 //! Isolated allocation cost of snapshot.
 use crate::fixtures;
-use ryo_programs::snapshot::interface::SnapshotServicePort as _;
+use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort as _;
 #[test]
 fn allocation_budget() {
     if !crate::isolated(concat!(module_path!(), "::allocation_budget")) {

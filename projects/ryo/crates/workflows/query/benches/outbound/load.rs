@@ -18,7 +18,8 @@ use ryo_plan::{
 use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_programs::{
     LinkedLanguage, LoadRequest, LoadedRules, RelationSupply, Supply, bases,
-    load::interface::LoadServicePort, program_emit, snapshot::interface::SnapshotServicePort as _,
+    load::interface::LoadServicePort, program_emit,
+    program_snapshot::interface::ProgramSnapshotServicePort as _,
 };
 use ryo_programs::{ProgramsSnapshotFault, RuleRefusal, program_cut};
 use ryo_query::outbound::load::factory::programs as programs_load;
