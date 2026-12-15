@@ -40,6 +40,8 @@ struct ExtWalk {
 struct EmptyReader;
 
 impl NumberedReader for EmptyReader {
+    fn release_tree(&mut self) {}
+
     fn visit(
         &mut self,
         _visit: VisitRequest<'_>,
