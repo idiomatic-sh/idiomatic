@@ -918,11 +918,11 @@ fn pipeline_retains_slot_order_and_reports_the_publication_decision() {
         projects: ProjectHasher::new(rec.clone()),
         scopes: ScopeHasher::new(rec.clone()),
     };
-    let parts = super::interface::PipelineInputs::<
-        PipelineParts<MatrixEnv<CorpusFake, _, SchedulerFake>>,
-    > {
+    let cache = CacheFake::new();
+    let scans = Arc::new(AtomicUsize::new(0_usize));
+    let parts = super::interface::PipelineInputs::<PipelineParts<MatrixEnv<CorpusFake, _, _>>> {
         scan: MatrixScan {
-            scans: Arc::new(AtomicUsize::new(0_usize)),
+            scans: Arc::clone(&scans),
             action: MatrixScanAction::Deliver,
         },
         cross_file: MatrixCrossFile(rec.clone()),
@@ -930,21 +930,28 @@ fn pipeline_retains_slot_order_and_reports_the_publication_decision() {
         load: MatrixLoad::default(),
         corpus: CorpusFake::from_files(Vec::new()),
         path_globs: globset_globs(rec.clone()),
-        cache: CacheFake::new(),
+        cache: cache.clone(),
         session_report: SessionReportFake::default(),
         refusal: RefusalFake::unspanned(),
-        scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        scheduler: crate::outbound::scheduler::factory::rayon(
+            crate::outbound::scheduler::types::WorkersAsked::from(2_u32),
+            rec.clone(),
+        ),
         instruments: rec,
     };
-    check(&super::factory::new(
-        parts,
-        domain,
-        ryo_engine::RowKeeping::OnePerKey,
-        super::types::UnclaimedPolicy::Ignore,
-    ));
+    check(
+        &super::factory::new(
+            parts,
+            domain,
+            ryo_engine::RowKeeping::OnePerKey,
+            super::types::UnclaimedPolicy::Ignore,
+        ),
+        &cache,
+        &scans,
+    );
 }
 
-fn check(service: &impl PipelineServicePort) {
+fn check(service: &impl PipelineServicePort, cache: &CacheFake, scans: &AtomicUsize) {
     use crate::domain::decode::types::{CellNumber, EmittedColumn, EmittedRow, RowKey};
     use ryo_tree::{Line, LineColumn, Place};
 
@@ -959,7 +966,8 @@ fn check(service: &impl PipelineServicePort) {
         rows: Vec::new(),
     };
     invalid.hosted = vec![relation.clone(), relation];
-    let requests = vec![invalid, valid];
+    // Admission refuses slot two before the scan for slot one finishes.
+    let requests = vec![valid, invalid];
     // MatrixScan emits the byte length of the one supplied file.
     let length = Slot::Value(Cell::Number(CellNumber::from(5_i64)));
     let row = EmittedRow {
@@ -976,12 +984,12 @@ fn check(service: &impl PipelineServicePort) {
         }],
     };
     let expected = vec![
-        Err(PipelineError::DuplicateHostRelation {
-            name: HostRelationName::from("meta".to_owned()),
-        }),
         Ok(super::types::QueryReport {
             rows: vec![row],
             ..super::types::QueryReport::default()
+        }),
+        Err(PipelineError::DuplicateHostRelation {
+            name: HostRelationName::from("meta".to_owned()),
         }),
     ];
     assert_eq!(
@@ -990,19 +998,35 @@ fn check(service: &impl PipelineServicePort) {
             .results,
         expected
     );
+    assert_eq!(scans.load(Ordering::SeqCst), 1);
+    assert_eq!(cache.keep_calls(), 0);
+    assert_eq!(cache.read().expect("denied cache").scopes, Vec::new());
     assert_eq!(
         service
             .execute_checked(requests.clone(), || Err("denied"))
             .publish_gate,
         Err("denied")
     );
-    assert_eq!(service.execute(requests.clone()), expected);
+    assert_eq!(scans.load(Ordering::SeqCst), 2, "denial forces a rescan");
+    assert_eq!(cache.keep_calls(), 0);
+    assert_eq!(cache.read().expect("second denial").scopes, Vec::new());
     assert_eq!(
         service
-            .execute_checked(requests, || Ok::<(), &str>(()))
+            .execute_checked(requests.clone(), || Ok::<(), &str>(()))
             .publish_gate,
         Ok(())
     );
+    assert_eq!(scans.load(Ordering::SeqCst), 3);
+    assert_eq!(cache.keep_calls(), 1);
+    assert_eq!(cache.read().expect("published cache").scopes.len(), 1);
+
+    assert_eq!(service.execute(requests), expected);
+    assert_eq!(
+        scans.load(Ordering::SeqCst),
+        3,
+        "the published slot is reusable"
+    );
+    assert_eq!(cache.keep_calls(), 1);
 }
 
 fn matrix_request(sources: Vec<(&str, &str)>) -> CorpusQueryRequest {

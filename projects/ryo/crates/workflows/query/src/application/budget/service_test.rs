@@ -8,6 +8,7 @@ use crate::outbound::memory::types::{MemoryBytes, MemoryFailure};
 use instrumentation::recording::Recorder;
 use ryo_engine::{BudgetCheck, RuleBudget as _};
 use ryo_operators::RuleOrdinal;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 #[test]
 fn reports_fits_when_resident_bytes_are_within_budget() {
@@ -144,18 +145,20 @@ fn assert_budget_outcome(recorder: &Recorder, outcome: &'static str) {
 }
 
 /// Each read reports one more resident byte until the probe becomes unreadable.
-struct GrowingMemory {
-    next: std::sync::atomic::AtomicU64,
+struct GrowingMemory<'a> {
+    cap_lookups: &'a AtomicUsize,
+    next: AtomicU64,
     last_readable: u64,
 }
 
-impl crate::MemoryOutboundPort for GrowingMemory {
+impl crate::MemoryOutboundPort for GrowingMemory<'_> {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
+        let _previous = self.cap_lookups.fetch_add(1, Ordering::Relaxed);
         Err(MemoryError::NoneAvailable)
     }
 
     fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError> {
-        let used = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let used = self.next.fetch_add(1, Ordering::Relaxed);
         if used > self.last_readable {
             return Err(MemoryError::Unreadable {
                 reason: MemoryFailure::from("probe disconnected".to_owned()),
@@ -169,8 +172,10 @@ impl crate::MemoryOutboundPort for GrowingMemory {
 fn query_factory_reuses_the_cap_and_refreshes_usage_before_each_rule() {
     let limit = MemoryBytes::from(512_u64);
     let recorder = Recorder::default();
+    let cap_lookups = AtomicUsize::new(0);
     let memory = GrowingMemory {
-        next: std::sync::atomic::AtomicU64::new(512),
+        cap_lookups: &cap_lookups,
+        next: AtomicU64::new(512),
         last_readable: u64::MAX,
     };
     let guard = crate::factory::new((memory, limit, recorder.clone())).budget();
@@ -180,6 +185,7 @@ fn query_factory_reuses_the_cap_and_refreshes_usage_before_each_rule() {
         Ok(BudgetCheck::Exceeds)
     );
 
+    assert_eq!(cap_lookups.load(Ordering::Relaxed), 0);
     let snapshot = recorder.snapshot().expect("balanced checks");
     let thread = &snapshot.threads[&std::thread::current().id()];
     let point = &thread.points["query.budget.check"];
@@ -192,15 +198,26 @@ fn query_factory_reuses_the_cap_and_refreshes_usage_before_each_rule() {
 
 #[test]
 fn budget_compares_each_reading_and_preserves_probe_failure() {
+    let recorder = Recorder::default();
+    let cap_lookups = AtomicUsize::new(0);
     let probe = GrowingMemory {
-        next: std::sync::atomic::AtomicU64::new(512),
+        cap_lookups: &cap_lookups,
+        next: AtomicU64::new(512),
         last_readable: 513,
     };
     check(&super::factory::new(
         probe,
         MemoryBytes::from(512_u64),
-        Recorder::default(),
+        recorder.clone(),
     ));
+    assert_eq!(cap_lookups.load(Ordering::Relaxed), 0);
+    let snapshot = recorder.snapshot().expect("balanced checks");
+    let point = &snapshot.threads[&std::thread::current().id()].points["query.budget.check"];
+    assert_eq!(point.calls, 3);
+    assert_eq!(
+        point.outcomes,
+        std::collections::BTreeMap::from([("fits", 1), ("exceeds", 1), ("read_error", 1)])
+    );
 }
 
 fn check(service: &impl BudgetServicePort) {

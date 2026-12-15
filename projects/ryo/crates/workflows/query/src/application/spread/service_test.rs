@@ -868,19 +868,40 @@ fn bounded_cross_file_shards_cap_concurrency_and_match_serial_deterministically(
 #[test]
 fn serial_and_parallel_dispatch_deliver_ordered_answers_and_the_shard_error() {
     let loaded = build_two_group_programs();
+    let serial = Recorder::default();
     check(
-        super::factory::new(SchedulerFake::with_workers(WorkerCount::from(1_u32)), Off),
+        super::factory::new(
+            SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+            serial.clone(),
+        ),
         &loaded,
+        &serial,
     );
+    let parallel = Recorder::default();
+    let scheduler = rayon_scheduler(WorkersAsked::from(2_u32), parallel.clone());
     check(
-        super::factory::new(rayon_scheduler(WorkersAsked::from(2_u32), Off), Off),
+        super::factory::new(scheduler, parallel.clone()),
         &loaded,
+        &parallel,
     );
+
+    let snapshot = parallel.snapshot().expect("balanced Rayon dispatch");
+    let jobs: u64 = snapshot
+        .threads
+        .values()
+        .filter_map(|thread| thread.points.get("scheduler.spread"))
+        .filter_map(|point| point.counts.get("jobs_in"))
+        .sum();
+    assert_eq!(jobs, 4, "Rayon receives two shards on both runs");
 }
 
 // Only the engine creates CrossFileJobs and decodes JobAnswers. Exercise the
 // selected service through that entry and compare the decoded answers.
-fn check(service: impl SpreadServicePort<MinimalStore> + 'static, loaded: &Programs) {
+fn check(
+    service: impl SpreadServicePort<MinimalStore> + 'static,
+    loaded: &Programs,
+    recorder: &Recorder,
+) {
     let engine = build_service_with_budget(service, FailOnNthRuleBudget::new(2_usize));
     let answers = run_two_groups(&engine, loaded).expect("the first two rules fit");
     assert_complete_spread(&answers);
@@ -894,5 +915,14 @@ fn check(service: impl SpreadServicePort<MinimalStore> + 'static, loaded: &Progr
     assert_eq!(
         failure,
         CrossFileError::MemoryRead(ToolMessage::from("shard budget probe failed".to_owned()))
+    );
+
+    let snapshot = recorder.snapshot().expect("balanced spread calls");
+    let point = &snapshot.threads[&std::thread::current().id()].points["query.spread.cross_file"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.counts["shards_in"], 4);
+    assert_eq!(
+        point.outcomes,
+        std::collections::BTreeMap::from([("completed", 1), ("failed", 1)])
     );
 }
