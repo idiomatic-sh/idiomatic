@@ -1,6 +1,6 @@
 //! Replay the `session_report/node_counters_event` outbound adapter across all four corpora.
 
-use crate::captured_round;
+use crate::fixtures::captured_round;
 use crate::outbound::corpus::memory::{expected_lines, matches_rows};
 use crate::report_events::Events;
 use instrumentation::Instruments;
@@ -37,7 +37,7 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let tally = captured_round::load(capture)?;
+        let tally = captured_round(capture)?;
         let expected = expected_lines(capture, "query.session_report.node_counters_event\t")?;
         Ok(Preparation {
             prepared: NodeCountersEventState { tally, kit },

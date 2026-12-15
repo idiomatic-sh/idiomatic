@@ -7,23 +7,18 @@
 )]
 
 /// Inputs shared with the load adapter tests.
-#[path = "../tests/support/load/queries.rs"]
+#[path = "../tests/support/load/fixtures.rs"]
 pub(crate) mod load_queries;
 
-/// Replay persisted programs through the ordinary cache-enabled port.
-#[path = "../tests/support/load/pack.rs"]
-mod pack;
+/// Shared loader construction and captured session counters.
+mod fixtures;
 
 /// Shared observations for the disk and memory corpus adapters.
-#[path = "../tests/support/corpus/walk.rs"]
+#[path = "../tests/support/corpus/fixtures.rs"]
 pub(crate) mod corpus_walk;
 
-/// Input counters shared by the two event replay cases.
-#[path = "../tests/support/session_report/captured_round.rs"]
-pub(crate) mod captured_round;
-
 /// Caller-side structured tracing recorder shared with the session-report unit tests.
-#[path = "../tests/support/session_report/events.rs"]
+#[path = "../tests/support/session_report/fixtures.rs"]
 pub(crate) mod report_events;
 
 /// Shared fake `Tables` / `StoreFactory` double for replay benches.
@@ -233,7 +228,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<DecodeReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<RouteReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<LoadReplay<RecordingKit>>(&dir)?;
-    pack::run(&mut suite)?;
+    outbound::load::run_persisted(&mut suite)?;
     suite.run_corpus_matrix::<MemoryReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<ExactBudgetReplay<false>>(&dir)?;
     suite.run_corpus_matrix::<ExactBudgetReplay<true>>(&dir)?;
