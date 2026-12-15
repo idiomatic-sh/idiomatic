@@ -65,7 +65,7 @@ fn a_ring_and_a_self_loop_are_cycles_and_a_node_only_reached_is_not() {
                 &input
             )
             .and_then(|endpoints| output.emit_components(&mut scratch.components, endpoints))
-            .map_err(crate::kernels::concepts::traversal::service::graph_fault),
+            .map_err(OperatorFault::from),
         Ok(())
     );
     assert_eq!(
@@ -85,7 +85,7 @@ fn a_ring_and_a_self_loop_are_cycles_and_a_node_only_reached_is_not() {
                 &input
             )
             .and_then(|endpoints| reused.emit_components(&mut scratch.components, endpoints))
-            .map_err(crate::kernels::concepts::traversal::service::graph_fault),
+            .map_err(OperatorFault::from),
         Ok(())
     );
     assert_eq!(reused.finish().rows_as_words(), Vec::<Vec<u64>>::new());
@@ -119,7 +119,7 @@ fn mismatched_endpoints_refuse_before_output() {
             )
             .and_then(|endpoints| output
                 .emit_components(&mut GraphScratch::default().components, endpoints))
-            .map_err(crate::kernels::concepts::traversal::service::graph_fault),
+            .map_err(OperatorFault::from),
         Err(OperatorFault::ShapeMismatch)
     );
     assert_eq!(output.finish().rows_as_words(), Vec::<Vec<u64>>::new());

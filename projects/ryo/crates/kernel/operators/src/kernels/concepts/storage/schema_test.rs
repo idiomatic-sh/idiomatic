@@ -131,7 +131,7 @@ fn domain_cycle_adjacency_service_test_refuses() {
             &shape,
         )
         .and_then(|edges| writer.emit_components(&mut GraphScratch::default().components, edges))
-        .map_err(crate::kernels::concepts::traversal::service::graph_fault);
+        .map_err(OperatorFault::from);
     cases::check(
         ORIGINAL,
         "a_destination_column_the_rows_lack_is_refused",

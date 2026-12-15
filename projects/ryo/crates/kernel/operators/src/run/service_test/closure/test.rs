@@ -4,7 +4,6 @@ use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::select::service as select;
-use crate::kernels::concepts::traversal::service::graph_fault;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::select_execution::service as seed;
 use crate::run::service_test::graphs::test;
@@ -98,18 +97,16 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     let partition = ["ordinal".to_owned().into()];
     let mut reused = None;
     for keys in [partition.as_slice(), &[]] {
-        let target = edge
-            .index_graph(
-                &mut graph,
-                Endpoints {
-                    start: &source,
-                    end: &destination,
-                },
-                keys,
-                edge_shape,
-                Destinations::Reachable,
-            )
-            .map_err(graph_fault)?;
+        let target = edge.index_graph(
+            &mut graph,
+            Endpoints {
+                start: &source,
+                end: &destination,
+            },
+            keys,
+            edge_shape,
+            Destinations::Reachable,
+        )?;
         let writer = store.write(&node.shape, 1.into());
         let _old = PORTS.replace(Some(vec![]));
         let result =

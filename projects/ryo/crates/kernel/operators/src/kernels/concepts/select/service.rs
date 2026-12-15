@@ -172,8 +172,7 @@ where
                         field.push(word);
                     }
                 },
-            )
-            .map_err(crate::kernels::concepts::traversal::service::graph_fault)?;
+            )?;
         }
         Ok(())
     })();
@@ -261,7 +260,7 @@ where
             target.edge_shape,
             Destinations::Reachable,
         )
-        .map_err(crate::kernels::concepts::traversal::service::graph_fault)
+        .map_err(OperatorFault::from)
 }
 
 /// Complete a seeded closure projection once adjacency indexing has succeeded.

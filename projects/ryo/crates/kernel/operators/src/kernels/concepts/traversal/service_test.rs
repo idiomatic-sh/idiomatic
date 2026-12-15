@@ -47,7 +47,7 @@ fn runs_traversal_kernels_end_to_end() {
 #[test]
 fn malformed_graph_reports_a_shape_mismatch() {
     assert_eq!(
-        super::service::graph_fault(
+        crate::operator_catalog::errors::OperatorFault::from(
             crate::kernels::concepts::storage::schema::GraphFault::ShapeMismatch
         ),
         crate::operator_catalog::errors::OperatorFault::ShapeMismatch

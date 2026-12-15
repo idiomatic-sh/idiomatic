@@ -48,8 +48,7 @@ fn evaluate_at(
             input,
             Destinations::Reachable,
         )
-        .and_then(|columns| output.write_graph(scratch, &columns, Destinations::Reachable))
-        .map_err(crate::kernels::concepts::traversal::service::graph_fault)?;
+        .and_then(|columns| output.write_graph(scratch, &columns, Destinations::Reachable))?;
     Ok((result, output.finish().rows_as_words()))
 }
 

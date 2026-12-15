@@ -56,8 +56,7 @@ fn evaluate(
             &input,
             Destinations::Fixed,
         )
-        .and_then(|columns| output.write_graph(scratch, &columns, Destinations::Fixed))
-        .map_err(crate::kernels::concepts::traversal::service::graph_fault)?;
+        .and_then(|columns| output.write_graph(scratch, &columns, Destinations::Fixed))?;
     Ok(output.finish().rows_as_words())
 }
 

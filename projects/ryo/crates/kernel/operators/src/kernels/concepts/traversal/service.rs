@@ -403,15 +403,16 @@ fn walk(
 }
 
 /// Translate graph addressing errors into the public operator refusal.
-pub(crate) fn graph_fault(fault: GraphFault) -> OperatorFault {
-    match fault {
-        GraphFault::Table(TableError::NoSuchColumn { name, shape }) => {
-            OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault { name, shape }))
+impl From<GraphFault> for OperatorFault {
+    fn from(fault: GraphFault) -> Self {
+        match fault {
+            GraphFault::Table(TableError::NoSuchColumn { name, shape }) => {
+                OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault { name, shape }))
+            }
+            GraphFault::Table(_) | GraphFault::ShapeMismatch => OperatorFault::ShapeMismatch,
         }
-        GraphFault::Table(_) | GraphFault::ShapeMismatch => OperatorFault::ShapeMismatch,
     }
 }
-
 impl<'scan, Session: UnaryServicePort<'scan>> GraphTraversalServicePort for Session {
     fn reach(
         &mut self,
@@ -424,11 +425,10 @@ impl<'scan, Session: UnaryServicePort<'scan>> GraphTraversalServicePort for Sess
         let io = self.active_io();
         let columns = io
             .source
-            .index_graph(scratch, endpoints, partitions, shape, destinations)
-            .map_err(graph_fault)?;
+            .index_graph(scratch, endpoints, partitions, shape, destinations)?;
         io.writer
             .write_graph(scratch, &columns, destinations)
-            .map_err(graph_fault)
+            .map_err(OperatorFault::from)
     }
     fn cyclic_vertices(
         &mut self,
@@ -437,13 +437,10 @@ impl<'scan, Session: UnaryServicePort<'scan>> GraphTraversalServicePort for Sess
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
         let io = self.active_io();
-        let edges = io
-            .source
-            .component_edges(endpoints, shape)
-            .map_err(graph_fault)?;
+        let edges = io.source.component_edges(endpoints, shape)?;
         io.writer
             .emit_components(&mut scratch.components, edges)
-            .map_err(graph_fault)
+            .map_err(OperatorFault::from)
     }
 }
 
