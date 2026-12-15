@@ -9,8 +9,8 @@ description: Write or revise Tastemaker specs, templates and rules. Automate mis
 
 1. Run `tm explain <path>` from the product root to find the governing spec and role. Follow the existing architecture for every instance.
 2. Run `tm scaffold <entry> --at <directory>` with the needed `--set name=value` arguments. Scaffold optional children explicitly. For existing files, render in a disposable workspace and compare. Fill in behavior, tests and composition-root wiring. Keep generated structure intact.
-3. Run `tm check`, compile and test the filled instance. Use the same Asymptote checks locally and in CI.
-4. If a pattern is missing, [fix and prove the assets](#writing-tastemaker-specs-templates-and-rules) and inventory violations before migrating instances.
+3. [Check the change](#fast-local-checks-and-full-verification), compile and test the filled instance. Use the same Asymptote checks locally and in CI.
+4. If a pattern is missing, [fix the assets](#writing-tastemaker-specs-templates-and-rules), [prove the scaffold](#prove-the-scaffold-lifecycle) and inventory violations before migrating instances.
 5. When TM exposes a bug or repeated friction, update the [Tastemaker feedback log](../../../tools/perf/e2e-gate/TASTEMAKER.md) in the same PR. Reuse the entry and include a reproduction, impact and verification. Fix confirmed bugs at their source immediately. Queue ergonomics for after Ryo.
 
 ## Writing Tastemaker specs, templates and rules
@@ -27,11 +27,18 @@ Generalize by default. Write each asset for every instance of the design, even w
 - **Template** — Give each file one owner. Generate and check its required declarations from one template. Derive names from the instance. Keep mandatory declarations outside generation-only branches. For a file placed with `min = 0`, put its first-write prompt inside `{% if scaffold | default(false) %}`. TM uses that signal when rendering an optional role. Test the parent scaffold with and without the role. Use the default `contains` for extensible files or `declarations` for an exact set. Scaffold in isolation. Leave domain-specific inputs, behavior, tests and wiring as named blanks. Use `compile_error!` for Rust blanks. Never invent dependencies, choose defaults or provide stubs such as `todo!()` or `unimplemented!()`. Verify that renaming a required declaration fails and a fresh render matches.
 - **Rule** — Check every discovered instance by placement, declaration and implemented contract. Report each missing input at its source with a specific remedy. Reject bypasses such as deleting a required slot, hiding an implementation behind an alias or using a dummy body. Avoid per-instance lists and exceptions.
 
-**Validate as you edit.** From the product root, run `tm validate rule/<name>` or `tm validate template/<name>`. Include the owning spec explicitly, e.g. `tm validate rule/service-contract-test spec/component-evidence` in Ryo. Filters match substrings of `<package>/<kind>/<name>@<version>`. Use the full ID when names overlap and check the version count. “Kept from an earlier run” means TM reused a cached proof.
+## Fast local checks and full verification
 
-Run `tm validate` for all definitions. Before publishing, run `tm check` to validate all definitions and check the actual files. A path filters reported findings and can still require workspace-wide analysis.
+**Run focused checks per edit. Run one full local scan per integrated batch. Keep CI on every PR.** Work from the product root.
 
-Prove the lifecycle with native scenarios and a fresh scaffold in a disposable workspace.
+1. **Edit an asset.** Run `tm validate rule/<name> spec/<owner>` or `tm validate template/<name> spec/<owner>`. Include affected parent specs explicitly. For nested rules and templates, select their owning spec. In Ryo, `tm validate spec/language@` selects the language spec alone. Add `spec/language-crate@` to check its parent. Filters match substrings of `<package>/<kind>/<name>@<version>`. Check the version count and use full IDs to disambiguate. “Kept from an earlier run” means TM reused a cached proof.
+2. **Check an instance.** Run the affected tests and `asymptote check --tool <id>` with the relevant tool IDs. For quick TM feedback, use a disposable workspace with the same spec assignment, package pins and required parent files. Verify the control passes and a deliberate omission fails. `tm check <path>` filters reported findings and can still scan the whole workspace.
+3. **Integrate.** One owner runs `tm check` on a stable snapshot of the batch. It validates all definitions and checks actual files. Record the revision, findings and suppressions. Compare against the previous scan. Split a batch for diagnosis if needed. While it runs, continue independent work in other worktrees. Recheck the final snapshot if inputs changed.
+4. **Verify each PR.** Run `tm validate` for all definitions before publishing asset changes. Confirm CI runs the full `tm check` on every PR (Ryo’s `pr` group includes it). Run the [same applicable Asymptote checks](../asymptote/SKILL.md) locally and in remote CI. Report pending or failed checks. Require the full scan and green CI before claiming compliance.
+
+## Prove the scaffold lifecycle
+
+Use native scenarios and a fresh scaffold in a disposable workspace.
 
 1. **Unfilled** — Generate without a consumer or stand-ins. Require a specific `tm check` finding for each blank. Verify Rust rejects unfinished code for those blanks.
 2. **Filled** — Wire real dependencies at the composition root. Require `tm check`, compilation and tests to pass. Reopen one required blank at a time and verify both TM and Rust reject it for the intended reason.
