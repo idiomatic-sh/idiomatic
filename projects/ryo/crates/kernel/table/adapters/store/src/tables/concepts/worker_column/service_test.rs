@@ -32,6 +32,12 @@ fn check(columns: &impl super::interface::WorkerColumnServicePort) {
             .at(3.into()),
         test_node(3, 3)
     );
+    assert_eq!(
+        columns
+            .lent_column(&cache, 0.into(), &slice, CellKind::Number, None)
+            .direct_slice(),
+        ryo_table::table::types::DirectSlice::Contiguous(&slice)
+    );
     let first = columns.lent_column(&cache, ColumnNumber::from(0), &slice, CellKind::Node, None);
     assert_eq!(first.at(RowNumber::from(5)), CellWord::from(5_u64));
     assert!(matches!(

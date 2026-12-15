@@ -444,3 +444,39 @@ fn factory_and_published_forms_cross_threads() {
         });
     });
 }
+
+#[test]
+fn worker_opens_independent_storage_for_a_shape() {
+    let selected = super::types_test::stores(super::types_test::pool::new(Off), Off);
+    check(&super::factory::new(
+        move |share| selected.worker(share),
+        Off,
+    ));
+}
+
+fn check(
+    service: &impl ryo_table::tables::interface::TablesServicePort<
+        Store: ryo_table::worker_tables::interface::WorkerTablesServicePort<
+            Prepared = super::concepts::prepared_shape::types::PreparedShape,
+        >,
+    >,
+) {
+    let shape = test_shape(&[("v", CellKind::Number)]);
+    assert_eq!(
+        service.worker(WorkerShare(2.into())).prepare(&shape).shape,
+        shape
+    );
+    let mut first = service.worker(WorkerShare(2.into()));
+    let mut second = service.worker(WorkerShare(2.into()));
+    let prepared = first.prepare(&shape);
+    let mut writer = first.write(&prepared, 1.into());
+    writer.row(&[42_u64.into()]);
+    let table = writer.finish();
+    let other = second.prepare(&shape);
+    let empty = second.write(&other, 0.into()).finish();
+    assert_eq!(
+        first.read(&table).cell(0.into(), 0.into()),
+        CellWord::from(42_u64)
+    );
+    assert_eq!(second.read(&empty).rows(), RowCount::from(0));
+}

@@ -24,3 +24,110 @@ fn table_rows_and_shape_report_owned_metadata() {
 }
 
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort as _;
+
+#[test]
+fn worker_owns_each_backing_and_recycles_fill_buffers() {
+    use crate::tables::{concepts, types_test};
+    let probe = types_test::SpanProbe::default();
+    let rooms = Rc::new(concepts::worker_room::factory::new(
+        Rc::default(),
+        probe.clone(),
+    ));
+    let indexes = Rc::new(types_test::indexes());
+    let population =
+        concepts::population::factory::new(Rc::clone(&rooms), Rc::clone(&indexes), probe.clone());
+    let columns = concepts::worker_column::factory::new(probe.clone());
+    let pool = types_test::pool::new(probe.clone());
+    check(
+        &Rc::new(super::factory::new(
+            pool,
+            probe.clone(),
+            rooms,
+            indexes,
+            columns,
+            population,
+        )),
+        &probe,
+    );
+}
+
+fn check(
+    service: &Rc<
+        impl super::interface::WorkerTableServicePort<Kit = crate::tables::types_test::SpanProbe>,
+    >,
+    probe: &crate::tables::types_test::SpanProbe,
+) {
+    use super::super::kept_indexes::interface::KeptIndexesServicePort as _;
+    use super::super::population::interface::PopulationServicePort as _;
+    use super::super::worker_column::{
+        interface::WorkerColumnServicePort as _, types::ColumnCache,
+    };
+    use super::super::worker_room::interface::WorkerRoomServicePort as _;
+    use super::types::{FilledInner, TableStorage};
+    use instrumentation::{Instruments as _, point_literal};
+    use ryo_table::column_pool::{interface::ColumnPoolServicePort as _, types::PoolColumns};
+    use ryo_table::table::types::Count;
+    let shape = test_shape(&[("n", CellKind::Number)]);
+    assert_eq!(
+        service.take_fill_columns(2.into()),
+        vec![Vec::<CellWord>::new(), Vec::new()]
+    );
+    assert_eq!(service.pool().list(1.into()), PoolColumns(Vec::new()));
+    let cells = Vec::with_capacity(17);
+    let expected = cells.capacity();
+    service.return_fill_columns(vec![cells]);
+    assert_eq!(service.take_fill_columns(1.into())[0].capacity(), expected);
+    let point = point_literal(b"store.table.owned");
+    service.instruments().measure(point, || ());
+    assert_eq!(probe.last(), Some((point, Vec::new())));
+    assert_eq!(service.rooms().intern_shape(&shape), shape);
+    assert_eq!(service.indexes().new_kept(1.into()).slots.len(), 1);
+    let cache = ColumnCache::from(Count::from(1));
+    assert_eq!(
+        service.columns().lent_cell(
+            &cache,
+            0.into(),
+            0.into(),
+            &[8_u64.into()],
+            CellKind::Number,
+            None
+        ),
+        CellWord::from(8_u64)
+    );
+    let filled = Rc::new(FilledInner {
+        shape: shape.clone(),
+        rows: 1.into(),
+        columns: vec![vec![8_u64.into()]],
+        word_map: std::cell::OnceCell::new(),
+        cache,
+        indexes: service.indexes().new_kept(1.into()),
+    });
+    let validated = service.wrap_filled(Rc::clone(&filled));
+    let TableStorage::Filled(stored) = &validated.inner.as_ref().expect("validated table").storage
+    else {
+        panic!("fill storage")
+    };
+    assert!(Rc::ptr_eq(stored, &filled));
+    assert_eq!(
+        service
+            .wrap_owned(shape.clone(), 1.into(), vec![vec![1_u64.into()]])
+            .shape(),
+        Some(&shape)
+    );
+    let retained = service.wrap_owned_with_retained(
+        shape.clone(),
+        1.into(),
+        vec![vec![6_u64.into()]],
+        1.into(),
+    );
+    let TableStorage::Owned(owned) = &retained.inner.as_ref().expect("owned table").storage else {
+        panic!("owned storage")
+    };
+    assert_eq!(owned.retained_cells, Count::from(1));
+    assert_eq!(owned.columns, vec![vec![CellWord::from(6_u64)]]);
+    let empty = service
+        .population()
+        .assemble(&shape, &[])
+        .expect("empty population");
+    assert_eq!(service.wrap_population(empty).shape(), Some(&shape));
+}

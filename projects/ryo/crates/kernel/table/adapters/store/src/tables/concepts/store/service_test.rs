@@ -13,7 +13,7 @@ use ryo_table::table::types::PackedColumn;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowNumber;
 use ryo_table::table_fill::interface::TableFillServicePort as _;
-use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
@@ -263,7 +263,7 @@ fn missing_pack_descriptor_reports_both_widths_without_consuming_the_source() {
     let result = store.pack(&table, CellWord::from(1_u64), [PackedColumn::Original]);
     assert_eq!(
         result.err(),
-        Some(ryo_table::table::errors::TableError::WrongColumnCount {
+        Some(TableError::WrongColumnCount {
             filled: Count::from(1),
             shape: Count::from(2)
         })
@@ -331,3 +331,193 @@ fn packing_a_bound_symbol_column_translates_it_once_in_source_order() {
 
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
+
+#[test]
+fn worker_publishes_and_receives_the_same_ordered_rows() {
+    use crate::tables::{concepts, types_test};
+    use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
+    use std::rc::Rc;
+    let pool = types_test::pool::new(Off);
+    let share = pool.share(WorkerShare(1.into()));
+    let room = Rc::default();
+    let context = types_test::context(pool.for_share(&share), Rc::clone(&room));
+    let rooms = Rc::new(concepts::worker_room::factory::new(room, Off));
+    let operations = super::interface::Operations {
+        distinct: concepts::distinct::factory::new(
+            Rc::clone(&context),
+            types_test::table().row_key(),
+            Off,
+        ),
+        shapes: concepts::prepared_shape::factory::new(Off),
+        readers: concepts::worker_reader::factory::new(Off),
+        writers: concepts::worker_writer::factory::new(Rc::clone(&context), Off),
+        answers: concepts::answer_rows::factory::new(
+            |shape, room_count| {
+                concepts::answer_writer::factory::new(
+                    shape,
+                    room_count,
+                    |decl, rows| concepts::answer_reader::factory::new(decl, rows, &Off),
+                    &Off,
+                )
+            },
+            Off,
+        ),
+    };
+    let transport = super::interface::Transport {
+        encoder: concepts::packed_words::factory::new(Off),
+        receiver: concepts::packed_table::factory::new(
+            rooms,
+            |block| concepts::packed_reader::factory::new(block, &Off),
+            Off,
+        ),
+        translator: types_test::table(),
+    };
+    check(&mut super::factory::new(
+        context, Off, operations, transport, share,
+    ));
+}
+
+use super::super::packed_table::types::HomeFile;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::types::{
+    AnswerLocation, FileRenumbering, Half, KeyReach, PopulationEquality, WordBinding,
+    WordRenumbering,
+};
+
+/// Consume an adopted provider column and preserve the exact failure diagnostic.
+fn validated<F>(mut filler: F, key: CellWord) -> F::Validated
+where
+    F: ryo_table::fill_writer::interface::FillWriterServicePort,
+{
+    filler.column(vec![key]);
+    match filler.filled() {
+        Ok(slot) => slot,
+        Err(error) => panic!("validated fill: {error:?}"),
+    }
+}
+
+/// Check publication through the reader returned by the answer writer.
+fn verify_location<W>(mut writer: W)
+where
+    W: ryo_table::answer_write::interface::AnswerWriteServicePort<
+            Table: ryo_table::stored_read::interface::StoredReadServicePort,
+        >,
+{
+    writer.answer(
+        Box::new([9_u64.into()]),
+        AnswerLocation {
+            line: 7.into(),
+            column: 3.into(),
+        },
+    );
+    assert_eq!(
+        writer.finish().cell(0.into(), 1.into()),
+        CellWord::from(7_u64)
+    );
+}
+
+fn check<C>(
+    service: &mut (
+             impl super::interface::StoreServicePort
+             + ryo_table::worker_tables::interface::WorkerTablesServicePort<
+        Packed = super::super::packed_table::types::PackedTable,
+        Prepared = super::super::prepared_shape::types::PreparedShape,
+        Table = super::super::worker_table::interface::WorkerTable<C>,
+    >
+         ),
+) where
+    C: super::super::worker_table::interface::WorkerTableServicePort,
+{
+    use PackedColumn::Original;
+    let shape = test_shape(&[("symbol", CellKind::Symbol)]);
+    let width = Count::from(1);
+    let rows = RowCount::from(3);
+    let origin = CellWord::from(1_u64);
+    let symbol = CellWord::from(2_u64);
+    let column = ColumnNumber::from(0);
+    let key = CellWord::from(9_u64);
+    assert_eq!(service.prepare(&shape).shape, shape);
+    let prepared = service.prepare(&shape);
+    let mut writer = service.write(&prepared, rows);
+    TableWriteServicePort::column(&mut writer, vec![symbol, origin, symbol]);
+    let table = writer.finish();
+    assert_eq!(service.read(&table).cell(0.into(), column), symbol);
+    assert_eq!(service.columns(&table).rows(), rows);
+    let keys = vec![origin, symbol];
+    assert_eq!(service.each_key(&table, column).collect::<Vec<_>>(), keys);
+    let dedup = service.distinct(table.clone());
+    assert_eq!(service.read(&dedup).rows(), RowCount::from(2));
+    assert_eq!(service.read(&dedup).cell(0.into(), column), symbol);
+    let different = PopulationEquality::Different;
+    assert_eq!(service.same_rows(&dedup, &table), different);
+    assert_eq!(service.reach(&table, column), KeyReach::EveryPiece);
+    let storage = &table.inner.as_ref().expect("source").storage;
+    let wrong = TableError::WrongColumnCount {
+        filled: 0.into(),
+        shape: width,
+    };
+
+    assert_eq!(
+        service
+            .pack_columns(storage, &shape, width, rows, origin, [])
+            .map(|block| block.rows),
+        Err(wrong.clone())
+    );
+    assert_eq!(
+        service
+            .pack_columns(storage, &shape, width, rows, origin, [Original])
+            .map(|block| block.rows),
+        Ok(rows)
+    );
+    assert_eq!(
+        service.pack(&table, origin, []).map(|block| block.rows),
+        Err(wrong)
+    );
+    assert_eq!(
+        service
+            .pack(&table, origin, [Original])
+            .map(|block| block.rows),
+        Ok(rows)
+    );
+    let packed = service.pack(&table, origin, [Original]).expect("packed");
+    assert_eq!(service.packed(&packed).cell(1.into(), column), origin);
+    let files = FileRenumbering(&[Half::from(0), Half::from(4)]);
+    let words = WordRenumbering(&[Half::from(0), Half::from(6), Half::from(9)]);
+    let home = HomeFile(4);
+    assert_eq!(service.renumber(packed.clone(), files, words).home, home);
+    let received = service.renumber(packed, files, words);
+    let pieces = [&received];
+    let collection = service.population(&prepared, &pieces).expect("population");
+    let counts = service
+        .pieces(&collection, column, key)
+        .map(|piece| piece.rows());
+    assert_eq!(counts.collect::<Vec<_>>(), vec![rows]);
+    assert_eq!(service.read(&collection).cell(0.into(), column), key);
+    let incompatible = service.prepare(&pair_shape());
+    assert_eq!(
+        service.population(&incompatible, &pieces).err(),
+        Some(TableError::ShapesDiffer)
+    );
+    let mut retained = service.write_retained(&prepared, 1.into());
+    retained.row(&[key]);
+    let retained_table = retained.finish();
+    let mut prefix = service.write_prefix(&prepared, width, 1.into());
+    prefix.row(&[key]);
+    let same = PopulationEquality::Same;
+    assert_eq!(service.same_rows(&prefix.finish(), &retained_table), same);
+    let slot = validated(service.write_filled(&prepared), symbol);
+    assert_eq!(service.raw(&slot).cell(0.into(), column), symbol);
+    let dictionary = crate::tables::types_test::table();
+    let map = dictionary.word_map(words, dictionary.reserved_words(91.into()));
+    let bound = WordBinding::Bound;
+    assert_ne!(service.words_bound(&slot), bound);
+    service.bind_words(&slot, map);
+    assert_eq!(service.words_bound(&slot), bound);
+    let translated = service.bound(&slot);
+    assert_eq!(service.same_rows(&translated, &retained_table), same);
+    verify_location(service.write_answers(&prepared, 1.into()));
+    let ownership = std::rc::Rc::downgrade(retained_table.inner.as_ref().expect("retained"));
+    assert_ne!(ownership.strong_count(), 0);
+    service.release(retained_table);
+    assert_eq!(ownership.strong_count(), 0);
+}
