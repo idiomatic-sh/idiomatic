@@ -1,20 +1,21 @@
 //! Owner-side binding service, `BoundPrograms` constructor, and read-only selectors.
 
-use super::interface::Bind;
+use super::interface::BindServicePort;
 use super::types::{
     BindEntry, BindLanguage, BindRequest, BoundCrossing, BoundEmit, BoundPlan, BoundPrograms,
     BoundRule, BoundState, GateReads, InputSource, RuleReads, SliceCacheOutcome, TailSplit,
     WeakSlicePlan,
 };
-use crate::bind::concepts::classification::service::BindingClassifier;
+use crate::bind::concepts::classification::interface::ClassificationServicePort;
 use crate::bind::concepts::classification::types::ClassifiedBindings;
+use crate::bind::concepts::merge::interface::MergeServicePort;
 use crate::bind::concepts::merge::service::{
-    BindingPublisher, PublishedEntry, bindings_eligible_for_slice_plan, build_slice_workers,
-    lookup_slice_cache, record_slice_cache, relation_index, remap_slice_plan,
-    slice_plan_fingerprint, try_reuse_shared_plan, words_match_seed,
+    bindings_eligible_for_slice_plan, build_slice_workers, lookup_slice_cache, record_slice_cache,
+    relation_index, remap_slice_plan, slice_plan_fingerprint, try_reuse_shared_plan,
+    words_match_seed,
 };
 use crate::bind::concepts::merge::types::{
-    MergedBuild, SeedMatch, SliceCacheHit, SlicePlanEligibility, SliceWorkers,
+    MergedBuild, PublishedEntry, SeedMatch, SliceCacheHit, SlicePlanEligibility, SliceWorkers,
 };
 use crate::load::service::materialize_plan_for_workers;
 use crate::load::types::{
@@ -28,61 +29,55 @@ use ryo_plan::{
     lower::types::{BindingNumber, StepNodes, WorkerRule},
     partition::types::RuleCut,
 };
-use ryo_relations::catalog::interface::Catalog;
-use ryo_symbols::intern::interface::InternServicePort as _;
+
 use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Collaborator environment injected into [`BindService`].
-pub trait BindEnv: Send + Sync {
-    /// Plan's logical merger for combining surviving bindings into one shared graph.
-    type Lower: LowerServicePort;
-    /// Operators' prepare, which compiles the merged graph once for all workers.
-    type Prepare: Prepare + Send;
-    /// Relations' catalog for scope, tree reading, and fact form lookup.
-    type Catalog: Catalog + Send + Sync;
-    /// Opens writable symbol layers with the worker kit.
-    type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
-    /// The measuring adapter.
-    type Instruments: Instruments;
-}
-
-/// Concrete [`Bind`] service holding its injected collaborators.
+/// Concrete [`BindServicePort`] service holding its injected collaborators.
 #[derive(Debug)]
-pub struct BindService<E: BindEnv> {
+pub(super) struct BindService<L, P, C, M, D, I> {
     /// Plan lowering/merging collaborator.
-    lower: E::Lower,
+    lower: L,
     /// Operators preparation collaborator.
-    prepare: E::Prepare,
+    prepare: P,
     /// Classifies file steps before the surviving workers are merged.
-    classifier: BindingClassifier<E::Catalog, E::Instruments, E::Dictionaries>,
+    classifier: C,
     /// Publishes the outcomes of merged preparation.
-    publisher: BindingPublisher<E::Instruments>,
+    publisher: M,
     /// Opens independent symbol suffixes for binding.
-    dictionaries: E::Dictionaries,
+    dictionaries: D,
     /// Measuring adapter.
-    instruments: E::Instruments,
+    instruments: I,
     /// Weak cache of active loads' `FileSlice` prepared graphs shared across sibling language groups.
     slice_cache: Mutex<Vec<WeakSlicePlan>>,
 }
 
-impl<E: BindEnv> BindService<E> {
+impl<
+    L: LowerServicePort,
+    P: Prepare + Send,
+    C: ClassificationServicePort,
+    M: MergeServicePort,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    I: Instruments,
+> BindService<L, P, C, M, D, I>
+{
     /// Receives the dependencies used to merge, prepare, classify, and measure a bind.
-    #[must_use = "Constructing BindService has no effect unless Bind::bind is called."]
-    pub fn new(
-        lower: E::Lower,
-        prepare: E::Prepare,
-        catalog: E::Catalog,
-        dictionaries: E::Dictionaries,
-        instruments: E::Instruments,
+    #[must_use = "Constructing BindService has no effect unless BindServicePort::bind is called."]
+    pub(super) fn new(
+        lower: L,
+        prepare: P,
+        classifier: C,
+        publisher: M,
+        dictionaries: D,
+        instruments: I,
     ) -> Self {
         Self {
             lower,
             prepare,
-            classifier: BindingClassifier::new(catalog, dictionaries.clone(), instruments.clone()),
+            classifier,
             dictionaries,
-            publisher: BindingPublisher::new(instruments.clone()),
+            publisher,
             instruments,
             slice_cache: Mutex::new(Vec::new()),
         }
@@ -215,7 +210,15 @@ impl<E: BindEnv> BindService<E> {
     }
 }
 
-impl<E: BindEnv> Bind for BindService<E> {
+impl<
+    L: LowerServicePort,
+    P: Prepare + Send,
+    C: ClassificationServicePort,
+    M: MergeServicePort,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    I: Instruments,
+> BindServicePort for BindService<L, P, C, M, D, I>
+{
     fn bind(
         &self,
         programs: &Programs,

@@ -14,16 +14,18 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "programs.bind" = "programs.bind"
 
 [components]
+"programs.select-loader" = "src/selection/service.rs"
 "programs.classify-bindings" = "src/bind/concepts/classification/service.rs"
 "programs.publish-bindings" = "src/bind/concepts/merge/service.rs"
 "programs.admit-candidates" = "src/load/concepts/admission/service.rs"
 "programs.assemble" = "src/load/concepts/assembly/service.rs"
 "programs.parse-packs" = "src/load/concepts/catalog_parse/service.rs"
-"programs.snapshot" = "src/load/concepts/snapshot/service.rs"
+"programs.snapshot" = "src/snapshot/service.rs"
 "programs.load" = "src/load/service.rs"
 "programs.bind" = "src/bind/service.rs"
 
 [operations]
+"programs.select-loader" = 1
 "programs.classify-bindings" = 1
 "programs.publish-bindings" = 1
 "programs.admit-candidates" = 1
@@ -177,6 +179,13 @@ counts = {}
 outcomes = { accepted = 2 }
 
 [[points]]
+operation = "programs.select-loader"
+point = "ryo_programs::selection::service::loader"
+calls = 1
+counts = {}
+outcomes = {}
+
+[[points]]
 operation = "programs.snapshot"
 point = "ryo_programs::load::concepts::snapshot::service::snapshot_programs"
 calls = 1
@@ -245,6 +254,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"programs.select-loader" = ["load-summary", "load-admitted-rules"]
 "programs.classify-bindings" = ["bind-summary", "bind-rules", "bind-inputs"]
 "programs.publish-bindings" = ["bind-summary", "bind-rules", "bind-inputs"]
 "programs.admit-candidates" = ["load-summary", "load-admitted-rules"]

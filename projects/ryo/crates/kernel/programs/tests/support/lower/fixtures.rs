@@ -1,10 +1,9 @@
 //! Construct the lowering graph for the crate’s unit tests.
-use crate::cases::{
-    MockLower, MockPrepare, ServiceEnv, TestEnv, base, grammar, load_pack, make_plan,
-};
+use crate::cases::{MockLower, MockPrepare, TestEnv, base, grammar, load_pack, make_plan};
+use crate::selection::interface::SelectionServicePort as _;
 
-use crate::bind::interface::Bind as _;
-use crate::bind::service::BindService;
+use crate::bind::interface::BindServicePort as _;
+
 use crate::bind::types::{BindLanguage, BindRequest, BoundPrograms};
 
 use crate::load::types::{LinkedLanguage, LoadedRules, Programs};
@@ -171,19 +170,20 @@ pub(crate) fn prepared_with_refused_rule(rule: RuleOrdinal) -> PreparedProgram {
 /// Run a single-pack load with a fresh `LoadServicePort` returning `plan`.
 pub(crate) fn load_plan(plan: Plan, ords: &[RuleOrdinal], langs: &[LinkedLanguage]) -> LoadedRules {
     let dictionaries = ryo_symbols::factory::new(Off);
-    let svc = crate::factory::new(
-        ryo_ryoql::factory::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
-        MockLower::with_plan(real_lower(), plan),
-        scripted_prepare(MockPrepare::default(), dictionaries.clone()),
-        TermsService,
-        CatalogService,
+    let svc = crate::factory::new(crate::selection::types::LoadParts {
+        parse: ryo_ryoql::factory::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
+        lower: MockLower::with_plan(real_lower(), plan),
+        prepare: scripted_prepare(MockPrepare::default(), dictionaries.clone()),
+        terms: TermsService,
+        catalog: CatalogService,
         dictionaries,
-        Off,
-    );
+        instruments: Off,
+    })
+    .loader();
     load_pack(&svc, &vec!["r"; ords.len()], ords, langs)
 }
 
-/// Run `BindService::bind` with default mocks and an explicit `prepare` mock.
+/// Run `BindServicePort::bind` with default mocks and an explicit `prepare` mock.
 pub(crate) fn bind_with(
     loaded: &Programs,
     language: BindLanguage<'_>,
@@ -192,13 +192,14 @@ pub(crate) fn bind_with(
 ) -> BoundPrograms {
     let dictionaries = ryo_symbols::factory::new(Off);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
-    BindService::<ServiceEnv<_, _, _>>::new(
-        MockLower::empty(real_lower()),
-        scripted_prepare(prepare, dictionaries.clone()),
-        CatalogService,
+    crate::factory::new(crate::selection::types::BindParts {
+        lower: MockLower::empty(real_lower()),
+        prepare: scripted_prepare(prepare, dictionaries.clone()),
+        catalog: CatalogService,
         dictionaries,
-        Off,
-    )
+        instruments: Off,
+    })
+    .binder()
     .bind(
         loaded,
         BindRequest {

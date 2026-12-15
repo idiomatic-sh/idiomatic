@@ -107,3 +107,26 @@ pub(crate) enum SliceCacheHit {
     /// No active cache entry for this fingerprint.
     Miss,
 }
+
+use crate::bind::types::{BindEntry, FilledRead, TreeNeed};
+/// Owned gate-vs-tail split emitted only when a binding actually defers tail reads.
+#[derive(Debug)]
+pub(crate) struct PublishedTailSplit {
+    /// Filled catalog relations on gate-required paths.
+    pub gate_filled: Box<[FilledRead]>,
+    /// Filled catalog relations read only on deferred tail paths.
+    pub tail_filled: Box<[FilledRead]>,
+    /// Tree needs on gate-required paths.
+    pub gate_tree: Box<[TreeNeed]>,
+    /// Tree needs read only on deferred tail paths.
+    pub tail_tree: Box<[TreeNeed]>,
+}
+
+/// One published binding entry paired with its optional sparse gate-vs-tail split.
+#[derive(Debug)]
+pub(crate) struct PublishedEntry {
+    /// Public bind entry (accepted `BoundRule` or retained refusal).
+    pub entry: BindEntry,
+    /// Present only when this binding has at least one deferred tail-only filled relation or tree need.
+    pub tail_split: Option<PublishedTailSplit>,
+}

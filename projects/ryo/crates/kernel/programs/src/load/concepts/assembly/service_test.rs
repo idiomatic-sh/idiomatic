@@ -10,6 +10,7 @@ use crate::load::interface::LoadServicePort as _;
 use crate::load::service::{absent_word, bases, emit, hosted, plan, symbols};
 use crate::load::types::{LoadRequest, LoadedRules, PackSource, RuleRefusal, RuleSource};
 use crate::lower_fixture::prepared_with_refused_rules;
+use crate::selection::interface::SelectionServicePort as _;
 use instrumentation::Off;
 use ryo_operators::{
     HostedNumber, OperatorCall, OperatorFault, PlanNodeId, RowsArguments, RuleOrdinal, SharedRows,
@@ -77,18 +78,19 @@ fn load_with_specs(
     prepare: MockPrepare,
     hosted_decls: &[HostedRelation],
 ) -> LoadedRules {
-    let loader = crate::factory::new(
-        ryo_ryoql::factory::new(
+    let loader = crate::factory::new(crate::selection::types::LoadParts {
+        parse: ryo_ryoql::factory::new(
             RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
-        MockLower::with_plan(crate::lower_fixture::real_lower(), plan_data),
-        crate::lower_fixture::scripted_prepare(prepare, ryo_symbols::factory::new(Off)),
-        SampleTerms,
-        ryo_relations::CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+        lower: MockLower::with_plan(crate::lower_fixture::real_lower(), plan_data),
+        prepare: crate::lower_fixture::scripted_prepare(prepare, ryo_symbols::factory::new(Off)),
+        terms: SampleTerms,
+        catalog: ryo_relations::CatalogService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .loader();
     let catalog = empty_catalog();
     let ids: Vec<_> = specs
         .iter()

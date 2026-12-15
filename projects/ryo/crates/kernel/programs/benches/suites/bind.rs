@@ -1,4 +1,4 @@
-//! Replay and growth benchmarks for [`ryo_programs::BindService`].
+//! Replay and growth benchmarks for [`ryo_programs::bind::interface::BindServicePort`].
 
 use crate::fixtures::{
     build_loader, build_lower, expected_lines, format_cut, generate_rules, load_inputs,
@@ -7,15 +7,13 @@ use crate::fixtures::{
 use instrumentation::{Instruments, Off};
 use ryo_operators::{CompareService, KernelsService, PrepareService, RelationInput};
 use ryo_plan::lower::types::WorkerRule;
-use ryo_programs::bind::service::{
-    BindEnv, BindService, crossings, cut as bound_cut, emit as bound_emit, input as bound_input,
-    reads as bound_reads,
-};
+use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_programs::symbols;
 use ryo_programs::{
-    Bind as _, BindLanguage, BindRequest, BoundPrograms, InputSource, LinkedLanguage, Programs,
-    RelationSupply, Supply, TreeNeed,
+    BindLanguage, BindRequest, BoundPrograms, InputSource, LinkedLanguage, Programs,
+    RelationSupply, Supply, TreeNeed, bind::interface::BindServicePort as _,
 };
+use ryo_programs::{bound_cut, bound_emit, crossings, input as bound_input, reads as bound_reads};
 use ryo_relations::{
     CatalogService,
     catalog::interface::Catalog as _,
@@ -26,25 +24,8 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, Re
 use ryo_symbols::intern::interface::InternServicePort as _;
 use std::marker::PhantomData;
 
-/// Production [`BindEnv`] wiring real domain collaborators over measuring adapter `I`.
-pub(crate) struct BenchBindEnv<I, D, P, L>(PhantomData<(I, D, P, L)>);
-
-impl<
-    L: ryo_plan::lower::interface::LowerServicePort,
-    I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    P: ryo_symbols::intern::interface::InternServicePort,
-> BindEnv for BenchBindEnv<I, D, P, L>
-{
-    type Dictionaries = D;
-    type Lower = L;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, P>, Off, P>;
-    type Catalog = CatalogService;
-    type Instruments = I;
-}
-
-/// Construct the production [`BindService`] over measuring adapter `kit`.
-pub(crate) fn build_binder<I>(kit: I) -> impl ryo_programs::Bind
+/// Construct the production `BindServicePort` over measuring adapter `kit`.
+pub(crate) fn build_binder<I>(kit: I) -> impl ryo_programs::bind::interface::BindServicePort
 where
     I: Instruments,
 {
@@ -58,13 +39,14 @@ where
         ryo_symbols::factory::new(Off),
         Off,
     );
-    BindService::<BenchBindEnv<I, _, _, _>>::new(
-        build_lower(),
+    ryo_programs::factory::new(ryo_programs::selection::types::BindParts {
+        lower: build_lower(),
         prepare,
-        CatalogService,
-        ryo_symbols::factory::new(kit.clone()),
-        kit,
-    )
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        instruments: kit,
+    })
+    .binder()
 }
 
 /// Build a synthetic linked language supplying `Relation::Function` for growth benchmarks.
@@ -84,7 +66,7 @@ fn bench_language() -> LinkedLanguage {
     }
 }
 
-/// Benchmark `BindService::bind` at `size` attempted bindings.
+/// Benchmark `BindServicePort::bind` at `size` attempted bindings.
 pub(crate) fn bind_rules(bencher: divan::Bencher<'_, '_>, size: u32) -> Result<(), ReplayError> {
     let generated = generate_rules(size)?;
     let service = build_loader(Off);
@@ -188,8 +170,8 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for BindExpected {
     }
 }
 
-impl<T: BindTarget, B: ryo_programs::Bind + 'static> ReplayCase<ryo_replay::RecordingKit, B>
-    for BindReplay<T, B>
+impl<T: BindTarget, B: ryo_programs::bind::interface::BindServicePort + 'static>
+    ReplayCase<ryo_replay::RecordingKit, B> for BindReplay<T, B>
 {
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = BindState<B>;

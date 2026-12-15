@@ -1,9 +1,10 @@
 //! Unit tests for step-phase classification, crossing interning, merging, and prepare faults.
 
+use super::interface::MergeServicePort;
 use super::service::{effective_cut, engine_supply, step_phase};
 use super::types::{EngineSupply, StepPhase};
-use crate::bind::interface::Bind as _;
-use crate::bind::service::{BindService, bindings, crossings, cut, emit, node, reads};
+use crate::bind::interface::BindServicePort as _;
+use crate::bind::service::{bindings, crossings, cut, emit, node, reads};
 use crate::bind::types::{BindLanguage, BindRequest};
 use crate::cases::{
     MockLower, MockPrepare, base, catalog_rel, file_span_shape, local_rule, lock, make_plan,
@@ -11,6 +12,7 @@ use crate::cases::{
 };
 use crate::load::types::RuleRefusal;
 use crate::lower_fixture::{bind_with, build_programs, load_plan};
+use crate::selection::interface::SelectionServicePort as _;
 use instrumentation::Off;
 use ryo_operators::{
     ColumnSet, CompareService, KernelsService, LogicalNode, OperatorCall, OperatorFault, PlanInput,
@@ -142,7 +144,7 @@ fn crossings_equal_tip() {
         vec![OperatorCall::Base(RelationInput::from(0_u32))],
         0,
     );
-    r0.cut = cut0.clone();
+    r0.cut = cut0;
     let mut r1 = local_rule(
         ord1,
         vec![OperatorCall::Base(RelationInput::from(0_u32))],
@@ -154,16 +156,17 @@ fn crossings_equal_tip() {
     let lang = sample_language();
     let workers = [ordinary_worker(ord0, b0), ordinary_worker(ord1, b1)];
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let bound = BindService::<crate::cases::ServiceEnv<_, _, _>>::new(
-        MockLower::empty(crate::lower_fixture::real_lower()),
-        crate::lower_fixture::scripted_prepare(
+    let bound = crate::factory::new(crate::selection::types::BindParts {
+        lower: MockLower::empty(crate::lower_fixture::real_lower()),
+        prepare: crate::lower_fixture::scripted_prepare(
             MockPrepare::default(),
             ryo_symbols::factory::new(Off),
         ),
-        CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    )
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .binder()
     .bind(
         &loaded,
         BindRequest {
@@ -173,12 +176,6 @@ fn crossings_equal_tip() {
         },
         &mut words,
     );
-    let classifier = crate::bind::concepts::classification::service::BindingClassifier::new(
-        CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
-    let direct = classifier.intern_crossings(&cut0, &mut words);
     let TextLookup::Found(alpha_id) = ryo_symbols::lookup::interface::LookupServicePort::find(
         &ryo_symbols::factory::new(Off),
         &words,
@@ -193,7 +190,19 @@ fn crossings_equal_tip() {
     ) else {
         panic!("beta-key")
     };
-    assert_eq!(crossings(&bound, b0), direct.as_ref());
+    let expected = [crate::bind::types::BoundCrossing {
+        keys: Box::new([
+            crate::bind::types::BoundKey {
+                column: ColumnNumber::from(0_u32),
+                word: alpha_id,
+            },
+            crate::bind::types::BoundKey {
+                column: ColumnNumber::from(1_u32),
+                word: beta_id,
+            },
+        ]),
+    }];
+    assert_eq!(crossings(&bound, b0), expected);
     assert_eq!(crossings(&bound, b0)[0].keys[0].word, alpha_id);
     assert_eq!(crossings(&bound, b0)[0].keys[1].word, beta_id);
     assert_eq!(crossings(&bound, b1)[0].keys[0].word, alpha_id);
@@ -380,16 +389,17 @@ fn bound_plan_shares_equal_steps() {
         },
     ];
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let binder = BindService::<crate::cases::ServiceEnv<_, _, _>>::new(
-        lower.clone(),
-        crate::lower_fixture::scripted_prepare(
+    let binder = crate::factory::new(crate::selection::types::BindParts {
+        lower: lower.clone(),
+        prepare: crate::lower_fixture::scripted_prepare(
             MockPrepare::default(),
             ryo_symbols::factory::new(Off),
         ),
-        CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .binder();
     let req = BindRequest {
         language: BindLanguage::Claimed(&lang),
         bindings: &workers,
@@ -415,9 +425,11 @@ fn bound_plan_shares_equal_steps() {
 
 #[test]
 fn publish_entries_keeps_refusals_and_declines_an_unresolved_attempt() {
-    use super::types::{BindingSlot, MergedBuild};
     let kit = instrumentation::recording::Recorder::default();
-    let owner = super::service::BindingPublisher::new(kit.clone());
+    check(&super::factory::new(kit.clone()), &kit);
+}
+fn check(owner: &impl MergeServicePort, kit: &instrumentation::recording::Recorder) {
+    use super::types::{BindingSlot, MergedBuild};
     let rule = RuleOrdinal::from(9_u32);
     let binding = BindingNumber(0.into());
     let slots = vec![
@@ -438,20 +450,46 @@ fn publish_entries_keeps_refusals_and_declines_an_unresolved_attempt() {
         dense_ordinals: None,
         slice_plan: None,
     };
-    let published = owner.publish_entries(slots, Vec::new(), &build);
-    assert_eq!(published.len(), 2);
-    assert!(matches!(
-        published[0].entry.result,
-        Err(RuleRefusal::Plan(PlanError::MissingEmit))
-    ));
-    assert!(matches!(
-        published[1].entry.result,
-        Err(RuleRefusal::NoEngineSchema)
-    ));
+
+    let expected = [
+        ExpectedEntry::MissingEmit(rule, binding),
+        ExpectedEntry::Unresolved(rule, BindingNumber(1.into())),
+    ];
+    assert_eq!(owner.publish_entries(slots, Vec::new(), &build), expected);
     let recording = kit.snapshot().unwrap();
     let points = &recording.threads[&std::thread::current().id()].points;
     assert_eq!(
         points["ryo_programs::bind::concepts::merge::service::publish_entries"].calls,
         1
     );
+}
+
+/// An exact refused publication, including original order and lack of a read split.
+#[derive(Debug)]
+enum ExpectedEntry {
+    /// Earlier plan refusal.
+    MissingEmit(RuleOrdinal, BindingNumber),
+    /// Attempt with no surviving worker.
+    Unresolved(RuleOrdinal, BindingNumber),
+}
+impl PartialEq<ExpectedEntry> for super::types::PublishedEntry {
+    fn eq(&self, other: &ExpectedEntry) -> bool {
+        let (rule, binding) = match other {
+            ExpectedEntry::MissingEmit(rule, binding)
+                if matches!(
+                    self.entry.result,
+                    Err(RuleRefusal::Plan(PlanError::MissingEmit))
+                ) =>
+            {
+                (rule, binding)
+            }
+            ExpectedEntry::Unresolved(rule, binding)
+                if matches!(self.entry.result, Err(RuleRefusal::NoEngineSchema)) =>
+            {
+                (rule, binding)
+            }
+            ExpectedEntry::MissingEmit(..) | ExpectedEntry::Unresolved(..) => return false,
+        };
+        self.entry.binding == *binding && self.entry.rule == *rule && self.tail_split.is_none()
+    }
 }

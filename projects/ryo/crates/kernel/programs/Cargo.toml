@@ -25,6 +25,7 @@ ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../plan", version = "0.2
 thiserror.workspace = true
 
 [dev-dependencies]
+dhat.workspace = true
 ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../tree", version = "0.2.0" }
 divan.workspace = true
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }
@@ -35,6 +36,10 @@ workspace = true
 [[test]]
 name = "contracts"
 path = "tests/contracts.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
 
 [[bench]]
 name = "performance"

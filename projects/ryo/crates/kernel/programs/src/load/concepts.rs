@@ -6,5 +6,3 @@ pub(crate) mod admission;
 pub(crate) mod assembly;
 /// Parse compatible module catalogs once, group pack rules, and merge declared shapes.
 pub(crate) mod catalog_parse;
-/// Plain-data snapshot and validated restore for `Programs`.
-pub(crate) mod snapshot;

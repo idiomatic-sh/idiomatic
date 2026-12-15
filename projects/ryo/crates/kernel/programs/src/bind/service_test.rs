@@ -1,9 +1,7 @@
 //! Unit tests for owner-side program binding, selectors, determinism, and kind-word forwarding.
 
-use super::interface::Bind as _;
-use super::service::{
-    BindEnv, BindService, bindings, bound_programs, crossings, cut, emit, input, node, plan, reads,
-};
+use super::interface::BindServicePort;
+use super::service::{bindings, bound_programs, crossings, cut, emit, input, node, plan, reads};
 use super::types::{
     BindEntry, BindLanguage, BindRequest, BoundCrossing, BoundEmit, BoundKey, BoundRule,
     FilledRead, InputSource, RuleReads, TreeNeed,
@@ -13,6 +11,7 @@ use crate::cases::{
     plan_rel, sample_language,
 };
 use crate::lower_fixture::{bind_with, build_programs};
+use crate::selection::interface::SelectionServicePort as _;
 use instrumentation::Off;
 use ryo_operators::{
     ColumnSet, HostedNumber, LogicalProgram, OperatorFault, PlanNodeId, Prepare, PreparedProgram,
@@ -51,20 +50,6 @@ impl Prepare for KindWordsPrepare {
         );
         Ok(PreparedProgram::default())
     }
-}
-
-/// Bind environment recording `kind_words`.
-struct KindWordsBindEnv<D, L>(std::marker::PhantomData<(D, L)>);
-impl<
-    L: ryo_plan::lower::interface::LowerServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-> BindEnv for KindWordsBindEnv<D, L>
-{
-    type Dictionaries = D;
-    type Lower = L;
-    type Prepare = KindWordsPrepare;
-    type Catalog = CatalogService;
-    type Instruments = Off;
 }
 
 #[test]
@@ -192,16 +177,17 @@ fn two_binds_give_equal_reads() {
         ],
         vec![local_rule(ord, vec![base(0), base(1)], 0)],
     );
-    let binder = BindService::<crate::cases::ServiceEnv<_, _, _>>::new(
-        MockLower::empty(crate::lower_fixture::real_lower()),
-        crate::lower_fixture::scripted_prepare(
+    let binder = crate::factory::new(crate::selection::types::BindParts {
+        lower: MockLower::empty(crate::lower_fixture::real_lower()),
+        prepare: crate::lower_fixture::scripted_prepare(
             MockPrepare::default(),
             ryo_symbols::factory::new(Off),
         ),
-        CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .binder();
     let b0 = BindingNumber(Count::from(0_usize));
     let lang = sample_language();
     let workers = [ordinary_worker(ord, b0)];
@@ -237,13 +223,14 @@ fn bind_passes_kind_words_only_for_claimed_language() {
         vec![local_rule(ord, vec![base(0)], 0)],
     );
     let prepare = KindWordsPrepare::default();
-    let binder = BindService::<KindWordsBindEnv<_, _>>::new(
-        MockLower::empty(crate::lower_fixture::real_lower()),
-        prepare.clone(),
-        CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+    let binder = crate::factory::new(crate::selection::types::BindParts {
+        lower: MockLower::empty(crate::lower_fixture::real_lower()),
+        prepare: prepare.clone(),
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .binder();
     let b0 = BindingNumber(Count::from(0_usize));
     let lang = sample_language();
     let workers = [ordinary_worker(ord, b0)];
@@ -304,21 +291,6 @@ impl Prepare for CountingPrepare {
     }
 }
 
-/// Real load + counting bind environment to verify `SharedSlicePlan` reuse across sibling groups.
-struct CountingBindEnv<D, L>(std::marker::PhantomData<(D, L)>);
-
-impl<
-    L: ryo_plan::lower::interface::LowerServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-> BindEnv for CountingBindEnv<D, L>
-{
-    type Dictionaries = D;
-    type Lower = L;
-    type Prepare = CountingPrepare;
-    type Catalog = CatalogService;
-    type Instruments = Off;
-}
-
 fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
     use crate::load::interface::LoadServicePort as _;
 
@@ -327,13 +299,13 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
     use ryo_relations::TermsService;
     use ryo_ryoql::{QueryText, RuleText, RyoQlSyntaxService, query_module_catalog_try_new};
 
-    let load_svc = crate::factory::new(
-        ryo_ryoql::factory::new(
+    let load_svc = crate::factory::new(crate::selection::types::LoadParts {
+        parse: ryo_ryoql::factory::new(
             RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
-        crate::lower_fixture::real_lower(),
-        ryo_operators::PrepareService::new(
+        lower: crate::lower_fixture::real_lower(),
+        prepare: ryo_operators::PrepareService::new(
             ryo_operators::KernelsService::new(
                 &ryo_operators::OperatorCatalogService::new(
                     ryo_operators::OperatorItems::all(),
@@ -346,11 +318,12 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
             ryo_symbols::factory::new(Off),
             Off,
         ),
-        TermsService,
-        CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+        terms: TermsService,
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .loader();
     let catalog = query_module_catalog_try_new(Vec::new()).expect("empty module catalog");
     let id0 = crate::cases::rule_id("r_local");
     let id1 = crate::cases::rule_id("r_sliced");
@@ -421,13 +394,14 @@ fn file_slice_bindings_share_one_prepared_program_across_sibling_groups() {
     let b0 = BindingNumber(Count::from(0_usize));
     let b1 = BindingNumber(Count::from(1_usize));
     let prepare = CountingPrepare::default();
-    let binder = BindService::<CountingBindEnv<_, _>>::new(
-        crate::lower_fixture::real_lower(),
-        prepare.clone(),
-        CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+    let binder = crate::factory::new(crate::selection::types::BindParts {
+        lower: crate::lower_fixture::real_lower(),
+        prepare: prepare.clone(),
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .binder();
     let lang = sample_language();
 
     // Group 1 binds both ordinary rule0 and FileSlice rule1.
@@ -518,4 +492,34 @@ fn file_slice_bindings_share_one_prepared_program_across_sibling_groups() {
         2_usize,
         "dropping all BoundPrograms must release the weak cache entry"
     );
+}
+
+#[test]
+fn a_missing_rule_is_retained_by_binding_number() {
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let classification =
+        super::concepts::classification::factory::new(CatalogService, dictionaries.clone(), Off);
+    let merge = super::concepts::merge::factory::new(Off);
+    check(&super::factory::new(
+        crate::lower_fixture::real_lower(),
+        crate::lower_fixture::scripted_prepare(MockPrepare::default(), dictionaries.clone()),
+        classification,
+        merge,
+        dictionaries,
+        Off,
+    ));
+}
+fn check(service: &impl BindServicePort) {
+    let programs = build_programs(Vec::new(), Vec::new());
+    let binding = BindingNumber(5.into());
+    let workers = [ordinary_worker(RuleOrdinal::from(73_u32), binding)];
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let request = BindRequest {
+        language: BindLanguage::Unclaimed,
+        bindings: &workers,
+        kind_words: &[],
+    };
+
+    let expected = crate::cases::MissingBinding(binding);
+    assert_eq!(service.bind(&programs, request, &mut words), expected);
 }

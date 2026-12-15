@@ -17,6 +17,7 @@ use crate::load::{
         RuleRefusal,
     },
 };
+use crate::selection::interface::SelectionServicePort as _;
 use instrumentation::recording::Recorder;
 use ryo_operators::{HostedNumber, RuleOrdinal, StepScope};
 use ryo_plan::{
@@ -196,15 +197,16 @@ fn repeated_loads_reuse_the_selected_lowerer_and_preparer() {
     let dictionaries = ryo_symbols::factory::new(Off);
     let delegate = scripted_prepare(next.clone(), dictionaries.clone());
     let prepare = first.clone().bind(dictionaries.clone(), delegate);
-    let loader = crate::factory::new(
-        ryo_ryoql::factory::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
+    let loader = crate::factory::new(crate::selection::types::LoadParts {
+        parse: ryo_ryoql::factory::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
         lower,
         prepare,
-        TermsService,
-        CatalogService,
+        terms: TermsService,
+        catalog: CatalogService,
         dictionaries,
-        Off,
-    );
+        instruments: Off,
+    })
+    .loader();
 
     for (fault, delegated) in [
         (OperatorFault::LiteralRowWidth, 0),
@@ -237,15 +239,19 @@ fn the_selected_normalizer_records_each_successful_load() {
     let selected = Recorder::default();
     let normalizer = ryo_plan::factory::new(&selected).canonical();
     let dictionaries = ryo_symbols::factory::new(Off);
-    let service = crate::factory::new(
-        ryo_ryoql::factory::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
-        crate::lower_fixture::lower_with(normalizer),
-        crate::lower_fixture::scripted_prepare(MockPrepare::default(), dictionaries.clone()),
-        TermsService,
-        CatalogService,
+    let service = crate::factory::new(crate::selection::types::LoadParts {
+        parse: ryo_ryoql::factory::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
+        lower: crate::lower_fixture::lower_with(normalizer),
+        prepare: crate::lower_fixture::scripted_prepare(
+            MockPrepare::default(),
+            dictionaries.clone(),
+        ),
+        terms: TermsService,
+        catalog: CatalogService,
         dictionaries,
-        Off,
-    );
+        instruments: Off,
+    })
+    .loader();
     for (rule, expected_calls) in [(RuleOrdinal::from(3_u32), 1), (RuleOrdinal::from(8_u32), 2)] {
         let answer = load_pack(&service, &["observed"], &[rule], &[]);
         assert!(answer.refused.is_empty(), "{:?}", answer.refused);

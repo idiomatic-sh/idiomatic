@@ -1,13 +1,15 @@
 //! Unit tests for file-step input classification, tree needs, and unclaimed/refusal semantics.
 
-use crate::bind::interface::Bind as _;
-use crate::bind::service::{BindEnv, BindService, bindings, emit, gate_reads, input, node, reads};
+use super::interface::ClassificationServicePort;
+use crate::bind::interface::BindServicePort as _;
+use crate::bind::service::{bindings, emit, gate_reads, input, node, reads};
 use crate::bind::types::{BindLanguage, BindRequest, InputSource, TreeNeed};
 use crate::cases::{
     MockLower, MockPrepare, base, catalog_rel, local_rule, lock, ordinary_worker, plan_rel,
     sample_language, simple_emit,
 };
 use crate::lower_fixture::{bind_with, build_programs};
+use crate::selection::interface::SelectionServicePort as _;
 use instrumentation::Off;
 use ryo_operators::{
     FitsRenderedArguments, HostedNumber, OperatorCall, PreparedProgram, RelationInput,
@@ -101,22 +103,6 @@ impl Catalog for ScopeOverrideCatalog {
     }
 }
 
-/// Bind environment using [`ScopeOverrideCatalog`].
-struct OverrideBindEnv<D, P, L>(std::marker::PhantomData<(D, P, L)>);
-
-impl<
-    L: ryo_plan::lower::interface::LowerServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    P: ryo_operators::Prepare + Send,
-> BindEnv for OverrideBindEnv<D, P, L>
-{
-    type Dictionaries = D;
-    type Lower = L;
-    type Prepare = P;
-    type Catalog = ScopeOverrideCatalog;
-    type Instruments = Off;
-}
-
 /// Read the string form of a binding's refusal error, if any.
 fn err_text(bound: &crate::bind::types::BoundPrograms, binding: BindingNumber) -> Option<String> {
     reads(bound, binding).err().map(ToString::to_string)
@@ -147,16 +133,17 @@ fn reads_unclaimed() {
     let mut catalog = ScopeOverrideCatalog::default();
     let _p1 = catalog.scopes.insert(Relation::Function, RowScope::File);
     let _p2 = catalog.scopes.insert(Relation::Comment, RowScope::Project);
-    let binder = BindService::<OverrideBindEnv<_, _, _>>::new(
-        MockLower::empty(crate::lower_fixture::real_lower()),
-        crate::lower_fixture::scripted_prepare(
+    let binder = crate::factory::new(crate::selection::types::BindParts {
+        lower: MockLower::empty(crate::lower_fixture::real_lower()),
+        prepare: crate::lower_fixture::scripted_prepare(
             MockPrepare::default(),
             ryo_symbols::factory::new(Off),
         ),
         catalog,
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .binder();
     let workers = [
         ordinary_worker(o0, b0),
         ordinary_worker(o1, b1),
@@ -546,11 +533,16 @@ fn tail_antijoin_partitions_gate_versus_tail_filled_and_tree_reads() {
 #[test]
 fn classify_bindings_retains_missing_rules_without_submitting_workers() {
     let kit = instrumentation::recording::Recorder::default();
-    let owner = super::service::BindingClassifier::new(
-        CatalogService,
-        ryo_symbols::factory::new(kit.clone()),
-        kit.clone(),
+    check(
+        &super::factory::new(
+            CatalogService,
+            ryo_symbols::factory::new(kit.clone()),
+            kit.clone(),
+        ),
+        &kit,
     );
+}
+fn check(owner: &impl ClassificationServicePort, kit: &instrumentation::recording::Recorder) {
     let programs = build_programs(Vec::new(), Vec::new());
     let workers = [ordinary_worker(
         RuleOrdinal::from(42_u32),
@@ -582,4 +574,27 @@ fn classify_bindings_retains_missing_rules_without_submitting_workers() {
         1
     );
     assert_eq!(points["programs.bind.rule"].calls, 1);
+
+    let accepted = RuleOrdinal::from(25_u32);
+    let loaded = build_programs(
+        vec![catalog_rel(Relation::Function)],
+        vec![local_rule(accepted, vec![base(0)], 0)],
+    );
+    let lang = sample_language();
+    let requested = [
+        ordinary_worker(accepted, BindingNumber(4.into())),
+        ordinary_worker(RuleOrdinal::from(43_u32), BindingNumber(9.into())),
+    ];
+    let request = BindRequest {
+        language: BindLanguage::Claimed(&lang),
+        bindings: &requested,
+        kind_words: &[],
+    };
+    let expected = vec![ordinary_worker(accepted, BindingNumber(4.into()))];
+    assert_eq!(
+        owner
+            .classify_bindings(&loaded, &request, &mut words)
+            .merge_rules,
+        expected
+    );
 }

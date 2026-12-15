@@ -1,8 +1,8 @@
 //! Merging prepared bindings, step-phase classification, and entry publishing.
 
 use super::types::{
-    BindingSlot, EngineSupply, FingerprintHasher, GivenOverlap, MergedBuild, SeedMatch,
-    SliceCacheHit, SlicePlanEligibility, SliceWorkers, StepPhase,
+    BindingSlot, EngineSupply, FingerprintHasher, GivenOverlap, MergedBuild, PublishedEntry,
+    PublishedTailSplit, SeedMatch, SliceCacheHit, SlicePlanEligibility, SliceWorkers, StepPhase,
 };
 use crate::bind::concepts::classification::types::{
     BindStepReach, FilledCandidate, PreparedAttempt,
@@ -156,26 +156,6 @@ fn resolve_filled_reads(
         .collect()
 }
 
-/// Owned gate-vs-tail split emitted only when a binding actually defers tail reads.
-pub(crate) struct PublishedTailSplit {
-    /// Filled catalog relations on gate-required paths.
-    pub gate_filled: Box<[FilledRead]>,
-    /// Filled catalog relations read only on deferred tail paths.
-    pub tail_filled: Box<[FilledRead]>,
-    /// Tree needs on gate-required paths.
-    pub gate_tree: Box<[TreeNeed]>,
-    /// Tree needs read only on deferred tail paths.
-    pub tail_tree: Box<[TreeNeed]>,
-}
-
-/// One published binding entry paired with its optional sparse gate-vs-tail split.
-pub(crate) struct PublishedEntry {
-    /// Public bind entry (accepted `BoundRule` or retained refusal).
-    pub entry: BindEntry,
-    /// Present only when this binding has at least one deferred tail-only filled relation or tree need.
-    pub tail_split: Option<PublishedTailSplit>,
-}
-
 /// Builds one [`PublishedEntry`] for an attempted binding against the merged prepared program.
 fn publish_one_attempt(
     attempt: PreparedAttempt,
@@ -275,18 +255,18 @@ fn publish_one_attempt(
 
 /// Reconcile worker attempts with the shared graph, preserving input order.
 #[derive(Debug)]
-pub(crate) struct BindingPublisher<I> {
+pub(super) struct MergeService<I> {
     /// Recorder shared with the binding owner.
     instruments: I,
 }
-impl<I: instrumentation::Instruments> BindingPublisher<I> {
+impl<I: instrumentation::Instruments> MergeService<I> {
     /// Construct the publisher once per binding service.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
-
-    /// Publish successful attempts, early refusals, and partial preparation faults.
-    pub(crate) fn publish_entries(
+}
+impl<I: instrumentation::Instruments> super::interface::MergeServicePort for MergeService<I> {
+    fn publish_entries(
         &self,
         slots: Vec<BindingSlot>,
         attempts: Vec<PreparedAttempt>,

@@ -23,7 +23,7 @@ fn load_rules(bencher: divan::Bencher<'_, '_>, size: u32) {
     );
 }
 
-/// Measure `BindService::bind` at both growth sizes.
+/// Measure `BindServicePort::bind` at both growth sizes.
 #[divan::bench(args = [BASE_RULES, 4 * BASE_RULES])]
 fn bind_rules(bencher: divan::Bencher<'_, '_>, size: u32) {
     let measured = suites::bind::bind_rules(bencher, size);
@@ -37,6 +37,10 @@ fn bind_rules(bencher: divan::Bencher<'_, '_>, size: u32) {
 fn replay() -> Result<(), ryo_replay::ReplayError> {
     let subject_dir = fixtures::subject_dir();
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
+    suite.run_corpus_matrix_with::<suites::selection::SelectionReplay<_>, _>(
+        &subject_dir,
+        |kit| suites::selection::prepare_loader(&kit),
+    )?;
     suite.run_corpus_matrix_with::<suites::load::LoadReplay<_>, _>(
         &subject_dir,
         fixtures::build_loader,
@@ -49,9 +53,10 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
             ))
         },
     )?;
-    suite.run_corpus_matrix_with::<suites::load::SnapshotReplay<_, _>, _>(&subject_dir, |kit| {
-        suites::load::snapshots(&kit)
-    })?;
+    suite.run_corpus_matrix_with::<suites::snapshot::SnapshotReplay<_, _>, _>(
+        &subject_dir,
+        |kit| suites::snapshot::snapshots(&kit),
+    )?;
     suite.run_corpus_matrix_with::<suites::load::LoadStageReplay<suites::load::ParsePacks, _>, _>(
         &subject_dir,
         |kit| {

@@ -1,5 +1,6 @@
 //! Unit tests for `LoadServicePort` orchestration, `Programs` sharing, immutability, and points.
 
+use crate::selection::interface::SelectionServicePort as _;
 mod substitution;
 
 use super::interface::LoadServicePort;
@@ -7,8 +8,8 @@ use super::service::{
     absent_word, admission, bases, coverage, cut, emit, hosted, plan, programs, symbols,
 };
 use super::types::{LoadRequest, PackSource, Programs, ProgramsPoint, RuleSource};
-use crate::bind::interface::Bind as _;
-use crate::bind::service::{BindEnv, BindService};
+use crate::bind::interface::BindServicePort as _;
+
 use crate::bind::types::{BindLanguage, BindRequest};
 use crate::cases::{
     MockLower, MockPrepare, TestEnv, base, catalog_rel, load_pack, local_rule, lock, make_plan,
@@ -80,22 +81,6 @@ impl Instruments for EventKit {
     }
 }
 
-/// Recording test environment wiring [`EventKit`].
-struct RecordingEnv<D, P, L>(std::marker::PhantomData<(D, P, L)>);
-
-impl<
-    L: ryo_plan::lower::interface::LowerServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = EventKit>,
-    P: ryo_operators::Prepare + Send,
-> BindEnv for RecordingEnv<D, P, L>
-{
-    type Dictionaries = D;
-    type Lower = L;
-    type Prepare = P;
-    type Catalog = CatalogService;
-    type Instruments = EventKit;
-}
-
 /// Construct a [`LoadServicePort`] wired to `TestEnv` with explicit `lower` and `prepare`.
 fn load_svc(
     lower: impl ryo_plan::lower::interface::LowerServicePort,
@@ -105,15 +90,16 @@ fn load_svc(
         ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
         Off,
     );
-    crate::factory::new(
+    crate::factory::new(crate::selection::types::LoadParts {
         parse,
         lower,
-        lower_fixture::scripted_prepare(prepare, ryo_symbols::factory::new(Off)),
-        TermsService,
-        CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    )
+        prepare: lower_fixture::scripted_prepare(prepare, ryo_symbols::factory::new(Off)),
+        terms: TermsService,
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .loader()
 }
 
 #[test]
@@ -260,13 +246,17 @@ fn nothing_changes_after_load() {
         *admission(&loaded.programs, ord),
         bases(&loaded.programs, ord).to_vec(),
     );
-    let binder = BindService::<crate::cases::ServiceEnv<_, _, _>>::new(
+    let binder = crate::factory::new(crate::selection::types::BindParts {
         lower,
-        lower_fixture::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
-        CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+        prepare: lower_fixture::scripted_prepare(
+            MockPrepare::default(),
+            ryo_symbols::factory::new(Off),
+        ),
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .binder();
     let worker = [ordinary_worker(ord, BindingNumber(Count::from(0_usize)))];
     let lang = sample_language();
     for language in [BindLanguage::Claimed(&lang), BindLanguage::Unclaimed] {
@@ -320,18 +310,19 @@ fn load_enters_its_points() {
         Ok(prepared_with_refused_rule(RuleOrdinal::from(1_u32))),
     ]);
     let dictionaries = ryo_symbols::factory::new(kit.clone());
-    let svc = crate::factory::new(
-        ryo_ryoql::factory::new(
+    let svc = crate::factory::new(crate::selection::types::LoadParts {
+        parse: ryo_ryoql::factory::new(
             ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
-        lower.clone(),
-        lower_fixture::scripted_prepare(prepare.clone(), dictionaries.clone()),
-        TermsService,
-        CatalogService,
-        dictionaries.clone(),
-        kit.clone(),
-    );
+        lower: lower.clone(),
+        prepare: lower_fixture::scripted_prepare(prepare.clone(), dictionaries.clone()),
+        terms: TermsService,
+        catalog: CatalogService,
+        dictionaries: dictionaries.clone(),
+        instruments: kit.clone(),
+    })
+    .loader();
     let loaded = load_pack(&svc, &["r0", "r1", "r2"], &[o0, o1, o2], &[]);
     let lang = sample_language();
     let workers = [
@@ -345,13 +336,14 @@ fn load_enters_its_points() {
         kind_words: &[],
     };
     let mut dict = dictionaries.seeded(symbols(&loaded.programs));
-    let _bound = BindService::<RecordingEnv<_, _, _>>::new(
+    let _bound = crate::factory::new(crate::selection::types::BindParts {
         lower,
-        lower_fixture::scripted_prepare(prepare, dictionaries.clone()),
-        CatalogService,
+        prepare: lower_fixture::scripted_prepare(prepare, dictionaries.clone()),
+        catalog: CatalogService,
         dictionaries,
-        kit.clone(),
-    )
+        instruments: kit.clone(),
+    })
+    .binder()
     .bind(&loaded.programs, req, &mut dict);
     assert_program_points(&lock(&kit.0));
 }
@@ -517,30 +509,15 @@ fn multi_rule_pack_preserves_pack_wide_relation_input_on_program_base() {
     );
 }
 
-/// Real production [`BindEnv`] recording `Prepare::prepare` node counts.
-struct RealPrepareEnv<D, L>(std::marker::PhantomData<(D, L)>);
-
-impl<
-    L: ryo_plan::lower::interface::LowerServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-> BindEnv for RealPrepareEnv<D, L>
-{
-    type Dictionaries = D;
-    type Lower = L;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
-    type Catalog = CatalogService;
-    type Instruments = Off;
-}
-
 /// Build a real [`LoadServicePort`] whose `PrepareService` records events into `kit`.
 fn real_load_svc(kit: EventKit) -> impl LoadServicePort {
-    crate::factory::new(
-        ryo_ryoql::factory::new(
+    crate::factory::new(crate::selection::types::LoadParts {
+        parse: ryo_ryoql::factory::new(
             ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
-        lower_fixture::real_lower(),
-        PrepareService::new(
+        lower: lower_fixture::real_lower(),
+        prepare: PrepareService::new(
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
@@ -550,11 +527,12 @@ fn real_load_svc(kit: EventKit) -> impl LoadServicePort {
             ryo_symbols::factory::new(Off),
             kit,
         ),
-        TermsService,
-        CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    )
+        terms: TermsService,
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .loader()
 }
 
 /// Extract `(prepare_call_count, total_prepared_nodes)` from recorded `EventKit` events.
@@ -735,9 +713,9 @@ fn assert_shared_emit_shapes(programs: &Programs, ordinals: &[RuleOrdinal]) {
 
 /// Bind `ordinals` against [`sample_language`] using real lowering/preparation and verify every rule binds.
 fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
-    let binder = BindService::<RealPrepareEnv<_, _>>::new(
-        lower_fixture::real_lower(),
-        PrepareService::new(
+    let binder = crate::factory::new(crate::selection::types::BindParts {
+        lower: lower_fixture::real_lower(),
+        prepare: PrepareService::new(
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
@@ -747,10 +725,11 @@ fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
             ryo_symbols::factory::new(Off),
             Off,
         ),
-        CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .binder();
     let lang = sample_language();
     let workers: Vec<_> = ordinals
         .iter()

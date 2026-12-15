@@ -1,5 +1,6 @@
 //! Plain-data snapshot and validated restore for [`Programs`].
 
+use super::interface::SnapshotServicePort;
 use super::types::{
     AdmittedRecordSnapshot, BindingNodesEntry, CompactCatalogSnapshot, CompactPlannedRuleSnapshot,
     LoadedRuleBindingSnapshot, OptionalRuleCut, OptionalSharedPlan, PlanLocationSnapshot,
@@ -11,7 +12,9 @@ use crate::load::types::{
     PoolStepIndex, Programs, ProgramsState, SharedLoadedPlan, SharedPrograms,
 };
 use ryo_operators::prepare::service::node_count;
-use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal, SnapshotServicePort};
+use ryo_operators::{
+    PlanNodeId, PreparedProgram, RuleOrdinal, SnapshotServicePort as PlanSnapshots,
+};
 use ryo_plan::{
     lower::types::RuleEmit,
     partition::types::{RuleCut, RuleSlice},
@@ -50,7 +53,7 @@ fn snap_catalogs(catalogs: &[CompactCatalog]) -> Vec<CompactCatalogSnapshot> {
 
 /// Extracts program catalogs and their shared prepared plans for persistence.
 #[derive(Debug, Clone)]
-pub struct ProgramSnapshotService<P, I, D> {
+pub(super) struct SnapshotService<P, I, D> {
     /// Conversion for shared plans.
     plans: P,
     /// Serialize and validate frozen dictionary layers.
@@ -59,14 +62,14 @@ pub struct ProgramSnapshotService<P, I, D> {
     instruments: I,
 }
 impl<
-    P: SnapshotServicePort,
+    P: PlanSnapshots,
     I: instrumentation::Instruments,
     D: ryo_symbols::intern::interface::InternServicePort,
-> ProgramSnapshotService<P, I, D>
+> SnapshotService<P, I, D>
 {
     /// Install the plan format shared by both cache directions.
     #[must_use = "keep this service to transform program snapshots"]
-    pub const fn new(plans: P, dictionaries: D, instruments: I) -> Self {
+    pub(super) const fn new(plans: P, dictionaries: D, instruments: I) -> Self {
         Self {
             plans,
             dictionaries,
@@ -111,10 +114,10 @@ impl<
     }
 }
 impl<
-    P: SnapshotServicePort,
+    P: PlanSnapshots,
     I: instrumentation::Instruments,
     D: ryo_symbols::intern::interface::InternServicePort,
-> super::interface::ProgramSnapshots for ProgramSnapshotService<P, I, D>
+> SnapshotServicePort for SnapshotService<P, I, D>
 {
     type Instruments = I;
     /// Extract a plain-data [`ProgramsSnapshot`] from a refusal-free [`Programs`].
@@ -127,9 +130,8 @@ impl<
         &self,
         programs: &Programs,
     ) -> Result<ProgramsSnapshot, ProgramsSnapshotFault> {
-        self.instruments.measure_result(
-            concat!(module_path!(), stringify!(::snapshot_programs)).into(),
-            || {
+        self.instruments
+            .measure_result(super::constants::SNAPSHOT_PROGRAMS.into(), || {
                 let state = programs.as_ref();
                 if !state.refusals.is_empty()
                     || state.catalogs.iter().any(|cat| !cat.unplanned.is_empty())
@@ -211,8 +213,7 @@ impl<
                     plan_index,
                     shared_build,
                 })
-            },
-        )
+            })
     }
     /// Restore a validated [`Programs`] from a [`ProgramsSnapshot`], re-sharing each deduplicated
     /// `Arc<PreparedProgram>` across `shared_build` and every admitted rule.
@@ -225,9 +226,8 @@ impl<
         &self,
         snapshot: ProgramsSnapshot,
     ) -> Result<Programs, ProgramsRestoreFault> {
-        self.instruments.measure_result(
-            concat!(module_path!(), stringify!(::restore_programs)).into(),
-            || {
+        self.instruments
+            .measure_result(super::constants::RESTORE_PROGRAMS.into(), || {
                 let symbols = self
                     .dictionaries
                     .restore_frozen(snapshot.symbols)
@@ -316,8 +316,7 @@ impl<
                     plan_index,
                     shared_build,
                 }))))
-            },
-        )
+            })
     }
 }
 

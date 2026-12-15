@@ -1517,6 +1517,7 @@ dependencies = [
 name = "idiomatic-sh-ryo-programs"
 version = "0.2.0"
 dependencies = [
+ "dhat",
  "divan",
  "idiomatic-instrumentation",
  "idiomatic-sh-ryo-operators",

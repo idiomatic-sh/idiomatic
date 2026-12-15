@@ -98,3 +98,45 @@ pub(crate) struct ClassifiedBindings<'a> {
     /// Workers submitted to the merger in the same order as attempts.
     pub merge_rules: Vec<WorkerRule>,
 }
+
+/// Whether one tree capability is required by a binding's file steps.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NeedState {
+    /// Not needed by any selected file step.
+    Unneeded,
+    /// Needed by at least one selected file step.
+    Needed,
+}
+
+/// Tree capability flags accumulated for a subset of file steps.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct TreeFlags {
+    /// Whether any base step requires node fields.
+    pub(super) fields: NeedState,
+    /// Whether any step renders syntax text.
+    pub(super) render: NeedState,
+    /// Whether any base step requires token or node words.
+    pub(super) words: NeedState,
+}
+
+/// Accumulator for one binding's file-step classification.
+pub(super) struct StepScan {
+    /// Filled relation candidates across all selected file steps, tagged with gate vs tail reach.
+    pub(super) filled: Vec<FilledCandidate>,
+    /// Declared relation names read.
+    pub(super) declared: Vec<RelationName>,
+    /// Hosted relation numbers read.
+    pub(super) hosted: Vec<HostedNumber>,
+    /// Tree capability needs across all selected file steps.
+    pub(super) all_tree: TreeFlags,
+    /// Tree capability needs on gate-required file steps.
+    pub(super) gate_tree: TreeFlags,
+}
+
+/// Outcome of inspecting a base step before any catalog lookup.
+pub(super) enum BaseScanAction {
+    /// Base was completely handled (hosted, given, observation, or declared).
+    Handled,
+    /// Base names a built-in catalog relation requiring catalog facts.
+    NeedsCatalog(Relation),
+}

@@ -13,6 +13,7 @@ use ryo_plan::{
     },
     partition::types::RuleCut,
 };
+use ryo_programs::selection::interface::SelectionServicePort as _;
 
 use ryo_programs::{LinkedLanguage, LoadRequest, LoadedRules, PackSource, RuleSource};
 use ryo_relations::{
@@ -125,6 +126,24 @@ pub(crate) fn build_loader<I>(kit: I) -> impl ryo_programs::load::interface::Loa
 where
     I: Instruments,
 {
+    ryo_programs::factory::new(loader_parts(kit)).loader()
+}
+
+/// Construct collaborators outside the selection measurement.
+pub(crate) fn loader_parts<I>(
+    kit: I,
+) -> ryo_programs::selection::types::LoadParts<
+    impl ryo_ryoql::parse::interface::ParseServicePort,
+    impl ryo_plan::lower::interface::LowerServicePort,
+    impl ryo_operators::Prepare + Send,
+    TermsService,
+    CatalogService,
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    I,
+>
+where
+    I: Instruments,
+{
     let parse = ryo_ryoql::factory::new(
         RyoQlSyntaxService::<BenchSyntaxEnv>::new(
             ryo_ryoql::ProgramTextService::new(
@@ -154,18 +173,18 @@ where
         dictionaries.clone(),
         Off,
     );
-    ryo_programs::factory::new(
+    ryo_programs::selection::types::LoadParts {
         parse,
-        build_lower(),
+        lower: build_lower(),
         prepare,
-        TermsService,
-        CatalogService,
+        terms: TermsService,
+        catalog: CatalogService,
         dictionaries,
-        kit,
-    )
+        instruments: kit,
+    }
 }
 
-/// Restored multi-corpus workload for [`LoadServicePort`] and [`ryo_programs::BindService`] replay.
+/// Restored multi-corpus workload for [`LoadServicePort`] and [`ryo_programs::bind::interface::BindServicePort`] replay.
 pub(crate) struct CorpusInputs {
     /// Shared module catalog parsed once per load.
     pub modules: QueryModuleCatalog,

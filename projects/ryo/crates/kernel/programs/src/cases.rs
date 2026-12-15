@@ -1,7 +1,5 @@
 //! Shared unit-test helpers and local collaborator doubles for `ryo_programs`.
 
-use crate::bind::service::BindEnv;
-
 use crate::load::types::{
     LinkedLanguage, LoadRequest, LoadedRules, PackSource, RelationSupply, RuleSource, Supply,
 };
@@ -54,22 +52,6 @@ impl RyoQlSyntaxEnv for TestEnv {
         ryo_ryoql::ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Instruments = Off;
-}
-
-/// Bind the selected dictionary operations to the fixture.
-pub(crate) struct ServiceEnv<D, P, L>(std::marker::PhantomData<(D, P, L)>);
-
-impl<
-    L: LowerServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    P: Prepare + Send,
-> BindEnv for ServiceEnv<D, P, L>
-{
-    type Dictionaries = D;
-    type Lower = L;
-    type Prepare = P;
-    type Catalog = CatalogService;
     type Instruments = Off;
 }
 
@@ -426,5 +408,25 @@ impl PartialEq<ExpectedLoad> for LoadedRules {
                     )
             }
         }
+    }
+}
+
+/// The only submitted binding was refused before the preparation stage.
+#[derive(Debug)]
+pub(crate) struct MissingBinding(pub BindingNumber);
+
+impl PartialEq<MissingBinding> for crate::bind::types::BoundPrograms {
+    fn eq(&self, other: &MissingBinding) -> bool {
+        let state = self.as_ref();
+        state.refusals.len() == 1
+            && matches!(
+                state.refusals.get(&other.0),
+                Some(crate::load::types::RuleRefusal::NoEngineSchema)
+            )
+            && state.bound_rules.is_empty()
+            && state.bound_index.is_empty()
+            && state.by_rule.is_empty()
+            && state.tail_splits.is_empty()
+            && state.nodes.as_ref().is_empty()
     }
 }

@@ -164,7 +164,7 @@ pub struct BindEntry {
 
 /// The owner's immutable plan and records for one load and language.
 ///
-/// Only [`crate::bind::service::bound_programs`] or [`crate::Bind::bind`] can construct `BoundPrograms`.
+/// Only [`crate::bound_programs`] or [`crate::bind::interface::BindServicePort::bind`] can construct `BoundPrograms`.
 ///
 /// ```compile_fail,E0423
 /// use ryo_programs::BoundPrograms;

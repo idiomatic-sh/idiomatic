@@ -1,8 +1,8 @@
 //! File-step input classification and ordinary input resolution helpers.
 
 use super::types::{
-    BindAccum, BindStepReach, CatalogFacts, ClassifiedBindings, FilledCandidate, PreparedAttempt,
-    TailTreeSplit,
+    BaseScanAction, BindAccum, BindStepReach, CatalogFacts, ClassifiedBindings, FilledCandidate,
+    NeedState, PreparedAttempt, StepScan, TailTreeSplit, TreeFlags,
 };
 use crate::bind::concepts::merge::service::{
     effective_cut, engine_supply, relation_index, step_phase,
@@ -15,7 +15,7 @@ use crate::load::service::{PlannedEntry, compact_step_call, load_refusal, planne
 use crate::load::types::{
     CompactCatalog, CompactPlannedRule, Programs, ProgramsPoint, RuleRefusal, Supply,
 };
-use ryo_operators::{HostedNumber, OperatorCall, RelationInput, StepNumber};
+use ryo_operators::{OperatorCall, RelationInput, StepNumber};
 use ryo_plan::{
     lower::types::{BindingSlice, RelationSource, RuleEmit, WorkerRule},
     partition::types::{CrossingBound, NodeDemand, RuleCut, RuleSlice},
@@ -30,48 +30,6 @@ use ryo_table::table::types::Count;
 
 /// Stack capacity for inline step-reach classification before falling back to reusable heap buffers.
 const INLINE_REACH_STEPS: usize = 32_usize;
-
-/// Whether one tree capability is required by a binding's file steps.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum NeedState {
-    /// Not needed by any selected file step.
-    Unneeded,
-    /// Needed by at least one selected file step.
-    Needed,
-}
-
-/// Tree capability flags accumulated for a subset of file steps.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct TreeFlags {
-    /// Whether any base step requires node fields.
-    fields: NeedState,
-    /// Whether any step renders syntax text.
-    render: NeedState,
-    /// Whether any base step requires token or node words.
-    words: NeedState,
-}
-
-/// Accumulator for one binding's file-step classification.
-struct StepScan {
-    /// Filled relation candidates across all selected file steps, tagged with gate vs tail reach.
-    filled: Vec<FilledCandidate>,
-    /// Declared relation names read.
-    declared: Vec<RelationName>,
-    /// Hosted relation numbers read.
-    hosted: Vec<HostedNumber>,
-    /// Tree capability needs across all selected file steps.
-    all_tree: TreeFlags,
-    /// Tree capability needs on gate-required file steps.
-    gate_tree: TreeFlags,
-}
-
-/// Outcome of inspecting a base step before any catalog lookup.
-enum BaseScanAction {
-    /// Base was completely handled (hosted, given, observation, or declared).
-    Handled,
-    /// Base names a built-in catalog relation requiring catalog facts.
-    NeedsCatalog(Relation),
-}
 
 /// Construct empty [`TreeFlags`].
 const fn empty_tree_flags() -> TreeFlags {
@@ -93,78 +51,163 @@ fn new_step_scan() -> StepScan {
     }
 }
 
+/// Pending gate predecessors use stack space for small rules and reusable owner memory otherwise.
+enum Pending<'a> {
+    /// Each step can enter the stack at most once.
+    Inline {
+        /// Pending step numbers in traversal order.
+        steps: &'a mut [StepNumber; INLINE_REACH_STEPS],
+        /// Number of steps left on the stack.
+        len: Count,
+    },
+    /// Larger rules use the scratch vector for this binding.
+    Heap(&'a mut Vec<StepNumber>),
+}
+/// Backward traversal limited to file-phase dependencies of the selected rule.
+struct GateWalk<'a> {
+    /// Rule whose steps are numbered relative to its input catalog.
+    planned: &'a CompactPlannedRule,
+    /// Phase boundary for this binding.
+    cut: &'a RuleCut,
+    /// Part of the rule being evaluated.
+    slice: BindingSlice,
+    /// Classification shared by enqueue and traversal.
+    reach: &'a mut [BindStepReach],
+    /// Pending predecessors in reverse encounter order.
+    pending: Pending<'a>,
+}
+
+/// Queue each file step only on its first visit.
+fn enqueue(walk: &mut GateWalk<'_>, step: StepNumber) {
+    let idx = usize::from(step);
+    if idx >= walk.planned.step_indices.len()
+        || step_phase(walk.planned, walk.cut, walk.slice, idx.into()) != StepPhase::File
+    {
+        return;
+    }
+    let Some(slot) = walk.reach.get_mut(idx) else {
+        return;
+    };
+    if *slot == BindStepReach::Gate {
+        return;
+    }
+    *slot = BindStepReach::Gate;
+    match &mut walk.pending {
+        Pending::Inline { steps, len } => {
+            let next = usize::from(*len);
+            if let Some(entry) = steps.get_mut(next) {
+                *entry = step;
+                *len = (next + 1).into();
+            }
+        }
+        Pending::Heap(steps) => steps.push(step),
+    }
+}
+/// Take the next unvisited gate predecessor.
+fn next_step(walk: &mut GateWalk<'_>) -> Option<StepNumber> {
+    match &mut walk.pending {
+        Pending::Inline { steps, len } => {
+            let next = usize::from(*len).checked_sub(1)?;
+            *len = next.into();
+            steps.get(next).copied()
+        }
+        Pending::Heap(steps) => steps.pop(),
+    }
+}
+/// Walk backwards from emit and all split-crossing requirements.
+fn traverse(walk: &mut GateWalk<'_>, plan: &CompactCatalog, emit_step: StepNumber) {
+    enqueue(walk, emit_step);
+    if let RuleCut::Split(split) = walk.cut {
+        for crossing in &split.crossing {
+            enqueue(walk, crossing.step);
+            match &crossing.bound {
+                CrossingBound::KeyedBy { nodes, .. } | CrossingBound::Reachable(nodes) => {
+                    visit_demand(walk, nodes);
+                }
+                CrossingBound::BelowAncestorDomain(step) => enqueue(walk, *step),
+                CrossingBound::All => {}
+            }
+        }
+    }
+    while let Some(step) = next_step(walk) {
+        if let Some(&pool_idx) = walk.planned.step_indices.get(usize::from(step))
+            && let Some(call) = compact_step_call(plan, pool_idx)
+        {
+            operands(walk, call);
+        }
+    }
+}
 /// Visits direct producer steps required by `call`'s `Gate` (empty input proves empty output).
-fn for_each_gate_operand(call: &OperatorCall, mut visit: impl FnMut(StepNumber)) {
+fn operands(walk: &mut GateWalk<'_>, call: &OperatorCall) {
     match call {
-        OperatorCall::Antijoin(args) => visit(args.left),
-        OperatorCall::Difference(args) => visit(args.left),
-        OperatorCall::Worklist(args) => visit(args.from),
-        OperatorCall::Axis(args) => visit(args.from),
-        OperatorCall::OrderedDfs(args) => visit(args.from),
-        OperatorCall::SubtreeClass(args) => visit(args.from),
+        OperatorCall::Antijoin(args) => enqueue(walk, args.left),
+        OperatorCall::Difference(args) => enqueue(walk, args.left),
+        OperatorCall::Worklist(args) => enqueue(walk, args.from),
+        OperatorCall::Axis(args) => enqueue(walk, args.from),
+        OperatorCall::OrderedDfs(args) => enqueue(walk, args.from),
+        OperatorCall::SubtreeClass(args) => enqueue(walk, args.from),
         OperatorCall::AsOf(args) => {
-            visit(args.left);
-            visit(args.right);
+            enqueue(walk, args.left);
+            enqueue(walk, args.right);
         }
         OperatorCall::OrderedMatch(args) => {
-            visit(args.left);
-            visit(args.right);
+            enqueue(walk, args.left);
+            enqueue(walk, args.right);
         }
         OperatorCall::Intersection(args) => {
             for &step in &args.written_inputs.0 {
-                visit(step);
+                enqueue(walk, step);
             }
         }
         OperatorCall::Select(args) => {
             for source in &args.sources {
-                visit(source.step);
+                enqueue(walk, source.step);
             }
         }
         OperatorCall::Union(args) => {
-            visit(args.left);
-            visit(args.right);
+            enqueue(walk, args.left);
+            enqueue(walk, args.right);
             for &step in &args.extra {
-                visit(step);
+                enqueue(walk, step);
             }
         }
         OperatorCall::Base(_) | OperatorCall::Rows(_) => {}
-        OperatorCall::Closure(args) | OperatorCall::Follow(args) => visit(args.edges),
-        OperatorCall::Cycles(args) => visit(args.edges),
-        OperatorCall::Capture(args) => visit(args.from),
-        OperatorCall::Extend(args) => visit(args.from),
-        OperatorCall::FitsRendered(args) => visit(args.from),
-        OperatorCall::GroupCount(args) => visit(args.from),
-        OperatorCall::GroupDigest(args) => visit(args.from),
-        OperatorCall::GroupMax(args) | OperatorCall::GroupMin(args) => visit(args.from),
-        OperatorCall::GroupOrdinal(args) => visit(args.from),
-        OperatorCall::Order(args) => visit(args.from),
-        OperatorCall::Prefixes(args) => visit(args.from),
-        OperatorCall::Project(args) => visit(args.from),
-        OperatorCall::Rank(args) => visit(args.from),
-        OperatorCall::RenderSyntax(args) => visit(args.from),
-        OperatorCall::Replace(args) => visit(args.from),
-        OperatorCall::SourceMatches(args) => visit(args.from),
-        OperatorCall::SpanBetween(args) => visit(args.from),
-        OperatorCall::SpanBounds(args) => visit(args.from),
-        OperatorCall::Words(args) => visit(args.from),
+        OperatorCall::Closure(args) | OperatorCall::Follow(args) => enqueue(walk, args.edges),
+        OperatorCall::Cycles(args) => enqueue(walk, args.edges),
+        OperatorCall::Capture(args) => enqueue(walk, args.from),
+        OperatorCall::Extend(args) => enqueue(walk, args.from),
+        OperatorCall::FitsRendered(args) => enqueue(walk, args.from),
+        OperatorCall::GroupCount(args) => enqueue(walk, args.from),
+        OperatorCall::GroupDigest(args) => enqueue(walk, args.from),
+        OperatorCall::GroupMax(args) | OperatorCall::GroupMin(args) => enqueue(walk, args.from),
+        OperatorCall::GroupOrdinal(args) => enqueue(walk, args.from),
+        OperatorCall::Order(args) => enqueue(walk, args.from),
+        OperatorCall::Prefixes(args) => enqueue(walk, args.from),
+        OperatorCall::Project(args) => enqueue(walk, args.from),
+        OperatorCall::Rank(args) => enqueue(walk, args.from),
+        OperatorCall::RenderSyntax(args) => enqueue(walk, args.from),
+        OperatorCall::Replace(args) => enqueue(walk, args.from),
+        OperatorCall::SourceMatches(args) => enqueue(walk, args.from),
+        OperatorCall::SpanBetween(args) => enqueue(walk, args.from),
+        OperatorCall::SpanBounds(args) => enqueue(walk, args.from),
+        OperatorCall::Words(args) => enqueue(walk, args.from),
     }
 }
 
 /// Visits every `StepNumber` referenced inside a crossing's [`NodeDemand`].
-fn for_each_demand_step(demand: &NodeDemand, visit: &mut impl FnMut(StepNumber)) {
+fn visit_demand(walk: &mut GateWalk<'_>, demand: &NodeDemand) {
     match demand {
-        NodeDemand::Column { step, .. } => visit(*step),
+        NodeDemand::Column { step, .. } => enqueue(walk, *step),
         NodeDemand::Children(inner, _)
         | NodeDemand::Below(inner, _)
-        | NodeDemand::Above(inner, _) => for_each_demand_step(inner, visit),
+        | NodeDemand::Above(inner, _) => visit_demand(walk, inner),
         NodeDemand::Union(items) => {
             for item in items {
-                for_each_demand_step(item, visit);
+                visit_demand(walk, item);
             }
         }
     }
 }
-
 /// Stack-first gate-vs-tail reachability result for up to 32 steps with heap fallback.
 enum StepReachMap<'a> {
     /// Inline stack storage covering rules up to 32 steps with zero heap allocations.
@@ -194,75 +237,6 @@ impl StepReachMap<'_> {
     }
 }
 
-/// Stack-only backward `Gate`-reachability walk for rules with at most 32 steps.
-fn classify_step_reach_inline(
-    plan: &CompactCatalog,
-    planned: &CompactPlannedRule,
-    worker: &WorkerRule,
-    cut: &RuleCut,
-    emit_step: StepNumber,
-) -> StepReachMap<'static> {
-    let step_count = planned.step_indices.len();
-    let mut slots = [BindStepReach::Tail; INLINE_REACH_STEPS];
-    let mut stack = [StepNumber::from(0_usize); INLINE_REACH_STEPS];
-    let mut sp = Count::from(0_usize);
-    let enqueue = |step: StepNumber,
-                   reach_slots: &mut [BindStepReach],
-                   work_stack: &mut [StepNumber; INLINE_REACH_STEPS],
-                   work_sp: &mut Count| {
-        let idx = usize::from(step);
-        if idx < step_count
-            && step_phase(planned, cut, worker.slice, Count::from(idx)) == StepPhase::File
-            && let Some(slot) = reach_slots.get_mut(idx)
-            && *slot == BindStepReach::Tail
-        {
-            *slot = BindStepReach::Gate;
-            let top = usize::from(*work_sp);
-            if let Some(stack_slot) = work_stack.get_mut(top) {
-                *stack_slot = step;
-                *work_sp = Count::from(top + 1_usize);
-            }
-        }
-    };
-    enqueue(emit_step, &mut slots, &mut stack, &mut sp);
-    if let RuleCut::Split(split) = cut {
-        for crossing in &split.crossing {
-            enqueue(crossing.step, &mut slots, &mut stack, &mut sp);
-            match &crossing.bound {
-                CrossingBound::KeyedBy { nodes, .. } | CrossingBound::Reachable(nodes) => {
-                    for_each_demand_step(nodes, &mut |step| {
-                        enqueue(step, &mut slots, &mut stack, &mut sp);
-                    });
-                }
-                CrossingBound::BelowAncestorDomain(step) => {
-                    enqueue(*step, &mut slots, &mut stack, &mut sp);
-                }
-                CrossingBound::All => {}
-            }
-        }
-    }
-    while usize::from(sp) > 0_usize {
-        let next = usize::from(sp) - 1_usize;
-        sp = Count::from(next);
-        let Some(&step) = stack.get(next) else {
-            continue;
-        };
-        let Some(&pool_idx) = planned.step_indices.get(usize::from(step)) else {
-            continue;
-        };
-        let Some(call) = compact_step_call(plan, pool_idx) else {
-            continue;
-        };
-        for_each_gate_operand(call, |operand| {
-            enqueue(operand, &mut slots, &mut stack, &mut sp);
-        });
-    }
-    StepReachMap::Inline {
-        slots,
-        len: Count::from(step_count),
-    }
-}
-
 /// Walks backward from file-phase roots strictly along `Gate`-required inputs, classifying every
 /// local step as [`BindStepReach::Gate`] or [`BindStepReach::Tail`] with zero heap allocations
 /// for rules up to 32 steps and reusable `reach`/`stack` buffers for larger rules.
@@ -276,46 +250,42 @@ fn classify_step_reach_into<'a>(
     stack_buf: &mut Vec<StepNumber>,
 ) -> StepReachMap<'a> {
     let step_count = planned.step_indices.len();
+    let slice = worker.slice;
     if step_count <= INLINE_REACH_STEPS {
-        return classify_step_reach_inline(plan, planned, worker, cut, emit_step);
+        let mut slots = [BindStepReach::Tail; INLINE_REACH_STEPS];
+        traverse(
+            &mut GateWalk {
+                planned,
+                cut,
+                slice,
+                reach: &mut slots,
+                pending: Pending::Inline {
+                    steps: &mut [0_usize.into(); INLINE_REACH_STEPS],
+                    len: 0_usize.into(),
+                },
+            },
+            plan,
+            emit_step,
+        );
+        return StepReachMap::Inline {
+            slots,
+            len: step_count.into(),
+        };
     }
     reach_buf.clear();
     reach_buf.resize(step_count, BindStepReach::Tail);
     stack_buf.clear();
-    let enqueue =
-        |step: StepNumber, reach_slots: &mut [BindStepReach], work_stack: &mut Vec<StepNumber>| {
-            let idx = usize::from(step);
-            if idx < reach_slots.len()
-                && step_phase(planned, cut, worker.slice, Count::from(idx)) == StepPhase::File
-                && let Some(slot) = reach_slots.get_mut(idx)
-                && *slot == BindStepReach::Tail
-            {
-                *slot = BindStepReach::Gate;
-                work_stack.push(step);
-            }
-        };
-    enqueue(emit_step, reach_buf, stack_buf);
-    if let RuleCut::Split(split) = cut {
-        for crossing in &split.crossing {
-            enqueue(crossing.step, reach_buf, stack_buf);
-            match &crossing.bound {
-                CrossingBound::KeyedBy { nodes, .. } | CrossingBound::Reachable(nodes) => {
-                    for_each_demand_step(nodes, &mut |step| enqueue(step, reach_buf, stack_buf));
-                }
-                CrossingBound::BelowAncestorDomain(step) => enqueue(*step, reach_buf, stack_buf),
-                CrossingBound::All => {}
-            }
-        }
-    }
-    while let Some(step) = stack_buf.pop() {
-        let Some(&pool_idx) = planned.step_indices.get(usize::from(step)) else {
-            continue;
-        };
-        let Some(call) = compact_step_call(plan, pool_idx) else {
-            continue;
-        };
-        for_each_gate_operand(call, |operand| enqueue(operand, reach_buf, stack_buf));
-    }
+    traverse(
+        &mut GateWalk {
+            planned,
+            cut,
+            slice,
+            reach: reach_buf,
+            pending: Pending::Heap(stack_buf),
+        },
+        plan,
+        emit_step,
+    );
     StepReachMap::Heap(reach_buf.as_slice())
 }
 
@@ -497,7 +467,7 @@ fn scan_non_catalog_base_step(
 
 /// Classifies a binding batch against one installed relations catalog.
 #[derive(Debug)]
-pub(crate) struct BindingClassifier<C, I, D> {
+pub(super) struct ClassificationService<C, I, D> {
     /// Catalog resolving built-in relation facts.
     catalog: C,
     /// Recorder shared by the enclosing binding service.
@@ -505,9 +475,9 @@ pub(crate) struct BindingClassifier<C, I, D> {
     /// Assign IDs for split-cut keys.
     dictionaries: D,
 }
-impl<C: Catalog, I: instrumentation::Instruments, D: Intern> BindingClassifier<C, I, D> {
+impl<C: Catalog, I: instrumentation::Instruments, D: Intern> ClassificationService<C, I, D> {
     /// Intern every crossing key of a split cut into the lent owner dictionary.
-    pub(crate) fn intern_crossings(
+    fn intern_crossings(
         &self,
         cut: &RuleCut,
         words: &mut ryo_symbols::intern::types::Dictionary,
@@ -534,7 +504,7 @@ impl<C: Catalog, I: instrumentation::Instruments, D: Intern> BindingClassifier<C
     }
 
     /// Bind a catalog and recorder at construction.
-    pub(crate) const fn new(catalog: C, dictionaries: D, instruments: I) -> Self {
+    pub(super) const fn new(catalog: C, dictionaries: D, instruments: I) -> Self {
         Self {
             catalog,
             instruments,
@@ -757,9 +727,11 @@ impl<C: Catalog, I: instrumentation::Instruments, D: Intern> BindingClassifier<C
             }
         }
     }
-
-    /// Partition the complete request into attempts and ordered refusals.
-    pub(crate) fn classify_bindings<'a>(
+}
+impl<C: Catalog + Send + Sync, I: instrumentation::Instruments, D: Intern>
+    super::interface::ClassificationServicePort for ClassificationService<C, I, D>
+{
+    fn classify_bindings<'a>(
         &self,
         programs: &'a Programs,
         request: &BindRequest<'_>,

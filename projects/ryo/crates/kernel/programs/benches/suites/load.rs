@@ -45,7 +45,7 @@ pub(crate) struct LoadExpected {
     /// Expected `LOAD_RULE` lines.
     rules: Vec<String>,
     /// Rule names in ordinal order.
-    rule_names: Vec<String>,
+    pub(super) rule_names: Vec<String>,
 }
 
 impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for LoadExpected {
@@ -92,7 +92,11 @@ impl<L: ryo_programs::load::interface::LoadServicePort + 'static>
 }
 
 /// Verify loaded rows against the captured rule oracle.
-fn verify_load(expected: &LoadExpected, actual: &LoadedRules, checks: &mut OracleChecks) {
+pub(super) fn verify_load(
+    expected: &LoadExpected,
+    actual: &LoadedRules,
+    checks: &mut OracleChecks,
+) {
     let admitted = expected
         .rule_names
         .len()
@@ -178,7 +182,7 @@ fn verify_load(expected: &LoadExpected, actual: &LoadedRules, checks: &mut Oracl
 }
 
 /// Restore the captured inputs and independent expected rule rows.
-fn load_case(
+pub(super) fn load_case(
     capture: &Capture,
     operation: OperationId,
 ) -> Result<(CorpusInputs, LoadExpected), ReplayError> {
@@ -192,88 +196,6 @@ fn load_case(
         rule_names: inputs.rule_names.clone(),
     };
     Ok((inputs, expected))
-}
-
-/// Extract the refusal-free program pool and verify the restored rule projections.
-pub(crate) struct SnapshotReplay<S, V>(PhantomData<(S, V)>);
-
-impl<S: ryo_programs::ProgramSnapshots + 'static, V: ryo_programs::ProgramSnapshots + 'static>
-    ReplayCase<ryo_replay::RecordingKit, (S, V)> for SnapshotReplay<S, V>
-{
-    const OPERATION: OperationId = OperationId::new("programs.snapshot");
-    type Prepared = (ryo_programs::Programs, S, V);
-    type Expected = LoadExpected;
-    type Output<'a> = (
-        Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault>,
-        &'a V,
-    );
-    fn prepare(
-        capture: &Capture,
-        (service, verifier): (S, V),
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (inputs, expected) = load_case(capture, Self::OPERATION)?;
-        let loaded = run_corpus_load(&build_loader(Off), &inputs);
-        if !loaded.refused.is_empty() {
-            return Err(ReplayError::new(
-                "captured rules must all load before snapshot",
-            ));
-        }
-        Ok(Preparation {
-            prepared: (loaded.programs, service, verifier),
-            expected,
-        })
-    }
-
-    fn run((programs, encoder, verifier): &mut Self::Prepared) -> Self::Output<'_> {
-        (encoder.snapshot_programs(programs), verifier)
-    }
-
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        let (result, snapshots) = actual;
-        let snapshot = match result {
-            Ok(snapshot) => snapshot,
-            Err(fault) => {
-                return checks.check(
-                    "shared-plan-pool",
-                    Err(ReplayError::new(format!("{fault:?}"))),
-                );
-            }
-        };
-        let shared = matches!(&snapshot.shared_build,ryo_programs::OptionalSharedPlan::Shared(pool) if pool.shared_plan_id.0==0 && pool.loaded_bindings.len()==expected.rule_names.len());
-        if !shared
-            || snapshot.plans.len() != 1
-            || snapshot.admitted.len() != expected.rule_names.len()
-            || snapshot.admitted.iter().any(|entry| entry.plan_id.0 != 0)
-        {
-            return checks.check(
-                "shared-plan-pool",
-                Err(ReplayError::new(
-                    "expected one shared plan for all admitted rules",
-                )),
-            );
-        }
-        let programs = match snapshots.restore_programs(snapshot) {
-            Ok(programs) => programs,
-            Err(fault) => {
-                return checks.check(
-                    "shared-plan-pool",
-                    Err(ReplayError::new(format!("{fault:?}"))),
-                );
-            }
-        };
-        checks.check("shared-plan-pool", Ok(()));
-        verify_load(
-            expected,
-            &LoadedRules {
-                programs,
-                refused: Vec::new(),
-            },
-            checks,
-        );
-    }
 }
 
 /// Independently priced loader stages reuse the full rule oracle.
@@ -338,41 +260,4 @@ impl LoadTarget for AdmitCandidates {
     const OPERATION: OperationId = OperationId::new("programs.admit-candidates");
     const POINT: &'static str =
         "ryo_programs::load::concepts::admission::service::classify_load_candidates";
-}
-
-/// Bind the measured encoder and an independent verifier before restoring inputs.
-pub(crate) fn snapshots(
-    kit: &ryo_replay::RecordingKit,
-) -> (
-    impl ryo_programs::ProgramSnapshots + use<>,
-    impl ryo_programs::ProgramSnapshots + use<>,
-) {
-    let kit = kit.at_point("ryo_programs::load::concepts::snapshot::service::snapshot_programs");
-    (
-        ryo_programs::ProgramSnapshotService::new(
-            plan_snapshots(kit.clone()),
-            ryo_symbols::factory::new(kit.clone()),
-            kit,
-        ),
-        ryo_programs::ProgramSnapshotService::new(
-            plan_snapshots(Off),
-            ryo_symbols::factory::new(Off),
-            Off,
-        ),
-    )
-}
-
-/// Use the same worker configuration for the graph and both codec directions.
-fn plan_snapshots(
-    kit: impl instrumentation::Instruments,
-) -> impl ryo_operators::SnapshotServicePort + Clone + Send + Sync {
-    use ryo_operators::worker::interface::WorkerServicePort as _;
-    use ryo_table::table::interface::TableServicePort as _;
-    use ryo_tree::trees::interface::TreesServicePort as _;
-    let tables = ryo_table::factory::new(
-        kit.clone(),
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
-    let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
-    ryo_operators::factory::new(kit, trees.lookup().clone()).snapshots()
 }

@@ -1,7 +1,9 @@
 //! File-phase input classification, supply resolution, and tree-need derivation.
 
+pub(crate) mod factory;
+pub(crate) mod interface;
 /// Input classification operations.
-pub(crate) mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 /// Classification accumulators and prepared attempt records.

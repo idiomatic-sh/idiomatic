@@ -6,6 +6,7 @@ use crate::cases::{
     MockLower, MockPrepare, SAMPLE_QUERY, TestEnv, empty_catalog, lock, rule_id, sample_language,
 };
 use crate::load::interface::LoadServicePort as _;
+use crate::selection::interface::SelectionServicePort as _;
 
 use crate::load::types::{
     LoadRequest, LoadedRules, PackSource, Parameter, RuleRefusal, RuleSource,
@@ -115,18 +116,19 @@ struct ParseCapture {
 /// Execute `request` through real [`LoadServicePort`] and capture the parsed packs forwarded to `Lower`.
 fn run_parse(parse: &MockParse, request: LoadRequest<'_>) -> ParseCapture {
     let lower = MockLower::empty(crate::lower_fixture::real_lower());
-    let service = crate::factory::new(
-        parse.clone(),
-        lower.clone(),
-        crate::lower_fixture::scripted_prepare(
+    let service = crate::factory::new(crate::selection::types::LoadParts {
+        parse: parse.clone(),
+        lower: lower.clone(),
+        prepare: crate::lower_fixture::scripted_prepare(
             MockPrepare::default(),
             ryo_symbols::factory::new(Off),
         ),
-        TermsService,
-        ryo_relations::CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+        terms: TermsService,
+        catalog: ryo_relations::CatalogService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .loader();
     let loaded = service.load(request);
     let packs = lock(&lower.trace().packs)
         .first()

@@ -1,4 +1,4 @@
-//! Plain-data snapshot types mirroring [`crate::load::types::ProgramsState`] without serialization deps.
+//! Plain-data snapshot types mirroring [`crate::Programs`] without serialization deps.
 
 use crate::load::types::{Admission, ProgramBase, RuleCoverage};
 use ryo_operators::{
@@ -164,7 +164,7 @@ pub struct ProgramsSnapshot {
     pub shared_build: OptionalSharedPlan,
 }
 
-/// Why [`crate::ProgramSnapshots::snapshot_programs`] refused to snapshot a [`crate::Programs`].
+/// Why [`crate::snapshot::interface::SnapshotServicePort::snapshot_programs`] refused to snapshot a [`crate::Programs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProgramsSnapshotFault {
     /// Only refusal-free loads may be snapshotted and cached.

@@ -14,16 +14,16 @@ use ryo_plan::{
     },
     partition::types::{RuleCut, RuleSlice},
 };
-use ryo_programs::bind::service::{BindEnv, BindService};
+use ryo_programs::selection::interface::SelectionServicePort as _;
+
 use ryo_programs::symbols;
 use ryo_programs::{
-    Bind as _, BindLanguage, BindRequest, LoadRequest, PackSource, RuleSource,
-    load::interface::LoadServicePort as _,
+    BindLanguage, BindRequest, LoadRequest, PackSource, RuleSource,
+    bind::interface::BindServicePort, load::interface::LoadServicePort,
 };
 use ryo_relations::{CatalogService, TermsService, description::types::KindVocabularies};
 use ryo_ryoql::{
-    CheckedQuery, ObservationName, ParsedModules, QueryModuleCatalog, QueryText, RuleProgram,
-    RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService, UnreadFragment,
+    CheckedQuery, ObservationName, QueryText, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
     parse::interface::ParseServicePort,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -50,38 +50,6 @@ impl RyoQlSyntaxEnv for ContractSyntaxEnv {
         Self::Instruments,
     >;
     type Instruments = instrumentation::Off;
-}
-
-/// Minimal parser double using `ryo_ryoql::factory::new` to parse written rules cleanly.
-#[derive(Clone, Default)]
-struct ContractParse;
-
-impl ParseServicePort for ContractParse {
-    fn modules(&self, _catalog: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment> {
-        Ok(ParsedModules::default())
-    }
-
-    fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram> {
-        let parser = ryo_ryoql::factory::new(
-            RyoQlSyntaxService::<ContractSyntaxEnv>::new(
-                ryo_ryoql::ProgramTextService::new(
-                    ryo_ryoql::ProgramLineService::new(
-                        ryo_ryoql::QuerySyntaxService::new(
-                            ryo_ryoql::QueryTokensService::new(instrumentation::Off),
-                            instrumentation::Off,
-                        ),
-                        ryo_ryoql::QueryTokensService::new(instrumentation::Off),
-                        instrumentation::Off,
-                    ),
-                    ryo_ryoql::ProgramIdentityService::new(instrumentation::Off),
-                    instrumentation::Off,
-                ),
-                instrumentation::Off,
-            ),
-            instrumentation::Off,
-        );
-        parser.rules(rules)
-    }
 }
 
 /// Minimal lowering double returning one planned rule (`ord0`) and one unplanned rule (`ord1`).
@@ -134,19 +102,6 @@ impl Prepare for ContractPrepare {
     }
 }
 
-/// Contract environment implementing both `LoadEnv` and `BindEnv`.
-struct ContractEnv<D>(std::marker::PhantomData<D>);
-
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>> BindEnv
-    for ContractEnv<D>
-{
-    type Dictionaries = D;
-    type Lower = ContractLower;
-    type Prepare = ContractPrepare;
-    type Catalog = CatalogService;
-    type Instruments = Recorder;
-}
-
 /// Build the two-rule mixed plan (`ord0` planned, `ord1` unplanned) for the contract run.
 fn contract_plan(ord0: RuleOrdinal, ord1: RuleOrdinal) -> Plan {
     let mut indices = HashMap::new();
@@ -174,30 +129,83 @@ fn contract_plan(ord0: RuleOrdinal, ord1: RuleOrdinal) -> Plan {
     }
 }
 
-/// Exercise one load and one bind through `recorder` producing accepted and refused outcomes.
-pub(crate) fn run_contract_session(recorder: &Recorder) {
-    let ord0 = RuleOrdinal::from(0_u32);
-    let ord1 = RuleOrdinal::from(1_u32);
-    let lower = ContractLower {
-        plan: contract_plan(ord0, ord1),
-    };
-    let service = ryo_programs::factory::new(
-        ContractParse,
-        lower.clone(),
-        ContractPrepare,
-        TermsService,
-        CatalogService,
-        ryo_symbols::factory::new(recorder.clone()),
-        recorder.clone(),
-    );
-    let binder = BindService::<ContractEnv<_>>::new(
-        lower,
-        ContractPrepare,
-        CatalogService,
-        ryo_symbols::factory::new(recorder.clone()),
-        recorder.clone(),
-    );
-
+/// Build the parser before the measured load.
+fn parser() -> impl ParseServicePort {
+    ryo_ryoql::factory::new(
+        RyoQlSyntaxService::<ContractSyntaxEnv>::new(
+            ryo_ryoql::ProgramTextService::new(
+                ryo_ryoql::ProgramLineService::new(
+                    ryo_ryoql::QuerySyntaxService::new(
+                        ryo_ryoql::QueryTokensService::new(instrumentation::Off),
+                        instrumentation::Off,
+                    ),
+                    ryo_ryoql::QueryTokensService::new(instrumentation::Off),
+                    instrumentation::Off,
+                ),
+                ryo_ryoql::ProgramIdentityService::new(instrumentation::Off),
+                instrumentation::Off,
+            ),
+            instrumentation::Off,
+        ),
+        instrumentation::Off,
+    )
+}
+/// The same two ordinals drive loading and binding.
+fn ordinals() -> [RuleOrdinal; 2] {
+    [0_u32, 1_u32].map(RuleOrdinal::from)
+}
+/// Select the production loader after the fixtures have been assembled.
+pub(crate) fn loader<I>(kit: I) -> impl LoadServicePort
+where
+    I: instrumentation::Instruments,
+{
+    ryo_programs::factory::new(loader_parts(kit)).loader()
+}
+/// Provide selected collaborators separately to isolate assembly.
+pub(crate) fn loader_parts<I>(
+    kit: I,
+) -> ryo_programs::selection::types::LoadParts<
+    impl ParseServicePort,
+    impl LowerServicePort,
+    impl Prepare + Send,
+    TermsService,
+    CatalogService,
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    I,
+>
+where
+    I: instrumentation::Instruments,
+{
+    let [ord0, ord1] = ordinals();
+    ryo_programs::selection::types::LoadParts {
+        parse: parser(),
+        lower: ContractLower {
+            plan: contract_plan(ord0, ord1),
+        },
+        prepare: ContractPrepare,
+        terms: TermsService,
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        instruments: kit,
+    }
+}
+/// Install the selected lowerer and preparation policy.
+pub(crate) fn binder(kit: impl instrumentation::Instruments) -> impl BindServicePort {
+    let [ord0, ord1] = ordinals();
+    ryo_programs::factory::new(ryo_programs::selection::types::BindParts {
+        lower: ContractLower {
+            plan: contract_plan(ord0, ord1),
+        },
+        prepare: ContractPrepare,
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        instruments: kit,
+    })
+    .binder()
+}
+/// Submit one planned rule and one authored refusal.
+pub(crate) fn load(service: &impl LoadServicePort) -> ryo_programs::LoadedRules {
+    let [ord0, ord1] = ordinals();
     let catalog =
         ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new(std::iter::empty())
             .unwrap_or_else(|err| panic!("empty catalog: {err}"));
@@ -241,12 +249,18 @@ pub(crate) fn run_contract_session(recorder: &Recorder) {
         modules: &catalog,
         rules: &sources,
     }];
-    let loaded = service.load(LoadRequest {
+    service.load(LoadRequest {
         packs: &packs,
         hosted: &[],
         languages: &[],
-    });
-
+    })
+}
+/// Bind both rules to the same worker.
+pub(crate) fn bind(
+    binder: &impl BindServicePort,
+    programs: &ryo_programs::Programs,
+) -> ryo_programs::BoundPrograms {
+    let [ord0, ord1] = ordinals();
     let bind_rules = [
         WorkerRule {
             rule: ord0,
@@ -261,15 +275,44 @@ pub(crate) fn run_contract_session(recorder: &Recorder) {
             slice: BindingSlice::Ordinary,
         },
     ];
-    let mut dict =
-        ryo_symbols::factory::new(instrumentation::Off).seeded(symbols(&loaded.programs));
-    let _bound = binder.bind(
-        &loaded.programs,
+    let mut dict = ryo_symbols::factory::new(instrumentation::Off).seeded(symbols(programs));
+    binder.bind(
+        programs,
         BindRequest {
             language: BindLanguage::Unclaimed,
             bindings: &bind_rules,
             kind_words: &[],
         },
         &mut dict,
-    );
+    )
+}
+
+/// Exercise both services through the same observer.
+pub(crate) fn run_contract_session(recorder: &Recorder) {
+    let loaded = load(&loader(recorder.clone()));
+    let _bound = bind(&binder(recorder.clone()), &loaded.programs);
+}
+/// Assemble the real snapshot graph before measuring encoding.
+pub(crate) fn codec() -> impl ryo_programs::snapshot::interface::SnapshotServicePort {
+    use instrumentation::Off;
+    use ryo_operators::worker::interface::WorkerServicePort as _;
+    use ryo_table::table::interface::TableServicePort as _;
+    use ryo_tree::trees::interface::TreesServicePort as _;
+    let tables = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    let trees = ryo_tree::factory::new(Off, tables.row_lookup());
+    let plan_codec = ryo_operators::factory::new(Off, trees.lookup().clone()).snapshots();
+    ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+        plan_codec,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .snapshots()
+}
+/// A non-empty dictionary with a distinct reserved spelling.
+pub(crate) fn seeded() -> ryo_programs::Programs {
+    let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
+    let mut words = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let _first = dictionaries.intern(&mut words, b"first".as_slice().into());
+    let absent = dictionaries.reserve(&mut words, b"".as_slice().into());
+    ryo_programs::programs(dictionaries.freeze(words), absent, Vec::new(), Vec::new())
 }

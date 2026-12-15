@@ -1,5 +1,7 @@
 //! Step-phase classification, crossing interning, and merged binding assembly.
 
+pub(crate) mod factory;
+pub(crate) mod interface;
 /// Merge, step-phase, crossing, and entry-publishing operations.
 pub(crate) mod service;
 #[cfg(test)]
