@@ -54,7 +54,11 @@ def placement_specs(source, *, manifest=False):
     for entry in entries:
         if not isinstance(entry, dict):
             raise TypeError("expected a spec table")
-        if not entry["spec"].startswith("idiomatic.ryo/"):
+        reference = entry.get("spec")
+        if not isinstance(reference, str) or not reference.strip():
+            raise TypeError("expected a nonempty spec reference")
+        # Only Ryo crate groups and collection contracts participate in discovery.
+        if not reference.startswith("idiomatic.ryo/"):
             continue
         for key in ("include", "exclude"):
             if key in entry:

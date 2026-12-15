@@ -86,7 +86,9 @@ def test_borrowed_member_matches_its_exact_checker_instantiation(shape):
     verify("demo", {TEST: contract}, PASSED, evidence(borrowed, borrowed), SUBJECTS)
     for actual, claimed in [(borrowed, SUBJECT), (SUBJECT, borrowed)]:
         with pytest.raises(ValueError, match="unexpected demo::cases"):
-            verify("demo", {TEST: contract}, PASSED, evidence(actual, claimed), SUBJECTS)
+            verify(
+                "demo", {TEST: contract}, PASSED, evidence(actual, claimed), SUBJECTS
+            )
 
 
 @pytest.mark.parametrize(
@@ -448,7 +450,9 @@ params = { shape = "method", checker = "crate::output::{output}::contract::{Outp
         ("", "removed collection contracts"),
         (
             "variables.none = []"
-            + BINDING.replace('"src/*/collections/{collection}"', '{variable = "none"}'),
+            + BINDING.replace(
+                '"src/*/collections/{collection}"', '{variable = "none"}'
+            ),
             "removed collection contracts",
         ),
         (BINDING.replace("cases::", "wrong::"), "changed collection contract"),
@@ -491,6 +495,9 @@ def test_nested_base_policy_survives_edits(tmp_path, replacement, message):
         ('variables = "bad"', "variables table"),
         ('specs = "bad"', "list of specs"),
         ('specs = ["bad"]', "spec table"),
+        ("specs = [{}]", "spec reference"),
+        ("specs = [{spec = 42}]", "spec reference"),
+        ('specs = [{spec = " "}]', "spec reference"),
     ],
 )
 def test_malformed_spec_tables_fail_closed(tmp_path, source, message):
@@ -520,7 +527,7 @@ def test_invalid_selector_variables_fail_closed(tmp_path, definition, selectors,
 def test_exclusions_are_relative_to_each_placement(tmp_path):
     write_nested_role(
         tmp_path,
-        'variables.none = []\n'
+        "variables.none = []\n"
         'variables.declarations = ["src/catalog/collections/schema", "src/run/collections/labels"]'
         + BINDING.replace(
             "params =",
