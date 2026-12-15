@@ -24,6 +24,7 @@ pub const fn new<T>(inputs: T) -> impl ValidationFactory<T> {
 /// Construct the component selected by the caller from its bound inputs.
 pub trait ValidationFactory<Inputs> {
     /// Adapt a RyoQL checker for validation.
+    #[must_use = "supply the checker to validation"]
     fn check<C, I>(self) -> impl CheckOutboundPort
     where
         Inputs: Into<(C, I)>,
@@ -31,6 +32,7 @@ pub trait ValidationFactory<Inputs> {
         I: Instruments;
 
     /// Adapt the selected plan lowering service for validation.
+    #[must_use = "supply the judge to validation"]
     fn judge<L, I>(self) -> impl JudgeOutboundPort
     where
         Inputs: Into<(L, I)>,
@@ -38,6 +40,7 @@ pub trait ValidationFactory<Inputs> {
         I: Instruments;
 
     /// Resolve linked vocabularies and declarations.
+    #[must_use = "supply the language resolver to validation"]
     fn languages<L, I>(self) -> impl ValidationLanguagesServicePort<Instruments = I>
     where
         Inputs: Into<(L, I)>,
@@ -45,6 +48,7 @@ pub trait ValidationFactory<Inputs> {
         I: Instruments;
 
     /// Bind the validator to its three independently selected collaborators.
+    #[must_use = "run the constructed validator"]
     fn validate<C, J, L, I>(self) -> impl ValidateUseCase + core::fmt::Debug
     where
         Inputs: Into<(C, J, L, I)>,
