@@ -1,3 +1,7 @@
+## 0.3.38
+
+Check borrowed operations with role-construction-at-root 0.3.10. Keep concrete role selection at the component factory.
+
 ## 0.3.37
 
 Use the table service ports when checking cell ownership across Ryo.

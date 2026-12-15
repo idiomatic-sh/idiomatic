@@ -1,3 +1,7 @@
+## 0.3.10
+
+Recognize private associated operations borrowing their worker through a local From conversion. Require a matching field, signatures, type arguments and lifetime. Continue checking other dependencies and direct construction.
+
 ## 0.3.9
 
 Resolve local enum variants and private roles by their owning package. Keep public, unresolved and shadowed collaborator construction subject to the factory boundary.
