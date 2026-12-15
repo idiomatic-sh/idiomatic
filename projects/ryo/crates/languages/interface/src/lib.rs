@@ -5,7 +5,7 @@ pub mod author;
 pub mod connection;
 pub mod factory;
 pub mod project;
-#[cfg(feature = "test-support")]
+#[cfg(feature = "testing")]
 pub mod testing;
 pub mod walk;
 
