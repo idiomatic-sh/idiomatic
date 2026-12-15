@@ -167,28 +167,30 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for RealTestEnv {
 }
 
 /// Concrete `LoadEnv` for real-loader adapter cache tests.
-struct RealLoadEnv;
+struct RealLoadEnv<D>(std::marker::PhantomData<fn() -> D>);
 
-impl LoadEnv for RealLoadEnv {
-    type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> LoadEnv
+    for RealLoadEnv<D>
+{
+    type Dictionaries = D;
     type Parse = ParseService<SyntaxService<RealTestEnv>, Off>;
     type Lower = LowerService<RealTestEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Terms = TermsService;
     type Instruments = Off;
 }
 
 /// Counting wrapper around a real [`LoadService`] to prove cache hits skip compilation.
-struct CountingRealLoad {
+struct CountingRealLoad<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> {
     /// Underlying real compiler.
-    inner: LoadService<RealLoadEnv>,
+    inner: LoadService<RealLoadEnv<D>>,
     /// Number of times `Load::load` was invoked.
     calls: Arc<AtomicUsize>,
 }
 
-impl CountingRealLoad {
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> CountingRealLoad<D> {
     /// Creates a new counting real loader.
-    fn new() -> (Self, Arc<AtomicUsize>) {
+    fn new(dictionaries: D) -> (Self, Arc<AtomicUsize>) {
         let syntax = SyntaxService::<RealTestEnv>::new(
             ryo_ryoql::ProgramTextService::new(
                 ryo_ryoql::ProgramLineService::new(
@@ -237,21 +239,16 @@ impl CountingRealLoad {
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 compare,
+                dictionaries.clone(),
                 Off,
             ),
+            dictionaries.clone(),
             Off,
         );
         let calls = Arc::new(AtomicUsize::new(0_usize));
         (
             Self {
-                inner: LoadService::new(
-                    parse,
-                    lower,
-                    prepare,
-                    TermsService,
-                    ryo_symbols::factory::new(Off),
-                    Off,
-                ),
+                inner: LoadService::new(parse, lower, prepare, TermsService, dictionaries, Off),
                 calls: Arc::clone(&calls),
             },
             calls,
@@ -259,7 +256,9 @@ impl CountingRealLoad {
     }
 }
 
-impl Load for CountingRealLoad {
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Load
+    for CountingRealLoad<D>
+{
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         self.inner.load(request)
@@ -446,7 +445,7 @@ fn single_kind_rule<'a>(rule_id: &'a RuleId, rule_text: &'a RuleText) -> [LoadRu
 
 #[test]
 fn project_and_file_inputs_have_distinct_programs() {
-    let (loader, _) = CountingRealLoad::new();
+    let (loader, _) = CountingRealLoad::new(ryo_symbols::factory::new(Off));
     let adapter = programs_factory(loader, NoopInstruments);
     let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
     let id = RuleId::try_from(WrittenText::from("scope".to_owned())).expect("rule id");
@@ -608,6 +607,7 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
     let loader = MockLoad::default();
     let snapshots = ryo_programs::ProgramSnapshotService::new(
         crate::outbound::load::fixtures::snapshots::prepared_snapshots(recorder.clone()),
+        ryo_symbols::factory::new(recorder.clone()),
         recorder.clone(),
     );
     let adapter = super::factory::new(
@@ -786,7 +786,7 @@ where
     C: PackRelations + Copy + Send + Sync,
 {
     let dir = tempdir().expect("invalid ordinal cache");
-    let (loader, calls) = CountingRealLoad::new();
+    let (loader, calls) = CountingRealLoad::new(ryo_symbols::factory::new(Off));
     let recorder = Recorder::default();
     let adapter = PackFormat::new(catalog, recorder.clone()).cached(
         loader,
@@ -824,7 +824,7 @@ where
 fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
     let dir = tempdir().expect("catalog directory");
     let directory = PackCacheDirectory::from(dir.path().to_path_buf());
-    let (loader, calls) = CountingRealLoad::new();
+    let (loader, calls) = CountingRealLoad::new(ryo_symbols::factory::new(Off));
     let adapter = PackFormat::new(OffsetRelations::<32768>, Off).cached(
         loader,
         snapshots_for(Off),
@@ -847,6 +847,7 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
         {
             let snapshots = ryo_programs::ProgramSnapshotService::new(
                 crate::outbound::load::fixtures::snapshots::prepared_snapshots(Off),
+                ryo_symbols::factory::new(Off),
                 Off,
             );
             move |snapshot| snapshots.restore_programs(snapshot)
@@ -1008,13 +1009,14 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let dir = tempdir().expect("tempdir");
     let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
     let build = PackBuildIdentity::from(String::from("build-v1"));
-    let (loader, calls) = CountingRealLoad::new();
+    let (loader, calls) = CountingRealLoad::new(ryo_symbols::factory::new(Off));
     let recorder = Recorder::default();
     let plans = ConversionProbe::new(
         crate::outbound::load::fixtures::snapshots::prepared_snapshots(recorder.clone()),
     );
     let programs = ConversionProbe::new(ryo_programs::ProgramSnapshotService::new(
         plans.clone(),
+        ryo_symbols::factory::new(recorder.clone()),
         recorder.clone(),
     ));
     let adapter = programs_with_blake3_cache(
@@ -1099,7 +1101,7 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     assert_eq!(calls.load(Ordering::SeqCst), 3_usize);
 
     // Different build identity misses even in the same cache directory.
-    let (other_loader, other_calls) = CountingRealLoad::new();
+    let (other_loader, other_calls) = CountingRealLoad::new(ryo_symbols::factory::new(Off));
     let other_adapter = programs_with_blake3_cache(
         other_loader,
         CatalogService,
@@ -1119,7 +1121,7 @@ fn refused_rules_are_never_cached() {
     let dir = tempdir().expect("tempdir");
     let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
     let build = PackBuildIdentity::from(String::from("build-v1"));
-    let (loader, calls) = CountingRealLoad::new();
+    let (loader, calls) = CountingRealLoad::new(ryo_symbols::factory::new(Off));
     let adapter = programs_with_blake3_cache(
         loader,
         CatalogService,
@@ -1183,7 +1185,7 @@ fn eviction_caps_packs_dir() {
     let dir = tempdir().expect("tempdir");
     let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
     let build = PackBuildIdentity::from(String::from("build-v1"));
-    let (loader, _calls) = CountingRealLoad::new();
+    let (loader, _calls) = CountingRealLoad::new(ryo_symbols::factory::new(Off));
     let adapter = programs_with_blake3_cache(
         loader,
         CatalogService,
@@ -1267,7 +1269,7 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
     let dir = tempdir().expect("tempdir");
     let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
     let build = PackBuildIdentity::from(String::from("build-fuzz"));
-    let (loader, calls) = CountingRealLoad::new();
+    let (loader, calls) = CountingRealLoad::new(ryo_symbols::factory::new(Off));
     let adapter = programs_with_blake3_cache(
         loader,
         CatalogService,
@@ -1344,6 +1346,7 @@ where
 {
     ryo_programs::ProgramSnapshotService::new(
         crate::outbound::load::fixtures::snapshots::prepared_snapshots(kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
         kit,
     )
 }

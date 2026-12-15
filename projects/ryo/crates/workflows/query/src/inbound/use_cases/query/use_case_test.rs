@@ -101,19 +101,21 @@ struct OutcomeSummary {
 
 /// Deterministic scan emitting rows, syntax skips, and partial unknowns.
 #[derive(Clone, Debug)]
-struct RichScan {
+struct RichScan<D> {
+    dictionaries: core::marker::PhantomData<fn() -> D>,
     scans: Arc<AtomicUsize>,
 }
 
-impl RichScan {
+impl<D: ryo_language::Dictionaries<Instruments = Recorder>> RichScan<D> {
     fn new() -> Self {
         Self {
+            dictionaries: core::marker::PhantomData,
             scans: Arc::new(AtomicUsize::new(0_usize)),
         }
     }
 }
 
-impl ScanWorkers for RichScan {
+impl<D: ryo_language::Dictionaries<Instruments = Recorder>> ScanWorkers for RichScan<D> {
     type Instruments = Recorder;
     type Locate = LocateService<Recorder>;
     type Store = FakeStore;
@@ -122,7 +124,8 @@ impl ScanWorkers for RichScan {
         FakeAnswers,
         Recorder,
         SymbolTableService,
-        <FakeCrossFile as ryo_engine::CrossFile>::Projector,
+        <FakeCrossFile<D> as ryo_engine::CrossFile>::Projector,
+        D,
     >;
     type Shared<'p>
         = ()
@@ -151,7 +154,7 @@ impl ScanWorkers for RichScan {
     }
 }
 
-impl Scan for RichScan {
+impl<D: ryo_language::Dictionaries<Instruments = Recorder>> Scan for RichScan<D> {
     fn scan<'s, X, O>(
         &'s self,
         file: ScanFile<'_, Self::Project, O>,
@@ -204,17 +207,18 @@ impl Scan for RichScan {
 }
 
 /// Generic `PipelineEnv` wiring `RichScan` with real adapters or test doubles.
-struct RealEnv<C, G, S, R = SessionReportFake>(core::marker::PhantomData<(C, G, S, R)>);
+struct RealEnv<D, C, G, S, R = SessionReportFake>(core::marker::PhantomData<(D, C, G, S, R)>);
 
-impl<C, G, S, R> PipelineEnv for RealEnv<C, G, S, R>
+impl<D: ryo_language::Dictionaries<Instruments = Recorder>, C, G, S, R> PipelineEnv
+    for RealEnv<D, C, G, S, R>
 where
     C: CorpusOutboundPort + 'static,
     G: PathGlobsOutboundPort + 'static,
     S: SchedulerOutboundPort + 'static,
     R: SessionReportOutboundPort + 'static,
 {
-    type CrossFile = FakeCrossFile;
-    type Scan = RichScan;
+    type CrossFile = FakeCrossFile<D>;
+    type Scan = RichScan<D>;
     type Language = FakeLanguage;
     type Load = CountingKernelLoad;
     type Corpus = C;
@@ -478,9 +482,9 @@ fn run_rayon_determinism_scenario() -> Result<OutcomeSummary, QueryError> {
         let rec = Recorder::default();
         let scan = RichScan::new();
         let scans = Arc::clone(&scan.scans);
-        let uc = crate::factory::new(PipelineParts::<RealEnv<CorpusFake, _, _>> {
+        let uc = crate::factory::new(PipelineParts::<RealEnv<_, CorpusFake, _, _>> {
             scan,
-            cross_file: FakeCrossFile::new(rec.clone()),
+            cross_file: FakeCrossFile::new(rec.clone(), ryo_symbols::factory::new(rec.clone())),
             language: FakeLanguage,
             load: CountingKernelLoad::new(),
             corpus: CorpusFake::from_files(Vec::new()),
@@ -606,10 +610,10 @@ fn run_cache_lookup_degraded_scenario() -> Result<OutcomeSummary, QueryError> {
 fn run_scheduler_failure_scenario() -> Result<OutcomeSummary, QueryError> {
     let rec = Recorder::default();
     let uc = crate::factory::new(PipelineParts::<
-        RealEnv<CorpusFake, PathGlobsFake, FailingSchedulerFake>,
+        RealEnv<_, CorpusFake, PathGlobsFake, FailingSchedulerFake>,
     > {
         scan: RichScan::new(),
-        cross_file: FakeCrossFile::new(rec.clone()),
+        cross_file: FakeCrossFile::new(rec.clone(), ryo_symbols::factory::new(rec.clone())),
         language: FakeLanguage,
         load: CountingKernelLoad::new(),
         corpus: CorpusFake::from_files(Vec::new()),
@@ -917,11 +921,13 @@ fn fails() {
     run(&cases(), Word::Fails, subject);
 }
 
-struct FullQueryEnv<Ca, Co, L, P, R, Sc, Sr> {
+struct FullQueryEnv<D, Ca, Co, L, P, R, Sc, Sr> {
+    dictionaries: core::marker::PhantomData<fn() -> D>,
     _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
-impl<Ca, Co, L, P, R, Sc, Sr> PipelineEnv for FullQueryEnv<Ca, Co, L, P, R, Sc, Sr>
+impl<D: ryo_language::Dictionaries<Instruments = instrumentation::Off>, Ca, Co, L, P, R, Sc, Sr>
+    PipelineEnv for FullQueryEnv<D, Ca, Co, L, P, R, Sc, Sr>
 where
     Ca: crate::outbound::cache::interface::CacheOutboundPort,
     Co: CorpusOutboundPort,
@@ -932,10 +938,10 @@ where
     Sr: SessionReportOutboundPort,
 {
     type CrossFile = ryo_engine::CrossFileService<
-        crate::domain::route::concepts::engine_plan::service_test::FullCfEnv,
+        crate::domain::route::concepts::engine_plan::service_test::FullCfEnv<D>,
     >;
     type Scan = ryo_engine::ScanService<
-        crate::domain::route::concepts::engine_plan::service_test::FullScanEnv,
+        crate::domain::route::concepts::engine_plan::service_test::FullScanEnv<D>,
     >;
     type Language = crate::domain::route::concepts::engine_plan::service_test::ExtLanguagePort;
     type Load = L;
@@ -989,9 +995,9 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     let kit = Recorder::default();
     let scan = RichScan::new();
     let scans = Arc::clone(&scan.scans);
-    let uc = crate::factory::new(PipelineParts::<RealEnv<_, _, _>> {
+    let uc = crate::factory::new(PipelineParts::<RealEnv<_, _, _, _>> {
         scan,
-        cross_file: FakeCrossFile::new(kit.clone()),
+        cross_file: FakeCrossFile::new(kit.clone(), ryo_symbols::factory::new(kit.clone())),
         language: FakeLanguage,
         load: CountingKernelLoad::new(),
         corpus: ignore_corpus(
@@ -1068,9 +1074,11 @@ fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryEr
     ))
     .expect("project-only query parses");
 
-    let uc = crate::factory::new(PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _>> {
-        scan: full_stack::build_scan_service(),
-        cross_file: full_stack::build_cross_file_service(),
+    let uc = crate::factory::new(PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _, _>> {
+        scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
+        cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
+            instrumentation::Off,
+        )),
         language: full_stack::ExtLanguagePort::new(),
         load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
         corpus: ignore_corpus(
@@ -1141,9 +1149,11 @@ fn run_mixed_claimed_and_unclaimed_scenario() -> Result<OutcomeSummary, QueryErr
     ))
     .expect("function query parses");
 
-    let uc = crate::factory::new(PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _>> {
-        scan: full_stack::build_scan_service(),
-        cross_file: full_stack::build_cross_file_service(),
+    let uc = crate::factory::new(PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _, _>> {
+        scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
+        cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
+            instrumentation::Off,
+        )),
         language: full_stack::ExtLanguagePort::new(),
         load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
         corpus: ignore_corpus(

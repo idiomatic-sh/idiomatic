@@ -13,16 +13,13 @@ use ryo_relations::{
     cells::types::FileId,
     description::types::{HostColumnName, HostKind, HostRelationName, HostedColumn},
 };
-use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::CellWord;
 use std::collections::BTreeMap;
 
 #[cfg(test)]
 #[path = "../../../tests/support/tables/fake.rs"]
 pub(crate) mod fake_store;
-
-/// Type alias reusing the shared test table writer to capture filled columns.
-type CaptureSink = fake_store::TestWriter;
 
 #[test]
 fn file_weight_clamps_zeros_and_saturates_overflow() {
@@ -177,41 +174,40 @@ fn request_hosts_fills_file_number_and_text_columns() {
     );
     assert_eq!(hosts.shapes().len(), 1_usize, "one host shape built");
 
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
-    let mut sink = CaptureSink::default();
-    let () = hosts
-        .fill(HostedNumber::from(0_u32), &mut dict, &mut sink)
-        .expect("host table fill must succeed");
-    assert_eq!(sink.columns.len(), 3_usize, "three columns filled");
+    let columns: Vec<Vec<_>> = hosts
+        .columns(HostedNumber::from(0_u32))
+        .expect("host columns must be available")
+        .map(Iterator::collect)
+        .collect();
+    let [files, numbers, text] = columns.as_slice() else {
+        panic!("expected three host columns");
+    };
+    let raw = |cell: &ryo_engine::HostValue<'_>| match cell {
+        ryo_engine::HostValue::Word(word) => *word,
+        ryo_engine::HostValue::Text(_) => panic!("expected a raw word"),
+    };
     assert_eq!(
-        sink.columns.first().and_then(|col| col.first()).copied(),
-        Some(CellWord::from(4_u64)),
-        "file path resolves to mapped FileId"
+        files.iter().map(raw).collect::<Vec<_>>(),
+        [CellWord::from(4_u64), CellWord::from(u64::from(u32::MAX))],
+        "mapped and missing paths"
     );
     assert_eq!(
-        sink.columns
-            .first()
-            .and_then(|col| col.get(1_usize))
-            .copied(),
-        Some(CellWord::from(u64::from(u32::MAX))),
-        "unmapped file path resolves to NO_FILE sentinel"
+        numbers.iter().map(raw).collect::<Vec<_>>(),
+        [
+            CellWord::from((-5_i64).cast_unsigned()),
+            CellWord::from((-1_i64).cast_unsigned())
+        ],
+        "negative numbers retain every bit"
     );
-    assert_eq!(
-        sink.columns
-            .get(1_usize)
-            .and_then(|col| col.first())
-            .copied(),
-        Some(CellWord::from((-5_i64).cast_unsigned())),
-        "signed number encodes verbatim"
-    );
-    assert_eq!(
-        sink.columns
-            .get(1_usize)
-            .and_then(|col| col.get(1_usize))
-            .copied(),
-        Some(CellWord::from((-1_i64).cast_unsigned())),
-        "signed number -1 encodes verbatim as u64::MAX without confusion"
-    );
+    let [
+        ryo_engine::HostValue::Text(alpha),
+        ryo_engine::HostValue::Text(beta),
+    ] = text.as_slice()
+    else {
+        panic!("expected two uninterpreted spellings");
+    };
+    assert_eq!(<&[u8]>::from(*alpha), b"alpha");
+    assert_eq!(<&[u8]>::from(*beta), b"beta");
 }
 
 fn build_proved_sliceable_programs() -> ryo_programs::Programs {

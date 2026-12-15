@@ -3,20 +3,19 @@
 use super::super::interface::LoadOutboundPort;
 use super::super::types::LoadGroups;
 use ryo_programs::{LoadedRules, programs};
-use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes}, intern::interface::InternServicePort as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Builds an empty [`LoadedRules`] backed by a valid frozen dictionary and reserved absent word.
 #[must_use = "use the constructed empty LoadedRules in load tests"]
 pub(crate) fn empty_loaded_rules() -> LoadedRules {
-    let mut dictionary = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(instrumentation::Off),
-        &FrozenDictionary::default(),
-    );
-    let _empty = dictionary.intern(TextBytes::from(&b""[..]));
-    let absent = dictionary.reserve(TextBytes::from(&b""[..]));
-    let frozen = ryo_symbols::intern::service::freeze(dictionary);
+    let dictionary_service = ryo_symbols::factory::new(instrumentation::Off);
+    let mut dictionary = dictionary_service.layer(&FrozenDictionary::default());
+    let _empty = dictionary_service.intern(&mut dictionary, TextBytes::from(&b""[..]));
+    let absent = dictionary_service.reserve(&mut dictionary, TextBytes::from(&b""[..]));
+    let frozen = dictionary_service.freeze(dictionary);
     LoadedRules {
         programs: programs(frozen, absent, Vec::new(), Vec::new()),
         refused: Vec::new(),
