@@ -1,3 +1,7 @@
+## 0.1.14
+
+Trace receiver and argument dependencies without conflating local variables with method and qualified function names.
+
 ## 0.1.13
 
 Check the result of a consuming method after an independently verified state transition.

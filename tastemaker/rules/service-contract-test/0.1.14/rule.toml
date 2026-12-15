@@ -1,5 +1,5 @@
 description = "Every service implementation runs a shared behavioral checker over its ServicePort."
-why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
+why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
 query = '''
 param roles: set<string>;
 param declarations: set<string>;
@@ -323,7 +323,14 @@ let record-fields = select id from nodes where kind="record-expr-field";
 let field-tokens = select f.id as field,e.child as token from record-fields as f join "syntax-child" as e on f.id=e.parent;
 let explicit-fields = select f.field as field from field-tokens as f join tree as t on f.token=t.id where t.kind="colon";
 let labels-in-records = select e.id as label from explicit-fields as f join edges as e on f.field=e.parent where e.kind="name-ref";
-let label-words = select e.child as id from labels-in-records as l join "syntax-child" as e on l.label=e.parent;
+let method-labels = select e.id as label from nodes as n join edges as e on n.id=e.parent where n.kind="method-call-expr" and e.kind="name-ref";
+let called-paths = select p.path as path from nodes as n join ref-paths as p on n.id=p.id where n.kind="call-expr";
+let qualified-callees = select p.path as path from called-paths as p join edges as e on p.path=e.parent where e.kind="path";
+let callee-segments = select e.id as segment from qualified-callees as p join edges as e on p.path=e.parent where e.kind="path-segment";
+let callee-labels = select e.id as label from callee-segments as s join edges as e on s.segment=e.parent where e.kind="name-ref";
+let call-labels = union(left=method-labels,right=callee-labels);
+let nonvalue-labels = union(left=labels-in-records,right=call-labels);
+let label-words = select e.child as id from nonvalue-labels as l join "syntax-child" as e on l.label=e.parent;
 let value-words = antijoin(left=words,right=label-words,left-on=["id"],right-on=["id"]);
 let references-in-check = axis(from=locals,relation="syntax-child",direction=descendant,domain=value-words);
 let uses = select r.checker as checker,r.id as stmt,w.text as name from references-in-check as r join words as w on r.related=w.id;
@@ -7652,3 +7659,134 @@ fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) 
 }
 '''
 then.findings = []
+
+[[scenarios]]
+id = "method-name-in-independent-input"
+scenario = "An array method shares its name with a later local derived from a modified buffer. The observed slot is independent of that local."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self, slot: usize) -> u8 { self.values[slot] }
+    fn put(&mut self, slot: usize, value: u8) { self.values[slot] = value; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn writes() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    let mut buffer = vec![6];
+    buffer.push(7);
+    let [slot] = [0].map(|index| index);
+    let map = buffer.as_slice();
+    assert_ne!(service.read(slot), 7);
+    service.put(slot, map[1]);
+    assert_eq!(service.read(slot), 7);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "qualified-function-in-independent-answer"
+scenario = "Only the fixture module selects this function. A local with the same name does not determine its result."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let sample = reader.read(2);
+    let expected = fixtures::sample();
+    assert_eq!(reader.read(5), expected);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "method-receiver-depends-on-result"
+scenario = "The method receiver is an actual alias even if its name matches the method."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> [u8; 1] { [n + 1] } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let map = reader.read(5);
+    let expected = map.map(|n| n);
+    assert_eq!(reader.read(5), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "method-argument-depends-on-result"
+scenario = "A closure captures an actual same-named local derived from the result."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let map = reader.read(5);
+    let [expected] = [0].map(|_| map);
+    assert_eq!(reader.read(5), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-function-argument-depends-on-result"
+scenario = "The argument to a qualified function carries the earlier result into the expected value."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let sample = reader.read(5);
+    let alias = fixtures::sample(sample);
+    let expected = alias;
+    assert_eq!(reader.read(5), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "method-input-is-mutated"
+scenario = "An observed slot derived from the modified buffer must stay blocked even when the method and the buffer have the same name."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self, slot: usize) -> u8 { self.values[slot] }
+    fn put(&mut self, slot: usize, value: u8) { self.values[slot] = value; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn writes() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    let mut map = vec![1];
+    map.push(0);
+    let [slot] = [0].map(|_| map[1]);
+    assert_ne!(service.read(slot), 7);
+    service.put(slot, 7);
+    assert_eq!(service.read(slot), 7);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "local-callable-depends-on-result"
+scenario = "An unqualified call can invoke a local closure that captured the actual result."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let result = reader.read(5);
+    let sample = || result;
+    let expected = sample();
+    assert_eq!(reader.read(5), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "macro-input-depends-on-result"
+scenario = "An argument nested inside a macro remains a dependency even when its name matches a method."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let map = reader.read(5);
+    let [expected] = [0].map(|_| identity!(map));
+    assert_eq!(reader.read(5), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
