@@ -8,7 +8,8 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_operators::OperatorName;
 use ryo_ryoql::{QueryText, RefusedKind, RyoQlQuery};
-use ryo_validate::{ValidateError, ValidateRequest};
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Local kit verifying `validate_with` and `&LanguageRegistrations<K>` instrumentation forwarding.

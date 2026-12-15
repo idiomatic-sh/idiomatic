@@ -48,11 +48,13 @@ use ryo_ryoql::{
     SyntaxEnv, SyntaxService,
 };
 use ryo_table::{CellKind, ColumnName};
+use ryo_validate::factory::ValidationFactory as _;
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
-use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
-use ryo_validate::{
-    CheckOutboundPort, JudgeOutboundPort, ValidateError, ValidateReport, ValidateRequest,
-};
+use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+use ryo_validate::outbound::check::interface::CheckOutboundPort;
+use ryo_validate::outbound::judge::interface::JudgeOutboundPort;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -439,12 +441,13 @@ fn run_scenario(world: &mut Behavior) {
         log: Arc::clone(&log),
         kinds: KindVocabularies(world.kinds.clone()),
     };
-    let service = ryo_validate::factory::new(
+    let service = ryo_validate::factory::new((
         check,
         judge,
-        ValidationLanguagesService::new(language, BddInstruments),
+        ryo_validate::factory::new((language, BddInstruments)).languages(),
         BddInstruments,
-    );
+    ))
+    .validate();
     let request = ValidateRequest {
         observations: world.observations.clone(),
         text: query,

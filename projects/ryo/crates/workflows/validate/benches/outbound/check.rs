@@ -6,8 +6,7 @@ use crate::inbound::use_cases::validate::{
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::{Attribution, CheckError, CheckService, QueryRequest, QuerySummary, QueryView};
-use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
-use ryo_validate::outbound::check::factory::ryoql as check_adapter;
+use ryo_validate::factory::ValidationFactory as _;
 use ryo_validate::outbound::check::interface::CheckOutboundPort as _;
 use std::marker::PhantomData;
 
@@ -95,7 +94,7 @@ impl<I: Instruments + 'static, const SINGLE: bool> ReplayCase<I> for CheckReplay
         let Some(service) = state.service.take() else {
             return Vec::new();
         };
-        let adapter = check_adapter(service, state.kit.clone());
+        let adapter = ryo_validate::factory::new((service, state.kit.clone())).check();
         std::mem::take(&mut state.requests)
             .into_iter()
             .map(|request| {
@@ -158,9 +157,8 @@ impl<I: Instruments + 'static, const SINGLE: bool> ReplayCase<I> for CheckReplay
 use crate::inbound::use_cases::validate::{CorpusLanguage, lower_service, text};
 use ryo_ryoql::{CheckedQuery, NamedRelationSchema};
 use ryo_table::{CellKind, ShapeColumn};
-use ryo_validate::ValidateRequest;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
-use ryo_validate::outbound::judge::factory::plan as judge_adapter;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 use std::sync::OnceLock;
 
 /// Observe the value crossing the port after the merge clock has closed.
@@ -244,15 +242,16 @@ impl ReplayCase<ryo_replay::RecordingKit> for DeclarationReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (request, language, kit) = state.take()?;
         let received = OnceLock::new();
-        let _report = ryo_validate::factory::new(
+        let _report = ryo_validate::factory::new((
             ObservedCheck {
-                inner: check_adapter(check_service(), kit.clone()),
+                inner: ryo_validate::factory::new((check_service(), kit.clone())).check(),
                 received: &received,
             },
-            judge_adapter(lower_service(), kit.clone()),
-            ValidationLanguagesService::new(language, kit.clone()),
+            ryo_validate::factory::new((lower_service(), kit.clone())).judge(),
+            ryo_validate::factory::new((language, kit.clone())).languages(),
             kit,
-        )
+        ))
+        .validate()
         .validate(request)
         .ok()?;
         received.into_inner()

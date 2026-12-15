@@ -37,11 +37,12 @@ use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::types::{QueryRequest, QuerySummary};
 use ryo_ryoql::syntax::types::{Attribution, RyoQlQuery};
 use ryo_ryoql::{Check, CheckEnv, CheckService, CheckedQuery, QueryView, SyntaxEnv, SyntaxService};
+use ryo_validate::factory::ValidationFactory as _;
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
-use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
-use ryo_validate::outbound::check::factory::ryoql as check_adapter;
-use ryo_validate::outbound::judge::factory::plan as judge_adapter;
-use ryo_validate::{CheckOutboundPort, JudgeOutboundPort, ValidateError, ValidateRequest};
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+use ryo_validate::outbound::check::interface::CheckOutboundPort;
+use ryo_validate::outbound::judge::interface::JudgeOutboundPort;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -402,10 +403,10 @@ fn point_lower() -> LowerService<PointLowerEnv> {
 fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec<RecordedEvent>) {
     let check_svc = point_checker();
     let lower_svc = point_lower();
-    let validator = ryo_validate::factory::new(
-        check_adapter(check_svc, kit.clone()),
-        judge_adapter(lower_svc, kit.clone()),
-        ValidationLanguagesService::new(
+    let validator = ryo_validate::factory::new((
+        ryo_validate::factory::new((check_svc, kit.clone())).check(),
+        ryo_validate::factory::new((lower_svc, kit.clone())).judge(),
+        ryo_validate::factory::new((
             PointLanguage(KindVocabularies(vec![KindVocabulary {
                 language: LanguageName::from(String::from("demo")),
                 kinds: vec![KindWord::from(String::from("function_item"))],
@@ -413,9 +414,11 @@ fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec
                 fixed: Vec::new(),
             }])),
             kit.clone(),
-        ),
+        ))
+        .languages(),
         kit.clone(),
-    );
+    ))
+    .validate();
 
     let valid_res = validator.validate(request_for(
         "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
@@ -500,12 +503,14 @@ fn record_scripted_traces(
         ]
         .into(),
     ));
-    let validator = ryo_validate::factory::new(
-        check_adapter(check_svc, kit.clone()),
-        judge_adapter(scripted_lower, kit.clone()),
-        ValidationLanguagesService::new(PointLanguage(KindVocabularies(Vec::new())), kit.clone()),
+    let validator = ryo_validate::factory::new((
+        ryo_validate::factory::new((check_svc, kit.clone())).check(),
+        ryo_validate::factory::new((scripted_lower, kit.clone())).judge(),
+        ryo_validate::factory::new((PointLanguage(KindVocabularies(Vec::new())), kit.clone()))
+            .languages(),
         kit.clone(),
-    );
+    ))
+    .validate();
 
     let unknown_res = validator.validate(request_for(
         "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
@@ -617,7 +622,7 @@ fn record_custom_port_traces(
     all: &mut Vec<RecordedEvent>,
 ) {
     let check_svc = point_checker();
-    let validator = ryo_validate::factory::new(
+    let validator = ryo_validate::factory::new((
         PlainCheck(check_svc),
         PlainJudge(Mutex::new(
             vec![
@@ -632,9 +637,11 @@ fn record_custom_port_traces(
             ]
             .into(),
         )),
-        ValidationLanguagesService::new(PointLanguage(KindVocabularies(Vec::new())), kit.clone()),
+        ryo_validate::factory::new((PointLanguage(KindVocabularies(Vec::new())), kit.clone()))
+            .languages(),
         kit.clone(),
-    );
+    ))
+    .validate();
 
     let ok_res = validator.validate(request_for(
         "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
@@ -751,18 +758,20 @@ fn declaration_span_follows_the_resolver_recorder() {
     let root = Recorder::default();
     let detached = Recorder::default();
     let validate = |resolver_kit: Recorder| {
-        let validator = ryo_validate::factory::new(
+        let validator = ryo_validate::factory::new((
             PlainCheck(point_checker()),
             PlainJudge(Mutex::new(VecDeque::new())),
-            ValidationLanguagesService::new(
+            ryo_validate::factory::new((
                 ryo_language::LanguagePortService::new(
                     ryo_language::Languages::default(),
                     resolver_kit.clone(),
                 ),
                 resolver_kit,
-            ),
+            ))
+            .languages(),
             root.clone(),
-        );
+        ))
+        .validate();
         assert!(matches!(
             validator.validate(request_for("let = ;")),
             Err(ValidateError::Refused { .. })

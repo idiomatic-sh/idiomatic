@@ -74,10 +74,10 @@ impl Remedy for ryo_language::FixedNamesError {
 }
 
 /// A query the validator refused: wrong text is fixed in the text, a word for a kind in the word.
-impl Remedy for ryo_validate::ValidateError {
+impl Remedy for ryo_validate::inbound::use_cases::validate::errors::ValidateError {
     fn next(&self) -> Next {
         use ryo_ryoql::RefusedKind;
-        use ryo_validate::ValidateError;
+        use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
         match self {
             ValidateError::Refused { error } => match error.kind {
                 RefusedKind::Syntax => Next::Fix(RemedyText::from(

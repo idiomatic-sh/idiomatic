@@ -2,7 +2,8 @@
 
 use ryo_ryoql::syntax::service::root as query_root;
 use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
-use ryo_validate::{ValidateError, ValidateRequest};
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
 #[cfg(test)]
 #[path = "schemas_test.rs"]

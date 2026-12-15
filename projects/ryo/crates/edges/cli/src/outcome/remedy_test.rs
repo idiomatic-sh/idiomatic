@@ -5,7 +5,7 @@ use crate::resources::query::run::schemas::RunSchemaError as RunQueryRefusal;
 use crate::resources::query::validate::schemas::ValidateSchemaError as ValidateQueryRefusal;
 use ryo_query::{Message, RowsError};
 use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
-use ryo_validate::ValidateError;
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 
 /// What to change is printed as the instruction it is.
 #[test]

@@ -16,8 +16,8 @@ use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::syntax::service::SyntaxEnv;
 use ryo_ryoql::{CheckService, SyntaxService};
+use ryo_validate::factory::ValidationFactory as _;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 
 use super::command::ValidateCommand;
 
@@ -185,11 +185,12 @@ where
     })
     .lower();
     let language = LanguagePortService::new(edge.registered.languages.clone(), kit.clone());
-    let validator = ryo_validate::factory::new(
-        ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
-        ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
-        ValidationLanguagesService::new(language, kit.clone()),
+    let validator = ryo_validate::factory::new((
+        ryo_validate::factory::new((check, kit.clone())).check(),
+        ryo_validate::factory::new((lower, kit.clone())).judge(),
+        ryo_validate::factory::new((language, kit.clone())).languages(),
         kit,
-    );
+    ))
+    .validate();
     ValidateCommand::new(validator, operators, edge.kit.clone(), &edge.render)
 }

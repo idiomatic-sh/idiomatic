@@ -1,10 +1,6 @@
-//! Declaration resolution, attribution and refusal display tests.
+//! Declaration resolution with explicit and linked schemas.
 
-use super::constants::ANONYMOUS_SOURCE;
-use super::errors::ValidateError;
-use super::service::ValidationLanguagesService;
-use super::types::AttributedOrigin;
-use crate::domain::validation_languages::interface::ValidationLanguagesServicePort as _;
+use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
 use crate::outbound::check::fixtures::fake::NoopInstruments;
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FileRelation, FileTree,
@@ -15,10 +11,8 @@ use ryo_language::{
     Symbols, TextCarriage, UnknownName, VisitRequest, WalkEngine, WalkError, WalkVocabulary,
 };
 use ryo_language::{LanguagePortService, Languages};
-use ryo_relations::description::types::{LanguageName, RelationName};
-use ryo_ryoql::{
-    Attribution, ByteOffset, CheckError, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace,
-    QueryView, RefusalMessage, RefusedQuery,
+use ryo_relations::description::types::{
+    KindVocabularies, KindVocabulary, LanguageName, RelationName,
 };
 use ryo_table::{CellKind, ColumnName, Count, ShapeColumn};
 use std::sync::LazyLock;
@@ -131,7 +125,7 @@ impl ProjectEngine for StubProject {
     fn project_entries(&self, _: &ProjectRequest<'_>, _: &mut ProjectEntries) {}
 }
 
-pub(super) fn connection_declaring(
+pub(crate) fn connection_declaring(
     name: &str,
     declarations: &'static [FileRelation],
 ) -> LanguageConnection<NoopInstruments> {
@@ -143,21 +137,21 @@ pub(super) fn connection_declaring(
     )
 }
 
-pub(super) fn file_col(name: &'static str, kind: CellKind) -> FileColumn {
+pub(crate) fn file_col(name: &'static str, kind: CellKind) -> FileColumn {
     FileColumn {
         name: NameRef::from(name),
         kind,
     }
 }
 
-pub(super) fn file_rel(name: &'static str, columns: &'static [FileColumn]) -> FileRelation {
+pub(crate) fn file_rel(name: &'static str, columns: &'static [FileColumn]) -> FileRelation {
     FileRelation {
         name: NameRef::from(name),
         columns,
     }
 }
 
-pub(super) fn named_schema(
+pub(crate) fn named_schema(
     name: &str,
     cols: &[(&str, CellKind)],
 ) -> ryo_ryoql::NamedRelationSchema {
@@ -207,20 +201,35 @@ fn merge_named_declarations_preserves_order_kinds_and_first_match() {
         ]
     });
 
-    let explicit_shared = named_schema("shared", &[("explicit_num", CellKind::Number)]);
-    let explicit_only = named_schema("explicit_only", &[("site", CellKind::Span)]);
     let languages = Languages(vec![
         connection_declaring("alpha", &*ALPHA_DECLS),
         connection_declaring("beta", &*BETA_DECLS),
     ]);
-    let resolver = ValidationLanguagesService::new(
+    check(&super::factory::new(
         LanguagePortService::new(languages, NoopInstruments),
         NoopInstruments,
+    ));
+}
+
+fn check(service: &impl ValidationLanguagesServicePort) {
+    let vocabularies = KindVocabularies(
+        ["alpha", "beta"]
+            .into_iter()
+            .map(|name| KindVocabulary {
+                language: LanguageName::from(name.to_owned()),
+                kinds: Vec::new(),
+                fields: Vec::new(),
+                fixed: Vec::new(),
+            })
+            .collect(),
     );
-    let merged = resolver.declarations(vec![explicit_shared.clone(), explicit_only.clone()]);
+    assert_eq!(service.kind_vocabularies(), vocabularies);
+
+    let explicit_shared = named_schema("shared", &[("explicit_num", CellKind::Number)]);
+    let explicit_only = named_schema("explicit_only", &[("site", CellKind::Span)]);
     let expected = vec![
-        explicit_shared,
-        explicit_only,
+        explicit_shared.clone(),
+        explicit_only.clone(),
         named_schema(
             "linked_dup",
             &[("first_id", CellKind::Node), ("first_span", CellKind::Span)],
@@ -236,117 +245,8 @@ fn merge_named_declarations_preserves_order_kinds_and_first_match() {
             ],
         ),
     ];
-    assert_eq!(merged, expected);
-}
-
-fn span(start: usize, end: usize) -> QuerySpan {
-    QuerySpan {
-        start: ByteOffset::from(start),
-        end: ByteOffset::from(end),
-    }
-}
-
-fn located_origin(source: &str, start: usize, end: usize) -> QueryOrigin {
-    QueryOrigin {
-        source_id: QuerySourceId::from(QueryView::from(source)),
-        span: span(start, end),
-        trace: QueryTrace::from(Vec::new()),
-    }
-}
-
-fn anonymous_source_str() -> &'static str {
-    std::str::from_utf8(ANONYMOUS_SOURCE).expect("anonymous source id is UTF-8")
-}
-
-#[test]
-fn attributed_origin_skips_unlocated_and_anonymous_untraced() {
-    assert!(AttributedOrigin::from(&Attribution::Unlocated).0.is_none());
-
-    let anon = Attribution::Located(located_origin(anonymous_source_str(), 2, 6));
-    assert!(AttributedOrigin::from(&anon).0.is_none());
-
-    let named = Attribution::Located(located_origin("rules/a.ryoql", 4, 9));
-    assert!(AttributedOrigin::from(&named).0.is_some());
-}
-
-#[test]
-fn display_formats_syntax_unknown_relation_invalid_and_unknown_kind() {
-    let syntax_unlocated = ValidateError::Refused {
-        error: RefusedQuery::from(CheckError::Syntax {
-            span: span(4, 9),
-            message: RefusalMessage::from(String::from("unexpected token")),
-        }),
-    };
-    assert_eq!(syntax_unlocated.to_string(), "unexpected token at byte 4");
-
-    let syntax_located = ValidateError::Refused {
-        error: RefusedQuery::from(CheckError::Located {
-            origin: located_origin("rules/a.ryoql", 4, 9),
-            error: Box::new(CheckError::Syntax {
-                span: span(4, 9),
-                message: RefusalMessage::from(String::from("unexpected token")),
-            }),
-        }),
-    };
     assert_eq!(
-        syntax_located.to_string(),
-        "unexpected token in query source `rules/a.ryoql` at byte 4"
-    );
-
-    let unknown_rel_unlocated = ValidateError::Refused {
-        error: RefusedQuery::from(CheckError::UnknownRelation {
-            name: RelationName::from(String::from("missing")),
-            span: span(10, 19),
-        }),
-    };
-    assert_eq!(
-        unknown_rel_unlocated.to_string(),
-        "no relation named `missing`"
-    );
-
-    let unknown_rel_located = ValidateError::Refused {
-        error: RefusedQuery::from(CheckError::Located {
-            origin: located_origin("rules/a.ryoql", 10, 19),
-            error: Box::new(CheckError::UnknownRelation {
-                name: RelationName::from(String::from("missing")),
-                span: span(10, 19),
-            }),
-        }),
-    };
-    assert_eq!(
-        unknown_rel_located.to_string(),
-        "no relation named `missing` in query source `rules/a.ryoql` at byte 10"
-    );
-
-    let mut named_refused = RefusedQuery::from(CheckError::Invalid {
-        span: span(4, 9),
-        message: RefusalMessage::from(String::from("bad relation")),
-    });
-    named_refused.origin = Attribution::Located(located_origin("rules/a.ryoql", 4, 9));
-    assert_eq!(
-        ValidateError::Refused {
-            error: named_refused,
-        }
-        .to_string(),
-        "bad relation in query source `rules/a.ryoql` at byte 4"
-    );
-
-    assert_eq!(
-        ValidateError::UnknownKind {
-            reason: RefusalMessage::from(String::from("unknown kind")),
-            origin: Attribution::Unlocated,
-            span: span(0, 10),
-        }
-        .to_string(),
-        "unknown kind"
-    );
-    assert_eq!(
-        ValidateError::UnknownKind {
-            reason: RefusalMessage::from(String::from("unknown kind")),
-            origin: Attribution::Located(located_origin(anonymous_source_str(), 2, 6)),
-            span: span(0, 10),
-        }
-        .to_string(),
-        "unknown kind"
+        service.declarations(vec![explicit_shared, explicit_only]),
+        expected
     );
 }

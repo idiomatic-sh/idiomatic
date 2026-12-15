@@ -76,7 +76,7 @@ use ryo_ryoql::{CheckEnv, CheckService, ParseService, RyoQlQuery, SyntaxService}
 use ryo_store::{ColumnPoolService, PackedTable, Stores};
 use ryo_table::PackTables;
 use ryo_tree::LocateService;
-use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
+use ryo_validate::factory::ValidationFactory as _;
 use std::sync::Arc;
 
 impl Default for LanguageRegistrations<InstrumentsOff> {
@@ -1107,12 +1107,13 @@ impl<K: Instruments> RunComposer<K> {
                 self.kit.clone(),
             ),
         ));
-        let validator = ryo_validate::factory::new(
-            ryo_validate::outbound::check::factory::ryoql(kernels.check.clone(), self.kit.clone()),
-            ryo_validate::outbound::judge::factory::plan(kernels.lower.clone(), self.kit.clone()),
-            ValidationLanguagesService::new(language.clone(), self.kit.clone()),
+        let validator = ryo_validate::factory::new((
+            ryo_validate::factory::new((kernels.check.clone(), self.kit.clone())).check(),
+            ryo_validate::factory::new((kernels.lower.clone(), self.kit.clone())).judge(),
+            ryo_validate::factory::new((language.clone(), self.kit.clone())).languages(),
             self.kit.clone(),
-        );
+        ))
+        .validate();
         let refusal = SharedRefusal(Arc::new(SdkRefusal::new(validator)));
         let path_globs = SharedPathGlobs(Arc::new(
             ryo_query::outbound::path_globs::factory::globset(self.kit.clone()),

@@ -43,8 +43,9 @@ use ryo_ryoql::{
     QueryOrigin, QueryRequest as RyoQlCheckRequest, QuerySpan, QuerySummary, RefusalMessage,
     RefusedQuery, RyoQlQuery,
 };
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::{ValidateError, ValidateRequest};
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
 /// Root document identifier assigned to standalone RyoQL queries.
 const ROOT_SOURCE_ID: &str = "<query>";

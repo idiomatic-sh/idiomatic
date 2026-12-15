@@ -3,7 +3,8 @@
 
 use crate::outcome::remedy::{Next, PASS_TEXT_REMEDY, Remedy, RemedyText};
 use ryo_ryoql::{QueryView, RyoQlQuery};
-use ryo_validate::{ValidateReport, ValidateRequest};
+use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
 /// Why the arguments were refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

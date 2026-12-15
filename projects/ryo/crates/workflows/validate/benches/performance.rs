@@ -24,6 +24,7 @@ use inbound::use_cases::validate::{
 };
 use outbound::check::{CheckReplay, DeclarationReplay};
 use outbound::judge::JudgeReplay;
+use ryo_validate::factory::ValidationFactory as _;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -32,11 +33,8 @@ use instrumentation::Off;
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_replay::ReplayError;
 use ryo_ryoql::{QueryView, RyoQlQuery};
-use ryo_validate::ValidateRequest;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
-use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
-use ryo_validate::outbound::check::factory::ryoql as check_adapter;
-use ryo_validate::outbound::judge::factory::plan as judge_adapter;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 use std::hint::black_box;
 
 /// Distinct syntax kinds populated for paired N/4N growth benchmarks.
@@ -80,12 +78,13 @@ fn validate_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), Rep
         fields: Vec::new(),
         fixed: Vec::new(),
     }]);
-    let validator = ryo_validate::factory::new(
-        check_adapter(check_service(), Off),
-        judge_adapter(lower_service(), Off),
-        ValidationLanguagesService::new(CorpusLanguage::new(kinds, &[]), Off),
+    let validator = ryo_validate::factory::new((
+        ryo_validate::factory::new((check_service(), Off)).check(),
+        ryo_validate::factory::new((lower_service(), Off)).judge(),
+        ryo_validate::factory::new((CorpusLanguage::new(kinds, &[]), Off)).languages(),
         Off,
-    );
+    ))
+    .validate();
     bencher
         .with_inputs(|| template_requests.clone())
         .bench_local_values(|requests| {

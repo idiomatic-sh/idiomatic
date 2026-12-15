@@ -135,9 +135,9 @@ pub use ryo_table::Count;
 pub use ryo_table::Offset;
 pub use ryo_table::RowCount;
 pub use ryo_table::ShapeColumn;
-pub use ryo_validate::ValidateError;
-pub use ryo_validate::ValidateReport;
-pub use ryo_validate::ValidateRequest;
+pub use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
+pub use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
+pub use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
 /// Returns the canonical RyoQL catalog spelling for `name`.
 #[must_use = "inspect or display the returned operator spelling"]

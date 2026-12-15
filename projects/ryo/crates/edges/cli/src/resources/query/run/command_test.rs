@@ -19,8 +19,10 @@ use ryo_ryoql::{
     RefusalMessage, RefusedKind, RefusedQuery, RyoQlQuery,
 };
 use ryo_table::RowCount;
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::{ValidateError, ValidateReport, ValidateRequest};
+use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
 use super::command::{RunArguments, RunCommand, RunExecutor};
 use super::composition::report_writer;

@@ -9,7 +9,7 @@ use ryo_plan::{LowerService, lower::errors::PlanError, lower::types::JudgedQuery
 use ryo_relations::description::types::KindVocabularies;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::{Check as _, CheckedQuery};
-use ryo_validate::outbound::judge::factory::plan as judge_adapter;
+use ryo_validate::factory::ValidationFactory as _;
 use ryo_validate::outbound::judge::interface::JudgeOutboundPort as _;
 use std::marker::PhantomData;
 
@@ -88,7 +88,7 @@ impl<I: Instruments + 'static, const SINGLE: bool> ReplayCase<I> for JudgeReplay
         let Some(service) = state.service.take() else {
             return Vec::new();
         };
-        let adapter = judge_adapter(service, state.kit.clone());
+        let adapter = ryo_validate::factory::new((service, state.kit.clone())).judge();
         state
             .checked
             .iter()

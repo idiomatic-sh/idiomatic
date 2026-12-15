@@ -32,6 +32,3 @@ pub(super) const OUTCOME_UNCOMPILABLE: &[u8] = b"uncompilable";
 
 /// Verdict outcome recorded when the query compares an unrecognized syntax kind.
 pub(super) const OUTCOME_UNKNOWN_KIND: &[u8] = b"unknown_kind";
-
-/// Resolve explicit and linked named schemas for one query.
-pub(super) const POINT_DECLARATIONS: &[u8] = b"validate.declarations";

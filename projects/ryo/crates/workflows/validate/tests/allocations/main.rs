@@ -30,11 +30,9 @@ use ryo_relations::{
 };
 use ryo_ryoql::syntax::types::RyoQlQuery;
 use ryo_ryoql::{CheckEnv, CheckService, QueryView, SyntaxEnv, SyntaxService};
-use ryo_validate::ValidateRequest;
+use ryo_validate::factory::ValidationFactory as _;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
-use ryo_validate::outbound::check::factory::ryoql as check_adapter;
-use ryo_validate::outbound::judge::factory::plan as judge_adapter;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
 #[global_allocator]
 static ALLOCATOR: dhat::Alloc = dhat::Alloc;
@@ -339,12 +337,13 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
         fields: Vec::new(),
         fixed: Vec::new(),
     }]);
-    let validator = ryo_validate::factory::new(
-        check_adapter(check_svc, AllocOff),
-        judge_adapter(lower_svc, AllocOff),
-        ValidationLanguagesService::new(AllocLanguage(vocab), AllocOff),
+    let validator = ryo_validate::factory::new((
+        ryo_validate::factory::new((check_svc, AllocOff)).check(),
+        ryo_validate::factory::new((lower_svc, AllocOff)).judge(),
+        ryo_validate::factory::new((AllocLanguage(vocab), AllocOff)).languages(),
         AllocOff,
-    );
+    ))
+    .validate();
 
     // Warm up one call so any lazy one-time global allocator setup is excluded.
     let warmup = build_batch(1);

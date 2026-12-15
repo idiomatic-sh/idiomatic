@@ -53,8 +53,10 @@ use ryo_ryoql::{
 };
 use ryo_table::{CellKind, Count};
 use ryo_tree::FieldCode;
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::{ValidateError, ValidateReport, ValidateRequest};
+use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;

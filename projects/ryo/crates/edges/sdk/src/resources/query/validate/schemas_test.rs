@@ -3,7 +3,7 @@
 use super::{ValidateRequestSchema, ValidateRequestSchemaError};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_ryoql::{QueryText, RyoQlQuery};
-use ryo_validate::ValidateRequest;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
 /// Input type alias matching the `schemas-test` template.
 type Input = ValidateRequest;

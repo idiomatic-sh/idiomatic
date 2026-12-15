@@ -9,7 +9,7 @@ source = "django/db/models/query.py"
 workload = "Validate django corpus rules through ValidateUseCase, CheckOutboundPort, and JudgeOutboundPort."
 
 [components]
-"validate.declarations" = "src/inbound/use_cases/validate/service.rs"
+"validate.declarations" = "src/domain/validation_languages/service.rs"
 "validate.single" = "src/inbound/use_cases/validate/use_case.rs"
 "validate.judge.plan" = "src/outbound/judge/adapters/plan/adapter.rs"
 "validate.check.ryoql" = "src/outbound/check/adapters/ryoql/adapter.rs"

@@ -43,7 +43,12 @@ struct Behavior {
     /// Recorded cross-port call order.
     log: Vec<&'static str>,
     /// Captured use-case verdict.
-    verdict: Option<Result<ryo_validate::ValidateReport, ryo_validate::ValidateError>>,
+    verdict: Option<
+        Result<
+            ryo_validate::inbound::use_cases::validate::types::ValidateReport,
+            ryo_validate::inbound::use_cases::validate::errors::ValidateError,
+        >,
+    >,
 }
 
 /// The colocated acceptance features of this crate, sorted.

@@ -4,12 +4,16 @@ This workflow checks a RyoQL query against built-in relations, host schemas and 
 
 ## Usage example
 
+Import `ValidationFactory` to construct each component. Pass the same recorder to `factory::new((checker, kit.clone())).check()`, `factory::new((lower, kit.clone())).judge()` and `factory::new((language, kit.clone())).languages()`. You can replace any of the three with your own implementation of its contract. Bind the selected components once and reuse the validator across requests.
+
 ```rust
 use instrumentation::Instruments;
 use ryo_ryoql::RyoQlQuery;
 use ryo_validate::domain::validation_languages::interface::ValidationLanguagesServicePort;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::{CheckOutboundPort, JudgeOutboundPort, ValidateError, ValidateRequest, factory};
+use ryo_validate::inbound::use_cases::validate::{errors::ValidateError, types::ValidateRequest};
+use ryo_validate::outbound::{check::interface::CheckOutboundPort, judge::interface::JudgeOutboundPort};
+use ryo_validate::factory::{self, ValidationFactory};
 
 fn reads_files<I: Instruments>(
     check: impl CheckOutboundPort,
@@ -18,7 +22,7 @@ fn reads_files<I: Instruments>(
     kit: I,
     queries: impl IntoIterator<Item = RyoQlQuery>,
 ) -> Result<bool, ValidateError> {
-    let validator = factory::new(check, judge, languages, kit);
+    let validator = factory::new((check, judge, languages, kit)).validate();
     for text in queries {
         let report = validator.validate(ValidateRequest {
             text,

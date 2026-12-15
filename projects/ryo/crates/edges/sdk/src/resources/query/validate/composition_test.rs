@@ -6,8 +6,10 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_operators::StepCount;
 use ryo_ryoql::{QueryView, RyoQlQuery};
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::{ValidateError, ValidateReport, ValidateRequest};
+use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 use std::sync::{Arc, Mutex, PoisonError};
 
 const QUERY: &str =

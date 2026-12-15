@@ -18,8 +18,9 @@ use ryo_ryoql::{
     QueryRequest as RyoQlCheckRequest, QuerySpan, RefusalMessage, RefusedQuery, RyoQlQuery,
 };
 use ryo_table::{ColumnName, ShapeColumn};
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::{ValidateError, ValidateRequest};
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 use std::sync::Arc;
 
 /// Classification of whether an attribution points to the root query or an external/traced module.

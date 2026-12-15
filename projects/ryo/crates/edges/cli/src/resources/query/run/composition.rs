@@ -6,7 +6,7 @@ use core::marker::PhantomData;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
-use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
+use ryo_validate::factory::ValidationFactory as _;
 use std::sync::Arc;
 
 use instrumentation::Instruments;
@@ -677,12 +677,13 @@ where
         kit.clone(),
     );
     let load = ryo_query::outbound::load::factory::programs(loader, kit.clone());
-    let validator = ryo_validate::factory::new(
-        ryo_validate::outbound::check::factory::ryoql(tools.check.clone(), kit.clone()),
-        ryo_validate::outbound::judge::factory::plan(tools.lower.clone(), kit.clone()),
-        ValidationLanguagesService::new(language.clone(), kit.clone()),
+    let validator = ryo_validate::factory::new((
+        ryo_validate::factory::new((tools.check.clone(), kit.clone())).check(),
+        ryo_validate::factory::new((tools.lower.clone(), kit.clone())).judge(),
+        ryo_validate::factory::new((language.clone(), kit.clone())).languages(),
         kit.clone(),
-    );
+    ))
+    .validate();
     let headings = CliHeadings {
         check: tools.check,
         lower: tools.lower.clone(),

@@ -4,7 +4,7 @@ use super::super::command::ValidateArguments;
 use super::ValidateSchemaError;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_ryoql::{QueryView, RyoQlQuery};
-use ryo_validate::ValidateRequest;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
 /// The command line, as clap reads it.
 type Input = Vec<&'static str>;

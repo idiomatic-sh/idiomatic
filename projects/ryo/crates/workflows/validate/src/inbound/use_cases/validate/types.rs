@@ -2,7 +2,7 @@
 
 use super::constants::{
     OUTCOME_REFUSED, OUTCOME_UNCOMPILABLE, OUTCOME_UNKNOWN_KIND, OUTCOME_VALID, POINT_CHECK,
-    POINT_DECLARATIONS, POINT_JUDGE, POINT_KINDS, POINT_LOCATE, POINT_SUMMARY, POINT_VALIDATE,
+    POINT_JUDGE, POINT_KINDS, POINT_LOCATE, POINT_SUMMARY, POINT_VALIDATE,
 };
 use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
 use ryo_operators::{OperatorName, StepCount};
@@ -50,8 +50,6 @@ pub(super) enum ValidatePoint {
     Validate,
     /// `validate.validate.kinds`: asking linked languages for kind vocabularies.
     Kinds,
-    /// Merge explicit and linked relation schemas.
-    Declarations,
     /// `validate.validate.check`: running front checks through `CheckOutboundPort::check`.
     Check,
     /// `validate.validate.judge`: lowering and kind-checking through `JudgeOutboundPort::judge`.
@@ -67,7 +65,6 @@ impl From<ValidatePoint> for PointName {
         match point {
             ValidatePoint::Validate => const { point_literal(POINT_VALIDATE) },
             ValidatePoint::Kinds => const { point_literal(POINT_KINDS) },
-            ValidatePoint::Declarations => const { point_literal(POINT_DECLARATIONS) },
             ValidatePoint::Check => const { point_literal(POINT_CHECK) },
             ValidatePoint::Judge => const { point_literal(POINT_JUDGE) },
             ValidatePoint::Locate => const { point_literal(POINT_LOCATE) },

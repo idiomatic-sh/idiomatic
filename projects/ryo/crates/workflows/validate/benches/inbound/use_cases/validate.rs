@@ -35,11 +35,11 @@ use ryo_ryoql::{
     ValidationService,
 };
 use ryo_table::{CellKind, Count, ShapeColumn};
+use ryo_validate::factory::ValidationFactory as _;
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
-use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
-use ryo_validate::outbound::check::factory::ryoql as check_adapter;
-use ryo_validate::outbound::judge::factory::plan as judge_adapter;
-use ryo_validate::{ValidateError, ValidateReport, ValidateRequest};
+use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
+use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 use std::marker::PhantomData;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -693,12 +693,13 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
         ) else {
             return Vec::new();
         };
-        let validator = ryo_validate::factory::new(
-            check_adapter(check, state.kit.clone()),
-            judge_adapter(lower, state.kit.clone()),
-            ValidationLanguagesService::new(language, state.kit.clone()),
+        let validator = ryo_validate::factory::new((
+            ryo_validate::factory::new((check, state.kit.clone())).check(),
+            ryo_validate::factory::new((lower, state.kit.clone())).judge(),
+            ryo_validate::factory::new((language, state.kit.clone())).languages(),
             state.kit.clone(),
-        );
+        ))
+        .validate();
         std::mem::take(&mut state.requests)
             .into_iter()
             .map(|request| validator.validate(request))
