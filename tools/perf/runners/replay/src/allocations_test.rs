@@ -6,7 +6,7 @@ fn select_cases(
     groups: &[crate::allocations::Group<'_>],
     args: impl IntoIterator<Item = String>,
 ) -> std::io::Result<()> {
-    dispatch(groups, args, std::io::sink())
+    dispatch(groups, args, None, std::io::sink())
 }
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -30,7 +30,7 @@ crate::allocation_cases! {
 fn discovery_never_runs_a_case_and_exact_dispatch_runs_only_once() {
     let list = ["--list", "--format", "terse"];
     let mut out = Vec::new();
-    dispatch(&[ALLOCATION_CASES], list.map(String::from), &mut out).expect("discovery");
+    dispatch(&[ALLOCATION_CASES], list.map(String::from), None, &mut out).expect("discovery");
     assert_eq!(
         out,
         b"allocations_test::counted_case: test\nallocations_test::failing_case: test\n"
@@ -53,15 +53,10 @@ fn discovery_never_runs_a_case_and_exact_dispatch_runs_only_once() {
 fn malformed_or_empty_allocation_selection_is_an_error() {
     for args in [
         vec!["--unknown"],
-        vec!["--exact"],
-        vec!["--exact", "missing"],
-        vec!["--list", "--exact", "allocations_test::counted_case"],
         vec!["--skip"],
         vec!["--include-ignored", "--ignored"],
         vec!["--test-threads=0"],
         vec!["--color", "unknown"],
-        vec!["--exact", "missing", "--skip", "missing"],
-        vec!["--format", "terse"],
     ] {
         assert!(select_cases(&[ALLOCATION_CASES], args.into_iter().map(String::from)).is_err());
     }
@@ -85,6 +80,7 @@ fn cargo_filters_select_matching_names_and_allow_no_matches() {
     dispatch(
         &[ALLOCATION_CASES],
         ["--list", "counted"].map(String::from),
+        None,
         &mut out,
     )
     .expect("filtered discovery");
@@ -93,6 +89,7 @@ fn cargo_filters_select_matching_names_and_allow_no_matches() {
     dispatch(
         &[ALLOCATION_CASES],
         ["unrelated"].map(String::from),
+        None,
         &mut out,
     )
     .expect("no matching cases");
@@ -125,6 +122,7 @@ fn cargo_flags_do_not_turn_option_values_into_filters() {
         dispatch(
             &[ALLOCATION_CASES],
             args.iter().copied().map(String::from),
+            None,
             &mut out,
         )
         .expect("filtered cases");
@@ -155,4 +153,61 @@ fn a_nonzero_subprocess_status_propagates_the_case_failure() {
     let _command = command.env("RYO_ALLOCATION_FAILURE_CHILD", "1");
     let error = run_child(command, name, false, &mut Vec::new()).expect_err("child failed");
     assert!(error.to_string().contains("the allocation case failed"));
+}
+#[test]
+fn exact_filters_only_select_matching_whole_names() {
+    for args in [
+        &["--exact", "counted"][..],
+        &["other", "--exact", "--format=terse"][..],
+        &[
+            "--exact",
+            "other",
+            "allocations_test::counted_case",
+            "--skip",
+            "allocations_test::counted_case",
+        ][..],
+    ] {
+        let mut out = Vec::new();
+        dispatch(
+            &[ALLOCATION_CASES],
+            args.iter().copied().map(String::from),
+            None,
+            &mut out,
+        )
+        .expect("empty selection");
+        assert_eq!(out, b"test result: ok. 0 passed; 0 failed\n");
+    }
+    let mut out = Vec::new();
+    dispatch(
+        &[ALLOCATION_CASES],
+        [
+            "--exact",
+            "--list",
+            "--format=terse",
+            "allocations_test::counted_case",
+            "other",
+            "--skip",
+            "counted",
+        ]
+        .map(String::from),
+        None,
+        &mut out,
+    )
+    .expect("selected");
+    assert_eq!(out, b"allocations_test::counted_case: test\n");
+}
+
+#[test]
+fn the_child_protocol_rejects_unknown_names_and_mismatched_selections() {
+    for name in ["missing", "allocations_test::counted_case"] {
+        assert!(
+            dispatch(
+                &[ALLOCATION_CASES],
+                ["--exact", "missing", "--nocapture"].map(String::from),
+                Some(name),
+                std::io::sink()
+            )
+            .is_err()
+        );
+    }
 }

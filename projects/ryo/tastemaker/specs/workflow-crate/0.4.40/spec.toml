@@ -15,7 +15,7 @@ templates = [
   { alias = "proof-contract", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{group}/contract.rs", count = { min = 0 }, description = "Share the group’s behavioral checks across contract tests and replays." },
 ]
 rules = [
-  { rule = "idiomatic.ryo/suite-tests@0.1.0", include = ["Cargo.toml", "tests/allocations/main.rs"], description = "Verify the workflow allocation workloads are dispatched by their selected Cargo harness." },
+  { rule = "idiomatic.ryo/suite-tests@0.1.0", include = ["tests/support/**/*.rs", "Cargo.toml", "tests/allocations/**/*.rs"], description = "Verify the workflow allocation workloads are dispatched by their selected Cargo harness." },
   { rule = "idiomatic.arch/crate-public-surface@0.1.3", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], params = { role = "workflow" }, description = "Expose inbound use cases, their data and errors, and construction. Keep implementation layers private." },
   { rule = "idiomatic.arch/port-layout@0.1.2", params = { external = [] }, include = ["src/outbound/**/*.rs"], description = "Require complete outbound ports and adapter members from their modules and sources." },
   { rule = "idiomatic.arch/port-contract-test@0.2.0", include = ["src/outbound/*/adapters/*/adapter.rs", "src/outbound/*/adapters/*/adapter_test.rs"], description = "Discover every outbound adapter and require the port checker in an active sibling test." },

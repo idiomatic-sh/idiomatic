@@ -61,7 +61,7 @@ let top = select id from tree-nodes where kind="source-file";
 let tree = project(from="syntax-tree",columns=["id","file","kind","text"]);
 let edges = select e.parent as parent,n.id as id,n.file as file,n.kind as kind,n.text as text from "syntax-child" as e join tree as n on e.child=n.id;
 let items = select e.file as file,e.id as id,e.kind as kind from top as t join edges as e on t.id=e.parent;
-let guarded = select parent as id from edges where kind="attr";
+let guarded = select declaration as id from "decorates" where glob_any(target,"{cfg,cfg_attr,ignore,test,should_panic}");
 let imports = select file from "static-import" where binding="ryo_replay";
 let locals = select file from "defines" where name="ryo_replay" or name="ALLOCATION_CASES";
 let shadows = union(left=locals,right=imports);
@@ -147,7 +147,29 @@ let only-custom = antijoin(left=distinct-cases,right=tests,left-on=["file"],righ
 let executable = select s.file as file from only-custom as s join invoked as i on s.file=i.file;
 let checked = union(left=ordinary,right=executable);
 let empty = antijoin(left=suites,right=checked,left-on=["file"],right-on=["file"]);
-emit empty subject "file" key("file");
+let missed = select file from empty;
+let entry-files = select path as file from files where glob_any(path,"{tests/allocations.rs,**/tests/allocations.rs,tests/allocations/**,**/tests/allocations/**,tests/support/**,**/tests/support/**}");
+let local-files = select * from entry-files where glob_any(file,"tests/**");
+let local-roots = extend(from=local-files,values={"lead":"/"});
+let local-relative = replace(from=local-roots,text="file",pattern="^tests/",replacement="",output="relative");
+let nested-files = capture(from=entry-files,path="file",pattern="{*lead}/tests/{*relative}",captures=["lead","relative"]);
+let layout = union(left=local-relative,right=nested-files);
+let domain-files = select l.file as file,l.lead as lead from layout as l join isolated as i on l.lead=i.lead where l.relative="allocations.rs";
+let inline-roots = select m.lead as lead from manifests as m join inline-targets as i on m.path=i.manifest;
+let inline-modules = select l.file as file,l.lead as lead from layout as l join inline-roots as i on l.lead=i.lead where glob_any(l.relative,"allocations/**") and l.relative!="allocations/main.rs";
+let inline-entries = select l.file as file,l.lead as lead from layout as l join inline-roots as i on l.lead=i.lead where l.relative="allocations/main.rs";
+let domain-links = select h.lead as lead,d.arguments as literal from domain-files as h join "decorates" as d on h.file=d.file where d.target="path";
+let direct-paths = replace(from=domain-links,text="literal",pattern="^.|.$",replacement="",output="path");
+let inline-links = select h.lead as lead,d.arguments as literal from inline-entries as h join "decorates" as d on h.file=d.file where d.target="path" and glob_any(d.arguments,"?../support/**?");
+let inline-paths-raw = replace(from=inline-links,text="literal",pattern="^.[.][.]/|.$",replacement="",output="path");
+let linked = union(left=direct-paths,right=inline-paths-raw);
+let support = select l.file as file,l.lead as lead from layout as l join linked as p on l.lead=p.lead and l.relative=p.path where glob_any(l.relative,"support/**");
+let other-files = union(left=domain-files,right=inline-modules);
+let custom-files = union(left=other-files,right=support);
+let dropped = select c.file as file from custom-files as c join tests as t on c.file=t.file;
+let rejected = union(left=missed,right=dropped);
+emit rejected subject "file" key("file");
+
 '''
 [diagnostic]
 primary = "file"
@@ -155,7 +177,7 @@ message = "this suite lacks executable tests for the selected Cargo harness"
 help = "Declare ordinary Rust tests or register every isolated allocation workload in its Cargo target."
 
 [given]
-include = ["**/Cargo.toml", "**/tests/allocations/main.rs", "**/tests/allocations.rs", "**/tests/suites/*/contract.rs", "**/tests/suites/*/allocations.rs"]
+include = ["**/Cargo.toml", "**/tests/allocations/**/*.rs", "**/tests/support/**/*.rs", "**/tests/allocations.rs", "**/tests/suites/*/contract.rs", "**/tests/suites/*/allocations.rs"]
 
 [[scenarios]]
 id = "ordinary-test"
@@ -478,3 +500,54 @@ given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocat
 given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
 given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(1, 1); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
 then.findings = [{ path = "tests/suites/io/allocations.rs" }]
+
+[[scenarios]]
+id = "transparent-attributes"
+scenario = "Non-conditional annotations preserve dispatch."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; #[allow(dead_code)] fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "#[track_caller] fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+
+[[scenarios]]
+id = "stray-root"
+scenario = "The custom target cannot discover an ordinary test in its root."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; #[test] fn dropped() {} fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/allocations.rs" }]
+
+[[scenarios]]
+id = "stray-module"
+scenario = "A nested allocation module cannot place ordinary tests under a custom harness."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations/main.rs\"\nharness=false\n"
+given.files.'tests/allocations/main.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[ALLOCATION_CASES]) }"
+
+given.files.'tests/allocations/helper.rs' = '#[test] fn dropped() {}'
+then.findings = [{ path = "tests/allocations/helper.rs" }]
+
+[[scenarios]]
+id = "stray-support"
+scenario = "Support imported into a custom harness cannot rely on ordinary test discovery."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "#[path = \"support/io/builder.rs\"] mod builder; mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+
+given.files.'tests/support/io/builder.rs' = '#[test] fn dropped() {}'
+then.findings = [{ path = "tests/support/io/builder.rs" }]
+
+[[scenarios]]
+id = "unrelated-support"
+scenario = "An independent contract helper does not belong to the allocation binary."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+
+given.files.'tests/support/io/builder.rs' = '#[test] fn dropped() {}'
+
+[[scenarios]]
+id = "inline-support"
+scenario = "A sibling support file is also compiled by its importing workflow binary."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations/main.rs\"\nharness=false\n"
+given.files.'tests/allocations/main.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }#[path = \"../support/io/builder.rs\"] mod builder; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[ALLOCATION_CASES]) }"
+given.files.'tests/support/io/builder.rs' = '#[test] fn dropped() {}'
+then.findings = [{ path = "tests/support/io/builder.rs" }]
