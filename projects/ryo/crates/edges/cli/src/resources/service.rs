@@ -84,44 +84,46 @@ where
         report_panics();
         let slot = ProgressSlot::default();
         let run_slot = slot.clone();
-        let Self {
-            kit,
-            start,
-            machine,
-            connect,
-            present,
-        } = self;
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-            kit.measure(crate::edge::CommandPoint::Dispatch.into(), || {
-                color(&arguments.0);
-                let matches = match command().try_get_matches_from(arguments.0) {
-                    Ok(matches) => matches,
-                    Err(error) => return usage(&error),
-                };
-                let cli = match <Cli as clap::FromArgMatches>::from_arg_matches(&matches) {
-                    Ok(cli) => cli,
-                    Err(error) => return usage(&error),
-                };
-                let render = present(cli.output.format(), run_slot, destination, kit.clone());
-                let shown = render.progress_shown();
-                crate::output::progress::with_progress(shown, || {
-                    let registered = match connect() {
-                        Ok(set) => set,
-                        Err(error) => {
-                            return render.fail(&error, crate::outcome::Outcome::Error);
-                        }
+        let start = &self.start;
+        let machine = self.machine;
+        let connect = &self.connect;
+        let present = &self.present;
+        let render_kit = self.kit.clone();
+        // Convert command panics to outcomes before returning to the recorder, so
+        // it can close this attempt even when a provider fails during connection.
+        let outcome = self
+            .kit
+            .measure(crate::edge::CommandPoint::Dispatch.into(), || {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                    color(&arguments.0);
+                    let matches = match command().try_get_matches_from(arguments.0) {
+                        Ok(matches) => matches,
+                        Err(error) => return usage(&error),
                     };
-                    let start = cli.root.map_or_else(|| start.clone(), RootPath::from);
-                    let edge = crate::edge::Edge::new(start, *machine, registered, render);
-                    match cli.resource {
-                        Resource::Query(subcommand) => {
-                            query::QueryDispatcher::new(&edge).run(subcommand)
+                    let cli = match <Cli as clap::FromArgMatches>::from_arg_matches(&matches) {
+                        Ok(cli) => cli,
+                        Err(error) => return usage(&error),
+                    };
+                    let render = present(cli.output.format(), run_slot, destination, render_kit);
+                    let shown = render.progress_shown();
+                    crate::output::progress::with_progress(shown, || {
+                        let registered = match connect() {
+                            Ok(set) => set,
+                            Err(error) => {
+                                return render.fail(&error, crate::outcome::Outcome::Error);
+                            }
+                        };
+                        let start = cli.root.map_or_else(|| start.clone(), RootPath::from);
+                        let edge = crate::edge::Edge::new(start, machine, registered, render);
+                        match cli.resource {
+                            Resource::Query(subcommand) => {
+                                query::QueryDispatcher::new(&edge).run(subcommand)
+                            }
                         }
-                    }
-                })
-            })
-        }))
-        .unwrap_or(crate::outcome::Outcome::Error);
+                    })
+                }))
+                .unwrap_or(crate::outcome::Outcome::Error)
+            });
         slot.settle();
         std::process::ExitCode::from(outcome)
     }
