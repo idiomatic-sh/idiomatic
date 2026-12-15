@@ -57,7 +57,9 @@ macro_rules! compact_methods {
 struct NoopReader;
 impl NumberedReader for NoopReader {
     compact_methods! {
-        fn visit(&mut self, _: VisitRequest<'_>, _: &mut Symbols, _: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols)) -> Result<(), WalkError> {
+        fn release_tree(&mut self) {}
+
+    fn visit(&mut self, _: VisitRequest<'_>, _: &mut Symbols, _: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols)) -> Result<(), WalkError> {
             Err(WalkError::Unsupported)
         }
     }

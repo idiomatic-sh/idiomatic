@@ -21,7 +21,10 @@ use ryo_tree::tree_read::types::KindBits;
 
 /// Erased per-worker reader opened from `WalkEngine::open`.
 pub trait NumberedReader {
-    /// Walks one file into `tree` and passes the numbered file to `consume`.
+    /// Releases the last file's syntax storage while keeping parser scratch warm.
+    fn release_tree(&mut self);
+
+    /// Walks one file and lends its numbered representation to `consume`.
     ///
     /// # Errors
     ///

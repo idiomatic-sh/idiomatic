@@ -30,6 +30,8 @@ use ryo_tree::tree_read::types::KindBits;
 
 struct StubReader;
 impl NumberedReader for StubReader {
+    fn release_tree(&mut self) {}
+
     fn visit(
         &mut self,
         _: VisitRequest<'_>,
