@@ -40,6 +40,15 @@ Prove a real transition first. Then test duplicate suppression or other cases th
 
 **Expected outputs.** Pin reference values or effects in a SHA-256 checked artifact with the `expected` role. Derive them independently of the candidate. In `case.toml`, give each `[operations]` key its complete list of comparison names under `[expected_outputs]`. Check actual values, order and errors where applicable. Implement `Counterexample` on the decoded reference. Run `python3 ci/scripts/checks/replay_audit.py` to verify every capture rejects a wrong answer. Preserve counts where possible.
 
+**Replay clocks.** A component dispatch requires a production source under `[components]`. Verify the first entry against it. Use ordinary recording for a workflow point owned by a benchmark. A matching point name alone cannot establish component entry.
+
+**Focused replay.** From the repository root, run both checks on the same selector. Omit `--case` to check the package, then both filters to verify the corpus.
+
+```sh
+python3 ci/scripts/checks/component_replays.py --package idiomatic-sh-ryo-operators --case worker.pack
+python3 ci/scripts/checks/replay_audit.py --package idiomatic-sh-ryo-operators --case worker.pack
+```
+
 **Enforcement.** Tastemaker discovers production roles and checks each manifest. The runner rejects missing comparisons before reporting timings. CI compares output coverage to the PR base. A name alone cannot establish that a comparison is meaningful.
 
 **Local and CI.** Use the same commands, fixtures, oracles and thresholds. Filter locally while iterating. To reproduce a PR run, use its actual base with `asymptote check --root projects/ryo --groups pr-test --diff <base-ref>`. Compare timing runs on matched hardware.
