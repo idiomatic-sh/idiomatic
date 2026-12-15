@@ -92,6 +92,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "ryo_plan::expansion::concepts::pack::service::finish_written_program",
         "plan.typing",
         "ryo_plan::typing_sessions::service::session",
+        "ryo_plan::typing::concepts::statement_typing::service::run_typing",
         "ryo_plan::typing::concepts::patterns::service::type_replace",
         "ryo_plan::typing::concepts::graph::service::type_axis",
         "ryo_plan::typing::concepts::grouping::service::type_span_bounds",

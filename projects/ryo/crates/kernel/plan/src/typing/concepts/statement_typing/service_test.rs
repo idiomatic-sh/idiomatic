@@ -7,6 +7,7 @@ use ryo_table::table::types::ColumnName;
 fn statement_typing_contract() {
     use instrumentation::Off;
     check(&super::factory::new(
+        &Off,
         crate::factory::select(&Off),
         crate::factory::calls(&Off),
         crate::typing::concepts::checks::factory::new(&Off),

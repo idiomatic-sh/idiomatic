@@ -103,6 +103,7 @@ impl<I: Instruments> Planner<I> {
 /// Bind a statement graph borrowing the recorder selected for this session.
 pub(crate) fn statements(instruments: &impl Instruments) -> impl StatementTypingServicePort {
     typing::concepts::statement_typing::factory::new(
+        instruments,
         select(instruments),
         calls(instruments),
         checks::factory::new(instruments),

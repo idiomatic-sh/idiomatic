@@ -254,6 +254,14 @@ fn replay_passes_and_typing(
             kit.at_point("ryo_plan::typing::concepts::select::service::type_select"),
         )
     })?;
+    suite.run_corpus_matrix_with::<suites::typing::StatementTypesReplay, _>(
+        subject_dir,
+        |kit| {
+            suites::typing::typing_service(
+                kit.at_point("ryo_plan::typing::concepts::statement_typing::service::run_typing"),
+            )
+        },
+    )?;
     suite.run_corpus_matrix_with::<suites::typing::CallTypesReplay, _>(subject_dir, |kit| {
         suites::typing::typing_service(
             kit.at_point("ryo_plan::typing::concepts::calls::service::type_call"),

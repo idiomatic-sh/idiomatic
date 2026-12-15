@@ -294,6 +294,39 @@ impl<L: TypingServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, L> for
     }
 }
 
+/// Measure one statement pass from source selection through projection and emit.
+pub(crate) struct StatementTypesReplay;
+
+impl<L: TypingServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, L>
+    for StatementTypesReplay
+{
+    const OPERATION: OperationId = OperationId::new("plan.typing.statements");
+    type Prepared = TypedControl<L>;
+    type Output<'a> = Result<TypedQuery, Box<LocatedFault>>;
+    type Expected = Vec<String>;
+    fn prepare(
+        capture: &Capture,
+        kit: L,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_typed(capture, "controls/project.ryoql", "TYPED-PROJECT\t", kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.service.check(&state.query)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_typed(
+            "statement-program",
+            "TYPED-PROJECT",
+            expected,
+            &actual,
+            checks,
+        );
+    }
+}
+
 /// Verify a projection call resolves step count and non-default heading order.
 pub(crate) struct CallTypesReplay;
 

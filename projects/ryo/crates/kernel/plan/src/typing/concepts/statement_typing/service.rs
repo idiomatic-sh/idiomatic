@@ -7,13 +7,16 @@ use crate::typing::concepts::select::interface::SelectServicePort;
 use crate::typing::errors::TypingError;
 use crate::typing::types::{LocatedFault, PreparedTyping, TypedQuery, TypingRefusal, TypingState};
 use crate::typing_sessions::interface::StatementTypingServicePort;
+use instrumentation::Instruments;
 use ryo_operators::StepCount;
 use ryo_ryoql::{Attribution, Expression};
 use ryo_table::table::types::ColumnName;
 
 /// Validate expressions, fragment boundaries and the emitted columns for one program.
 #[derive(Debug)]
-pub(super) struct StatementTypingService<S, C, H> {
+pub(super) struct StatementTypingService<'i, I, S, C, H> {
+    /// Borrow the recorder chosen for the enclosing query.
+    instruments: &'i I,
     /// Select expressions and fragment contracts.
     selects: S,
     /// Operator expressions.
@@ -22,12 +25,13 @@ pub(super) struct StatementTypingService<S, C, H> {
     checks: H,
 }
 
-impl<S: SelectServicePort, C: CallsServicePort, H: ChecksServicePort>
-    StatementTypingService<S, C, H>
+impl<'i, I: Instruments, S: SelectServicePort, C: CallsServicePort, H: ChecksServicePort>
+    StatementTypingService<'i, I, S, C, H>
 {
     /// Bind the statement and output checks.
-    pub(super) const fn new(selects: S, calls: C, checks: H) -> Self {
+    pub(super) const fn new(instruments: &'i I, selects: S, calls: C, checks: H) -> Self {
         Self {
+            instruments,
             selects,
             calls,
             checks,
@@ -93,23 +97,26 @@ impl<S: SelectServicePort, C: CallsServicePort, H: ChecksServicePort>
     }
 }
 
-impl<S: SelectServicePort, C: CallsServicePort, H: ChecksServicePort> StatementTypingServicePort
-    for StatementTypingService<S, C, H>
+impl<I: Instruments, S: SelectServicePort, C: CallsServicePort, H: ChecksServicePort>
+    StatementTypingServicePort for StatementTypingService<'_, I, S, C, H>
 {
     fn run_typing(&self, prepared: PreparedTyping<'_>) -> Result<TypedQuery, TypingRefusal> {
-        let mut state = TypingState {
-            query: prepared.query,
-            catalog_steps: prepared.catalog_steps,
-            closed_words: prepared.closed_words,
-            steps: prepared.hosted,
-            span: prepared.query.linked.emit.span,
-        };
-        let result = self.check_statements(&mut state);
-        let steps = StepCount::from(u64::try_from(state.steps.len()).unwrap_or(u64::MAX));
-        match result {
-            Ok(headings) => Ok(TypedQuery { steps, headings }),
-            Err(fault) => Err(TypingRefusal { steps, fault }),
-        }
+        let point = concat!(module_path!(), stringify!(::run_typing)).into();
+        self.instruments.measure(point, || {
+            let mut state = TypingState {
+                query: prepared.query,
+                catalog_steps: prepared.catalog_steps,
+                closed_words: prepared.closed_words,
+                steps: prepared.hosted,
+                span: prepared.query.linked.emit.span,
+            };
+            let result = self.check_statements(&mut state);
+            let steps = StepCount::from(u64::try_from(state.steps.len()).unwrap_or(u64::MAX));
+            match result {
+                Ok(headings) => Ok(TypedQuery { steps, headings }),
+                Err(fault) => Err(TypingRefusal { steps, fault }),
+            }
+        })
     }
 }
 

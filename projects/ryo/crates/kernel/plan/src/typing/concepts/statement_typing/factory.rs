@@ -7,9 +7,10 @@ use crate::typing_sessions::interface::StatementTypingServicePort;
 
 /// Bind the checks for the statement kinds and final output.
 pub(crate) fn new(
+    instruments: &impl instrumentation::Instruments,
     selects: impl SelectServicePort,
     calls: impl CallsServicePort,
     checks: impl ChecksServicePort,
 ) -> impl StatementTypingServicePort {
-    super::service::StatementTypingService::new(selects, calls, checks)
+    super::service::StatementTypingService::new(instruments, selects, calls, checks)
 }
