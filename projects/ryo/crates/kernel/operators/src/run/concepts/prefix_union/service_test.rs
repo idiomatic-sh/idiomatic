@@ -3,6 +3,9 @@ use super::interface::PrefixUnionServicePort as _;
 use super::service;
 use super::types::UnionMaterialize;
 use crate::compare::types::LiteralWord;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall;
+use crate::plan_inputs::interface::PlanInputsServicePort as _;
 use crate::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };
@@ -11,16 +14,15 @@ use crate::prepare::concepts::prefix::types::{
     PrefixMatcher, PrefixMatcherId, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
     SyntaxPrefixProgram, UnionBranch,
 };
+use crate::prepare::types::PlanInput;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
-use crate::run::interface::FrameAccess as _;
+use crate::run::interface::RunServicePort as _;
 use crate::run::types::FieldWords;
+use crate::run::types::FileBuffers;
+use crate::run::types::NativeExtent;
+use crate::run::types::NodeTable;
 use crate::test_tables::Store;
 use crate::test_worker::Context;
-use crate::{
-    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
-    prepare::types::PlanInput, run::interface::PlanInputs as _, run::types::FileBuffers,
-    run::types::NativeExtent, run::types::NodeTable,
-};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_tree::tree_read::types::Presence;

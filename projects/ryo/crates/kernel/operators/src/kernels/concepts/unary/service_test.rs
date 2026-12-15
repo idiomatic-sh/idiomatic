@@ -5,9 +5,9 @@ use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepR
 use crate::kernels::schema::GraphScratch;
 use crate::operands::types::FileDomain;
 use crate::run::concepts::row_groups::schema::DistinctRows;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::test_worker::Context;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,

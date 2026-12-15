@@ -7,9 +7,9 @@ use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::concepts::select_execution::service::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::TreeForm;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
-use crate::run::interface::PlanInputs;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent, TextCarriage};
 use crate::steps::types::SourceOrdinal;
@@ -108,7 +108,7 @@ fn bucket_slices<'a, S, P>(
 ) -> Result<Option<Vec<&'a [Position]>>, OperatorFault>
 where
     S: Tables,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
 {
     let tree = inputs.tree();
     let limit = match extent {
@@ -214,7 +214,7 @@ pub(crate) fn validate_projection(projection: Projection<'_>) -> Result<Count, O
 /// constrains `syntax-tree.kind` or `syntax-child.field` to a finite set of literal spellings.
 pub(crate) fn materialize_bucket<S>(
     buffers: &mut FileBuffers<S>,
-    inputs: &impl PlanInputs<S>,
+    inputs: &impl PlanInputsServicePort<S>,
     resources: &mut impl FileResourcesServicePort,
     scan: BucketScan<'_>,
 ) -> Result<BucketMaterialize<S::Table>, OperatorFault>
@@ -322,7 +322,7 @@ impl<I: Instruments> NativeTablesServicePort for NativeTablesService<'_, I> {
     fn materialize<S>(
         &self,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         resources: &mut impl FileResourcesServicePort,
         projection: Projection<'_>,
         extent: NativeExtent,
@@ -363,7 +363,7 @@ impl<I: Instruments> NativeTablesServicePort for NativeTablesService<'_, I> {
 /// Write projected rows in the position order selected by the full reader or by an index.
 pub(crate) fn project<S>(
     buffers: &mut FileBuffers<S>,
-    inputs: &impl PlanInputs<S>,
+    inputs: &impl PlanInputsServicePort<S>,
     resources: &mut impl FileResourcesServicePort,
     projection: Projection<'_>,
     file: CellWord,
@@ -442,7 +442,7 @@ where
 /// a spelling, so callers retain the original position and requested-column order.
 fn native_word<S>(
     buffers: &mut WorkerStorage<S::Table, S::Prepared>,
-    inputs: &impl PlanInputs<S>,
+    inputs: &impl PlanInputsServicePort<S>,
     resources: &mut impl FileResourcesServicePort,
     form: TreeForm,
     at: Position,

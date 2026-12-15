@@ -1,8 +1,8 @@
 //! The original capture graph, expanding rows and two competing row faults.
 #![cfg(test)]
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::{column, literal};
 use crate::test_tables::TestTable;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::ExpressionPair, compare::types::Function, compare::types::FunctionCall,
     compare::types::PlanExpression, operator_catalog::errors::OperatorFault,

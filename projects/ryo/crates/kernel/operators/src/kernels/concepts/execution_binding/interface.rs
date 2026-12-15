@@ -3,8 +3,8 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::{
     concepts::kernel_execution::interface::KernelExecutionServicePort, types::Evaluation,
 };
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::interface::PlanInputs;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Bind the selected operations and the current frame until the step completes.
@@ -17,6 +17,6 @@ pub(crate) trait ExecutionBindingServicePort {
     where
         Store: Tables + 'r,
         D: RunDriverServicePort<Store>,
-        P: PlanInputs<Store>,
+        P: PlanInputsServicePort<Store>,
         R: FileResourcesServicePort;
 }

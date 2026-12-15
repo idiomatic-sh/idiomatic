@@ -2,8 +2,9 @@
 use super::factory;
 use super::interface::RunDriverServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
-use crate::run::interface::{RunServicePort as _, WorkerFrameServicePort as _};
+use crate::run::interface::RunServicePort as _;
 use crate::test_tables::Store;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{compare::types::FunctionItems, run::types::FileBuffers};
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName,

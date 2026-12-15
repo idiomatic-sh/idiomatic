@@ -356,7 +356,7 @@ pub(crate) enum OperatorsPoint {
     Install,
     /// Around one `StopsServicePort::stopped` decision.
     Stop,
-    /// Around `PlanInputs::fill`.
+    /// Around `PlanInputsServicePort::fill`.
     Fill,
     /// Executing one kernel.
     Kernel(OperatorName),
@@ -396,16 +396,3 @@ pub(super) enum SlotReplacement {
     /// Slot already held a `Materialized` or `Empty` value for the same node (e.g. worklist re-seed).
     Overwritten,
 }
-
-/// An exclusive or shared worker borrow issued only inside the run component.
-///
-/// Public callers cannot turn their own mutable references into internal frame loans.
-///
-/// ```compile_fail,E0423
-/// use ryo_operators::run::types::FrameLoan;
-/// fn forge<W>(worker: &mut W) -> FrameLoan<&mut W> {
-///     FrameLoan(worker)
-/// }
-/// ```
-#[derive(Debug)]
-pub struct FrameLoan<W>(pub(super) W);

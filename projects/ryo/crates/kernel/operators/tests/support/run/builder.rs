@@ -22,6 +22,7 @@ use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OperatorItems;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::prepare::interface::PrepareServicePort as _;
 use ryo_operators::prepare::types::BoundObservationPlace;
@@ -37,7 +38,6 @@ use ryo_operators::prepare::types::StepScope;
 use ryo_operators::render_rows::interface::RenderRowsServicePort;
 use ryo_operators::render_rows::types::RenderOutcome;
 use ryo_operators::render_rows::types::RenderRequest;
-use ryo_operators::run::interface::PlanInputs;
 use ryo_operators::run::types::AdmittedSubjects;
 use ryo_operators::run::types::FactRows;
 use ryo_operators::run::types::FieldWords;
@@ -144,7 +144,7 @@ impl<Tree> From<Inputs<Tree>> for Inputs<Tree, true> {
         }
     }
 }
-impl<Tree: TreeReadServicePort, const COUNTED: bool> PlanInputs<Store<COUNTED>>
+impl<Tree: TreeReadServicePort, const COUNTED: bool> PlanInputsServicePort<Store<COUNTED>>
     for Inputs<Tree, COUNTED>
 {
     type TreeReader = Tree::Lookup;

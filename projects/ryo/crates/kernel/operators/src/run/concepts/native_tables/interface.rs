@@ -2,7 +2,7 @@
 use super::schema::Projection;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::interface::PlanInputs;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::types::{FileBuffers, NativeExtent};
 use ryo_table::{
     table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables,
@@ -15,7 +15,7 @@ pub(crate) trait NativeTablesServicePort {
     fn materialize<S>(
         &self,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         resources: &mut impl FileResourcesServicePort,
         projection: Projection<'_>,
         extent: NativeExtent,

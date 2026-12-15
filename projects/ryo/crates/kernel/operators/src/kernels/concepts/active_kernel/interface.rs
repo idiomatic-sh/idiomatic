@@ -1,8 +1,8 @@
 //! Select a scoped implementation once, then pass only request data to it.
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::{KernelOutcome, KernelRun, PreparedStep};
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::interface::PlanInputs;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Select the active execution for a particular kernel worker.
@@ -17,7 +17,7 @@ pub trait ActiveKernelFactory<S: Tables> {
     where
         S: 'a,
         D: RunDriverServicePort<S>,
-        P: PlanInputs<S>,
+        P: PlanInputsServicePort<S>,
         R: FileResourcesServicePort;
 }
 

@@ -1,10 +1,10 @@
 //! Repeated readers use the same completed capture and preserve each file's split order.
 #![cfg(test)]
 use crate::run::interface::RunServicePort as _;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::{node, relation};
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,

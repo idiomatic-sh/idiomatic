@@ -1,8 +1,8 @@
 //! Demand-driven early empty decisions.
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::PreparedProgram;
-use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
 use crate::steps::types::PlanNodeId;
 use crate::stops::types::StopAnswer;
@@ -23,6 +23,6 @@ pub trait StopsServicePort<S: WorkerTablesServicePort>: Send + Sync {
         resources: &mut R,
     ) -> StopAnswer
     where
-        P: PlanInputs<S>,
+        P: PlanInputsServicePort<S>,
         R: FileResourcesServicePort;
 }

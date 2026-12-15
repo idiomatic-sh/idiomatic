@@ -1,21 +1,26 @@
 //! Keyed probes and demand-driven producer evaluation.
 #![cfg(test)]
-use crate::run::interface::FrameAccess as _;
+use crate::compare::types::Function;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::AntijoinArguments;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::UnionArguments;
+use crate::plan_inputs::interface::PlanInputsServicePort as _;
+use crate::prepare::types::PlanInput;
 use crate::run::interface::RunServicePort;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::service_test;
+use crate::run::types::FactRows;
+use crate::run::types::NodeRows;
+use crate::run::types::NodeTable;
+use crate::test_probes;
 use crate::test_probes::{anti, filter};
+use crate::test_streams;
 use crate::test_streams::{node, number, relation};
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
+use crate::test_worker as builder;
 use crate::test_worker::Work;
-use crate::{
-    compare::types::Function, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
-    operator_catalog::types::UnionArguments, prepare::types::PlanInput,
-    run::interface::PlanInputs as _, run::types::FactRows, run::types::NodeRows,
-    run::types::NodeTable, test_probes, test_streams, test_worker as builder,
-};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::schema::Shape;

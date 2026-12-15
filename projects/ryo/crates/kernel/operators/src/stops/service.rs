@@ -13,6 +13,7 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::concepts::stop_meta::service as stop_meta;
 use crate::prepare::constants::{
@@ -23,7 +24,6 @@ use crate::prepare::types::{
     StopFlags, TreeForm,
 };
 use crate::run::concepts::inputs::service as inputs;
-use crate::run::interface::PlanInputs;
 use crate::run::schema::FactSource;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{
@@ -102,7 +102,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         node: PlanNodeId,
         file: CellWord,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         resources: &mut impl FileResourcesServicePort,
     ) -> StopAnswer
     where
@@ -235,7 +235,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         bound: &BoundNode,
         file: CellWord,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         resources: &mut impl FileResourcesServicePort,
     ) -> StopAnswer
     where
@@ -286,7 +286,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     /// Read an already-filled relation without ever triggering a new provider fill.
     fn read_already_filled_fact<'t, S>(
         buffers: &FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         source: FactSource<'_>,
         slot: &'t OnceCell<S::Table>,
     ) -> Result<Option<S::Reader<'t>>, OperatorFault>
@@ -304,7 +304,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     fn missing_fact_word<S>(
         probe: FactProbe<'_>,
         buffers: &FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         empty_word: Option<CellWord>,
     ) -> StopAnswer
     where
@@ -358,7 +358,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         probe: FactProbe<'_>,
         set: &SymbolSet,
         buffers: &FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         empty_word: Option<CellWord>,
     ) -> StopAnswer
     where
@@ -420,7 +420,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         probe: FactProbe<'_>,
         items: &[Scalar],
         buffers: &FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         empty_word: Option<CellWord>,
     ) -> StopAnswer
     where
@@ -493,7 +493,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         program: &PreparedProgram,
         bound: &BoundNode,
         buffers: &FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         empty_word: Option<CellWord>,
     ) -> StopAnswer
     where
@@ -588,7 +588,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         bound: &BoundNode,
         select: Option<&Scalar>,
         buffers: &FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         resources: &mut impl FileResourcesServicePort,
     ) -> StopAnswer
     where
@@ -654,7 +654,7 @@ impl<
         resources: &mut R,
     ) -> StopAnswer
     where
-        P: PlanInputs<S>,
+        P: PlanInputsServicePort<S>,
         R: FileResourcesServicePort,
     {
         let start = self

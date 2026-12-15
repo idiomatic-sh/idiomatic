@@ -1,21 +1,34 @@
 //! The host's actual token, number of reads, ordered rows and dictionary spellings.
 #![cfg(test)]
+use crate::operands::types::ConstantRow;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::RowsArguments;
+use crate::operator_catalog::types::SharedRows;
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prepare::types::BoundObservationPlace;
+use crate::prepare::types::Demand;
+use crate::prepare::types::FrontierPlace;
+use crate::prepare::types::HostedNumber;
+use crate::prepare::types::InputNumber;
+use crate::prepare::types::PlanInput;
 use crate::run::interface::RunServicePort as _;
-use crate::run::interface::WorkerFrameServicePort as _;
+use crate::run::types::FactRows;
+use crate::run::types::FieldWords;
+use crate::run::types::FileBuffers;
+use crate::run::types::HeldRows;
+use crate::run::types::NativeExtent;
+use crate::run::types::NodeTable;
+use crate::run::types::RunPhase;
+use crate::run::types::TextCarriage;
+use crate::steps::types::RelationInput;
 use crate::test_observed::{Observed, Supply};
+use crate::test_streams;
 use crate::test_streams::number;
 use crate::test_tables::{Store, TestTable};
+use crate::test_worker;
 use crate::test_worker::Inputs;
-use crate::{
-    operands::types::ConstantRow, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::RowsArguments,
-    operator_catalog::types::SharedRows, prepare::types::BoundObservationPlace,
-    prepare::types::Demand, prepare::types::FrontierPlace, prepare::types::HostedNumber,
-    prepare::types::InputNumber, prepare::types::PlanInput, run::interface::PlanInputs,
-    run::types::FactRows, run::types::FieldWords, run::types::FileBuffers, run::types::HeldRows,
-    run::types::NativeExtent, run::types::NodeTable, run::types::RunPhase,
-    run::types::TextCarriage, steps::types::RelationInput, test_streams, test_worker,
-};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
@@ -34,7 +47,7 @@ pub(super) struct Host<'a, Tree, const COUNTED: bool = false> {
     pub calls: Cell<usize>,
     pub frontier: HeldRows<TestTable>,
 }
-impl<Tree: TreeReadServicePort, const COUNTED: bool> PlanInputs<Store<COUNTED>>
+impl<Tree: TreeReadServicePort, const COUNTED: bool> PlanInputsServicePort<Store<COUNTED>>
     for Host<'_, Tree, COUNTED>
 {
     type TreeReader = Tree::Lookup;

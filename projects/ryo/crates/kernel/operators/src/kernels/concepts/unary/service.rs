@@ -30,8 +30,8 @@ use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
-use crate::run::interface::PlanInputs;
 use crate::run::types::{FileBuffers, RunPhase};
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
@@ -160,7 +160,7 @@ where
 pub(crate) fn effective_file_domain<D, S, P, R>(run: &Evaluation<'_, D, S, P, R>) -> FileDomain
 where
     S: Tables,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
 {
     if matches!(run.inputs.phase(), RunPhase::File(_))
         && crate::run::concepts::evaluate::service::bound_node(run.program, run.node)

@@ -6,8 +6,8 @@ use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::interface::PlanInputs;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// A single execution retains exclusive access to the worker up to publication or rollback.
@@ -17,7 +17,7 @@ pub(crate) trait KernelExecutionServicePort<'scope, 'frame> {
     /// Driver for recursively requested nodes.
     type Driver: RunDriverServicePort<Self::Store> + 'frame;
     /// Input relations selected by the driver.
-    type Inputs: PlanInputs<Self::Store> + 'frame;
+    type Inputs: PlanInputsServicePort<Self::Store> + 'frame;
     /// File symbols and rendering state.
     type File: FileResourcesServicePort + 'frame;
     /// Selected implementations available to the physical operators.

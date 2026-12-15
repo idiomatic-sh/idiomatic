@@ -10,10 +10,10 @@ use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service as operator_catalog;
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::service as prepare;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::interface::PlanInputs;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
@@ -123,7 +123,7 @@ where
     X: KernelsServicePort<S>,
     I: Instruments,
     D: RunDriverServicePort<S>,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
     fn kernel(self, step: &PreparedStep, run: KernelRun<'a, S>) -> KernelOutcome<S::Table> {

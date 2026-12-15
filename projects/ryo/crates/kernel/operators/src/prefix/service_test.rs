@@ -9,7 +9,7 @@ use crate::prepare::concepts::prefix::types::{
     PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::prepare::types::PreparedProgram;
-use crate::run::interface::{FrameAccess as _, RunServicePort};
+use crate::run::interface::RunServicePort;
 use crate::test_tables::Store;
 use crate::test_worker::Work;
 use crate::{

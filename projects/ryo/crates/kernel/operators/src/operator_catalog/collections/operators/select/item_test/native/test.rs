@@ -2,7 +2,7 @@
 #![cfg(test)]
 
 use crate::run::interface::RunServicePort;
-use crate::run::interface::WorkerFrameServicePort as _;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::Store;

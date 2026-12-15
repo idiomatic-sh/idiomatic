@@ -1,0 +1,81 @@
+//! Worker frame operations that do not expose mutable store access.
+use crate::run::types::{FrameColoring, NodeRows, NodeTable, RunCounts};
+use crate::steps::types::PlanNodeId;
+use crate::worker_write::interface::WorkerWriteServicePort;
+use ryo_table::table::types::WordMap;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+
+/// Own one worker's table store and control access to its request and file frames.
+pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
+    /// Lend the selected store's writes without transferring ownership or bypassing word binding.
+    ///
+    /// ```
+    /// use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
+    /// use ryo_operators::run::types::FileBuffers;
+    /// use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+    /// use ryo_table::{worker_tables::interface::WorkerTablesServicePort, table::schema::Shape};
+    /// fn prepare<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, shape: &Shape) -> S::Prepared {
+    ///     worker.writes().prepare(shape)
+    /// }
+    /// ```
+    ///
+    /// The worker never exposes a mutable store reference.
+    /// ```compile_fail,E0599
+    /// use ryo_operators::run::types::FileBuffers;
+    /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+    /// fn replace<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, other: &mut S) {
+    ///     std::mem::swap(worker.as_mut(), other);
+    /// }
+    /// ```
+    ///
+    /// A different store cannot be substituted under live worker tables.
+    /// ```compile_fail,E0308
+    /// use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
+    /// use ryo_operators::run::types::FileBuffers;
+    /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+    /// fn replace<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, other: &mut S) {
+    ///     std::mem::swap(worker.writes(), other);
+    /// }
+    /// ```
+    ///
+    /// Even with the write port in scope callers cannot rebind a validated fill.
+    /// ```compile_fail,E0599
+    /// use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
+    /// use ryo_operators::run::types::FileBuffers;
+    /// use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+    /// use ryo_table::{worker_tables::interface::WorkerTablesServicePort, table::types::WordMap};
+    /// fn rebind<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, slot: &S::Validated, map: WordMap) {
+    ///     worker.writes().bind_words(slot, map);
+    /// }
+    /// ```
+    fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan
+    where
+        S: 'loan;
+    /// The observed worker counters, independent of the installed instruments.
+    fn counts(&self) -> RunCounts;
+    /// Retrieve the current result with a borrowed view; distinguish zero rows from an unrequested node.
+    fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S>;
+    /// Retain a shared handle to the node without copying cells.
+    fn table(&self, node: PlanNodeId) -> NodeTable<S::Table>;
+    /// Seed the request's memo before any kernel reads this node.
+    fn seed(&mut self, node: PlanNodeId, value: S::Table);
+    /// Install or switch the active [`FrameColoring`] for file-local frame slots.
+    /// When an equivalent coloring is already installed, this is a no-op.
+    fn set_coloring(&mut self, coloring: FrameColoring);
+    /// Release only file-local rows. Worker allocations below soft caps and request-wide constants survive.
+    fn ended(&mut self);
+    /// Release file-local frame memo, filled relation set, and stop cache without resetting run counters.
+    fn clear_file_memo(&mut self);
+    /// Release request-wide seeded and constant results, plus per-program node bindings.
+    /// Deduplicated `prepared_shapes` and `shape_index` stay cached across requests.
+    fn request_ended(&mut self);
+    /// Protect carried nodes before deciding any keyed shortcuts.
+    fn protect(&mut self, nodes: &[PlanNodeId]);
+    /// Release file-local node slots whose static final consumer turn has finished.
+    /// Protected nodes and request-wide constants are preserved.
+    fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]);
+    /// Temporarily isolate restricted results; release temporary tables before restoring the normal frame.
+    fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut Self) -> R) -> R;
+    /// Install the worker's word map only on the first whole bind.
+    fn bind_words(&mut self, slot: &S::Validated, make: impl FnOnce() -> WordMap);
+}

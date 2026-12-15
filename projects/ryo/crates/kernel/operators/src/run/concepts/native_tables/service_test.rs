@@ -2,7 +2,7 @@
 use super::interface::NativeTablesServicePort as _;
 use super::schema::Projection;
 use crate::prepare::types::TreeForm as PrepareTreeForm;
-use crate::run::interface::FrameAccess as _;
+use crate::run::interface::RunServicePort as _;
 use crate::run::types::{PreparedShapeId, WriterSlot};
 use crate::test_tables::TestTable;
 use crate::{

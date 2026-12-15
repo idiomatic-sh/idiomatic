@@ -4,11 +4,11 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, TreeForm};
 use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
 use crate::run::concepts::native_tables::schema::Projection;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
-use crate::run::interface::PlanInputs;
 use crate::run::schema::{FactSource, ResolvedInput};
 use crate::run::types::WorkerStorage;
 use crate::run::types::{
@@ -125,14 +125,14 @@ where
 /// Read an already-filled relation from `inputs` and validate its physical width.
 pub(crate) fn read_filled_fact<'t, S>(
     buffers: &FileBuffers<S>,
-    inputs: &impl PlanInputs<S>,
+    inputs: &impl PlanInputsServicePort<S>,
     source: FactSource<'_>,
     slot: &'t OnceCell<S::Table>,
 ) -> Result<S::Reader<'t>, OperatorFault>
 where
     S: Tables + 't,
 {
-    match PlanInputs::<S>::facts(inputs, source.relation) {
+    match PlanInputsServicePort::<S>::facts(inputs, source.relation) {
         FactRows::Lent(table) => {
             let reader = read_held(&buffers.store, slot, table)?;
             if usize::from(reader.width()) == source.shape.as_ref().len() {
@@ -169,7 +169,7 @@ pub(crate) fn fill_and_read_fact<'t, S, P>(
 ) -> Result<S::Reader<'t>, OperatorFault>
 where
     S: Tables + 't,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
 {
     let demand = crate::prepare::service::demands(source.program)
         .iter()
@@ -246,7 +246,7 @@ impl<I: Instruments, T: NativeTablesServicePort> InputsServicePort for InputsSer
     ) -> Result<ResolvedInput<'p, 't, S>, OperatorFault>
     where
         S: Tables + 't,
-        P: PlanInputs<S>,
+        P: PlanInputsServicePort<S>,
         R: FileResourcesServicePort,
     {
         self.instruments.measure_result(

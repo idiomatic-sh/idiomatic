@@ -15,7 +15,7 @@ use crate::operator_catalog::collections::operators::select::types::{
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::service as prepare;
-use crate::run::interface::FrameAccess as _;
+use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName};
 use crate::{test_dispatch, test_operations};

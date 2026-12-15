@@ -7,7 +7,7 @@ use dhat::HeapStats;
 use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::run::interface::WorkerFrameServicePort as _;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanConstant,
     compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,

@@ -18,6 +18,7 @@ use crate::operator_catalog::types::{
     AntijoinArguments, AxisArguments, ExtendArguments, GroupCountArguments, OperatorCall,
     ProjectArguments, SelectArguments, SourceMatchesArguments, UnionArguments,
 };
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as preparing;
@@ -32,9 +33,7 @@ use crate::prepare::types::{
 use crate::render_rows::interface::RenderRowsServicePort;
 use crate::render_rows::types::RenderOutcome;
 use crate::render_rows::types::RenderRequest;
-use crate::run::interface::PlanInputs;
 use crate::run::interface::RunServicePort as _;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::FileBuffers;
 use crate::run::types::{
     FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
@@ -44,6 +43,7 @@ use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_relations::catalog::types::Relation;
@@ -150,7 +150,7 @@ impl<Words: InternServicePort> FileResourcesServicePort for MultiResources<Words
     }
 }
 
-/// Synthetic `PlanInputs` supporting both `Elements` (rel 0) and `Edges` (rel 1) with independent extents.
+/// Synthetic `PlanInputsServicePort` supporting both `Elements` (rel 0) and `Edges` (rel 1) with independent extents.
 struct MultiInputs<'a, T> {
     tree: &'a T,
     file: CellWord,
@@ -162,7 +162,7 @@ struct MultiInputs<'a, T> {
     filled_edges: Option<TestTable>,
 }
 
-impl<T: TreeReadServicePort> PlanInputs<Store> for MultiInputs<'_, T> {
+impl<T: TreeReadServicePort> PlanInputsServicePort<Store> for MultiInputs<'_, T> {
     type TreeReader = T::Lookup;
     fn tree_reader(&self) -> &Self::TreeReader {
         self.tree.lookup()
@@ -248,8 +248,8 @@ impl<'a> OwnedPlan<'a> {
             edge_in,
             steps: Vec::new(),
         };
-        let _base_elem = plan.push(OperatorCall::Base(0.into()), vec![elem_in]);
-        let _base_edge = plan.push(OperatorCall::Base(1.into()), vec![edge_in]);
+        let _base_elem = plan.add_step(OperatorCall::Base(0.into()), vec![elem_in]);
+        let _base_edge = plan.add_step(OperatorCall::Base(1.into()), vec![edge_in]);
         plan
     }
 
@@ -261,7 +261,7 @@ impl<'a> OwnedPlan<'a> {
         PlanNodeId::from(1_u32)
     }
 
-    fn push(&mut self, call: OperatorCall, inputs: Vec<PlanInput<'a>>) -> PlanNodeId {
+    fn add_step(&mut self, call: OperatorCall, inputs: Vec<PlanInput<'a>>) -> PlanNodeId {
         let id = PlanNodeId::from(u32::try_from(self.steps.len()).unwrap());
         self.steps.push((call, inputs));
         id
@@ -285,7 +285,7 @@ impl<'a> OwnedPlan<'a> {
             probe: ProbeMark::Unmarked,
             count: CountMark::Unmarked,
         });
-        self.push(call, vec![PlanInput::Node(Self::base_e())])
+        self.add_step(call, vec![PlanInput::Node(Self::base_e())])
     }
 
     fn prepare(
@@ -723,7 +723,7 @@ fn fuzz_case_two_hop(
     let base_c = OwnedPlan::base_c();
     let p_node = plan.push_kind_filter(k_parent, None);
     let g_node = plan.push_kind_filter(k_leaf, maybe_text);
-    let hop1 = plan.push(
+    let hop1 = plan.add_step(
         select_pair_call(
             "p",
             "e",
@@ -740,7 +740,7 @@ fn fuzz_case_two_hop(
         ),
         vec![PlanInput::Node(p_node), PlanInput::Node(base_c)],
     );
-    let hop2 = plan.push(
+    let hop2 = plan.add_step(
         select_pair_call(
             "l",
             "e",
@@ -758,7 +758,7 @@ fn fuzz_case_two_hop(
         ),
         vec![PlanInput::Node(hop1), PlanInput::Node(base_c)],
     );
-    plan.push(
+    plan.add_step(
         select_pair_call(
             "l",
             "g",
@@ -805,7 +805,7 @@ fn fuzz_case_hops(
                 ),
                 pick_field_cond(rng, "l"),
             );
-            plan.push(
+            plan.add_step(
                 select_pair_call(
                     "l",
                     "r",
@@ -832,7 +832,7 @@ fn fuzz_case_hops(
                 ),
                 pick_field_cond(rng, "r"),
             );
-            let joined = plan.push(
+            let joined = plan.add_step(
                 select_pair_call(
                     "l",
                     "r",
@@ -847,7 +847,7 @@ fn fuzz_case_hops(
                 vec![PlanInput::Node(parents), PlanInput::Node(base_c)],
             );
             if rng.pick(2) == 0 {
-                plan.push(
+                plan.add_step(
                     OperatorCall::Project(ProjectArguments {
                         from: 0.into(),
                         columns: vec![ColumnName::from(String::from("id"))],
@@ -869,7 +869,7 @@ fn fuzz_case_two_hop_antijoin(
 ) -> PlanNodeId {
     let base_e = OwnedPlan::base_e();
     let base_c = OwnedPlan::base_c();
-    let leaf_rhs = plan.push(
+    let leaf_rhs = plan.add_step(
         select_pair_call(
             "e",
             "n",
@@ -886,7 +886,7 @@ fn fuzz_case_two_hop_antijoin(
         ),
         vec![PlanInput::Node(base_c), PlanInput::Node(base_e)],
     );
-    let two_hop_rhs = plan.push(
+    let two_hop_rhs = plan.add_step(
         select_pair_call(
             "e",
             "r",
@@ -900,7 +900,7 @@ fn fuzz_case_two_hop_antijoin(
         ),
         vec![PlanInput::Node(base_c), PlanInput::Node(leaf_rhs)],
     );
-    plan.push(
+    plan.add_step(
         OperatorCall::Antijoin(AntijoinArguments {
             left: 0.into(),
             right: 1.into(),
@@ -922,7 +922,7 @@ fn fuzz_case_probes(
     let p_node = plan.push_kind_filter(k_parent, None);
     match family {
         3 | 4 => {
-            let f_edges = plan.push(
+            let f_edges = plan.add_step(
                 OperatorCall::Select(SelectArguments {
                     sources: vec![SelectSource {
                         step: 0.into(),
@@ -942,7 +942,7 @@ fn fuzz_case_probes(
                 vec![PlanInput::Node(base_c)],
             );
             if family == 3 {
-                plan.push(
+                plan.add_step(
                     select_pair_call(
                         "p",
                         "e",
@@ -960,7 +960,7 @@ fn fuzz_case_probes(
                     vec![PlanInput::Node(p_node), PlanInput::Node(f_edges)],
                 )
             } else {
-                plan.push(
+                plan.add_step(
                     OperatorCall::Antijoin(AntijoinArguments {
                         left: 0.into(),
                         right: 1.into(),
@@ -988,7 +988,7 @@ fn fuzz_case_sibling_antijoin(
 ) -> PlanNodeId {
     let base_c = OwnedPlan::base_c();
     let p_node = plan.push_kind_filter(k_parent, None);
-    let kids = plan.push(
+    let kids = plan.add_step(
         select_pair_call(
             "e",
             "p",
@@ -1006,7 +1006,7 @@ fn fuzz_case_sibling_antijoin(
         ),
         vec![PlanInput::Node(base_c), PlanInput::Node(p_node)],
     );
-    let later = plan.push(
+    let later = plan.add_step(
         select_pair_call(
             "l",
             "r",
@@ -1031,7 +1031,7 @@ fn fuzz_case_sibling_antijoin(
         vec![PlanInput::Node(kids), PlanInput::Node(kids)],
     );
     if rng.pick(2) == 0 {
-        plan.push(
+        plan.add_step(
             OperatorCall::Antijoin(AntijoinArguments {
                 left: 0.into(),
                 right: 1.into(),
@@ -1076,7 +1076,7 @@ fn fuzz_case_sibling_axis(
             } else {
                 ExistsMark::Marked
             };
-            let axis_id = plan.push(
+            let axis_id = plan.add_step(
                 OperatorCall::Axis(AxisArguments {
                     from: 0.into(),
                     relation: 1.into(),
@@ -1091,7 +1091,7 @@ fn fuzz_case_sibling_axis(
                 ],
             );
             if rng.pick(2) == 0 {
-                plan.push(
+                plan.add_step(
                     OperatorCall::Antijoin(AntijoinArguments {
                         left: 0.into(),
                         right: 1.into(),
@@ -1119,7 +1119,7 @@ fn fuzz_case_sibling_axis(
             } else {
                 ExistsMark::Marked
             };
-            plan.push(
+            plan.add_step(
                 OperatorCall::Axis(AxisArguments {
                     from: 0.into(),
                     relation: 1.into(),
@@ -1270,7 +1270,7 @@ fn multihop_root_self_parenting_and_no_field_exact_parity() {
     let blocks = plan.push_kind_filter("block", None);
     let idents = plan.push_kind_filter("ident", None);
 
-    let root_parent = plan.push(
+    let root_parent = plan.add_step(
         select_pair_call(
             "e",
             "b",
@@ -1285,7 +1285,7 @@ fn multihop_root_self_parenting_and_no_field_exact_parity() {
         vec![PlanInput::Node(base_c), PlanInput::Node(blocks)],
     );
 
-    let no_field_node = plan.push(
+    let no_field_node = plan.add_step(
         select_pair_call(
             "e",
             "i",
@@ -1418,7 +1418,7 @@ fn multihop_invalid_span_on_non_anchored_register_and_mixed_extents_preserve_par
     let base_c = OwnedPlan::base_c();
     let calls = plan.push_kind_filter("call", None);
     let eval_idents = plan.push_kind_filter("ident", Some("eval"));
-    let call_kids = plan.push(
+    let call_kids = plan.add_step(
         select_pair_call(
             "c",
             "e",
@@ -1435,7 +1435,7 @@ fn multihop_invalid_span_on_non_anchored_register_and_mixed_extents_preserve_par
         ),
         vec![PlanInput::Node(calls), PlanInput::Node(base_c)],
     );
-    let joined = plan.push(
+    let joined = plan.add_step(
         select_pair_call(
             "l",
             "r",
@@ -1525,7 +1525,7 @@ fn multihop_probed_base_unification_seed_anchor_and_sibling_semijoin_parity() {
         ),
         cmp(Comparator::Equal, col_aliased("r", "text"), lit_str("eval")),
     );
-    let edge_eval = plan.push(
+    let edge_eval = plan.add_step(
         select_pair_call(
             "l",
             "r",
@@ -1551,7 +1551,7 @@ fn multihop_probed_base_unification_seed_anchor_and_sibling_semijoin_parity() {
             col_aliased("l", "ordinal"),
         ),
     );
-    let has_later_sib = plan.push(
+    let has_later_sib = plan.add_step(
         select_pair_call(
             "l",
             "r",
@@ -1608,7 +1608,7 @@ fn multihop_unfiltered_direct_elements_text_partner_preserves_invalid_span() {
     let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
     let (e_base, g_base) = (OwnedPlan::base_e(), OwnedPlan::base_c());
     let calls = plan.push_kind_filter("call", None);
-    let call_kids = plan.push(
+    let call_kids = plan.add_step(
         select_pair_call(
             "c",
             "e",
@@ -1626,7 +1626,7 @@ fn multihop_unfiltered_direct_elements_text_partner_preserves_invalid_span() {
         vec![PlanInput::Node(calls), PlanInput::Node(g_base)],
     );
     // Partner is unfiltered `Base(Elements)` projecting `text` with no kind constraint on `r`.
-    let with_text = plan.push(
+    let with_text = plan.add_step(
         select_pair_call(
             "l",
             "r",
@@ -1715,7 +1715,7 @@ fn multihop_axis_domain_and_antijoin_rhs_under_later_filter_preserve_invalid_spa
     let g_base = OwnedPlan::base_c();
     let idents = plan.push_kind_filter("ident", None);
     let eval_calls = plan.push_kind_filter("call", Some("eval"));
-    let axis_node = plan.push(
+    let axis_node = plan.add_step(
         OperatorCall::Axis(AxisArguments {
             from: 0.into(),
             relation: 1.into(),
@@ -1730,7 +1730,7 @@ fn multihop_axis_domain_and_antijoin_rhs_under_later_filter_preserve_invalid_spa
         ],
     );
     let filter_nomatch = |pl: &mut OwnedPlan<'_>, src: PlanNodeId| {
-        pl.push(
+        pl.add_step(
             OperatorCall::Select(SelectArguments {
                 sources: vec![SelectSource {
                     step: 0.into(),
@@ -1752,7 +1752,7 @@ fn multihop_axis_domain_and_antijoin_rhs_under_later_filter_preserve_invalid_spa
         )
     };
     let filtered_axis = filter_nomatch(&mut plan, axis_node);
-    let antijoin_node = plan.push(
+    let antijoin_node = plan.add_step(
         OperatorCall::Antijoin(AntijoinArguments {
             left: 0.into(),
             right: 1.into(),
@@ -1864,7 +1864,7 @@ fn multihop_probed_kept_filter_preserves_rhs_invalid_span() {
     let g_base = OwnedPlan::base_c();
     let idents = plan.push_kind_filter("ident", None);
     let eval_calls = plan.push_kind_filter("call", Some("eval"));
-    let call_parents = plan.push(
+    let call_parents = plan.add_step(
         select_pair_call(
             "e",
             "n",
@@ -1885,7 +1885,7 @@ fn multihop_probed_kept_filter_preserves_rhs_invalid_span() {
         ),
         vec![PlanInput::Node(g_base), PlanInput::Node(eval_calls)],
     );
-    let probed_kept_filter = plan.push(
+    let probed_kept_filter = plan.add_step(
         select_pair_call(
             "k",
             "p",
@@ -1928,7 +1928,7 @@ fn multihop_probed_narrowing_unification_preserves_kept_invalid_span() {
     let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
     let e_base = OwnedPlan::base_e();
     let idents = plan.push_kind_filter("ident", None);
-    let ident_or_call = plan.push(
+    let ident_or_call = plan.add_step(
         OperatorCall::Select(SelectArguments {
             sources: vec![SelectSource {
                 step: 0.into(),
@@ -1954,7 +1954,7 @@ fn multihop_probed_narrowing_unification_preserves_kept_invalid_span() {
         }),
         vec![PlanInput::Node(e_base)],
     );
-    let probed_narrowed = plan.push(
+    let probed_narrowed = plan.add_step(
         select_pair_call(
             "k",
             "p",
@@ -1994,7 +1994,7 @@ fn multihop_probed_heavy_kept_light_probed_swapped_order_preserves_invalid_span(
     let g_base = OwnedPlan::base_c();
     let idents = plan.push_kind_filter("ident", None);
     let blocks = plan.push_kind_filter("block", None);
-    let heavy_axis = plan.push(
+    let heavy_axis = plan.add_step(
         OperatorCall::Axis(AxisArguments {
             from: 0.into(),
             relation: 1.into(),
@@ -2009,7 +2009,7 @@ fn multihop_probed_heavy_kept_light_probed_swapped_order_preserves_invalid_span(
         ],
     );
     let eval_calls = plan.push_kind_filter("call", Some("eval"));
-    let call_parents = plan.push(
+    let call_parents = plan.add_step(
         select_pair_call(
             "e",
             "n",
@@ -2030,7 +2030,7 @@ fn multihop_probed_heavy_kept_light_probed_swapped_order_preserves_invalid_span(
         ),
         vec![PlanInput::Node(g_base), PlanInput::Node(eval_calls)],
     );
-    let root = plan.push(
+    let root = plan.add_step(
         select_pair_call(
             "k",
             "p",
@@ -2131,7 +2131,7 @@ fn run_c3d_parity_trials(
 
 /// Project named columns on `plan`.
 fn project_named(plan: &mut OwnedPlan<'_>, src: PlanNodeId, cols: &[&str]) -> PlanNodeId {
-    plan.push(
+    plan.add_step(
         OperatorCall::Project(ProjectArguments {
             from: 0.into(),
             columns: cols
@@ -2149,7 +2149,7 @@ fn extend_vals(
     src: PlanNodeId,
     pairs: Vec<(&str, PlanConstant)>,
 ) -> PlanNodeId {
-    plan.push(
+    plan.add_step(
         OperatorCall::Extend(ExtendArguments {
             from: 0.into(),
             values: pairs
@@ -2166,7 +2166,7 @@ fn extend_vals(
 
 /// Filter `src` where `cnt == lit` and project `id`.
 fn filter_cnt_eq(plan: &mut OwnedPlan<'_>, src: PlanNodeId, lit: i64) -> PlanNodeId {
-    plan.push(
+    plan.add_step(
         OperatorCall::Select(SelectArguments {
             sources: vec![SelectSource {
                 step: 0.into(),
@@ -2209,7 +2209,7 @@ fn wave_c3d_extend_and_union_parity() {
     let b1 = project_named(&mut plan, ext_calls, &["id", "tag"]);
     let ext_idents = extend_vals(&mut plan, idents, vec![("tag", text("brand_new_sym"))]);
     let b2 = project_named(&mut plan, ext_idents, &["tag", "id"]);
-    let union_node = plan.push(
+    let union_node = plan.add_step(
         OperatorCall::Union(UnionArguments {
             left: 0.into(),
             right: 1.into(),
@@ -2218,7 +2218,7 @@ fn wave_c3d_extend_and_union_parity() {
         vec![PlanInput::Node(b1), PlanInput::Node(b2)],
     );
     let ext_union = extend_vals(&mut plan, union_node, vec![("extra", num(9_i64))]);
-    let all_blocks_or_calls = plan.push(
+    let all_blocks_or_calls = plan.add_step(
         OperatorCall::Select(SelectArguments {
             sources: vec![SelectSource {
                 step: 0.into(),
@@ -2237,7 +2237,7 @@ fn wave_c3d_extend_and_union_parity() {
         }),
         vec![PlanInput::Node(OwnedPlan::base_e())],
     );
-    let anti_union = plan.push(
+    let anti_union = plan.add_step(
         OperatorCall::Antijoin(AntijoinArguments {
             left: 0.into(),
             right: 1.into(),
@@ -2275,7 +2275,7 @@ fn wave_c3d_child_count_group_count_parity() {
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
-    let arg_edges = plan.push(
+    let arg_edges = plan.add_step(
         OperatorCall::Select(SelectArguments {
             sources: vec![SelectSource {
                 step: 0.into(),
@@ -2293,7 +2293,7 @@ fn wave_c3d_child_count_group_count_parity() {
         }),
         vec![PlanInput::Node(OwnedPlan::base_c())],
     );
-    let counts = plan.push(
+    let counts = plan.add_step(
         OperatorCall::GroupCount(GroupCountArguments {
             from: 0.into(),
             keys: vec![ColumnName::from(String::from("parent"))],
@@ -2303,7 +2303,7 @@ fn wave_c3d_child_count_group_count_parity() {
         vec![PlanInput::Node(arg_edges)],
     );
     let calls = plan.push_kind_filter("call", None);
-    let call_with_cnt = plan.push(
+    let call_with_cnt = plan.add_step(
         select_pair_call(
             "c",
             "g",
@@ -2349,7 +2349,7 @@ fn wave_c3d_six_reg_chain_and_source_matches_parity() {
     let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
     let g_base = OwnedPlan::base_c();
     let leaf = plan.push_kind_filter("ident", None);
-    let mut cur = plan.push(
+    let mut cur = plan.add_step(
         select_pair_call(
             "n",
             "e",
@@ -2367,7 +2367,7 @@ fn wave_c3d_six_reg_chain_and_source_matches_parity() {
         vec![PlanInput::Node(leaf), PlanInput::Node(g_base)],
     );
     for _hop in 0_usize..4_usize {
-        cur = plan.push(
+        cur = plan.add_step(
             select_pair_call(
                 "l",
                 "e",
@@ -2386,7 +2386,7 @@ fn wave_c3d_six_reg_chain_and_source_matches_parity() {
         );
     }
     let idents = plan.push_kind_filter("ident", None);
-    let sm = plan.push(
+    let sm = plan.add_step(
         OperatorCall::SourceMatches(SourceMatchesArguments {
             from: 0.into(),
             span: ColumnName::from(String::from("span")),
@@ -2402,7 +2402,7 @@ fn wave_c3d_six_reg_chain_and_source_matches_parity() {
         }),
         vec![PlanInput::Node(idents)],
     );
-    let sm_distinct = plan.push(
+    let sm_distinct = plan.add_step(
         OperatorCall::Select(SelectArguments {
             sources: vec![SelectSource {
                 step: 0.into(),
@@ -2447,7 +2447,7 @@ fn wave_c3d_union_and_group_count_preserve_invalid_span_faults() {
     let idents = plan.push_kind_filter("ident", Some("x"));
     let calls = plan.push_kind_filter("call", Some("eval"));
     // Union where branch 0 matches cleanly ("ident" = "x") while branch 1 has OOB span ("call" = "eval")!
-    let union_fault = plan.push(
+    let union_fault = plan.add_step(
         OperatorCall::Union(UnionArguments {
             left: 0.into(),
             right: 1.into(),
@@ -2456,7 +2456,7 @@ fn wave_c3d_union_and_group_count_preserve_invalid_span_faults() {
         vec![PlanInput::Node(idents), PlanInput::Node(calls)],
     );
     // Child-count GroupCount where child reads text ("call" = "eval") and has OOB span!
-    let call_edges = plan.push(
+    let call_edges = plan.add_step(
         select_pair_call(
             "e",
             "c",
@@ -2473,7 +2473,7 @@ fn wave_c3d_union_and_group_count_preserve_invalid_span_faults() {
         ),
         vec![PlanInput::Node(g_base), PlanInput::Node(calls)],
     );
-    let gc_fault = plan.push(
+    let gc_fault = plan.add_step(
         OperatorCall::GroupCount(GroupCountArguments {
             from: 0.into(),
             keys: vec![ColumnName::from(String::from("parent"))],
@@ -2483,7 +2483,7 @@ fn wave_c3d_union_and_group_count_preserve_invalid_span_faults() {
         vec![PlanInput::Node(call_edges)],
     );
     let roots = plan.push_kind_filter("root", None);
-    let block_gc_fault = plan.push(
+    let block_gc_fault = plan.add_step(
         select_pair_call(
             "b",
             "g",
@@ -2523,7 +2523,7 @@ fn wave_c3d_union_single_bag_branch_deduplicates() {
     let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
     let push_bag_kind = |pl: &mut OwnedPlan<'_>, kind_name: &str| {
         let filtered = pl.push_kind_filter(kind_name, None);
-        pl.push(
+        pl.add_step(
             OperatorCall::Project(ProjectArguments {
                 from: 0.into(),
                 columns: vec![ColumnName::from(String::from("kind"))],
@@ -2533,7 +2533,7 @@ fn wave_c3d_union_single_bag_branch_deduplicates() {
     };
     let b0 = push_bag_kind(&mut plan, "ident");
     let b1 = push_bag_kind(&mut plan, "block");
-    let union_node = plan.push(
+    let union_node = plan.add_step(
         OperatorCall::Union(UnionArguments {
             left: 0.into(),
             right: 1.into(),
@@ -2582,7 +2582,7 @@ fn push_source_matches_step(
     span: &str,
     pat: &str,
 ) -> PlanNodeId {
-    plan.push(
+    plan.add_step(
         OperatorCall::SourceMatches(SourceMatchesArguments {
             from: 0.into(),
             span: ColumnName::from(String::from(span)),
@@ -2611,7 +2611,7 @@ fn wave_c3d_stacked_source_matches_different_regs_preserves_invalid_span() {
     let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
     let calls = plan.push_kind_filter("call", None);
     let idents = plan.push_kind_filter("ident", None);
-    let call_kids = plan.push(
+    let call_kids = plan.add_step(
         select_pair_call(
             "c",
             "e",
@@ -2629,7 +2629,7 @@ fn wave_c3d_stacked_source_matches_different_regs_preserves_invalid_span() {
         ),
         vec![PlanInput::Node(calls), PlanInput::Node(OwnedPlan::base_c())],
     );
-    let pair = plan.push(
+    let pair = plan.add_step(
         select_pair_call(
             "l",
             "i",
@@ -2648,7 +2648,7 @@ fn wave_c3d_stacked_source_matches_different_regs_preserves_invalid_span() {
         vec![PlanInput::Node(call_kids), PlanInput::Node(idents)],
     );
     let push_proj = |pl: &mut OwnedPlan<'_>, src: PlanNodeId, cols: &[&str]| {
-        pl.push(
+        pl.add_step(
             OperatorCall::Select(SelectArguments {
                 sources: vec![SelectSource {
                     step: 0.into(),

@@ -21,7 +21,6 @@ use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::TreeForm;
 use crate::prepare::types::TreeInput;
-use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;

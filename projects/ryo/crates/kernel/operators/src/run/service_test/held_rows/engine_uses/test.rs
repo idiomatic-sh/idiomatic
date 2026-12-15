@@ -1,7 +1,7 @@
 //! Two engine borrows or a dependent projection may read the same completed producer.
 #![cfg(test)]
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::{all_selected, node, output, relation};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{run::types::NodeRows, run::types::NodeTable, test_streams};
 use instrumentation::Off;
 

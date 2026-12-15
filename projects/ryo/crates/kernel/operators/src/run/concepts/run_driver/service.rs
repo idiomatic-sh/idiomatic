@@ -6,25 +6,25 @@ use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort 
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::evaluate::service::{bound_node, node_lifetime};
+use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::service::{
     fill_and_read_fact, lent_relation, read_filled_fact, read_held,
 };
-use crate::run::interface::FrameAccountingServicePort as _;
-use crate::run::interface::PlanInputs;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::Publication;
 use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, TableHandle};
 use crate::steps::types::PlanNodeId;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;
 use instrumentation::MeasurementCount;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -352,7 +352,7 @@ where
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<Store>,
-        inputs: &mut impl PlanInputs<Store>,
+        inputs: &mut impl PlanInputsServicePort<Store>,
         resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault> {
         evaluate_demanded!(self, program, node, buffers, inputs, resources, None)
@@ -364,7 +364,7 @@ where
         node: PlanNodeId,
         excluded_files: &[CellWord],
         buffers: &mut FileBuffers<Store>,
-        inputs: &mut impl PlanInputs<Store>,
+        inputs: &mut impl PlanInputsServicePort<Store>,
         resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault> {
         if !matches!(
@@ -389,7 +389,7 @@ where
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<Store>,
-        inputs: &mut impl PlanInputs<Store>,
+        inputs: &mut impl PlanInputsServicePort<Store>,
         resources: &mut impl FileResourcesServicePort,
     ) -> StopAnswer {
         self.stops

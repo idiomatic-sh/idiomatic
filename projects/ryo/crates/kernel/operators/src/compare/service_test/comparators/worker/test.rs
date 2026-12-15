@@ -18,14 +18,13 @@ use crate::operator_catalog::concepts::select_execution::service as select_execu
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::PlanInput;
-use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::NodeTable;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker;
 use crate::test_worker::Work;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;

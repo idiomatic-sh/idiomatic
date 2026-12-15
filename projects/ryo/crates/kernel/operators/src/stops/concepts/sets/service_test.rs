@@ -2,7 +2,7 @@
 use super::interface::SetsServicePort as _;
 use super::service::{physical_column, symbol_set_contains};
 use crate::compare::types::{BitMask, BlockIndex, LiteralWord, Scalar, SymbolSet, SymbolSetBlock};
-use crate::run::interface::FrameAccess as _;
+use crate::run::interface::RunServicePort as _;
 use crate::test_tables::TestTable;
 use crate::test_worker::Inputs;
 use crate::{

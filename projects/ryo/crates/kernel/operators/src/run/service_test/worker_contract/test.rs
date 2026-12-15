@@ -1,11 +1,10 @@
 //! Compare the ordinary worker with an independent, always-proceeding stop policy.
 #![cfg(test)]
-use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort as _;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_dispatch::Proceed;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::worker_write::interface::WorkerWriteServicePort as _;
 use crate::{
     operands::types::AsOfBound, operands::types::OutputColumn, operands::types::Side,

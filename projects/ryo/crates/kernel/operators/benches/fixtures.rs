@@ -38,6 +38,7 @@ use ryo_operators::operator_catalog::types::OrderArguments;
 use ryo_operators::operator_catalog::types::ProjectArguments;
 use ryo_operators::operator_catalog::types::SelectArguments;
 use ryo_operators::operator_catalog::types::UnionArguments;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::prepare::types::LogicalNode;
 use ryo_operators::prepare::types::PlanInput;
@@ -45,7 +46,6 @@ use ryo_operators::prepare::types::PlanInputList;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::concepts::run_driver::interface::RunDriverServicePort;
-use ryo_operators::run::interface::PlanInputs;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeTable;
@@ -885,7 +885,7 @@ impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>> ActiveKernelFactory<S
     where
         S: 'a,
         D: RunDriverServicePort<S>,
-        P: PlanInputs<S>,
+        P: PlanInputsServicePort<S>,
         R: FileResourcesServicePort,
     {
         active_kernel::factory::new(&kernels.0, driver, inputs, resources)

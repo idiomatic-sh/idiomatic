@@ -4,6 +4,7 @@ use super::interface::PrefixServicePort;
 use super::types::{MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScratch};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixFingerprint, PrefixMatcherId, PrefixMaterializeMode, SyntaxPrefixProgram,
@@ -16,7 +17,6 @@ use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServi
 use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
 use crate::run::concepts::prefix_union::types::UnionMaterialize;
 use crate::run::concepts::{prefix_eval, prefix_pattern_eval, prefix_union};
-use crate::run::interface::PlanInputs;
 use crate::run::types::{
     FieldWords, FileBuffers, NativeExtent, NodeTable, PrefixPassInput, RunPhase, WorkerStorage,
 };
@@ -381,7 +381,7 @@ impl<
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut WorkerStorage<S::Table, S::Prepared>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         resources: &mut impl FileResourcesServicePort,
     ) -> Presence
     where
@@ -469,7 +469,7 @@ impl<
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         resources: &mut impl FileResourcesServicePort,
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where

@@ -6,12 +6,11 @@ use crate::run::concepts::row_groups::service as groups;
 use crate::run::constants::{
     SOFT_CAP_GRAPH, SOFT_CAP_LINES, SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES,
 };
-use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort as _;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_dispatch::Proceed;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     cases, compare::types::Comparator, compare::types::PlanExpression,
     compare::types::RowComparison, operator_catalog::errors::OperatorFault,

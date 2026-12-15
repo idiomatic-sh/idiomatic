@@ -2,8 +2,8 @@
 
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PreparedProgram;
-use crate::run::interface::PlanInputs;
 use crate::run::types::NodeTable;
 use crate::run::types::WorkerStorage;
 
@@ -63,7 +63,7 @@ pub trait PrefixServicePort: Clone + Send + Sync {
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut WorkerStorage<S::Table, S::Prepared>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         resources: &mut impl FileResourcesServicePort,
     ) -> Presence
     where
@@ -77,7 +77,7 @@ pub trait PrefixServicePort: Clone + Send + Sync {
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         resources: &mut impl FileResourcesServicePort,
     ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
     where

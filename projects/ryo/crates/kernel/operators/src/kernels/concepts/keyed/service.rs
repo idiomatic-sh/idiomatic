@@ -21,11 +21,11 @@ use crate::operator_catalog::types::{AntijoinArguments, OperatorCall};
 use crate::prepare::types::{
     BoundNode, Consumers, FaultRisk, PreparedProgram, ProbeReachability, Producer, StepScope,
 };
+use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
-use crate::run::interface::FrameAccountingServicePort as _;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};

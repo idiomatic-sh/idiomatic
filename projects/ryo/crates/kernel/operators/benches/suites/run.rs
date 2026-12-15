@@ -9,7 +9,8 @@ use instrumentation::{Instruments, MeasurementCount, Off};
 use op::operator_catalog::interface::OperatorCatalogServicePort as _;
 use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
-use ryo_operators::run::interface::{RunServicePort, WorkerFrameServicePort as _};
+use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     compare::types::ExpressionPair, compare::types::FunctionItems, compare::types::PlanConstant,

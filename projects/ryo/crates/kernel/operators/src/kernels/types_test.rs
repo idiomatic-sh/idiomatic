@@ -2,7 +2,7 @@
 use super::types::{KernelOutcome, KernelRun};
 use crate::kernels::concepts::active_kernel;
 use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort as _;
-use crate::run::interface::FrameAccess as _;
+use crate::run::interface::RunServicePort as _;
 use crate::{operator_catalog::errors::OperatorFault, test_worker};
 use crate::{run::types::NodeTable, test_probes, test_streams};
 use instrumentation::Off;

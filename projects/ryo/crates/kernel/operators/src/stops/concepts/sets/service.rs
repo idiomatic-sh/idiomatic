@@ -3,8 +3,8 @@ use super::interface::SetsServicePort;
 use crate::compare::service::MembershipHit;
 use crate::compare::types::{Comparator, Membership, Scalar, SymbolSet};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram, TreeForm};
-use crate::run::interface::PlanInputs;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent};
 use crate::steps::types::SourceOrdinal;
 use crate::stops::types::StopAnswer;
@@ -44,7 +44,7 @@ fn absent_kind<S>(
     program: &PreparedProgram,
     buffers: &FileBuffers<S>,
     bound: &BoundNode,
-    inputs: &impl PlanInputs<S>,
+    inputs: &impl PlanInputsServicePort<S>,
     source: SourceOrdinal,
     column: ColumnNumber,
     word: CellWord,
@@ -82,7 +82,7 @@ fn absent_kind_set<S>(
     program: &PreparedProgram,
     buffers: &FileBuffers<S>,
     bound: &BoundNode,
-    inputs: &impl PlanInputs<S>,
+    inputs: &impl PlanInputsServicePort<S>,
     source: SourceOrdinal,
     column: ColumnNumber,
     set: &SymbolSet,
@@ -125,7 +125,7 @@ fn absent_kind_items<S>(
     program: &PreparedProgram,
     buffers: &FileBuffers<S>,
     bound: &BoundNode,
-    inputs: &impl PlanInputs<S>,
+    inputs: &impl PlanInputsServicePort<S>,
     source: SourceOrdinal,
     column: ColumnNumber,
     items: &[Scalar],
@@ -172,7 +172,7 @@ where
 }
 
 /// A field name is present only when this file both names its code and has an edge using it.
-pub(crate) fn absent_field<S>(inputs: &impl PlanInputs<S>, word: CellWord) -> StopAnswer
+pub(crate) fn absent_field<S>(inputs: &impl PlanInputsServicePort<S>, word: CellWord) -> StopAnswer
 where
     S: Tables,
 {
@@ -191,7 +191,10 @@ where
 }
 
 /// Check in a single `field_words()` scan whether every word in `set` is absent from the tree.
-pub(crate) fn absent_field_set<S>(inputs: &impl PlanInputs<S>, set: &SymbolSet) -> StopAnswer
+pub(crate) fn absent_field_set<S>(
+    inputs: &impl PlanInputsServicePort<S>,
+    set: &SymbolSet,
+) -> StopAnswer
 where
     S: Tables,
 {
@@ -210,7 +213,10 @@ where
 }
 
 /// Check in a single `field_words()` scan whether every literal symbol in `items` is absent.
-pub(crate) fn absent_field_items<S>(inputs: &impl PlanInputs<S>, items: &[Scalar]) -> StopAnswer
+pub(crate) fn absent_field_items<S>(
+    inputs: &impl PlanInputsServicePort<S>,
+    items: &[Scalar],
+) -> StopAnswer
 where
     S: Tables,
 {
@@ -236,7 +242,7 @@ impl<Owner: ObservationServicePort> SetsServicePort for Owner {
         program: &PreparedProgram,
         buffers: &FileBuffers<S>,
         bound: &BoundNode,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         test: &Scalar,
     ) -> StopAnswer
     where
@@ -263,7 +269,7 @@ fn kind_decision<S>(
     program: &PreparedProgram,
     buffers: &FileBuffers<S>,
     bound: &BoundNode,
-    inputs: &impl PlanInputs<S>,
+    inputs: &impl PlanInputsServicePort<S>,
     test: &Scalar,
 ) -> StopAnswer
 where

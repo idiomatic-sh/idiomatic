@@ -1,7 +1,7 @@
 //! Preserve each ordered input's contribution and the complete historical program population.
 #![cfg(test)]
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::node;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     operator_catalog::types::OperatorCall as Call, operator_catalog::types::UnionArguments,
     prepare::types::PlanInput, run::types::NodeRows, test_feeds, test_streams,

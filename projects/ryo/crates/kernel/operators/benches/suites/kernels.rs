@@ -33,9 +33,10 @@ use ryo_operators::prepare::types::LogicalNode;
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
 use ryo_operators::prepare::types::StepScope;
-use ryo_operators::run::interface::{RunServicePort, WorkerFrameServicePort as _};
+use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeTable;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
     ReplayCase, ReplayError,

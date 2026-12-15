@@ -6,7 +6,8 @@ use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prepare::service as plan;
-use ryo_operators::run::interface::{RunServicePort as _, WorkerFrameServicePort as _};
+use ryo_operators::run::interface::RunServicePort as _;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionItems,
     compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,

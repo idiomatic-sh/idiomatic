@@ -4,7 +4,7 @@ use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::interface::PlanInputs;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::steps::types::SourceOrdinal;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
@@ -21,6 +21,6 @@ pub(crate) trait NativeKeyedServicePort {
     ) -> Result<BucketedScan<'t, S>, OperatorFault>
     where
         S: Tables + 't,
-        P: PlanInputs<S>,
+        P: PlanInputsServicePort<S>,
         R: FileResourcesServicePort;
 }

@@ -1,14 +1,21 @@
 //! The original 10,000/40,000 experiment counts actual stages over identical input mixtures.
 #![cfg(test)]
-use crate::run::interface::WorkerFrameServicePort as _;
+use crate::compare::types::ExpressionColumn;
+use crate::compare::types::ExpressionPair;
+use crate::compare::types::Function;
+use crate::compare::types::FunctionCall;
+use crate::compare::types::PlanExpression;
+use crate::compare::types::SourceAlias;
+use crate::operands::types::RowCondition;
+use crate::operator_catalog::types::OperatorCall;
+use crate::plan_inputs::interface::PlanInputsServicePort as _;
+use crate::prepare::types::PlanInput;
+use crate::run::types::FactRows;
+use crate::run::types::NodeRows;
+use crate::test_feeds;
+use crate::test_streams;
 use crate::test_streams::number;
-use crate::{
-    compare::types::ExpressionColumn, compare::types::ExpressionPair, compare::types::Function,
-    compare::types::FunctionCall, compare::types::PlanExpression, compare::types::SourceAlias,
-    operands::types::RowCondition, operator_catalog::types::OperatorCall,
-    prepare::types::PlanInput, run::interface::PlanInputs as _, run::types::FactRows,
-    run::types::NodeRows, test_feeds, test_streams,
-};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use std::collections::BTreeMap;

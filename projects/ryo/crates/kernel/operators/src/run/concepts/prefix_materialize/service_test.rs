@@ -1,24 +1,27 @@
 //! Unit proofs for `run::concepts::prefix_materialize::service` suspension and empty guards.
 #![cfg(test)]
 use super::types::WriteSpec;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall;
+use crate::plan_inputs::interface::PlanInputsServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prefix::types::PrefixSuspendDepth;
 use crate::prepare::concepts::prefix::types::{
     PrefixDedup, PrefixOutCol, PrefixPhysicalCol, PrefixReg, SyntaxPrefixProgram,
 };
+use crate::prepare::types::PlanInput;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort as _;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
-use crate::run::interface::FrameAccess as _;
+use crate::run::interface::RunServicePort as _;
+use crate::run::types::FileBuffers;
+use crate::run::types::NodeTable;
+use crate::run::types::TextCarriage;
 use crate::run::types::{FieldWords, NativeExtent};
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
+use crate::test_worker as builder;
 use crate::test_worker::{Context, Inputs};
-use crate::{
-    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
-    prepare::types::PlanInput, run::interface::PlanInputs as _, run::types::FileBuffers,
-    run::types::NodeTable, run::types::TextCarriage, test_worker as builder,
-};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;

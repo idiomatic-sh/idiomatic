@@ -30,6 +30,8 @@ pub mod match_binding;
 pub mod operands;
 /// Query vocabulary and per-operation output schemas.
 pub mod operator_catalog;
+/// Relations, syntax and file facts supplied by the engine.
+pub mod plan_inputs;
 /// Resolve the logical graph and its demands.
 pub mod prepare;
 /// Syntax rendering requests and outcomes.
@@ -44,6 +46,8 @@ pub mod steps;
 pub mod stops;
 /// Bind plan codecs or syntax execution to their worker inputs.
 pub mod worker;
+/// Worker frame access with controlled table writes.
+pub mod worker_frame;
 /// Restricted table writes for engine workers.
 pub mod worker_write;
 

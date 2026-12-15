@@ -4,7 +4,6 @@ use crate::compare::types::Scalar;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::FaultRisk;
-use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;

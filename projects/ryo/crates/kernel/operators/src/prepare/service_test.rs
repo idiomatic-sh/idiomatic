@@ -1,8 +1,9 @@
 //! Check the actual owner and worker lifetimes of the immutable graph.
 use crate::prepare::service;
 use crate::prepare::types::LogicalCapacity;
-use crate::run::interface::{FrameAccess as _, RunServicePort as _, WorkerFrameServicePort as _};
+use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{Store, TestTable};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
     operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,

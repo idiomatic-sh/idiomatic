@@ -13,10 +13,10 @@ use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AxisArguments, OperatorCall as Call};
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, TreeForm,
 };
-use crate::run::interface::PlanInputs;
 use crate::run::types::{NativeExtent, RunPhase};
 use crate::steps::types::{RelationInput, SourceOrdinal};
 use instrumentation::Instruments;
@@ -240,7 +240,7 @@ pub(crate) fn is_universal_tree_domain<S, P>(
 ) -> TreeDomainCoverage
 where
     S: Tables,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
 {
     if !matches!(extent, NativeExtent::Own | NativeExtent::Whole)
         || !matches!(inputs.phase(), RunPhase::File(_))
@@ -340,7 +340,7 @@ pub(crate) fn axis_extent<S, P>(
 ) -> Result<NativeExtent, OperatorFault>
 where
     S: Tables,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
 {
     let edge_input = edge_relation_input(program, node)?;
     Ok(match (inputs.phase(), edge_input) {
@@ -353,7 +353,7 @@ where
 pub(crate) fn tree_links<S, P, R>(inputs: &P, extent: NativeExtent) -> Links<'_, P, R>
 where
     S: Tables,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
 {
     let tree = inputs.tree();
     let limit = match extent {
@@ -384,7 +384,7 @@ fn neighbors<S, P, R>(
 ) -> ControlFlow<()>
 where
     S: Tables,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
     R: TableRead,
 {
     match links {
@@ -437,7 +437,7 @@ where
 fn descendants<S, P, R>(links: &Links<'_, P, R>, node: NodeId, stack: &mut Vec<NodeId>)
 where
     S: Tables,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
     R: TableRead,
 {
     let before = stack.len();
@@ -458,7 +458,7 @@ fn nearest<S, P, R>(
     mut emit: impl FnMut(NodeId),
 ) where
     S: Tables,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
     R: TableRead,
 {
     queue.clear();
@@ -489,7 +489,7 @@ fn sibling<S, P, R>(
 ) -> Result<Option<NodeId>, OperatorFault>
 where
     S: Tables,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
 {
     let Links::Tree(inputs, limit) = links else {
         return Err(OperatorFault::WrongBinding);
@@ -546,7 +546,7 @@ where
     'src: 'scan,
     'extra: 'scan,
     S: Tables + 'src + 'extra,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
     W: RowWriteServicePort,
 {
     /// Borrow the complete traversal context until publication.
@@ -719,7 +719,7 @@ where
     'src: 'scan,
     'extra: 'scan,
     S: Tables + 'src + 'extra,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
     W: RowWriteServicePort,
 {
     type Kit = I;

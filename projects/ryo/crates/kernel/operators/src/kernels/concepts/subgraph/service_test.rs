@@ -9,7 +9,7 @@ use crate::prepare::concepts::subgraph::service as subgraph;
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as preparing;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
-use crate::run::interface::FrameAccess as _;
+use crate::run::interface::RunServicePort as _;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::TestTable;
 use crate::{

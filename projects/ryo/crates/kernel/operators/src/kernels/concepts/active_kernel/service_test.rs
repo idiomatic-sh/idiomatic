@@ -2,7 +2,7 @@
 use super::interface::ActiveKernelServicePort;
 use crate::kernels::concepts::active_kernel;
 use crate::kernels::service_test;
-use crate::run::interface::FrameAccess as _;
+use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use crate::{
     kernels::types::KernelRun, kernels::types::PreparedStep,

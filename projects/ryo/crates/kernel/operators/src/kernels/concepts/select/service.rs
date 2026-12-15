@@ -25,9 +25,9 @@ use crate::operator_catalog::types::{
 };
 use crate::prepare::types::{BoundNode, Consumers, PreparedProgram, Producer};
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{FileBuffers, NodeRows};
 use crate::steps::types::PlanNodeId;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
 use ryo_table::column_read::interface::ColumnReadServicePort;

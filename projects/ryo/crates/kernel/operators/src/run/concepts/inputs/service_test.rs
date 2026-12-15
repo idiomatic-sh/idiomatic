@@ -3,12 +3,11 @@ use super::interface::InputsServicePort as _;
 use super::service::lent_relation;
 use crate::kernels::types::Evaluation;
 use crate::prepare::types::Producer;
-use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort as _;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::schema::ResolvedInput;
 use crate::run::types::RunPhase;
 use crate::test_tables::Store;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
     operator_catalog::types::OperatorName, run::types::NodeTable, test_operations,

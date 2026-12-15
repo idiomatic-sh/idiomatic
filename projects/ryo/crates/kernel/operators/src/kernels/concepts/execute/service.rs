@@ -24,11 +24,11 @@ use crate::operator_catalog::service as catalog;
 use crate::operator_catalog::types::{
     AxisArguments, OperatorCall as Call, RenderSyntaxArguments, WorklistArguments,
 };
+use crate::plan_inputs::interface::PlanInputsServicePort as _;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
-use crate::run::interface::PlanInputs as _;
 use crate::run::service as execution;
 use crate::run::types::NativeExtent;
 use crate::steps::types::SourceOrdinal;

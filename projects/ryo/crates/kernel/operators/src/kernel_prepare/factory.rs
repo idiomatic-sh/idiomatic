@@ -8,8 +8,8 @@ use crate::kernels::concepts::active_kernel::interface::{
 };
 use crate::kernels::interface::KernelsServicePort;
 use crate::operator_catalog::types::OperatorName;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::interface::PlanInputs;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
@@ -45,7 +45,7 @@ impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>, X: KernelsServicePort
     where
         S: 'a,
         D: RunDriverServicePort<S>,
-        P: PlanInputs<S>,
+        P: PlanInputsServicePort<S>,
         R: FileResourcesServicePort,
     {
         RoutedKernelService::new(kernels, driver, inputs, resources)

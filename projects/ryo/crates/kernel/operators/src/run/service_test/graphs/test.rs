@@ -1,12 +1,11 @@
 //! Closure walks over cyclic, partitioned and independently seeded graphs.
 #![cfg(test)]
-use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::ExpressionPair,
     compare::types::Function, compare::types::FunctionCall, compare::types::PlanExpression,

@@ -4,9 +4,7 @@ use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
-use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::Publication;
 use crate::run::types::{
     ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
@@ -14,6 +12,7 @@ use crate::run::types::{
 use crate::steps::types::PlanNodeId;
 use crate::test_streams::all_selected;
 use crate::test_tables::Store;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::worker_write::interface::WorkerWriteServicePort as _;
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,

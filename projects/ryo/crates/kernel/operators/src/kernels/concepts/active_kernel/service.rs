@@ -4,8 +4,8 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort as _;
 use crate::kernels::types::{Evaluation, KernelOutcome, KernelRun, PreparedStep};
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::interface::PlanInputs;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Exclusive resources for a single operation.
@@ -47,7 +47,7 @@ where
     S: Tables + 'a,
     K: ExecutionBindingServicePort,
     D: RunDriverServicePort<S>,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
     fn kernel(self, step: &PreparedStep, run: KernelRun<'a, S>) -> KernelOutcome<S::Table> {

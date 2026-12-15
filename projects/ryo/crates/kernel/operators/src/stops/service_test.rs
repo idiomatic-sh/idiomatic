@@ -22,9 +22,8 @@ use crate::prepare::types::StepScope;
 use crate::prepare::types::TreeInput;
 use crate::prepare::types::{StopDeps, StopFlags, TreeForm};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
-use crate::run::interface::FrameAccountingServicePort as _;
-use crate::run::interface::WorkerFrameServicePort as _;
-use crate::run::interface::{FrameAccess as _, RunServicePort};
+use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
+use crate::run::interface::RunServicePort;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::Publication;
@@ -34,6 +33,7 @@ use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker as worker;
 use crate::test_worker::Work;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -112,7 +112,7 @@ fn stops_no_rows_leaf_only_after_relation_is_already_filled() {
     );
     assert!(
         work.input.fail_next_fill,
-        "StopsService must never invoke PlanInputs::fill on an unfilled relation"
+        "StopsService must never invoke PlanInputsServicePort::fill on an unfilled relation"
     );
     work.input.fail_next_fill = false;
     assert!(matches!(

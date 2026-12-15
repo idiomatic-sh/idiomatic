@@ -2,9 +2,9 @@
 use super::concepts::inputs::service as inputs;
 use super::types::{NodeTable, TableHandle};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::Publication;
 use crate::test_tables::{Store, TestTable};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{prepare::types::StepScope, run::types::FileBuffers, test_dispatch};
 use instrumentation::recording::Recorder;
 

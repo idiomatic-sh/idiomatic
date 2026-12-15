@@ -13,7 +13,6 @@ use crate::prepare::types::BoundNode;
 use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
-use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::test_tables::TestTable;

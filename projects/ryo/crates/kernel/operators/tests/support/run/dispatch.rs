@@ -7,9 +7,9 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupCountArguments;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::UnionArguments;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PreparedProgram;
-use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::steps::types::PlanNodeId;
@@ -21,7 +21,7 @@ use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::run::interface::WorkerFrameServicePort as _;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
@@ -254,7 +254,7 @@ impl<S: WorkerTablesServicePort, Prefix: PrefixServicePort> StopsServicePort<S>
         _: &mut R,
     ) -> StopAnswer
     where
-        P: PlanInputs<S>,
+        P: PlanInputsServicePort<S>,
         R: FileResourcesServicePort,
     {
         StopAnswer::Proceed

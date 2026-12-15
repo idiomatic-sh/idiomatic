@@ -1,7 +1,7 @@
 //! Exercise literal, row and computed pattern operands through complete prepared worker frames.
 #![cfg(test)]
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     cases, compare::types::Comparator, compare::types::ExpressionPair, compare::types::Function,
     compare::types::FunctionCall, compare::types::PlanExpression, compare::types::RowComparison,

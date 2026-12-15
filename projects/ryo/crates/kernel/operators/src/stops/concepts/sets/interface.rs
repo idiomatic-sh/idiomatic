@@ -1,7 +1,7 @@
 //! Determine whether tree kinds rule out every row.
 use crate::compare::types::Scalar;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
-use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
 use crate::stops::types::StopAnswer;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -14,7 +14,7 @@ pub(in crate::stops) trait SetsServicePort {
         program: &PreparedProgram,
         buffers: &FileBuffers<S>,
         bound: &BoundNode,
-        inputs: &impl PlanInputs<S>,
+        inputs: &impl PlanInputsServicePort<S>,
         test: &Scalar,
     ) -> StopAnswer
     where

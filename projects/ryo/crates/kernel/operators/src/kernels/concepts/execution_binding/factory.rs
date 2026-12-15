@@ -9,11 +9,11 @@ use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::service::KernelExecutionService;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::interface::PlanInputs;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -35,7 +35,7 @@ where
         + SelectionBindingServicePort,
     Store: Tables + 'r,
     D: RunDriverServicePort<Store>,
-    P: PlanInputs<Store>,
+    P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
 {
     let kit = owner.operation_observer();

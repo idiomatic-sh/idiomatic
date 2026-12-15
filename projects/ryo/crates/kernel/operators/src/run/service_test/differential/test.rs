@@ -19,10 +19,10 @@ use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, ProbeReachability, StepScope,
 };
 use crate::run::interface::RunServicePort as _;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::FunctionItems, prepare::types::PreparedProgram, run::types::NativeExtent,
     run::types::NodeTable, test_worker as builder,

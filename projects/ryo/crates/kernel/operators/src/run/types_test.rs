@@ -1,7 +1,8 @@
 //! Step counts distinguish a new worker materialization from a repeat in another file.
-use crate::run::interface::{FrameAccountingServicePort as _, WorkerFrameServicePort as _};
+use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::types::FileBuffers;
 use crate::test_tables::Store;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 
 #[test]
 fn per_file_counters_retain_the_workers_prior_made_marks() {

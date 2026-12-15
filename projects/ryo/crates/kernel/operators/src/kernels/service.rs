@@ -80,10 +80,12 @@ use crate::operator_catalog::types::OperatorItems;
 use crate::operator_catalog::types::{
     AntijoinArguments, OperatorCall, OperatorName, SelectArguments, SelectedRecipe,
 };
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{BoundNode, Producer, StepScope};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::evaluate::service as evaluate;
+use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
@@ -91,13 +93,11 @@ use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::native_keyed::service::NativePartner;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::concepts::writers::service as writers;
-use crate::run::interface::FrameAccountingServicePort as _;
-use crate::run::interface::PlanInputs;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::schema::ResolvedInput;
 use crate::run::service as run;
 use crate::run::types::{NodeRows, NodeTable, RunPhase, TableHandle, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;
 use operators::base::types::BaseTable;
 use operators::interface::{OperatorBindings, OperatorRecipeServicePort, OperatorSelection};
@@ -386,7 +386,7 @@ where
         ordinal: SourceOrdinal,
     ) -> Result<Option<PlanNodeId>, OperatorFault>
     where
-        P: PlanInputs<Store>,
+        P: PlanInputsServicePort<Store>,
     {
         let Some(bound) = self
             .run
@@ -426,7 +426,7 @@ where
         ordinals: impl IntoIterator<Item = SourceOrdinal>,
     ) -> Result<Option<PlanNodeId>, OperatorFault>
     where
-        P: PlanInputs<Store>,
+        P: PlanInputsServicePort<Store>,
     {
         for ordinal in ordinals {
             if let Some(id) = self.missing_node(owner, ordinal)? {
@@ -439,7 +439,7 @@ where
     /// Check if any extra input of a standard operator requires an upstream node run before opening readers.
     fn missing_standard_node(&self, node: &BoundNode) -> Result<Option<PlanNodeId>, OperatorFault>
     where
-        P: PlanInputs<Store>,
+        P: PlanInputsServicePort<Store>,
     {
         let primary_nonempty = self
             .run
@@ -568,7 +568,7 @@ where
     I: Instruments,
     O: ObservationServicePort<Kit = I>,
     Store: Tables + 'r,
-    P: PlanInputs<Store>,
+    P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
 {
     fn take_primary(&mut self) -> Result<Store::Reader<'r>, OperatorFault> {
@@ -704,7 +704,7 @@ where
     I: Instruments,
     O: ObservationServicePort<Kit = I> + KernelPrepareServicePort + SelectionBindingServicePort,
     Store: Tables + 'r,
-    P: PlanInputs<Store>,
+    P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
 {
     /// Run a restricted select for keyed antijoin probing over already-opened source readers.
@@ -868,7 +868,7 @@ where
         + PairedBindingServicePort
         + SelectionBindingServicePort,
     Store: Tables + 'r,
-    P: PlanInputs<Store>,
+    P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
 {
     /// Descend one `Form::Anti` node during two-source `Select` keyed partner restriction.
@@ -1296,7 +1296,7 @@ where
         + PairedBindingServicePort
         + SelectionBindingServicePort,
     Store: Tables + 'r,
-    P: PlanInputs<Store>,
+    P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
 {
     /// Execute the restricted boundary `Select` of a closed partition-keyed subgraph.
@@ -1744,7 +1744,7 @@ where
         + SelectionBindingServicePort,
     D: RunDriverServicePort<Store>,
     Store: Tables + 'r,
-    P: PlanInputs<Store>,
+    P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
 {
     /// Advance a two-source `Call::Select` with native keyed and bucket-scan shortcuts.
@@ -2318,7 +2318,7 @@ where
         + SelectionBindingServicePort,
     Store: Tables + 'r,
     D: RunDriverServicePort<Store>,
-    P: PlanInputs<Store>,
+    P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
 {
     type Worker = O;

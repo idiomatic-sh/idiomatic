@@ -7,7 +7,6 @@ use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort as _;
 use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::native_keyed::service as native_keyed;
 use crate::run::concepts::native_keyed::service::Probe;
-use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;

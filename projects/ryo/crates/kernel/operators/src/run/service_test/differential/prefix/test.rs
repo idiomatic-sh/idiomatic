@@ -17,6 +17,7 @@ use crate::operator_catalog::errors::WithheldInput;
 use crate::operator_catalog::types::{
     AntijoinArguments, OperatorCall, ProjectArguments, SelectArguments, SourceMatchesArguments,
 };
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::interface::PrepareServicePort;
@@ -33,10 +34,7 @@ use crate::prepare::types::{
 use crate::render_rows::interface::RenderRowsServicePort;
 use crate::render_rows::types::RenderOutcome;
 use crate::render_rows::types::RenderRequest;
-use crate::run::interface::FrameAccess as _;
-use crate::run::interface::PlanInputs;
 use crate::run::interface::RunServicePort as _;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::FileBuffers;
 use crate::run::types::{
     ColoringFingerprint, FactRows, FieldWords, FrameColoring, FrameSlot, HeldRows, NativeExtent,
@@ -46,6 +44,7 @@ use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -173,7 +172,7 @@ impl<Words: InternServicePort> FileResourcesServicePort for SynthResources<Words
     }
 }
 
-/// Minimal `PlanInputs` backed by a real `FileTree` plus optional filled fallback table.
+/// Minimal `PlanInputsServicePort` backed by a real `FileTree` plus optional filled fallback table.
 struct SynthInputs<'a, T> {
     /// Finished syntax tree.
     tree: &'a T,
@@ -189,7 +188,7 @@ struct SynthInputs<'a, T> {
     filled: Vec<TestTable>,
 }
 
-impl<T: TreeReadServicePort> PlanInputs<Store> for SynthInputs<'_, T> {
+impl<T: TreeReadServicePort> PlanInputsServicePort<Store> for SynthInputs<'_, T> {
     type TreeReader = T::Lookup;
     fn tree_reader(&self) -> &Self::TreeReader {
         self.tree.lookup()

@@ -1,6 +1,6 @@
 //! Match all original native query forms and run projected joins against physical tree data.
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::ExpressionPair,
     compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,

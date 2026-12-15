@@ -1,5 +1,7 @@
 /// Publication of completed node tables.
 pub mod evaluate;
+pub(crate) mod frame_access;
+pub(crate) mod frame_accounting;
 pub(crate) mod inputs;
 pub(crate) mod native_keyed;
 pub(crate) mod native_tables;

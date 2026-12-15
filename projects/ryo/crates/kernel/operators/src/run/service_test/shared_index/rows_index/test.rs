@@ -1,9 +1,9 @@
 //! Original whole-row differences and the store boundary that replaced the named index pools.
 #![cfg(test)]
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_probes::{FILES, filter};
 use crate::test_streams::{node, relation};
 use crate::test_tables::TestTable;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::Function, operator_catalog::types::OperatorCall, prepare::types::PlanInput,
     run::types::NodeTable, test_probes, test_streams,

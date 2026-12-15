@@ -1,8 +1,8 @@
 //! The historical two files with three Defines rows, observed with a recorder and with Off.
 #![cfg(test)]
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams;
 use crate::test_streams::{node, relation};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_symbols::intern::interface::InternServicePort as _;

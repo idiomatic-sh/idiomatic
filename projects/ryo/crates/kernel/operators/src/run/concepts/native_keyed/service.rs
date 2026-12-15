@@ -7,12 +7,12 @@ use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::concepts::select_execution::service::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, TreeForm,
 };
 use crate::run::concepts::native_tables::schema::Projection;
 use crate::run::concepts::native_tables::service::{BucketMaterialize, BucketScan, BucketedTable};
-use crate::run::interface::PlanInputs;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, RunPhase, WriterSlot};
 use crate::steps::types::{RelationInput, SourceOrdinal};
 use instrumentation::Instruments;
@@ -146,7 +146,7 @@ pub(crate) fn lookup(
 fn positions<S>(
     probe: &Probe,
     driver: &impl TableColumns,
-    inputs: &impl PlanInputs<S>,
+    inputs: &impl PlanInputsServicePort<S>,
     file: CellWord,
     limit: Count,
 ) -> Result<Vec<Position>, OperatorFault>
@@ -353,7 +353,7 @@ pub(crate) fn partner<'t, D, S, P, R>(
 ) -> Result<NativePartner<'t, S>, OperatorFault>
 where
     S: Tables + 't,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
     let Some(node) = run
@@ -465,7 +465,7 @@ impl<I: Instruments> NativeKeyedServicePort for NativeKeyedService<'_, I> {
     ) -> Result<BucketedScan<'t, S>, OperatorFault>
     where
         S: Tables + 't,
-        P: PlanInputs<S>,
+        P: PlanInputsServicePort<S>,
         R: FileResourcesServicePort,
     {
         let kit = self.instruments;
@@ -493,7 +493,7 @@ fn read_bucket<'t, D, S, P, R>(
 ) -> Result<BucketedScan<'t, S>, OperatorFault>
 where
     S: Tables + 't,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
     let Some(node) = run

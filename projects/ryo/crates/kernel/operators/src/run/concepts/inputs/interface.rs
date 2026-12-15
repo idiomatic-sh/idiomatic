@@ -2,7 +2,7 @@
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::interface::PlanInputs;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::schema::ResolvedInput;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -20,6 +20,6 @@ pub(crate) trait InputsServicePort {
     ) -> Result<ResolvedInput<'p, 't, S>, OperatorFault>
     where
         S: Tables + 't,
-        P: PlanInputs<S>,
+        P: PlanInputsServicePort<S>,
         R: FileResourcesServicePort;
 }

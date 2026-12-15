@@ -14,7 +14,7 @@ use crate::operands::types::{
 };
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Multiplicity};
 use crate::operator_catalog::types::SelectArguments;
-use crate::run::interface::FrameAccess as _;
+use crate::run::interface::RunServicePort as _;
 use crate::{
     compare::types::ExpressionColumn, compare::types::PlanExpression, compare::types::SourceAlias,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,

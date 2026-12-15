@@ -1,10 +1,10 @@
 //! Run the archived graph operations over their actual input rows and field kinds.
 #![cfg(test)]
 use crate::run::interface::RunServicePort as _;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::service_test::graphs::test;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::TestTable;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     cases, compare::types::Comparator, compare::types::PlanExpression,
     compare::types::RowComparison, operator_catalog::errors::NoColumnNamedFault,

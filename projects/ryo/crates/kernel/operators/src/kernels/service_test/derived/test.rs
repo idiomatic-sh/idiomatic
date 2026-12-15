@@ -3,7 +3,7 @@
 use crate::kernels::concepts::active_kernel;
 use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::prepare::service;
-use crate::run::interface::FrameAccess as _;
+use crate::run::interface::RunServicePort as _;
 use crate::test_tables::TestTable;
 use crate::{
     cases, kernels::types::KernelRun, operator_catalog::errors::NoColumnNamedFault,

@@ -19,7 +19,7 @@ use crate::{
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::run::interface::WorkerFrameServicePort as _;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};

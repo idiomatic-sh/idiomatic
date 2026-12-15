@@ -6,7 +6,7 @@ use crate::{
     test_operations,
 };
 use instrumentation::Off;
-use ryo_operators::run::interface::WorkerFrameServicePort;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort;
 use ryo_operators::{
     operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,

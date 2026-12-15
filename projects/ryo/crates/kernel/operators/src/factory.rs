@@ -38,6 +38,7 @@ use crate::operator_catalog::concepts::columns::interface::{
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use crate::prepare::concepts::snapshot::interface::SnapshotServicePort;
@@ -46,7 +47,6 @@ use crate::prepare::concepts::{
 };
 use crate::prepare::service::PrepareService;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::interface::PlanInputs;
 use crate::worker::interface::WorkerServicePort;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -201,7 +201,7 @@ impl<Owner: ObservationServicePort> AxisBindingServicePort for Owner {
         'src: 'scan,
         'extra: 'scan,
         S: Tables + 'src + 'extra,
-        P: PlanInputs<S>,
+        P: PlanInputsServicePort<S>,
         W: RowWriteServicePort,
     {
         crate::kernels::concepts::axis::factory::new::<_, S, _, _>(
@@ -251,7 +251,7 @@ where
     where
         Store: Tables + 'r,
         D: RunDriverServicePort<Store>,
-        P: PlanInputs<Store>,
+        P: PlanInputsServicePort<Store>,
         R: FileResourcesServicePort,
     {
         let kit = self.operation_observer();

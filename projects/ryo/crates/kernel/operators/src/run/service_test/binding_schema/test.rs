@@ -1,8 +1,8 @@
 //! The original schema gate and row-dependent regex fault are separate observations.
 #![cfg(test)]
 use crate::prepare::service;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     cases, compare::types::Comparator, compare::types::ExpressionColumn,
     compare::types::ExpressionPair, compare::types::Function, compare::types::FunctionCall,

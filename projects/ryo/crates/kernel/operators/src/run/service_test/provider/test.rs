@@ -1,9 +1,9 @@
 //! Original two-provider delivery order observed through the running file worker.
 #![cfg(test)]
 use crate::run::interface::RunServicePort as _;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::TestTable;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     operands::types::StepInputs, operator_catalog::errors::OperatorFault,
     operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,

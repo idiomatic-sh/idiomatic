@@ -1,12 +1,11 @@
 //! Matcher preparation and reuse across worker and file boundaries.
 #![cfg(test)]
-use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::service_test;
 use crate::test_probes::FILES;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::Work;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::ExpressionColumn, compare::types::Function, compare::types::FunctionCall,
     compare::types::PlanConstant, compare::types::PlanExpression, operands::types::RowCondition,

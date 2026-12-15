@@ -27,6 +27,7 @@ use crate::operator_catalog::types::OperatorItems;
 use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::operator_catalog::types::UnionArguments;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as prepare;
 use crate::prepare::types::LogicalNode;
@@ -36,15 +37,13 @@ use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
-use crate::run::interface::FrameAccess as _;
-use crate::run::interface::PlanInputs;
 use crate::run::interface::RunServicePort as _;
-use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::NodeTable;
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_symbols::intern::interface::InternServicePort;
@@ -134,7 +133,7 @@ impl ActiveKernelFactory<Store> for ProjectOverride {
     ) -> impl ActiveKernelServicePort<'a, Store> + 'a
     where
         D: RunDriverServicePort<Store>,
-        P: PlanInputs<Store>,
+        P: PlanInputsServicePort<Store>,
         R: FileResourcesServicePort,
         Store: 'a,
     {

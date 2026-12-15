@@ -2,7 +2,7 @@
 use super::service::AxisService;
 use crate::kernels::concepts::axis::interface::AxisServicePort;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::run::interface::PlanInputs;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -20,7 +20,7 @@ where
     'src: 'scan,
     'extra: 'scan,
     S: Tables + 'src + 'extra,
-    P: PlanInputs<S>,
+    P: PlanInputsServicePort<S>,
     W: RowWriteServicePort,
 {
     AxisService::<I, S, P, W>::new(kit, input, domain, edges, inputs, writer)

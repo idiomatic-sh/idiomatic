@@ -1,13 +1,16 @@
 //! Exchange real worker handles and probe their posting lists across release and reuse.
 #![cfg(test)]
-use crate::run::interface::WorkerFrameServicePort as _;
+use crate::cases;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::plan_inputs::interface::PlanInputsServicePort as _;
+use crate::run::types::FactRows;
+use crate::run::types::FileBuffers;
+use crate::run::types::NodeRows;
+use crate::test_dispatch;
+use crate::test_streams;
 use crate::test_streams::{node, relation};
 use crate::test_tables::{Store, TestTable};
-use crate::{
-    cases, operator_catalog::errors::OperatorFault, run::interface::PlanInputs as _,
-    run::types::FactRows, run::types::FileBuffers, run::types::NodeRows, test_dispatch,
-    test_streams,
-};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table_read::interface::TableReadServicePort as _;
