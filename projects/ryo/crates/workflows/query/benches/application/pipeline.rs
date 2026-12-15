@@ -355,7 +355,7 @@ impl MissingContribution for ReplayMissing {
     }
 }
 
-/// Internal `CrossFileEnv` used by [`ReplayCrossFileServicePort::project_population`].
+/// Internal `CrossFileEnv` used by the replay coordinator’s project population.
 struct CfEnv<Prefix, B, Trees, I, D>(PhantomData<(Prefix, B, Trees, I, D)>);
 
 /// Keep the replay and its backend on the same row representation.

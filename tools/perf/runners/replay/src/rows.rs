@@ -51,7 +51,8 @@ pub trait RowSelection {
     type Provider: RowProvider;
     /// Public replay selector.
     const OPERATION: OperationId;
-    /// When present, time a production span feeding these rows instead of the item dispatch.
+    /// Time this production point feeding the rows. For a declared batch clock,
+    /// the harness verifies and sums the individual non-overlapping calls.
     const ENTRY_POINT: Option<&'static str> = None;
     /// Typed production operation to invoke.
     const SELECTION: <Self::Provider as RowProvider>::Selection;
@@ -92,6 +93,14 @@ where
         Ok(Preparation {
             prepared: (
                 S::Provider::open(match S::ENTRY_POINT {
+                    Some(name)
+                        if capture
+                            .reference()
+                            .batch_clocks
+                            .contains_key(<&str>::from(S::OPERATION)) =>
+                    {
+                        kit.at_batch_point(name)
+                    }
                     Some(name) => kit.at_point(name),
                     None => kit.lending(),
                 })?,

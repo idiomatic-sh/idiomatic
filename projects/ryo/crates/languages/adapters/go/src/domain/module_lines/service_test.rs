@@ -79,3 +79,33 @@ fn succeeds() {
         crate::domain::literals::factory::new(QuietKit),
     ));
 }
+
+/// The iterator stays alive across the assertions so a span tied to its lifetime fails.
+#[test]
+fn each_requirement_closes_its_clock_before_returning_to_the_consumer() {
+    let source = b"require example.com/a v1.2.3\nexclude example.com/b v1.0.0\n".as_slice();
+    let table = parsed(ByteSlice::from(source));
+    let tree = crate::fixtures::reading::walked(table.as_ref(), source);
+    let probe = ryo_replay::PointProbe::new(
+        "ryo_go::domain::module_lines::service::ModuleLinesService.requirements",
+    );
+    let service = super::factory::new(
+        probe.worker(),
+        crate::domain::literals::factory::new(probe.worker()),
+    );
+    let mut requirements = service.requirements(&tree);
+    let line = probe
+        .verify_once(|| requirements.next())
+        .expect("balanced first pull")
+        .expect("one required module");
+    assert_eq!(
+        service.word_text(&tree, line.path),
+        Unquoted("example.com/a".into())
+    );
+    assert_eq!(
+        probe
+            .verify_once(|| requirements.next())
+            .expect("balanced exhaustion"),
+        None
+    );
+}
