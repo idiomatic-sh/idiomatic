@@ -22,8 +22,8 @@ use ryo_plan::{
     partition::types::RuleCut,
 };
 use ryo_relations::{CatalogService, catalog::types::Relation, description::types::RelationName};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{FrozenDictionary, Intern, TextId};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::{CellWord, ColumnNumber, Count};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -37,7 +37,7 @@ impl Prepare for KindWordsPrepare {
         &self,
         _p: &LogicalProgram<'_>,
         kind_words: &[CellWord],
-        _dict: &mut impl Intern,
+        _dict: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
         lock(&self.0).push(
             kind_words
@@ -50,9 +50,11 @@ impl Prepare for KindWordsPrepare {
 }
 
 /// Bind environment recording `kind_words`.
-struct KindWordsBindEnv;
-impl BindEnv for KindWordsBindEnv {
-    type Dictionaries = DictionaryFactory<Self::Instruments>;
+struct KindWordsBindEnv<D>(std::marker::PhantomData<D>);
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> BindEnv
+    for KindWordsBindEnv<D>
+{
+    type Dictionaries = D;
     type Lower = MockLower;
     type Prepare = KindWordsPrepare;
     type Catalog = CatalogService;
@@ -184,11 +186,11 @@ fn two_binds_give_equal_reads() {
         ],
         vec![local_rule(ord, vec![base(0), base(1)], 0)],
     );
-    let binder = BindService::<TestEnv>::new(
+    let binder = BindService::<crate::cases::ServiceEnv<_>>::new(
         MockLower::empty(),
-        MockPrepare::default(),
+        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
         CatalogService,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let b0 = BindingNumber(Count::from(0_usize));
@@ -199,8 +201,8 @@ fn two_binds_give_equal_reads() {
         bindings: &workers,
         kind_words: &[],
     };
-    let mut w1 = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let mut w2 = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut w1 = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut w2 = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let first = binder.bind(&loaded, req, &mut w1);
     let second = binder.bind(&loaded, req, &mut w2);
     let r1 = reads(&first, b0).unwrap_or_else(|err| panic!("first bind succeeds: {err}"));
@@ -226,18 +228,18 @@ fn bind_passes_kind_words_only_for_claimed_language() {
         vec![local_rule(ord, vec![base(0)], 0)],
     );
     let prepare = KindWordsPrepare::default();
-    let binder = BindService::<KindWordsBindEnv>::new(
+    let binder = BindService::<KindWordsBindEnv<_>>::new(
         MockLower::empty(),
         prepare.clone(),
         CatalogService,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let b0 = BindingNumber(Count::from(0_usize));
     let lang = sample_language();
     let workers = [ordinary_worker(ord, b0)];
     let kind_words = [CellWord::from(10_u64), CellWord::from(20_u64)];
-    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let _claimed = binder.bind(
         &loaded,
         BindRequest {
@@ -273,7 +275,7 @@ impl Prepare for CountingPrepare {
         &self,
         program: &LogicalProgram<'_>,
         kind_words: &[CellWord],
-        symbols: &mut impl Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
         *lock(&self.0) += 1_usize;
         ryo_operators::PrepareService::new(
@@ -283,8 +285,10 @@ impl Prepare for CountingPrepare {
                     Off,
                 ),
                 ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                ryo_symbols::factory::new(Off),
                 Off,
             ),
+            ryo_symbols::factory::new(Off),
             Off,
         )
         .prepare(program, kind_words, symbols)
@@ -292,20 +296,25 @@ impl Prepare for CountingPrepare {
 }
 
 /// Real load + counting bind environment to verify `SharedSlicePlan` reuse across sibling groups.
-struct CountingBindEnv;
-impl crate::load::service::LoadEnv for CountingBindEnv {
-    type Dictionaries = DictionaryFactory<Self::Instruments>;
+struct CountingBindEnv<D>(std::marker::PhantomData<D>);
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
+    crate::load::service::LoadEnv for CountingBindEnv<D>
+{
+    type Dictionaries = D;
     type Parse = ryo_ryoql::ParseService<ryo_ryoql::SyntaxService<TestEnv>, Off>;
     type Lower = ryo_plan::LowerService<TestEnv>;
     type Prepare = ryo_operators::PrepareService<
-        ryo_operators::KernelsService<ryo_operators::CompareService<Off>, Off>,
+        ryo_operators::KernelsService<ryo_operators::CompareService<Off>, Off, D>,
         Off,
+        D,
     >;
     type Terms = ryo_relations::TermsService;
     type Instruments = Off;
 }
-impl BindEnv for CountingBindEnv {
-    type Dictionaries = DictionaryFactory<Self::Instruments>;
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> BindEnv
+    for CountingBindEnv<D>
+{
+    type Dictionaries = D;
     type Lower = ryo_plan::LowerService<TestEnv>;
     type Prepare = CountingPrepare;
     type Catalog = CatalogService;
@@ -355,7 +364,7 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
         ParseService, QueryText, RuleText, SyntaxService, query_module_catalog_try_new,
     };
 
-    let load_svc = LoadService::<CountingBindEnv>::new(
+    let load_svc = LoadService::<CountingBindEnv<_>>::new(
         ParseService::new(
             SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
@@ -368,12 +377,14 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
                     Off,
                 ),
                 ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                ryo_symbols::factory::new(Off),
                 Off,
             ),
+            ryo_symbols::factory::new(Off),
             Off,
         ),
         TermsService,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let catalog = query_module_catalog_try_new(Vec::new()).expect("empty module catalog");
@@ -446,11 +457,11 @@ fn file_slice_bindings_share_one_prepared_program_across_sibling_groups() {
     let b0 = BindingNumber(Count::from(0_usize));
     let b1 = BindingNumber(Count::from(1_usize));
     let prepare = CountingPrepare::default();
-    let binder = BindService::<CountingBindEnv>::new(
+    let binder = BindService::<CountingBindEnv<_>>::new(
         real_lower_for_test(),
         prepare.clone(),
         CatalogService,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let lang = sample_language();
@@ -473,9 +484,9 @@ fn file_slice_bindings_share_one_prepared_program_across_sibling_groups() {
         slice: BindingSlice::FileSlice,
     }];
 
-    let mut w1 = DictionaryFactory::new(Off).seeded(crate::load::service::symbols(&programs));
-    let mut w2 = DictionaryFactory::new(Off).seeded(crate::load::service::symbols(&programs));
-    let mut w3 = DictionaryFactory::new(Off).seeded(crate::load::service::symbols(&programs));
+    let mut w1 = ryo_symbols::factory::new(Off).seeded(crate::load::service::symbols(&programs));
+    let mut w2 = ryo_symbols::factory::new(Off).seeded(crate::load::service::symbols(&programs));
+    let mut w3 = ryo_symbols::factory::new(Off).seeded(crate::load::service::symbols(&programs));
 
     let bound1 = binder.bind(
         &programs,
@@ -528,7 +539,7 @@ fn file_slice_bindings_share_one_prepared_program_across_sibling_groups() {
     drop(bound1);
     drop(bound2);
     drop(bound3);
-    let mut w4 = DictionaryFactory::new(Off).seeded(crate::load::service::symbols(&programs));
+    let mut w4 = ryo_symbols::factory::new(Off).seeded(crate::load::service::symbols(&programs));
     let _rebuilt = binder.bind(
         &programs,
         BindRequest {
