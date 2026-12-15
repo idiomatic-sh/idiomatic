@@ -388,15 +388,7 @@ fn refuses() {
 
 fn lazy_places() -> Result<&'static str, WalkError> {
     let visits = super::fixtures::OrdinalPasses::default();
-    let walk = crate::factory::build_worker(
-        visits.clone(),
-        ryo_language::testing::dictionaries::factory::new(visits.clone()),
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-            visits.clone(),
-        ))
-        .clone(),
-        crate::domain::language::factory::new(visits.clone()),
-    );
+    let walk = crate::fixtures::contracts::worker(visits.clone(), visits.clone());
     let mut scratch = JsonScratch::default();
     let mut tree =
         ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(visits.clone()));

@@ -181,7 +181,11 @@ fn subject(raw: Input) -> Value {
         fields: ryo_language::FieldRequest::Wanted,
     };
     crate::outbound::syntax::fixtures::contract::read(
-        &crate::factory::build_syntax(QuietKit, service.clone()),
+        &crate::outbound::syntax::adapters::jsonc_parser::factory::new(
+            QuietKit,
+            service.clone(),
+            ryo_language::SourceTextService::owned(QuietKit),
+        ),
         &mut *sink,
         &request,
         &mut scratch,

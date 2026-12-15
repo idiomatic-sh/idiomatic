@@ -176,7 +176,11 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
                 .clone(),
         ),
     );
-    let parser = crate::factory::build_syntax(QuietKit, view.clone());
+    let parser = crate::outbound::syntax::adapters::jsonc_parser::factory::new(
+        QuietKit,
+        view.clone(),
+        ryo_language::SourceTextService::owned(QuietKit),
+    );
 
     let request = ryo_language::WalkRequest {
         source: ByteSlice::from(source.as_slice()),
@@ -352,7 +356,11 @@ fn measured_places() {
         ),
     );
     let service = super::factory::new(point.worker(), view.clone(), ryo_language::DecodedService);
-    let parser = crate::factory::build_syntax(point.storage(), view.clone());
+    let parser = crate::outbound::syntax::adapters::jsonc_parser::factory::new(
+        point.storage(),
+        view.clone(),
+        ryo_language::SourceTextService::owned(point.storage()),
+    );
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
         point.storage(),
     ));

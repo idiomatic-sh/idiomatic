@@ -75,16 +75,29 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut registrar = CaptureRegistration {
         trees: ryo_language::testing::trees::factory::new(QuietKit),
     };
-    let (reg_name, reg_kinds) = ryo_json::factory::new(
-        QuietKit,
-        ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(QuietKit).files(),
-            context: ryo_language::factory::new(QuietKit).context(),
+    let dependencies = || ryo_language::ProjectDependencies {
+        files: ryo_language::factory::new(QuietKit).files(),
+        context: ryo_language::factory::new(QuietKit).context(),
+    };
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let words = dictionaries.clone();
+    let lookup = ryo_language::FileTrees::lookup(&registrar.trees).clone();
+    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+        instruments: QuietKit,
+        project: dependencies,
+        worker: move |observer: QuietKit| ryo_language::TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_language::CellsService,
+            source: ryo_language::SourceTextService::owned(observer),
+            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            relations: ryo_language::DecodedService,
         },
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        &mut registrar,
-    )
-    .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
+    })
+    .registration();
+    let (reg_name, reg_kinds) =
+        ryo_json::factory::new(QuietKit, selected, dictionaries, &mut registrar)
+            .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
     assert_eq!(
         reg_name.as_ref(),
         "json",

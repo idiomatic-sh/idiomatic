@@ -55,22 +55,29 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    let readers = crate::factory::build_readers(
+    let view = crate::domain::file_view::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        crate::domain::file_view::factory::new(
+        crate::domain::syntax::factory::new(
+            QuietKit,
+            ryo_language::CellsService,
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+                .clone(),
+        ),
+    );
+    let values = crate::domain::walked_values::factory::new(
+        QuietKit,
+        view.clone(),
+        ryo_language::DecodedService,
+    );
+    let readers = crate::factory::build_readers(
+        QuietKit,
+        ryo_language::DiagnosticRowsService::new(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            crate::domain::syntax::factory::new(
-                QuietKit,
-                ryo_language::CellsService,
-                ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                    QuietKit,
-                ))
-                .clone(),
-            ),
         ),
-        ryo_language::DecodedService,
+        view,
+        values,
     );
     check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
