@@ -7,7 +7,7 @@ pub(crate) fn new<I, C>(
     instruments: I,
     cells: C,
     lookup: impl ryo_language::TreeLookup,
-    labels: impl crate::domain::labels::interface::Labels + Clone + Send + Sync + 'static,
+    labels: impl crate::domain::labels::interface::LabelsServicePort + Clone + Send + Sync + 'static,
     fixed: impl Into<ryo_language::FixedNames> + Copy + Send + Sync + 'static,
 ) -> impl SyntaxServicePort + Clone + Send + Sync + 'static
 where

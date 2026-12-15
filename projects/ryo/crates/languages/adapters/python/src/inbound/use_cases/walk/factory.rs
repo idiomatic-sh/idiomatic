@@ -17,6 +17,7 @@ pub(crate) fn new<
     Diag,
     Constructors,
     Fields,
+    Children,
     Origins,
     Builtins,
     Links,
@@ -72,6 +73,7 @@ pub(crate) fn new<
     ParseFactory,
     FstringsFactory,
     TypesFactory,
+    ChildFactory,
     FieldsFactory,
     AnnotationsFactory,
     SemanticFactory,
@@ -162,6 +164,7 @@ where
         ParseFactory,
         FstringsFactory,
         TypesFactory,
+        ChildFactory,
         FieldsFactory,
         AnnotationsFactory,
         SemanticFactory,
@@ -179,7 +182,7 @@ where
     PercentFactory: FnOnce(Percent, I) -> F,
     ExpressionFactory: FnOnce(I) -> L,
     NodesFactory: FnOnce() -> G,
-    LabelsFactory: FnOnce() -> Labels,
+    LabelsFactory: FnOnce(I) -> Labels,
     DeclareFactory: FnOnce(
         ModelLexicalService,
         I,
@@ -236,7 +239,8 @@ where
     ParseFactory: FnOnce(Q, Voc, G, I) -> T,
     FstringsFactory: FnOnce(Voc, G, I) -> <PythonSemantics as SemanticProvider<I>>::FStrings<Voc>,
     TypesFactory: FnOnce(G, I) -> crate::domain::type_facts::service::TypeFactsService<I, G>,
-    FieldsFactory: FnOnce(I) -> Fields,
+    ChildFactory: FnOnce(I) -> Children,
+    FieldsFactory: FnOnce(I, Children) -> Fields,
     AnnotationsFactory: FnOnce(
         <PythonSemantics as SemanticProvider<I>>::Builder,
         ModelLexicalService,
@@ -316,6 +320,7 @@ where
         parse,
         fstrings,
         types,
+        children,
         fields,
         annotations,
         semantic,
@@ -331,13 +336,11 @@ where
     let spelling = names_batch(model.names, dictionaries, kit());
     let origin = crate::domain::unresolved_names::service::UnresolvedNamesService;
     let qualification = crate::domain::qualification::service::QualificationService;
-    let origins = origins(origin, kit());
-    let builtins = builtins(qualification, kit());
-    let batch = spelling.clone();
+
     let vocabulary = crate::domain::lexical_facts::interface::LexicalVocabulary {
-        batch,
-        origins,
-        builtins,
+        batch: spelling.clone(),
+        origins: origins(origin, kit()),
+        builtins: builtins(qualification, kit()),
     };
     let scope = model.lexical;
     let names = model.names;
@@ -349,7 +352,7 @@ where
     let tree = lookup.clone();
     let shared = Arc::clone(&lexical);
     let fixed = fixed_names();
-    let grammar = syntax(kit(), cells.clone(), lookup.clone(), labels(), fixed);
+    let grammar = syntax(kit(), cells.clone(), lookup.clone(), labels(kit()), fixed);
     let layout = layout(nodes, links(kit()), kit());
     let text = literals.clone();
     let items = readers(tree, words(), diagnostics, &model, nodes, text, shared);
@@ -364,6 +367,7 @@ where
         literals,
         instruments: kit(),
     };
+    let projection = fields(kit(), children(kit()));
     WalkProviderService::new(WalkPorts {
         spelling: spelling.clone(),
         formats: format(words(), nodes, kit()),
@@ -374,7 +378,7 @@ where
         types: types(nodes, kit()),
         language: language(kit()),
         settings,
-        syntax: parser(settings, kit(), fields(kit()), nodes, annotations),
+        syntax: parser(settings, kit(), projection, nodes, annotations),
         builder,
         notes: WalkNotes {
             facts: facts(nodes, kit()),

@@ -159,6 +159,7 @@ where
             crate::domain::literal_expression_parsing::factory::new,
             crate::domain::standard_format_spec::factory::new,
             crate::domain::type_facts::factory::new,
+            crate::domain::expression_fields::factory::new,
             crate::domain::node_fields::factory::new,
             crate::domain::string_annotations::factory::new,
             crate::domain::semantic_syntax::factory::new,
@@ -220,7 +221,7 @@ where
         instruments.clone(),
         cells(),
         lookup.clone(),
-        crate::domain::labels::factory::new(),
+        crate::domain::labels::factory::new(instruments.clone()),
         crate::inbound::use_cases::walk::use_case::fixed_names(),
     );
     let readers = build_readers(

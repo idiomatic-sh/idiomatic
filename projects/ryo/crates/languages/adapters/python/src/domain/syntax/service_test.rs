@@ -96,7 +96,7 @@ fn check(service: &impl SyntaxServicePort) {
             point.worker().at_point(name),
         ))
         .clone(),
-        crate::domain::labels::factory::new(),
+        crate::domain::labels::factory::new(point.worker().at_point(name)),
         fixed(),
     );
     let actual = point
@@ -137,7 +137,7 @@ fn succeeds() {
             crate::fixtures::contract::QuietKit,
         ))
         .clone(),
-        crate::domain::labels::factory::new(),
+        crate::domain::labels::factory::new(crate::fixtures::contract::QuietKit),
         fixed(),
     ));
 

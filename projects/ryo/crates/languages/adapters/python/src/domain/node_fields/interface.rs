@@ -3,7 +3,7 @@
 use crate::domain::node::types::{ChildField, Placed};
 
 /// The `node_fields` concept interface.
-pub(crate) trait NodeFields {
+pub(crate) trait NodeFieldsServicePort {
     /// Place each statement in the module's body in source order.
     fn module_body<'t>(
         &self,

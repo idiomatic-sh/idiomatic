@@ -5,7 +5,7 @@ use crate::domain::node::types::ChildField;
 use ruff_python_ast::{AnyNodeRef, Expr};
 
 /// The `expression_fields` concept interface.
-pub(crate) trait ExpressionFields: ProjectExpressions {
+pub(crate) trait ExpressionFieldsServicePort {
     /// Adds a child and the field it fills.
     fn put<'t>(
         &self,
@@ -19,10 +19,7 @@ pub(crate) trait ExpressionFields: ProjectExpressions {
 
     /// Adds an expression that may be absent.
     fn maybe<'t>(&self, out: &mut Vec<ChildField<'t>>, field: Field, expression: Option<&'t Expr>);
-}
 
-/// Place expression children in syntax order using the parser worker's kit.
-pub(crate) trait ProjectExpressions {
     /// Place the receiver and the attribute name of a member expression.
     fn attribute_fields<'t>(
         &self,

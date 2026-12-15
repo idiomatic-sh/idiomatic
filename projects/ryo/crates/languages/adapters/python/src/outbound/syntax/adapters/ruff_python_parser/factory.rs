@@ -7,7 +7,10 @@ use crate::domain::model_view::interface::ParsedModuleServicePort;
 pub(crate) fn new<I>(
     settings: crate::settings::Settings,
     instruments: I,
-    node_fields: impl crate::domain::node_fields::interface::NodeFields + Send + Sync + 'static,
+    node_fields: impl crate::domain::node_fields::interface::NodeFieldsServicePort
+    + Send
+    + Sync
+    + 'static,
     nodes: impl crate::domain::node::interface::NodeServicePort + Send + Sync + 'static,
     annotations: impl crate::domain::string_annotations::interface::StringAnnotationsServicePort
     + Send

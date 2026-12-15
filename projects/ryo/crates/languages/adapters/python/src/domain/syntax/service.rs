@@ -3,7 +3,7 @@
 use super::types::{Kind, kind_name, kind_of, kinds};
 use crate::domain::nodes::types::Category;
 
-use crate::domain::labels::interface::{Labels, OrderedFieldNames as _};
+use crate::domain::labels::interface::LabelsServicePort;
 use ryo_language::walk::interface::SyntaxServicePort;
 use ryo_language::{ByteSlice, FileColumns, FileId, Instruments, NameText, NodeId, Position};
 ryo_language::kinds!(@names pub);
@@ -35,7 +35,7 @@ impl<
     Q: ryo_language::TreeLookup,
     I: Instruments,
     C: ryo_language::Cells,
-    L: Labels,
+    L: LabelsServicePort,
     W: Copy + Into<ryo_language::FixedNames>,
 > SyntaxService<I, C, Q, L, W>
 {
@@ -55,7 +55,7 @@ impl<
     Q: ryo_language::TreeLookup,
     I: Instruments,
     C: ryo_language::Cells,
-    L: Labels,
+    L: LabelsServicePort,
     W: Copy + Into<ryo_language::FixedNames>,
 > SyntaxServicePort for SyntaxService<I, C, Q, L, W>
 {
@@ -116,7 +116,7 @@ impl<
     fn vocabulary(&self) -> ryo_language::WalkVocabulary {
         ryo_language::WalkVocabulary {
             kinds: kind_names(&self.instruments),
-            fields: self.labels.vocabulary(&self.instruments).names(),
+            fields: self.labels.names(),
             fixed: self.fixed.into(),
         }
     }

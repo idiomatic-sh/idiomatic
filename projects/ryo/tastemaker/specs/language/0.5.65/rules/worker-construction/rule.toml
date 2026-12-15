@@ -33,12 +33,7 @@ let preceding = select r.owner as owner, r.target as target, r.id as id, l.id as
 let positions = group-count(from=preceding, keys=["owner","target","id"], count="before", distinct="earlier");
 let arg-counts = group-count(from=values, keys=["owner"], count="total", distinct="id");
 let offsets-by-call = select l.owner as owner, l.id as id, l.target as target, l.before as offset, r.total as total from positions as l join arg-counts as r on l.owner = r.owner;
-let plain = select owner, id from offsets-by-call where total = 2 and offset = 1;
-let configured = select owner, id from offsets-by-call where total = 3 and offset = 1;
-let config = select owner, id from offsets-by-call where total = 3 and offset = 2;
-let config-paths = select l.owner as owner, r.id as id from config as l join children as r on l.id = r.parent where r.kind = "path";
-let config-refs = select l.owner as owner, r.target as name from config-paths as l join "reference" as r on l.id = r.occurrence;
-let chosen = union(left=plain, right=configured);
+let chosen = select owner, id from offsets-by-call where total = 2 and offset = 1;
 let paths-used = select l.owner as owner, r.id as id from chosen as l join children as r on l.id = r.parent where r.kind = "path";
 let forwarded = select l.owner as owner, r.target as name from paths-used as l join "reference" as r on l.id = r.occurrence;
 
@@ -58,17 +53,10 @@ let bound = axis(from=entries, relation="syntax-child", direction=descendant, do
 let bindings = select l.id as owner, l.related as pat, r.name as name from bound as l join named as r on l.related = r.pat;
 let counts = group-count(from=bindings, keys=["owner","name"], count="total", distinct="pat");
 let selected = select l.owner as owner, l.name as name from requested as l join counts as r on l.owner = r.owner and l.name = r.name where r.total = 1;
-let settings = select l.owner as owner, r.id as pat from offsets as l join children as r on l.id = r.parent where l.before = 4 and r.kind = "ident-pat";
-let fixed-settings = antijoin(left=settings, right=mutable, left-on=["pat"], right-on=["pat"]);
-let options = select s.owner as owner, n.name as name from fixed-settings as s join named as n on s.pat = n.pat;
-let options-once = select s.owner as owner, s.name as name from options as s join counts as c on s.owner = c.owner and s.name = c.name where c.total = 1;
-let settings-passed = select s.owner as owner from options-once as s join config-refs as r on s.owner = r.owner and s.name = r.name;
-let invalid-config = antijoin(left=configured, right=settings-passed, left-on=["owner"], right-on=["owner"]);
 let same = select l.owner as owner from selected as l join forwarded as r on l.owner = r.owner and l.name = r.name;
-let passed = antijoin(left=same, right=invalid-config, left-on=["owner"], right-on=["owner"]);
-let missing = antijoin(left=entries, right=passed, left-on=["id"], right-on=["owner"]);
+let missing = antijoin(left=entries, right=same, left-on=["id"], right-on=["owner"]);
 let rejected = select file, span, name from missing;
-let wrong-entry = extend(from=rejected, values={"problem":"must forward the caller's worker factory and any walk settings unchanged to build_walk"});
+let wrong-entry = extend(from=rejected, values={"problem":"must pass exactly the kit and the unchanged worker factory to build_walk"});
 let findings = union(left=wrong-method, right=wrong-entry);
 emit findings subject "file" key("span");
 '''
@@ -161,9 +149,9 @@ then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "settings"
-scenario = "The caller supplies typed settings after the dependency inputs."
+scenario = "Typed settings travel in the selected worker."
 given.files."src/factory.rs" = '''
-pub fn new(kit: K, source: D, dict: T, registrar: &mut R, settings: S) { build_walk(kit.clone(), source); build_project(kit, settings); }
+pub fn new(kit: K, source: D, dict: T, registrar: &mut R) where D::Worker: Fn(K) -> TextRoles<W, L, C, (), Diag, crate::settings::Settings> { build_walk(kit.clone(), source); }
 '''
 
 [[scenarios]]
@@ -193,15 +181,24 @@ then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "configured-walk"
-scenario = "The caller selects the worker factory and optional walk settings."
+scenario = "A separate settings argument cannot override the selected worker."
 given.files."src/factory.rs" = '''
 pub fn new(kit: K, chosen: D, dict: T, registrar: &mut R, options: S) { build_walk(kit.clone(), chosen, options); }
 '''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "configured-substitution"
 scenario = "A replacement cannot stand in for caller settings."
 given.files."src/factory.rs" = '''
 pub fn new(kit: K, chosen: D, dict: T, registrar: &mut R, options: S) { build_walk(kit.clone(), chosen, replacement()); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "configured-worker-substitution"
+scenario = "Declaring the correct role does not authorize a different worker."
+given.files."src/factory.rs" = '''
+pub fn new(kit: K, dependencies: D, dict: T, registrar: &mut R) where D::Worker: Fn(K) -> TextRoles<W, L, C, (), Diag, crate::settings::Settings> { build_walk(kit.clone(), other); }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]

@@ -196,7 +196,7 @@ pub(in super::super) trait EmbeddedWriter<I: ryo_language::Instruments> {
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node_fields::interface::NodeFields,
+    N: crate::domain::node_fields::interface::NodeFieldsServicePort,
     G: NodeServicePort,
 > EmbeddedWriter<I> for super::super::types::RuffPasses<I, N, G>
 {

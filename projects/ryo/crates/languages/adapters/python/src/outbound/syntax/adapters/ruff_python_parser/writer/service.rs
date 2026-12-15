@@ -35,7 +35,7 @@ fn placed(origin: Offset, at: TextSize) -> Offset {
 
 impl<
     Tree: ryo_language::TreeRead,
-    N: crate::domain::node_fields::interface::NodeFields,
+    N: crate::domain::node_fields::interface::NodeFieldsServicePort,
     G: NodeServicePort,
 > Walker<'_, '_, Tree, N, G>
 {
@@ -114,7 +114,7 @@ impl<
 impl<
     't,
     Tree: ryo_language::TreeRead,
-    N: crate::domain::node_fields::interface::NodeFields,
+    N: crate::domain::node_fields::interface::NodeFieldsServicePort,
     G: NodeServicePort,
 > Walker<'_, 't, Tree, N, G>
 {
@@ -168,7 +168,7 @@ impl<
 impl<
     't,
     Tree: ryo_language::TreeRead,
-    N: crate::domain::node_fields::interface::NodeFields,
+    N: crate::domain::node_fields::interface::NodeFieldsServicePort,
     G: NodeServicePort,
 > SourceOrderVisitor<'t> for Walker<'_, 't, Tree, N, G>
 {
@@ -323,7 +323,7 @@ pub(in super::super) trait ModuleWriter<I, N, G> {
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node_fields::interface::NodeFields,
+    N: crate::domain::node_fields::interface::NodeFieldsServicePort,
     G: NodeServicePort,
 > ModuleWriter<I, N, G> for super::super::types::RuffPasses<I, N, G>
 {

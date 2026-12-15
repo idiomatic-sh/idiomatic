@@ -205,7 +205,7 @@ mod paths;
 include!("../../../tests/fixtures/relations/paths/expected.rs");
 ```
 
-The [registry rule](../../../../projects/ryo/tastemaker/specs/language/0.5.61/rules/external-oracles/rule.toml) rejects inline modules and redirects through `path` or `cfg_attr`. Keep the fixture folder as the key. Two fixtures can exercise one catalog relation. Rust's `extern_crate` input exercises `Defines` and has its own row set. During fixture updates, the bundle omits pinned rows. Unit cases still compile the typed answers and require valid source files.
+The [registry rule](../../../../projects/ryo/tastemaker/specs/language/0.5.65/rules/external-oracles/rule.toml) rejects inline modules and redirects through `path` or `cfg_attr`. Keep the fixture folder as the key. Two fixtures can exercise one catalog relation. Rust's `extern_crate` input exercises `Defines` and has its own row set. During fixture updates, the bundle omits pinned rows. Unit cases still compile the typed answers and require valid source files.
 
 The local proof exercises the collection contract and checks the member's expected rows. The production replay and its independent oracle remain separate obligations. An unknown sibling, a missing local proof and a constructor returning the concrete item fail separate checks.
 
@@ -256,7 +256,7 @@ Each directory has `factory.rs`, `item.rs` and `item_test.rs`. These names illus
 
 ### Comparing syntax rows
 
-Each parser adapter implements `fixtures/oracle.rs`. Its [template](../../../../projects/ryo/tastemaker/specs/language/0.5.61/templates/language-outbound-syntax-adapters-library-fixtures-oracle/template.toml) requires the same function in the completed adapter. The provider can choose the independent reference and row representations.
+Each parser adapter implements `fixtures/oracle.rs`. Its [template](../../../../projects/ryo/tastemaker/specs/language/0.5.65/templates/language-outbound-syntax-adapters-library-fixtures-oracle/template.toml) requires the same function in the completed adapter. The provider can choose the independent reference and row representations.
 
 ```rust
 pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
@@ -265,7 +265,7 @@ pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
 }
 ```
 
-The [input check](../../../../projects/ryo/tastemaker/specs/language/0.5.61/rules/oracle-inputs/rule.toml) looks for two distinct unshadowed inputs in this function. It rejects discarding them together and simple unconditional empty results. Check a known match and a deliberately incorrect row through the real comparator. Only the latter demonstrates that the comparison can report a difference.
+The [input check](../../../../projects/ryo/tastemaker/specs/language/0.5.65/rules/oracle-inputs/rule.toml) looks for two distinct unshadowed inputs in this function. It rejects discarding them together and simple unconditional empty results. Check a known match and a deliberately incorrect row through the real comparator. Only the latter demonstrates that the comparison can report a difference.
 
 ### Outbound ports and test ownership
 
@@ -391,7 +391,7 @@ The [implementation](../../../../projects/ryo/crates/languages/adapters/json/src
 
 Providers that read manifests bind additional collaborators at the same boundary. Their factory can expose a constraint such as `impl ProjectUseCase<Derived = Linked>` so the compiler can check the selected manifest readers against the provider’s model. The concrete use case stays private. The nine existing replays retain the historical `ProjectContract.primary_role` clock name so comparisons across the rename keep the same measurement.
 
-The [project forwarding rule](../../../../projects/ryo/tastemaker/specs/language/0.5.61/rules/project-construction/rule.toml) rejects a discarded or substituted input. The Rust contract requires a borrowed receipt even when no requested relation needs resolution.
+The [project forwarding rule](../../../../projects/ryo/tastemaker/specs/language/0.5.65/rules/project-construction/rule.toml) rejects a discarded or substituted input. The Rust contract requires a borrowed receipt even when no requested relation needs resolution.
 
 ```rust
 // Inside the project use case
@@ -406,25 +406,50 @@ The shared dispatcher calls the same method on unmatched requests without runnin
 
 The [shared language factory](../../../../projects/ryo/crates/languages/interface/src/factory.rs) binds one recorder. Calling `files()` consumes that binding to create a classifier. Calling `context()` on a second binding creates an observation policy. Either field can instead receive an external implementation. Each selected service gets its own recorder and the unselected constructor never runs.
 
-Every provider exposes one public function, `factory::new`. Supply the instruments, project inputs, dictionary factory and registrar. A provider with caller-selectable settings takes those values last. For example, this caller selects Python 3.7 and asks for an ordinary connection.
+Every provider exposes one public function, `factory::new`. All four inputs come from the edge. A configurable provider receives its settings through the same worker selection as its other inputs. This caller chooses Python 3.7. The worker and the registrar use the same trees and dictionaries.
 
 ```rust
+use ryo_language::ProjectInputsServicePort as _;
 use ryo_python::settings::{PythonTargetVersion, Settings};
+use ryo_table::table::interface::TableServicePort as _;
 
-let dependencies = ryo_language::ProjectDependencies {
-    files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit.clone())),
-    context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit.clone())),
-};
 let dictionaries = ryo_symbols::factory::new(kit.clone());
 let table = ryo_table::factory::new(kit.clone(), ryo_table::row_lookup::types::IndexSpare::default());
-let trees = ryo_tree::factory::new(kit.clone(), ryo_table::table::interface::TableServicePort::row_lookup(table));
+let trees = ryo_tree::factory::new(kit.clone(), table.row_lookup());
+let lookup = ryo_language::FileTrees::lookup(&trees).clone();
+let words = dictionaries.clone();
+let project = kit.clone();
+let settings = Settings::new(PythonTargetVersion::Py37);
+let selection = ryo_language::factory::new(ryo_language::WalkSelection {
+    instruments: kit.clone(),
+    project: move || ryo_language::ProjectDependencies {
+        files: ryo_language::factory::new(project.clone()).files(),
+        context: ryo_language::factory::new(project.clone()).context(),
+    },
+    worker: move |observer| ryo_language::TextRoles {
+        dictionaries: words.clone(),
+        lookup: lookup.clone(),
+        cells: ryo_language::CellsService,
+        source: (),
+        diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+        relations: settings,
+    },
+}).registration();
 let connection = ryo_python::factory::new(
-    kit, dependencies, dictionaries, &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
-    Settings::new(PythonTargetVersion::Py37),
+    kit, selection, dictionaries,
+    &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
 )?;
 ```
 
-A fixed grammar needs no settings file. When a provider has a real configuration choice, scaffold `provider-settings` at the provider root. Declare `pub mod settings;` in `src/lib.rs`. The only new file is `src/settings.rs`. The [record rule](../../../../projects/ryo/tastemaker/specs/language/0.5.61/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/tastemaker/specs/language/0.5.61/rules/settings-input/rule.toml) checks that the factory receives `settings: crate::settings::Settings` as its fifth argument. The CLI generator discovers this file and passes the provider’s default. Other callers can select a different value.
+A fixed grammar needs no settings file. For a configurable grammar, scaffold `provider-settings` and declare `pub mod settings;` in `src/lib.rs`. The [record rule](../../../../projects/ryo/tastemaker/specs/language/0.5.65/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/tastemaker/specs/language/0.5.65/rules/settings-input/rule.toml) checks the last type argument of the worker’s `TextRoles` return value in both `factory::new` and `build_walk`. A missing binding, another type in that slot or a fifth factory parameter fails TM. The caller chooses the settings value. Provider tests must prove the configured behavior.
+
+```rust
+// Both functions take dependencies: D and have these bounds.
+D: ryo_language::WalkDependenciesServicePort<I>,
+D::Worker: Fn(I) -> ryo_language::TextRoles<
+    Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings,
+> + Send + Sync + 'static,
+```
 
 The caller chooses the symbol table through the registrar. A custom `LanguageRegistration` supplies its `Table` through `symbol_table(&self)`. The same provider factory accepts either registrar. The worker uses the selected table when the query requests token spellings.
 
@@ -453,19 +478,16 @@ pub(crate) fn linked() -> Result<ryo_language::LanguageConnection, ryo_language:
 }
 ```
 
-The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.61/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
+The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.65/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
 
 ### Checked worker construction
 
 All nine providers pass a worker factory into [registration](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/service.rs). The factory captures the caller’s instruments and any parser settings. The project gets the caller’s classifier and context once. The following excerpt shows the current Python binding.
 
 ```rust
-let walk = build_walk(
-    instruments.clone(),
-    crate::domain::language::factory::new,
-    settings,
-);
-let project = build_project(instruments.clone(), dependencies);
+let project_inputs = dependencies.project();
+let walk = build_walk(instruments.clone(), dependencies);
+let project = build_project(instruments.clone(), project_inputs);
 ```
 
 The first walk supplies metadata and never parses files. Each reader owns another walk and reuses it across files. The registration instance owns recognition for both routing and detected visits. A worker with different vocabulary or parser configuration fails with `WalkError::WorkerMismatch` before parsing. The generated benchmark receives the same checked `NumberedWalk` and calls `open_typed()` once before timing. This checks the worker, opens dictionary layers and allocates scratch before any samples.
@@ -895,7 +917,7 @@ ryo_language::kinds!(@names pub(super));
 ```
 
 Use the provider's actual variants and fallback. A sibling that consumes the conversion may
-require crate visibility. The [placement rule](../../../../projects/ryo/tastemaker/specs/language/0.5.61/rules/provider-syntax-kinds/rule.toml)
+require crate visibility. The [placement rule](../../../../projects/ryo/tastemaker/specs/language/0.5.65/rules/provider-syntax-kinds/rule.toml)
 checks both declarations. The vocabulary replay checks the exact ordered names and one call
 to the service point.
 
