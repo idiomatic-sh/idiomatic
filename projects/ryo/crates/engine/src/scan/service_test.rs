@@ -34,7 +34,10 @@ use ryo_programs::{
     Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, Programs, RuleReads,
 };
 use ryo_relations::{CatalogService, TermsService, catalog::types::Relation, cells::types::FileId};
-use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as Intern}, lookup::types::{FrozenDictionary, TextBytes}};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{ColumnNumber, Count, Shape, TableError, TableFill, WorkerShare};
 use ryo_tree::LocateService;
 use std::collections::BTreeMap;
@@ -51,17 +54,14 @@ impl HostTables for TestStub {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K>(
+    fn columns(
         &self,
         _: HostedNumber,
-        _: &mut Dictionary,
-        _: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
-        K: instrumentation::Instruments,
-    {
-        Ok(())
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
+        FileRefusal,
+    > {
+        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
     }
 }
 
@@ -116,7 +116,7 @@ impl Screen for TestStub {
         _: &BoundPrograms,
         _: &[RuleOrdinal],
         _: ScreenTarget<'_>,
-        _: &mut impl Intern,
+        _: &mut Dictionary,
     ) -> Screens {
         Screens::empty()
     }
@@ -158,7 +158,7 @@ impl ScreeningPass<TestStore, LocateService<Off>, Self, Self, Off> for TestStub 
     }
 }
 impl Bind for TestStub {
-    fn bind(&self, _: &Programs, request: BindRequest<'_>, _: &mut impl Intern) -> BoundPrograms {
+    fn bind(&self, _: &Programs, request: BindRequest<'_>, _: &mut Dictionary) -> BoundPrograms {
         let entries = request
             .bindings
             .iter()
@@ -282,17 +282,20 @@ impl<K: instrumentation::Instruments> CrossFileSink<TestStore, K> for RecordingS
         self.manifests.push((file, text));
     }
 }
-impl ScanEnv for TestStub {
+struct TestEnv<D>(std::marker::PhantomData<D>);
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> ScanEnv
+    for TestEnv<D>
+{
     type Trees = ryo_tree::FileTreeFactory<Off>;
-    type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
-    type Host = Self;
-    type Project = Self;
-    type Openers = Self;
+    type Dictionaries = D;
+    type Host = TestStub;
+    type Project = TestStub;
+    type Openers = TestStub;
     type Stores = Store;
-    type ScreeningPass = Self;
-    type Run = Self;
-    type Bind = Self;
-    type PrepareScreens = Self;
+    type ScreeningPass = TestStub;
+    type Run = TestStub;
+    type Bind = TestStub;
+    type PrepareScreens = TestStub;
     type Catalog = CatalogService;
     type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
@@ -301,7 +304,10 @@ impl ScanEnv for TestStub {
     type Instruments = Off;
 }
 
-fn make_service_and_programs() -> (ScanService<TestStub>, Programs) {
+fn make_service_and_programs() -> (
+    ScanService<TestEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>>,
+    Programs,
+) {
     let stub = TestStub::default();
     let stores = Store::default();
     let locate = LocateService::new(Off);
@@ -321,12 +327,10 @@ fn make_service_and_programs() -> (ScanService<TestStub>, Programs) {
         trees: ryo_tree::FileTreeFactory::new(Off),
         instruments: Off,
     });
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let absent = dict.reserve(TextBytes::from(&b""[..]));
-    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
+    let frozen = dict_service.freeze(dict);
     (
         service,
         ryo_programs::programs(frozen, absent, Vec::new(), Vec::new()),
@@ -434,7 +438,9 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
 }
 
 fn check_worker_recovery<'s>(
-    service: &'s ScanService<TestStub>,
+    service: &'s ScanService<
+        TestEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
+    >,
     file: ScanFile<'_, TestStub, TestStub>,
     scratch: &mut ScanScratch<'s, TestStore, LocateService<Off>, TestStub, StubWorker, Off>,
     findings: &mut FileAnswers<TestStore>,
@@ -474,21 +480,38 @@ pub(crate) fn test_catalog() -> OperatorCatalogService<Off> {
 }
 
 /// Build a worker whose scalar operations and comparison share the chosen functions.
-pub(crate) fn test_kernels()
--> ryo_operators::KernelsService<ryo_operators::CompareService<Off>, Off> {
+pub(crate) fn test_kernels() -> ryo_operators::KernelsService<
+    ryo_operators::CompareService<Off>,
+    Off,
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> {
+    kernels_with(ryo_symbols::factory::new(Off))
+}
+pub(crate) fn kernels_with<D>(
+    dictionaries: D,
+) -> ryo_operators::KernelsService<ryo_operators::CompareService<Off>, Off, D>
+where
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+{
     let functions = ryo_operators::FunctionItems::all();
     let compare = ryo_operators::CompareService::new(functions.clone(), Off);
     ryo_operators::KernelsService::new(
         &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         compare,
+        dictionaries,
         Off,
     )
 }
 
 /// Prepare an engine test graph with ordinary operator recipes.
 pub(crate) fn test_prepare() -> ryo_operators::PrepareService<
-    ryo_operators::KernelsService<ryo_operators::CompareService<Off>, Off>,
+    ryo_operators::KernelsService<
+        ryo_operators::CompareService<Off>,
+        Off,
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    >,
     Off,
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
 > {
-    ryo_operators::PrepareService::new(test_kernels(), Off)
+    ryo_operators::PrepareService::new(test_kernels(), ryo_symbols::factory::new(Off), Off)
 }

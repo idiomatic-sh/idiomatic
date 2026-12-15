@@ -33,8 +33,9 @@ use ryo_relations::{
     catalog::types::{FactForm, Relation},
     description::types::{KindVocabulary, KindWord, LanguageName, RelationName},
 };
-use ryo_symbols::{DictionaryFactory, intern::interface::InternServicePort as _};
-use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes}, intern::interface::InternServicePort as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use std::borrow::Cow;
 
@@ -92,13 +93,19 @@ where
     }
 }
 
-impl<I> BindEnv for BuilderEnv<I>
+/// Bind a lowered program with the selected dictionary services.
+pub(crate) struct BindFixture<I, D, O>(std::marker::PhantomData<(I, D, O)>);
+impl<
+    I,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> BindEnv for BindFixture<I, D, O>
 where
     I: Instruments + Clone,
 {
-    type Dictionaries = DictionaryFactory<I>;
-    type Lower = LowerService<Self>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Dictionaries = D;
+    type Lower = LowerService<BuilderEnv<I>>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, O>, Off, O>;
     type Catalog = CatalogService;
     type Instruments = I;
 }
@@ -148,27 +155,68 @@ where
 }
 
 /// Builds a real `PrepareService` with `Off` instrumentation.
-pub(crate) fn prepare_service() -> PrepareService<KernelsService<CompareService<Off>, Off>, Off> {
+pub(crate) fn prepare_service() -> PrepareService<
+    KernelsService<
+        CompareService<Off>,
+        Off,
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    >,
+    Off,
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> {
+    prepare_with(ryo_symbols::factory::new(Off))
+}
+fn prepare_with<O>(words: O) -> PrepareService<KernelsService<CompareService<Off>, Off, O>, Off, O>
+where
+    O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+{
     PrepareService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            words.clone(),
             Off,
         ),
+        words,
         Off,
     )
 }
 
 /// Builds a real `BindService` backed by real `LowerService` and `PrepareService`.
-pub(crate) fn bind_service<I>(instruments: I) -> BindService<BuilderEnv<I>>
+pub(crate) fn bind_service<I>(
+    instruments: I,
+) -> BindService<
+    BindFixture<
+        I,
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    >,
+>
 where
+    I: Instruments + Clone,
+{
+    bind_with(
+        instruments.clone(),
+        ryo_symbols::factory::new(instruments),
+        ryo_symbols::factory::new(Off),
+    )
+}
+/// Bind with the scan fixture services.
+pub(crate) fn bind_with<I, D, O>(
+    instruments: I,
+    words: D,
+    kernels: O,
+) -> BindService<BindFixture<I, D, O>>
+where
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     I: Instruments + Clone,
 {
     BindService::new(
         lower_service(instruments.clone()),
-        prepare_service(),
+        prepare_with(kernels),
         CatalogService,
-        ryo_symbols::factory::new(instruments.clone()),
+        words,
         instruments,
     )
 }
@@ -289,12 +337,13 @@ pub(crate) fn intern_kind_words(
     dict: &mut ryo_symbols::intern::types::Dictionary,
     kind_names: &[&str],
 ) -> Cow<'static, [CellWord]> {
+    let dictionaries = ryo_symbols::factory::new(Off);
     Cow::Owned(
         kind_names
             .iter()
             .map(|name| {
                 CellWord::from(u64::from(u32::from(
-                    dict.intern(TextBytes::from(name.as_bytes())),
+                    dictionaries.intern(dict, TextBytes::from(name.as_bytes())),
                 )))
             })
             .collect(),
@@ -350,8 +399,9 @@ pub(crate) fn build_programs(
     rules: &[PlannedRule],
     kind_names: &[&str],
 ) -> Programs {
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let absent = dict.reserve(TextBytes::from(&b""[..]));
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
     let kind_words = intern_kind_words(&mut dict, kind_names);
     let plan = Plan {
         indices: rules
@@ -390,7 +440,7 @@ pub(crate) fn build_programs(
             emit_scope,
         ));
     }
-    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let frozen = dict_service.freeze(dict);
     ryo_programs::load::service::programs(frozen, absent, vec![plan], entries)
 }
 

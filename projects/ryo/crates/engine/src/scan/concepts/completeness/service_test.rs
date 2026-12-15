@@ -12,7 +12,12 @@ use ryo_operators::{
     RenderRequest, RenderRows, Resources, Run, RunPhase, StepScope, TextCarriage,
 };
 use ryo_relations::cells::types::FileId;
-use ryo_symbols::{intern::types::Dictionary, lookup::{types::{FrozenDictionary, TextBytes, TextId}, interface::LookupServicePort as _}};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
@@ -90,12 +95,15 @@ impl RenderRows for DummyRender {
     }
 }
 
-struct DummyResources {
+struct DummyResources<D> {
+    dictionaries: D,
     dict: Dictionary,
     absent: TextId,
 }
 
-impl Resources for DummyResources {
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Resources
+    for DummyResources<D>
+{
     type Instruments = Off;
     type Render<'a> = DummyRender;
     fn path(&self, _file: CellWord) -> TextBytes<'_> {
@@ -112,6 +120,15 @@ impl Resources for DummyResources {
     }
     fn source(&self) -> OpenFileBytes<'_> {
         OpenFileBytes::from(&b""[..])
+    }
+    fn words(&self) -> &Dictionary {
+        &self.dict
+    }
+    fn find_word(&self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextLookup {
+        self.dictionaries.find(&self.dict, text)
+    }
+    fn intern_word(&mut self, text: TextBytes<'_>) -> TextId {
+        self.dictionaries.intern(&mut self.dict, text)
     }
     fn symbols(&mut self) -> &mut Dictionary {
         &mut self.dict
@@ -236,11 +253,8 @@ fn two_input_program(
         },
     );
     let kernels = crate::scan::service_test::test_kernels();
-    let prepare = PrepareService::new(kernels, Off);
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let prepare = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off);
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     (plan, left, right, top)
 }
@@ -265,10 +279,8 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
         run_rows: vec![(1_u64, 10_u64), (2_u64, 20_u64)],
     };
     let mut resources = DummyResources {
-        dict: ryo_symbols::intern::interface::InternServicePort::layer(
-            &ryo_symbols::factory::new(Off),
-            &FrozenDictionary::default(),
-        ),
+        dictionaries: ryo_symbols::factory::new(Off),
+        dict: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         absent: TextId::from(0_u32),
     };
     let incomplete = [IncompleteRead {
@@ -346,7 +358,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
     );
     let reached = reachable_partials(&plan, anti, |node| to_proof(node == left));
     assert!(reached.is_empty());
-    let _count = resources.dict.count();
+    let _count = ryo_symbols::factory::new(Off).count(&resources.dict);
 }
 
 #[test]
@@ -362,10 +374,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         output: Vec::new(),
     });
     let (plan, _left, right, as_of_node) = two_input_program(&as_of_call, StepScope::CrossFile);
-    let dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let factory = Store::default();
     let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let runner = RecordingRunner {
@@ -377,6 +386,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         after_last_file: true,
     };
     let mut resources = DummyResources {
+        dictionaries: ryo_symbols::factory::new(Off),
         dict,
         absent: TextId::from(0_u32),
     };

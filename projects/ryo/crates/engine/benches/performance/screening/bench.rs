@@ -23,6 +23,7 @@ use ryo_relations::{
     catalog::types::{Expansions, Relation},
     description::types::{KindVocabulary, LanguageName},
 };
+use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_tree::Presence;
 use std::marker::PhantomData;
 
@@ -73,17 +74,14 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
     }
 }
 
-/// Production [`BindEnv`] over measuring adapter `I`.
-pub(crate) struct BenchBindEnv<I>(PhantomData<I>);
-impl<I> BindEnv for BenchBindEnv<I>
-where
-    I: Instruments,
-{
+/// Keep planning outside the measurement while recording literal preparation on the selected worker.
+pub(crate) struct BenchBindEnv<O, D>(PhantomData<(O, D)>);
+impl<O: Words<Instruments = Off>, D: Words> BindEnv for BenchBindEnv<O, D> {
     type Lower = LowerService<BenchLowerEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Catalog = CatalogService;
-    type Dictionaries = ryo_symbols::DictionaryFactory<I>;
-    type Instruments = I;
+    type Dictionaries = O;
+    type Instruments = Off;
 }
 
 /// Builds the production [`LowerService`].
@@ -126,35 +124,37 @@ pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
     .lower()
 }
 
-/// Builds the production [`BindService`] over `kit`.
-pub(crate) fn build_binder<I>(kit: I) -> BindService<BenchBindEnv<I>>
+/// Bind without measuring the planner. Literal interning belongs to the caller’s dictionary worker.
+pub(crate) fn build_binder<O, D>(words: O, literals: D) -> BindService<BenchBindEnv<O, D>>
 where
-    I: Instruments,
+    O: Words<Instruments = Off>,
+    D: Words,
 {
     let prepare = PrepareService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            literals.clone(),
             Off,
         ),
+        literals,
         Off,
     );
-    BindService::new(
-        build_lower(),
-        prepare,
-        CatalogService,
-        ryo_symbols::factory::new(kit.clone()),
-        kit,
-    )
+    BindService::new(build_lower(), prepare, CatalogService, words, Off)
 }
 
 /// Builds the production [`RunService`].
-pub(crate) fn build_run_service()
--> RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off> {
+pub(crate) fn build_run_service<O>(
+    words: O,
+) -> RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off>, Off>
+where
+    O: Words<Instruments = Off>,
+{
     RunService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            words,
             Off,
         ),
         StopsService::new(ryo_operators::FunctionItems::all(), Off),
@@ -227,11 +227,12 @@ where
 }
 
 /// Production [`ScreenEnv`] wired over measuring adapter `I`.
-pub(crate) struct BenchScreenEnv<I>(PhantomData<I>);
-impl<I> ScreenEnv for BenchScreenEnv<I>
+pub(crate) struct BenchScreenEnv<I, D>(PhantomData<(I, D)>);
+impl<I, D: Words<Instruments = I>> ScreenEnv for BenchScreenEnv<I, D>
 where
     I: Instruments,
 {
+    type Dictionaries = D;
     type Price = BenchPrice<I>;
     type Clauses = ClausesService<I>;
     type WitnessRun = WitnessRunService<I>;
@@ -256,11 +257,13 @@ where
 }
 
 /// Builds the production [`ScreenService`] over measuring adapter `kit`.
-pub(crate) fn build_screen_service<I>(
+pub(crate) fn build_screen_service<I, D>(
+    dictionaries: D,
     kit: I,
-    exact: <BenchScreenEnv<I> as ScreenEnv>::Exact,
-) -> ScreenService<BenchScreenEnv<I>>
+    exact: <BenchScreenEnv<I, D> as ScreenEnv>::Exact,
+) -> ScreenService<BenchScreenEnv<I, D>>
 where
+    D: Words<Instruments = I>,
     I: Instruments,
 {
     let (price, clauses, witness) = (
@@ -269,6 +272,7 @@ where
         WitnessRunService::new(kit.clone()),
     );
     ScreenService::new(ScreenParts {
+        dictionaries,
         price,
         clauses,
         witness_run: witness,

@@ -36,7 +36,9 @@ use ryo_plan::{
 };
 use ryo_programs::Programs;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_symbols::{intern::interface::{InternServicePort as _, InternServicePort as _}, lookup::types::{FrozenDictionary, TextBytes}};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{ColumnName, ColumnNumber, Count, PackTables, WorkerShare};
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
@@ -217,8 +219,9 @@ fn build_split_select_programs() -> Programs {
         scopes,
     };
     let relations = [catalog_plan_relation(Relation::Function)];
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let absent = dict.reserve(TextBytes::from(&b""[..]));
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
     let kind_words = intern_kind_words(&mut dict, &KIND_NAMES);
     let mut logical = ryo_operators::logical_program();
     let frontier = PlanInput::Frontier(FrontierPlace {
@@ -267,7 +270,7 @@ fn build_split_select_programs() -> Programs {
         &relations,
         StepScope::CrossFile,
     );
-    let frozen = ryo_symbols::freeze(dict);
+    let frozen = dict_service.freeze(dict);
     ryo_programs::programs(frozen, absent, vec![plan], vec![entry])
 }
 
@@ -276,7 +279,7 @@ fn scan_rows_into_handover(
     programs: &Programs,
     path: SourcePath<'_>,
     bytes: &[u8],
-) -> Handover<Store, Off> {
+) -> Handover<Store> {
     let scan_svc = scan_service(Off);
     let (reqs, conn) = (
         ScreenRequirements::for_programs(programs),
@@ -333,7 +336,7 @@ fn scan_rows_into_handover(
         request: RequestPlace::from(0_u32),
     }];
     {
-        let mut sink = handover.file();
+        let mut sink = svc.file(&mut handover);
         scan_svc
             .scan(
                 ScanFile {
@@ -418,7 +421,7 @@ fn cross_file_carried_population_allocations_do_not_scale_with_row_count_across_
         rows: RowKeeping::EveryRow,
     }];
 
-    let measure = |mut handover: Handover<Store, Off>, bytes: &[u8]| -> u64 {
+    let measure = |mut handover: Handover<Store>, bytes: &[u8]| -> u64 {
         let req_files = [RequestFile::Read {
             file: FileId::from(0_u32),
             path,

@@ -5,7 +5,6 @@ use crate::program_builder::linked_language;
 use crate::recorder::PointLog;
 use crate::scan_builder::{
     DemoHost, DemoProjectTables, DemoScanEnv, RecordingSink, make_scan_binding, make_scan_file,
-    scan_service,
 };
 use crate::screen_fixture::{available_offer, demo_fields, demo_kinds, screen_language};
 use crate::subject::{
@@ -35,9 +34,14 @@ pub(crate) struct ScanHarnessSpec<'a> {
 }
 
 /// Active worker handle yielded by `with_scan_worker`.
-pub(crate) struct ScanSession<'s, 'a> {
-    pub service: &'s ScanService<DemoScanEnv<PointLog>>,
-    pub scratch: <ScanService<DemoScanEnv<PointLog>> as ScanWorkers>::Scratch<'s>,
+pub(crate) struct ScanSession<
+    's,
+    'a,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
+    O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
+> {
+    pub service: &'s ScanService<DemoScanEnv<PointLog, D, O>>,
+    pub scratch: <ScanService<DemoScanEnv<PointLog, D, O>> as ScanWorkers>::Scratch<'s>,
     pub places: &'a [BindingPlace],
     pub sink: &'a mut RecordingSink,
     pub paths: &'a [SourcePath<'a>],
@@ -45,7 +49,11 @@ pub(crate) struct ScanSession<'s, 'a> {
     pub root: RootPath,
 }
 
-impl ScanSession<'_, '_> {
+impl<
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
+    O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
+> ScanSession<'_, '_, D, O>
+{
     /// Scans an available claimed file and returns `(outcome, answers)`.
     pub(crate) fn scan_claimed(
         &mut self,
@@ -124,11 +132,16 @@ pub(crate) fn enabled_rule(
 }
 
 /// Runs `body` inside an opened `ScanService` worker for `spec`, closing the worker on exit.
-pub(crate) fn with_scan_worker<F>(log: &PointLog, spec: &ScanHarnessSpec<'_>, body: F)
-where
-    F: FnOnce(&mut ScanSession<'_, '_>),
+pub(crate) fn with_scan_worker<F, D, O>(
+    service: &ScanService<DemoScanEnv<PointLog, D, O>>,
+    log: &PointLog,
+    spec: &ScanHarnessSpec<'_>,
+    body: F,
+) where
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
+    O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
+    F: FnOnce(&mut ScanSession<'_, '_, D, O>),
 {
-    let service = scan_service(log.clone());
     let (reqs, conn) = (
         ScreenRequirements::for_programs(spec.programs),
         demo_connection("alpha", log.clone()),
@@ -184,7 +197,7 @@ where
     );
     let mut sink = RecordingSink::default();
     let mut session = ScanSession {
-        service: &service,
+        service,
         scratch,
         places: &places,
         sink: &mut sink,
@@ -206,52 +219,49 @@ impl crate::subject::HostTables for LargeTextHost {
     fn shapes(&self) -> &[ryo_table::Shape] {
         &self.shapes
     }
-    fn fill<W, K>(
+    fn columns(
         &self,
         relation: ryo_operators::HostedNumber,
-        words: &mut ryo_language::Dictionary,
-        fill: &mut W,
-    ) -> Result<(), crate::subject::FileRefusal>
-    where
-        W: ryo_language::TableFill,
-        K: instrumentation::Instruments,
-    {
-        use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::TextBytes};
-        use ryo_table::CellWord;
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = ryo_engine::HostValue<'_>>>,
+        crate::subject::FileRefusal,
+    > {
         if relation != ryo_operators::HostedNumber::from(0_u32) {
             return Err(crate::subject::FileRefusal::Operator(
                 ryo_operators::OperatorFault::MissingInput,
             ));
         }
-        let mut col = fill.take();
-        for entry in &self.entries {
-            let id = words.intern(TextBytes::from(entry.as_bytes()));
-            col.push(CellWord::from(u64::from(u32::from(id))));
-        }
-        fill.column(col);
-        Ok(())
+        Ok(std::iter::once(self.entries.iter().map(|entry| {
+            ryo_engine::HostValue::Text(ryo_symbols::lookup::types::TextBytes::from(
+                entry.as_bytes(),
+            ))
+        })))
     }
 }
 
 /// Opener for large text scans.
-pub(crate) struct HostOpeners {
+pub(crate) struct HostOpeners<
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
+> {
     walk: std::sync::Arc<
         ryo_language::NumberedWalk<
-            crate::walk_fixture::DemoWalkFactory<instrumentation::Off>,
+            crate::walk_fixture::DemoWalkFactory<instrumentation::Off, D>,
             instrumentation::Off,
-            ryo_symbols::DictionaryFactory<instrumentation::Off>,
+            D,
             ryo_language::SymbolTableService,
         >,
     >,
 }
 
-impl crate::subject::WholeFileOpeners for HostOpeners {
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>>
+    crate::subject::WholeFileOpeners for HostOpeners<D>
+{
     type Instruments = instrumentation::Off;
     type Reader<'s> = ryo_language::TypedWalkReader<
         's,
-        crate::walk_fixture::DemoWalkFactory<instrumentation::Off>,
+        crate::walk_fixture::DemoWalkFactory<instrumentation::Off, D>,
         instrumentation::Off,
-        ryo_symbols::DictionaryFactory<instrumentation::Off>,
+        D,
         ryo_language::SymbolTableService,
     >;
 
@@ -261,27 +271,31 @@ impl crate::subject::WholeFileOpeners for HostOpeners {
 }
 
 /// `ScanEnv` wired to [`LargeTextHost`].
-pub(crate) struct HostScanEnv;
-impl crate::subject::ScanEnv for HostScanEnv {
+pub(crate) struct HostScanEnv<D>(std::marker::PhantomData<fn() -> D>);
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>>
+    crate::subject::ScanEnv for HostScanEnv<D>
+{
     type Host = LargeTextHost;
     type Project = DemoProjectTables;
     type Stores = Store;
     type Locate = ryo_tree::LocateService<instrumentation::Off>;
-    type Openers = HostOpeners;
+    type Openers = HostOpeners<D>;
     type ScreeningPass = crate::subject::ScreeningPassService<
-        crate::scan_builder::DemoPassEnv<instrumentation::Off>,
+        crate::scan_builder::DemoPassEnv<instrumentation::Off, D>,
     >;
     type Run = ryo_operators::RunService<
         ryo_operators::KernelsService<
             ryo_operators::CompareService<instrumentation::Off>,
             instrumentation::Off,
+            D,
         >,
         ryo_operators::StopsService<instrumentation::Off>,
         instrumentation::Off,
     >;
-    type Bind = ryo_programs::BindService<crate::program_builder::BuilderEnv<instrumentation::Off>>;
+    type Bind =
+        ryo_programs::BindService<crate::program_builder::BindFixture<instrumentation::Off, D, D>>;
     type PrepareScreens = crate::subject::ScreenService<
-        crate::screen_fixture::RecordedScreenEnv<instrumentation::Off>,
+        crate::screen_fixture::RecordedScreenEnv<instrumentation::Off, D>,
     >;
     type Catalog = ryo_relations::CatalogService;
     type Terms = ryo_relations::TermsService;
@@ -289,7 +303,7 @@ impl crate::subject::ScanEnv for HostScanEnv {
     type Symbols = ryo_language::SymbolTableService;
     type Instruments = instrumentation::Off;
     type Trees = ryo_tree::FileTreeFactory<instrumentation::Off>;
-    type Dictionaries = ryo_symbols::DictionaryFactory<instrumentation::Off>;
+    type Dictionaries = D;
 }
 
 /// Builds a 320-entry `LargeTextHost` and its 1-column `Symbol` shape.
@@ -310,9 +324,13 @@ pub(crate) fn build_large_text_host() -> (ryo_table::Shape, LargeTextHost) {
 }
 
 /// Builds a `ScanService<HostScanEnv>` wired to `DemoWalkFactory`.
-pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
-    use crate::program_builder::bind_service;
-    use crate::screen_fixture::screen_service;
+pub(crate) fn build_host_scan_service() -> ScanService<
+    HostScanEnv<
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
+    >,
+> {
+    use crate::program_builder::bind_with;
+    use crate::screen_fixture::screen_with;
     use crate::subject::{ScanParts, ScreeningPassService};
     use crate::walk_fixture::DemoWalkFactory;
     use instrumentation::Off;
@@ -327,19 +345,29 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
     ScanService::new(ScanParts {
         trees: ryo_tree::FileTreeFactory::new(Off),
         dictionaries: ryo_symbols::factory::new(Off),
-        pass: ScreeningPassService::new(screen_service(Off), SymbolTableService, Off),
+        pass: ScreeningPassService::new(
+            screen_with(Off, ryo_symbols::factory::new(Off)),
+            SymbolTableService,
+            ryo_symbols::factory::new(Off),
+            Off,
+        ),
         run: RunService::new(
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                ryo_symbols::factory::new(Off),
                 Off,
             ),
             StopsService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
         stores: Store::default(),
-        bind: bind_service(Off),
-        prepare_screens: screen_service(Off),
+        bind: bind_with(
+            Off,
+            ryo_symbols::factory::new(Off),
+            ryo_symbols::factory::new(Off),
+        ),
+        prepare_screens: screen_with(Off, ryo_symbols::factory::new(Off)),
         locate: LocateService::new(Off),
         catalog: CatalogService,
         terms: TermsService,
@@ -348,7 +376,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
         openers: HostOpeners {
             walk: Arc::new(
                 NumberedWalk::try_from((
-                    DemoWalkFactory(Off),
+                    DemoWalkFactory(Off, ryo_symbols::factory::new(Off)),
                     ryo_symbols::factory::new(Off),
                     || SymbolTableService,
                     Off,

@@ -71,7 +71,7 @@ pub(crate) fn scan_file_into_handover<I>(
     paths: &[SourcePath<'_>],
     file_id: u32,
     bytes: &[u8],
-) -> Handover<CrossFileStore, I>
+) -> Handover<CrossFileStore>
 where
     I: instrumentation::Instruments,
 {
@@ -128,7 +128,7 @@ where
         request: RequestPlace::from(0_u32),
     }];
     {
-        let mut sink = handover.file();
+        let mut sink = svc.file(&mut handover);
         scan_svc
             .scan(
                 ScanFile {

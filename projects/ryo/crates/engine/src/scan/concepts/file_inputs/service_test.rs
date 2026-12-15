@@ -1,7 +1,7 @@
 //! Unit tests for `FileInputs` (`ScreenFile` + `PlanInputs`, native tree extent regression,
 //! refused/partial/malformed fills) and `FileResources` (`Resources` + `RenderRows`).
 
-use super::service::fill_catalog_relation;
+use super::service::CatalogWords;
 use super::types::{
     CatalogFillRequest, FileFactCache, FileInputs, FileResources, FillTiming, LazyFillState,
     LentProvider, RelationCoverage, RunWordsView,
@@ -33,7 +33,12 @@ use ryo_relations::{
     cells::types::FileId, description::types::LanguageName, row_writer::types::Missing,
     terms::types::AbsenceCause,
 };
-use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as _}, lookup::{types::{FrozenDictionary, TextBytes, TextId}, interface::LookupServicePort as _}};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, Position, RowCount, RowNumber,
     StoreFactory as _, StoredRead as _, TableColumns as _, TableFill, Tables as _, WorkerShare,
@@ -42,12 +47,15 @@ use ryo_tree::{FileTree, TreeWrite as _};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-struct CountingFacts {
+struct CountingFacts<D> {
+    dictionaries: D,
     fills: usize,
     rendered_text: &'static [u8],
 }
 
-impl FactSource for CountingFacts {
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> FactSource
+    for CountingFacts<D>
+{
     type Instruments = Off;
     fn completeness(&self) -> FileCompleteness {
         FileCompleteness {
@@ -67,7 +75,9 @@ impl FactSource for CountingFacts {
             let mut col = out.take();
             let val = match kind {
                 CellKind::Symbol => {
-                    let id = words.intern(TextBytes::from(&b"sym"[..]));
+                    let id = self
+                        .dictionaries
+                        .intern(words, TextBytes::from(&b"sym"[..]));
                     CellWord::from(u64::from(u32::from(id)))
                 }
                 CellKind::File
@@ -97,7 +107,9 @@ impl FactSource for CountingFacts {
         _request: RenderRequest<'_>,
         words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
-        let id = words.intern(TextBytes::from(self.rendered_text));
+        let id = self
+            .dictionaries
+            .intern(words, TextBytes::from(self.rendered_text));
         Ok(RenderOutcome::Rendered(id))
     }
 }
@@ -166,13 +178,11 @@ impl FactSource for ModeFacts {
 
 #[test]
 fn screen_and_plan_inputs_share_one_fill_per_relation() {
-    let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let (mut buffers, reader_store) = file_stores();
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
     let mut facts = CountingFacts {
+        dictionaries: ryo_symbols::factory::new(Off),
         fills: 0_usize,
         rendered_text: b"rendered",
     };
@@ -202,6 +212,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let hosted = BTreeMap::new();
 
     let inputs = FileInputs {
+        catalog_words: &CatalogWords::new(ryo_symbols::factory::new(Off)),
         file: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
         source: FileBytes::from(&b"abc"[..]),
@@ -265,6 +276,7 @@ fn file_resources_renders_and_translates_by_spelling() {
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
     let mut facts = CountingFacts {
+        dictionaries: ryo_symbols::factory::new(Off),
         fills: 0_usize,
         rendered_text: b"fmt(x)",
     };
@@ -272,6 +284,7 @@ fn file_resources_renders_and_translates_by_spelling() {
     let file_words_cell = RefCell::new(&mut file_words);
     let paths = [SourcePath::from("src/file.src")];
     let mut resources = FileResources {
+        dictionaries: &ryo_symbols::factory::new(Off),
         symbols: &mut run_words,
         paths: &paths,
         absent: TextId::from(0_u32),
@@ -305,7 +318,7 @@ fn file_resources_renders_and_translates_by_spelling() {
         panic!("expected rendered outcome");
     };
     assert_eq!(
-        resources.symbols().text(run_id),
+        ryo_symbols::factory::new(Off).text(&*resources.symbols(), run_id),
         TextBytes::from(&b"fmt(x)"[..])
     );
 }
@@ -314,7 +327,8 @@ fn file_resources_renders_and_translates_by_spelling() {
 fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
     let mut dict = fresh_words();
     let paths = [SourcePath::from("src/main.txt")];
-    let mut resources = FileResources::<NoFactSource, Off> {
+    let mut resources = FileResources::<NoFactSource, _> {
+        dictionaries: &ryo_symbols::factory::new(Off),
         symbols: &mut dict,
         paths: &paths,
         absent: TextId::from(0_u32),
@@ -350,10 +364,7 @@ fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
 )]
 #[test]
 fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure() {
-    let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let (mut buffers, reader_store) = file_stores();
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
     let snapshot = CatalogSnapshot::capture(&CatalogService);
@@ -400,9 +411,11 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
             facts: &cache,
             timing: FillTiming::Lazy,
         };
-        let outcome = fill_catalog_relation(&fill_req, &mut buffers, &mut run_words);
+        let catalog_words = CatalogWords::new(ryo_symbols::factory::new(Off));
+        let outcome = catalog_words.fill_catalog_relation(&fill_req, &mut buffers, &mut run_words);
         let refusal_cell = RefCell::new(None);
-        let inputs = FileInputs::<_, ModeFacts, Off> {
+        let inputs = FileInputs::<_, ModeFacts, Off, _> {
+            catalog_words: &catalog_words,
             file: FileId::from(0_u32),
             path: SourcePath::from("a.src"),
             source: FileBytes::from(&b""[..]),
@@ -508,7 +521,7 @@ fn prepare_supply_tree_plan(
         },
     );
     let kernels = crate::scan::service_test::test_kernels();
-    let prepare = PrepareService::new(kernels, Off);
+    let prepare = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off);
     let plan = prepare.prepare(&logical, &[], dict).expect("prepare");
     // `ryo_programs::bind` sets `inputs[0] = InputSource::Absent` for `SyntaxTree` with `Supply::Tree`.
     let bound = ryo_programs::bound_programs(
@@ -522,14 +535,12 @@ fn prepare_supply_tree_plan(
 
 #[test]
 fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() {
-    let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let (mut buffers, reader_store) = file_stores();
     let mut dict = fresh_words();
-    let absent = dict.reserve(TextBytes::from(&b""[..]));
-    let root_kind = dict.intern(TextBytes::from(&b"root"[..]));
-    let tok_kind = dict.intern(TextBytes::from(&b"ident"[..]));
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let absent = dictionaries.reserve(&mut dict, TextBytes::from(&b""[..]));
+    let root_kind = dictionaries.intern(&mut dict, TextBytes::from(&b"root"[..]));
+    let tok_kind = dictionaries.intern(&mut dict, TextBytes::from(&b"ident"[..]));
     let kind_words = [
         CellWord::from(u64::from(u32::from(root_kind))),
         CellWord::from(u64::from(u32::from(tok_kind))),
@@ -552,7 +563,8 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     let hosted = BTreeMap::new();
     let view_dict = fresh_words();
 
-    let mut file_inputs = FileInputs::<_, NoFactSource, Off> {
+    let mut file_inputs = FileInputs::<_, NoFactSource, Off, _> {
+        catalog_words: &CatalogWords::new(ryo_symbols::factory::new(Off)),
         file: FileId::from(0_u32),
         path: SourcePath::from("src/tree.src"),
         source: FileBytes::from(&b"foo"[..]),
@@ -592,7 +604,8 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     ));
 
     let paths = [SourcePath::from("src/tree.src")];
-    let mut resources = FileResources::<NoFactSource, Off> {
+    let mut resources = FileResources::<NoFactSource, _> {
+        dictionaries: &ryo_symbols::factory::new(Off),
         symbols: &mut dict,
         paths: &paths,
         absent,
@@ -693,14 +706,12 @@ fn build_embedded_expansion_tree_and_bound(
 
 #[test]
 fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
-    let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let (mut buffers, reader_store) = file_stores();
     let mut dict = fresh_words();
-    let absent = dict.reserve(TextBytes::from(&b""[..]));
-    let root_kind = dict.intern(TextBytes::from(&b"root"[..]));
-    let tok_kind = dict.intern(TextBytes::from(&b"ident"[..]));
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let absent = dictionaries.reserve(&mut dict, TextBytes::from(&b""[..]));
+    let root_kind = dictionaries.intern(&mut dict, TextBytes::from(&b"root"[..]));
+    let tok_kind = dictionaries.intern(&mut dict, TextBytes::from(&b"ident"[..]));
     let kind_words = [
         CellWord::from(u64::from(u32::from(root_kind))),
         CellWord::from(u64::from(u32::from(tok_kind))),
@@ -722,7 +733,8 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         BTreeMap::new(),
         fresh_words(),
     );
-    let mut file_inputs = FileInputs::<_, NoFactSource, Off> {
+    let mut file_inputs = FileInputs::<_, NoFactSource, Off, _> {
+        catalog_words: &CatalogWords::new(ryo_symbols::factory::new(Off)),
         file: FileId::from(0_u32),
         path: SourcePath::from("src/macro.src"),
         source: FileBytes::from(&b"foo"[..]),
@@ -765,7 +777,8 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         NativeExtent::Own
     ));
     let paths = [SourcePath::from("src/macro.src")];
-    let mut resources = FileResources::<NoFactSource, Off> {
+    let mut resources = FileResources::<NoFactSource, _> {
+        dictionaries: &ryo_symbols::factory::new(Off),
         symbols: &mut dict,
         paths: &paths,
         absent,
@@ -796,9 +809,13 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
 }
 
 /// Fake `FactSource` that narrows to 1 row on `Demand::Key` and writes 3 rows on whole demand.
-struct KeySensitiveFacts;
+struct KeySensitiveFacts<D> {
+    dictionaries: D,
+}
 
-impl FactSource for KeySensitiveFacts {
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> FactSource
+    for KeySensitiveFacts<D>
+{
     type Instruments = Off;
     fn completeness(&self) -> FileCompleteness {
         FileCompleteness {
@@ -822,7 +839,9 @@ impl FactSource for KeySensitiveFacts {
             let mut col = out.take();
             let val = match kind {
                 CellKind::Symbol => {
-                    let id = words.intern(TextBytes::from(&b"fn_a"[..]));
+                    let id = self
+                        .dictionaries
+                        .intern(words, TextBytes::from(&b"fn_a"[..]));
                     CellWord::from(u64::from(u32::from(id)))
                 }
                 CellKind::File
@@ -870,13 +889,12 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
         vec![InputSource::Filled(rel)],
         Vec::new(),
     );
-    let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let (mut buffers, reader_store) = file_stores();
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
-    let mut facts = KeySensitiveFacts;
+    let mut facts = KeySensitiveFacts {
+        dictionaries: ryo_symbols::factory::new(Off),
+    };
     let facts_cell = RefCell::new(&mut facts);
     let file_words_cell = RefCell::new(&mut file_words);
     let word_cache_cell = RefCell::new(WordTranslationCache::default());
@@ -889,6 +907,7 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
     let view_dict = fresh_words();
 
     let mut inputs = FileInputs {
+        catalog_words: &CatalogWords::new(ryo_symbols::factory::new(Off)),
         file: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
         source: FileBytes::from(&b"abc"[..]),
@@ -966,17 +985,15 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
         vec![InputSource::Filled(rel)],
         Vec::new(),
     );
-    let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let (mut buffers, reader_store) = file_stores();
     let mut run_words = fresh_words();
     let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
     let hosted = BTreeMap::new();
     let walk = LanguageWalkSnapshot::default();
     let view_dict = fresh_words();
     let missing_cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
-    let mut missing_inputs = FileInputs::<_, KeySensitiveFacts, Off> {
+    let mut missing_inputs = FileInputs::<_, NoFactSource, Off, _> {
+        catalog_words: &CatalogWords::new(ryo_symbols::factory::new(Off)),
         file: FileId::from(0_u32),
         path: SourcePath::from("missing.src"),
         source: FileBytes::from(&b""[..]),
@@ -1025,12 +1042,15 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
 /// Fake `FactSource` that records the `Demand` it receives and populates only demanded columns
 /// with real sentinel values (leaving unrequested non-node columns zeroed), proving that shared
 /// tables are never under-filled when multiple rules read different column subsets.
-struct ColumnAwareFacts {
+struct ColumnAwareFacts<D> {
+    dictionaries: D,
     /// Demands observed across `fill` calls.
     seen_demands: Vec<Demand>,
 }
 
-impl FactSource for ColumnAwareFacts {
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> FactSource
+    for ColumnAwareFacts<D>
+{
     type Instruments = Off;
     fn completeness(&self) -> FileCompleteness {
         FileCompleteness {
@@ -1059,8 +1079,12 @@ impl FactSource for ColumnAwareFacts {
             let val = if is_demanded(idx) {
                 match kind {
                     CellKind::Symbol => {
-                        let _sentinel = words.intern(TextBytes::from(&b"sentinel"[..]));
-                        let id = words.intern(TextBytes::from(&b"fn_real"[..]));
+                        let _sentinel = self
+                            .dictionaries
+                            .intern(words, TextBytes::from(&b"sentinel"[..]));
+                        let id = self
+                            .dictionaries
+                            .intern(words, TextBytes::from(&b"fn_real"[..]));
                         CellWord::from(u64::from(u32::from(id)))
                     }
                     CellKind::Node => CellWord::from((7_u64 << 32_u32) | 1_u64),
@@ -1163,14 +1187,13 @@ fn fill_two_rules_with_incoming(
     incoming: &Demand,
     cols_rule_b: &[ColumnNumber],
 ) -> ([u64; 16], usize, Vec<Demand>) {
-    let factory = Store::default();
-    let mut buffers =
-        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let (mut buffers, reader_store) = file_stores();
     let mut run_words = fresh_words();
-    let _reserved_zero = run_words.intern(TextBytes::from(&b"reserved_zero"[..]));
+    let _reserved_zero = ryo_symbols::factory::new(Off)
+        .intern(&mut run_words, TextBytes::from(&b"reserved_zero"[..]));
     let mut file_words = fresh_words();
     let mut facts = ColumnAwareFacts {
+        dictionaries: ryo_symbols::factory::new(Off),
         seen_demands: Vec::new(),
     };
     let facts_cell = RefCell::new(&mut facts);
@@ -1186,6 +1209,7 @@ fn fill_two_rules_with_incoming(
     let cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
     let view_dict = fresh_words();
     let mut inputs = FileInputs {
+        catalog_words: &CatalogWords::new(ryo_symbols::factory::new(Off)),
         file: FileId::from(7_u32),
         path: SourcePath::from("a.src"),
         source: FileBytes::from(&b"abc"[..]),
@@ -1357,8 +1381,13 @@ fn reset_clears_unavailable_relations_and_lazy_failures_before_reusing_a_worker(
 }
 
 fn fresh_words() -> Dictionary {
-    ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    )
+    ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default())
+}
+
+fn file_stores() -> (ryo_operators::FileBuffers<Store>, Store) {
+    let factory = Store::default();
+    let buffers =
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    (buffers, reader_store)
 }

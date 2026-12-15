@@ -41,11 +41,12 @@ use ryo_operators::{
 use ryo_programs::BoundEmit;
 use ryo_relations::{CatalogService, cells::types::FileId};
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextId;
 
-use ryo_symbols::{intern::types::Dictionary, lookup::types::{FrozenDictionary, TextId}};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount,
-    Shape, ShapeColumn, StoreFactory as _, TableFill, TableWrite as _, Tables as _, WorkerShare,
+    Shape, ShapeColumn, StoreFactory as _, TableWrite as _, Tables as _, WorkerShare,
 };
 use ryo_tree::LocateService;
 use std::path::Path;
@@ -58,17 +59,14 @@ impl HostTables for NoHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K>(
+    fn columns(
         &self,
         _: HostedNumber,
-        _: &mut Dictionary,
-        _: &mut W,
-    ) -> Result<(), FileRefusal>
-    where
-        W: TableFill,
-        K: instrumentation::Instruments,
-    {
-        Ok(())
+    ) -> Result<
+        impl Iterator<Item = impl ExactSizeIterator<Item = crate::HostValue<'_>>>,
+        FileRefusal,
+    > {
+        Ok(std::iter::empty::<std::iter::Empty<crate::HostValue<'_>>>())
     }
 }
 
@@ -181,7 +179,7 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
     let answer_words = AnswerWords::new();
     let empty_path_ids = FxHashMap::default();
     let shard_paths = ShardPaths::borrowing(&[], &empty_path_ids);
-    let req = PublishRequest::<TestStore, Off> {
+    let req = PublishRequest::<TestStore> {
         plan: &plan,
         emit: &emit,
         rows: RowKeeping::EveryRow,
@@ -398,10 +396,7 @@ fn build_one_block_joined(stores: &Store) -> JoinedHandovers<TestStore> {
     joined
 }
 
-fn build_release_tracker(
-    inv: &[FilePath],
-    joined: &JoinedHandovers<TestStore>,
-) -> ReaderTracker {
+fn build_release_tracker(inv: &[FilePath], joined: &JoinedHandovers<TestStore>) -> ReaderTracker {
     let file0 = FileId::from(0_u32);
     let items = [
         ReaderItem {

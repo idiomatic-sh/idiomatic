@@ -157,7 +157,7 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
         },
     );
     let kernels = crate::scan::service_test::test_kernels();
-    let prepare = PrepareService::new(kernels, Off);
+    let prepare = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off);
     let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
         &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
@@ -176,7 +176,12 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
         StopsService::new(ryo_operators::FunctionItems::all(), Off),
         Off,
     );
-    let eval_svc = RuleEvalService::new(runner_svc, crate::scan::service_test::test_catalog(), Off);
+    let eval_svc = RuleEvalService::new(
+        runner_svc,
+        crate::scan::service_test::test_catalog(),
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
     let built =
         eval_svc.build_incomplete_reads(&plan, anti, &snapshot, file, Presence::Absent, &partials);
     assert_eq!(built.len(), 1_usize);
@@ -241,7 +246,7 @@ fn prepare_antijoin_plan(right_input: PlanInput<'_>) -> (PreparedProgram, PlanNo
         },
     );
     let kernels = crate::scan::service_test::test_kernels();
-    let prepare = PrepareService::new(kernels, Off);
+    let prepare = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off);
     let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
         &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
@@ -394,7 +399,12 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
                 StopsService::new(ryo_operators::FunctionItems::all(), Off),
                 Off,
             );
-            let eval = RuleEvalService::new(runner, crate::scan::service_test::test_catalog(), Off);
+            let eval = RuleEvalService::new(
+                runner,
+                crate::scan::service_test::test_catalog(),
+                ryo_symbols::factory::new(Off),
+                Off,
+            );
             let mut lent: Option<LentFile<'_, NoFactSource, Off>> = None;
             let mut locator = LocateService::new(Off);
             let mut locate =
@@ -434,8 +444,12 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
                 StopsService::new(ryo_operators::FunctionItems::all(), Off),
                 Off,
             );
-            let eval_svc =
-                RuleEvalService::new(runner, crate::scan::service_test::test_catalog(), Off);
+            let eval_svc = RuleEvalService::new(
+                runner,
+                crate::scan::service_test::test_catalog(),
+                ryo_symbols::factory::new(Off),
+                Off,
+            );
             let mut lent: Option<LentFile<'_, NoFactSource, Off>> = None;
 
             // 1) Complete right input: Antijoin produces 1 row.
@@ -507,7 +521,12 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
 fn no_emit_table_records_its_outcome_without_starting_another_clock() {
     use ryo_operators::NodeTable;
     let kit = instrumentation::recording::Recorder::default();
-    let eval = RuleEvalService::new((), crate::scan::service_test::test_catalog(), kit.clone());
+    let eval = RuleEvalService::new(
+        (),
+        crate::scan::service_test::test_catalog(),
+        ryo_symbols::factory::new(kit.clone()),
+        kit.clone(),
+    );
     assert_eq!(eval.emit_table::<u32>(NodeTable::Absent), None);
     assert_eq!(eval.emit_table::<u32>(NodeTable::Empty), None);
     assert_eq!(eval.emit_table(NodeTable::Materialized(17_u32)), Some(17));

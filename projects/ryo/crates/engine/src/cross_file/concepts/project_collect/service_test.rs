@@ -3,7 +3,6 @@
 
 use super::service::{
     ProjectCollectService, observe_sorted_entries, pack_whole_table, receipt_matches,
-    write_packed_slice,
 };
 use super::types::{ClosedCollectRequest, ReceiptCheck};
 use crate::cross_file::concepts::joined::types::{JoinedHandovers, LanguageNotes};
@@ -26,8 +25,11 @@ use ryo_relations::{
     description::types::KindVocabularies,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::DictionaryFactory;
-use ryo_symbols::{lookup::{types::{FrozenDictionary, TextBytes, TextId}, interface::LookupServicePort as _}, intern::interface::InternServicePort as _};
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::TextId;
+
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, PackTables, RowCount, RowNumber, Shape,
     ShapeColumn, StoreFactory as _, StoredRead as _, TableWrite as _, Tables as _, WorkerShare,
@@ -114,9 +116,10 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
             kind: CellKind::Symbol,
         },
     ]);
-    let mut src_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let sym = src_dict.intern(TextBytes::from(&b"pkg"[..]));
-    let frozen = ryo_symbols::intern::service::freeze(src_dict);
+    let src_dict_service = ryo_symbols::factory::new(Off);
+    let mut src_dict = src_dict_service.layer(&FrozenDictionary::default());
+    let sym = src_dict_service.intern(&mut src_dict, TextBytes::from(&b"pkg"[..]));
+    let frozen = src_dict_service.freeze(src_dict);
 
     let prep = store.prepare(&shape);
     let mut writer = store.write(&prep, RowCount::from(1_usize));
@@ -131,15 +134,18 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let buf_prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
     let mut filler = ryo_operators::run::service::write_filled(&mut buffers, &buf_prep);
-    let mut dst_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let rows = write_packed_slice(
-        Some(&packed),
-        &[CellKind::File, CellKind::Symbol],
-        &frozen,
-        FileId::from(9_u32),
-        &mut dst_dict,
-        &mut filler,
-    );
+    let dst_dict_service = ryo_symbols::factory::new(Off);
+    let mut dst_dict = dst_dict_service.layer(&FrozenDictionary::default());
+    let rows =
+        super::service::SymbolInterner::new(Arc::new(SymbolTableService), dst_dict_service.clone())
+            .write_packed_slice(
+                Some(&packed),
+                &[CellKind::File, CellKind::Symbol],
+                &frozen,
+                FileId::from(9_u32),
+                &mut dst_dict,
+                &mut filler,
+            );
     assert_eq!(rows, Count::from(1_usize));
     let validated = ryo_operators::run::service::filled(&mut buffers, filler).expect("filled");
     let out_table = ryo_operators::run::service::bound(&buffers, &validated);
@@ -150,7 +156,10 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
     );
     let sym_cell = reader.cell(RowNumber::from(0_u32), ColumnNumber::from(1_u32));
     let mapped = TextId::from(u32::try_from(u64::from(sym_cell)).unwrap_or(u32::MAX));
-    assert_eq!(<&[u8]>::from(dst_dict.text(mapped)), b"pkg");
+    assert_eq!(
+        <&[u8]>::from(dst_dict_service.text(&dst_dict, mapped)),
+        b"pkg"
+    );
 }
 
 struct MockLang {
@@ -398,7 +407,7 @@ fn collect_once<O>(
         SymbolTableService,
         StubMissing,
         Off,
-        DictionaryFactory<Off>,
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     >,
     store: &mut TestStore,
     inputs: &ProjectInputs<'_, O>,
