@@ -37,7 +37,7 @@ where
     use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
     use ryo_tree::trees::interface::TreesServicePort as _;
     let trees = fake_store::trees(kit.clone());
-    let prefix = ryo_operators::factory::new(instrumentation::Off).prefix(trees.lookup().clone());
+    let prefix = ryo_operators::factory::new(kit.clone()).prefix(trees.lookup().clone());
     Workers {
         trees,
         prefix,
