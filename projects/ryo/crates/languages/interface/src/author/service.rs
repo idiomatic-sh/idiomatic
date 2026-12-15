@@ -1,5 +1,4 @@
 //! Entry service for the language author library and const helpers for `kinds!`.
-
 use super::concepts::builders::service::BuildersService;
 use super::concepts::decoded::service::DecodedService;
 use super::concepts::element_reads::service::ElementReadsService;
@@ -19,11 +18,9 @@ use super::types::{
 };
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_symbols::{
-    intern::interface::InternServicePort as Dictionaries,
-    lookup::types::{FrozenDictionary, TextBytes},
-};
-use ryo_table::table::types::{NameText, Offset};
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount};
+use ryo_table::table::types::{Count, NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
 use std::sync::Arc;
 
@@ -305,7 +302,7 @@ pub const fn assert_within_kind_limit(total: KindOffsetWord) {
     let mut small = 0_u16;
     let mut wide = 0_usize;
     let limit = loop {
-        let candidate = ryo_table::table::types::Count(wide);
+        let candidate = Count(wide);
         if let KindBits::KIND_LIMIT = candidate {
             break small;
         }
@@ -360,9 +357,7 @@ impl<'i, I: Instruments, D: Dictionaries<Instruments = I>> FixedVocabulary<'i, I
             start,
             &[MeasurementCount {
                 name: CountName::from(LanguageCount::Entries),
-                value: CountAmount::from(u64::from(ryo_symbols::lookup::types::TextCount::from(
-                    &base,
-                ))),
+                value: CountAmount::from(u64::from(TextCount::from(&base))),
             }],
         );
         base

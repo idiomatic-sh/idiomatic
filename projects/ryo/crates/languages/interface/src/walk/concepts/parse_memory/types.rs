@@ -1,7 +1,6 @@
 //! Value types for the uniform parse-memory multiplier contract.
-
 use crate::author::types::{ByteSlice, SourcePath};
-use core::fmt;
+use core::fmt::{Display, Formatter, Result as FmtResult};
 use ryo_table::table::types::Count;
 
 /// Peak or budgeted heap size measured in bytes.
@@ -22,8 +21,8 @@ impl From<HeapBytes> for usize {
     }
 }
 
-impl fmt::Display for HeapBytes {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for HeapBytes {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{} bytes", self.0)
     }
 }
@@ -46,8 +45,8 @@ impl From<ParseMemoryMultiplier> for u32 {
     }
 }
 
-impl fmt::Display for ParseMemoryMultiplier {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for ParseMemoryMultiplier {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(f, "{}x", self.0)
     }
 }

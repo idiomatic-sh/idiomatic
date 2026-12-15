@@ -1,6 +1,14 @@
 //! Verify that typed text policies keep each caller-selected capability.
-use super::types::{TextRoles, WalkSelection};
-use crate::Trees as _;
+use super::types::{BaseRoles, ExpansionRoles, FlowRoles, TargetRoles, TextRoles, WalkSelection};
+use crate::author::concepts::targets::service::TargetResolutionService;
+use crate::{
+    BuildersService, ByteSlice, CellsService, DecodedService, DiagnosticRowsService,
+    ElementReadsService, ExpansionMarksService, KeysService, LosslessTreesService, NameText,
+    Names as _, NamesService, ProjectInputsServicePort as _, ShapesService, SourcePath,
+    SourceTextService, SymbolTableService, Targets as _, TargetsService, Terms, TermsService,
+    Trees as _, WrittenTarget,
+};
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 
 #[test]
@@ -15,20 +23,20 @@ fn standalone_input_preserves_its_recorder() {
     let inputs = TextRoles {
         dictionaries: crate::testing::dictionaries::factory::new(instruments.clone()),
         lookup: crate::testing::trees::factory::new(instruments.clone()),
-        cells: crate::CellsService,
-        source: crate::SourceTextService::owned(instruments.clone()),
-        diagnostics: crate::DiagnosticRowsService::new(
+        cells: CellsService,
+        source: SourceTextService::owned(instruments.clone()),
+        diagnostics: DiagnosticRowsService::new(
             instruments.clone(),
             crate::testing::dictionaries::factory::new(instruments),
         ),
-        relations: super::types::TargetRoles {
-            targets: crate::TargetsService,
-            unknown_symbol: |reason| crate::Terms::unknown_symbol(&crate::TermsService, reason),
+        relations: TargetRoles {
+            targets: TargetsService,
+            unknown_symbol: |reason| Terms::unknown_symbol(&TermsService, reason),
         },
     };
     let text = inputs
         .source
-        .readable_text(crate::ByteSlice::from(b"word\xff".as_slice()));
+        .readable_text(ByteSlice::from(b"word\xff".as_slice()));
     assert_eq!(<&str>::from(text.0), "word");
     let snapshot = recorder.snapshot().expect("closed prefix point");
     let point = &snapshot.threads[&std::thread::current().id()].points["language.source.prefix"];
@@ -38,7 +46,6 @@ fn standalone_input_preserves_its_recorder() {
 
 #[test]
 fn link_and_document_policies_resolve_the_selected_path() {
-    use crate::Targets as _;
     let recorder = Recorder::default();
     let calls = || {
         recorder.snapshot().expect("closed target resolution").threads.values()
@@ -46,14 +53,12 @@ fn link_and_document_policies_resolve_the_selected_path() {
             .map(|point| point.calls)
             .sum::<u64>()
     };
-    let roles = super::types::BaseRoles {
-        links: crate::TargetsService,
-        base: crate::author::concepts::targets::service::TargetResolutionService::owned(
-            recorder.clone(),
-        ),
+    let roles = BaseRoles {
+        links: TargetsService,
+        base: TargetResolutionService::owned(recorder.clone()),
     };
-    let link = crate::WrittenTarget(crate::NameText::from("next"));
-    let file = crate::SourcePath::from("site/index.html");
+    let link = WrittenTarget(NameText::from("next"));
+    let file = SourcePath::from("site/index.html");
     assert_eq!(
         String::from(roles.links.resolve_target(file, link)),
         "site/next"
@@ -68,30 +73,28 @@ fn link_and_document_policies_resolve_the_selected_path() {
 
 #[test]
 fn flow_reparse_uses_the_valid_utf8_prefix() {
-    let roles = super::types::FlowRoles {
-        keys: crate::KeysService,
-        flow_source: crate::LosslessTreesService,
+    let roles = FlowRoles {
+        keys: KeysService,
+        flow_source: LosslessTreesService,
     };
-    let input = crate::ByteSlice::from(b"word\xff".as_slice());
+    let input = ByteSlice::from(b"word\xff".as_slice());
     assert_eq!(
         roles.flow_source.readable_text(input).0,
-        crate::NameText::from("word")
+        NameText::from("word")
     );
 }
 
 #[test]
 fn expansion_names_start_with_an_empty_symbol_table() {
-    use crate::Names as _;
-    use crate::ProjectInputsServicePort as _;
-    let roles = super::types::ExpansionRoles {
-        elements: crate::ElementReadsService,
-        decoded: crate::DecodedService,
-        symbols: crate::SymbolTableService,
-        names: crate::NamesService,
-        builders: crate::BuildersService,
-        expansion_marks: crate::ExpansionMarksService,
-        shapes: crate::ShapesService,
-        index: crate::factory::new(instrumentation::Off).shapes(),
+    let roles = ExpansionRoles {
+        elements: ElementReadsService,
+        decoded: DecodedService,
+        symbols: SymbolTableService,
+        names: NamesService,
+        builders: BuildersService,
+        expansion_marks: ExpansionMarksService,
+        shapes: ShapesService,
+        index: crate::factory::new(Off).shapes(),
     };
     assert_eq!(
         roles.names.name_count(&crate::Symbols::default()),

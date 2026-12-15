@@ -1,12 +1,11 @@
 //! `ConnectionService`, `ProviderFactSource`, and `link!`.
-
 use super::concepts::filler_writer::types::FillResult;
 use super::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use super::constants::UNRENDERED_LANGUAGE_REASON;
 use super::errors::WalkError;
 use super::interface::{
     Connection, FactSource, FileNotes, FillDispatch, FillItem, Fillers, KeyedFillDispatch,
-    KeyedFillItem, NamedFills, NoSyntaxRenderer, SyntaxRenderer,
+    KeyedFillItem, NamedFills, NoSyntaxRenderer, SyntaxRenderer, SyntaxWriter,
 };
 use super::types::{
     FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent, NamedRequest,
@@ -16,11 +15,12 @@ use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
 use ryo_operators::{Demand, RenderOutcome, RenderReason, RenderRequest};
-use ryo_relations::{
-    catalog::interface::RelationsItem, catalog::types::CatalogMembership, catalog::types::Relation,
-    row_writer::interface::Rows, terms::types::AbsenceCause,
-};
-use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
+use ryo_relations::catalog::interface::RelationsItem;
+use ryo_relations::catalog::types::{CatalogMembership, Relation};
+use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::terms::types::AbsenceCause;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 
 /// Unit service implementing `Connection` for language crates and macro expansions.
@@ -28,7 +28,7 @@ use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 pub struct ConnectionService;
 
 impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
-    const RENDER: Option<super::interface::SyntaxWriter<W>> = None;
+    const RENDER: Option<SyntaxWriter<W>> = None;
 }
 
 impl Connection for ConnectionService {

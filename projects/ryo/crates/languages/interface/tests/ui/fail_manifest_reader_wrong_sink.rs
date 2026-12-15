@@ -1,4 +1,5 @@
 //! An item cannot be registered with a sink that does not accept its rows.
+use instrumentation::Off;
 use ryo_language::{FileId, ManifestItem, ManifestReader, WorkspaceMember};
 
 struct Members;
@@ -10,7 +11,7 @@ ryo_language::reads! {
     }
 }
 
-const READER: ManifestReader<WorkspaceMember, FileId, instrumentation::Off, ()> =
+const READER: ManifestReader<WorkspaceMember, FileId, Off, ()> =
     Members::READER;
 
 fn main() {

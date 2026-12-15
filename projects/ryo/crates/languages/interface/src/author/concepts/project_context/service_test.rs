@@ -1,7 +1,12 @@
 //! Unit tests for `ProjectContextService` sorted lookup, duplicates, and missing states.
-
 use super::interface::ProjectContextServicePort;
 use crate::author::types::{EntryObservation, FilePath, ObservedEntries, ObservedEntryState};
+use crate::{
+    FilesServicePort as _, PrimaryFileRole, ProjectDependencies, ProjectInputsServicePort as _,
+    SourcePath,
+};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 
 /// Helper constructing an `EntryObservation` from a path string and state.
 fn entry(path: &str, state: ObservedEntryState) -> EntryObservation {
@@ -13,7 +18,7 @@ fn entry(path: &str, state: ObservedEntryState) -> EntryObservation {
 
 #[test]
 fn sorted_lookup_preserves_unique_states_and_returns_unknown_for_duplicates_or_absent_paths() {
-    check(&super::factory::new(instrumentation::Off));
+    check(&super::factory::new(Off));
 }
 
 /// Verify that the selected context borrows the original batch and resolves only unique paths.
@@ -73,11 +78,7 @@ fn check(context: &impl ProjectContextServicePort) {
 
 #[test]
 fn both_project_inputs_use_the_recorder_selected_at_registration() {
-    use crate::{
-        FilesServicePort as _, PrimaryFileRole, ProjectDependencies, ProjectInputsServicePort as _,
-        SourcePath,
-    };
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let inputs = ProjectDependencies {
         files: crate::factory::new(kit.clone()).files(),
         context: crate::factory::new(kit.clone()).context(),

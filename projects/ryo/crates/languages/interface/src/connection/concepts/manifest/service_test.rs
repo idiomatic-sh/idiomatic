@@ -1,6 +1,8 @@
 //! Unit tests for `Support` constructors and accessors.
-
-use super::types::{Support, SupportAnswer};
+use super::service::ManifestDemand;
+use super::types::{Support, SupportAnswer, WantedMatch};
+use crate::connection::types::Coverage;
+use instrumentation::Off;
 use ryo_relations::terms::types::AbsenceCause;
 
 #[test]
@@ -21,10 +23,7 @@ fn support_constructs_reads_and_absent() {
 
 #[test]
 fn demand_rejects_unsupported_relations_and_stops_at_the_first_answer() {
-    use super::service::ManifestDemand;
-    use super::types::WantedMatch;
-    use crate::connection::types::Coverage;
-    let demand = ManifestDemand::new(&instrumentation::Off);
+    let demand = ManifestDemand::new(&Off);
     let absent = Coverage::Absent(AbsenceCause::NoManifests);
     assert_eq!(
         demand.select(core::iter::empty()),

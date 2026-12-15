@@ -1,14 +1,6 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
-pub mod author;
-pub mod connection;
-pub mod factory;
-pub mod project;
-#[cfg(any(test, feature = "testing"))]
-pub mod testing;
-pub mod walk;
-
 pub use author::concepts::builders::interface::Builders;
 pub use author::concepts::builders::service::BuildersService;
 pub use author::concepts::decoded::constants::{FLOAT_TEXT_BYTES, WRITTEN_DIGITS_BYTES};
@@ -260,3 +252,11 @@ pub use ryo_tree::{
     tree_reports::interface::TreeReportsServicePort as TreeText,
     trees::interface::TreesServicePort as FileTrees,
 };
+
+pub mod author;
+pub mod connection;
+pub mod factory;
+pub mod project;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+pub mod walk;

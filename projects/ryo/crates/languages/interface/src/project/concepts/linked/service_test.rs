@@ -1,5 +1,4 @@
 //! Unit tests for `LinkedProject` and `ProjectEngine`.
-
 use super::types::LinkedProject;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
@@ -14,16 +13,21 @@ use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
 use crate::project::interface::{PerFileProject, ProjectUseCase};
-use crate::project::service::{absent, reads_manifests};
-use instrumentation::Off;
-use ryo_relations::catalog::types::{WorkspaceMember, WorkspaceMemberRow};
-use ryo_relations::{
-    catalog::types::Relation,
-    cells::types::FileId,
-    row_writer::interface::{RowWriter, Rows},
-    row_writer::types::{Missing, ReportText, RowKind},
-    terms::types::AbsenceCause,
+use crate::project::service as project;
+use crate::project::service::absent;
+use crate::{
+    EntryObservation, ManifestPlan, NoPerFileProject, PerFileHandle, ProjectEntrySource,
+    RegisteredManifest,
 };
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
+use ryo_relations::catalog::types::{Relation, WorkspaceMember, WorkspaceMemberRow};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::interface::{RowWriter, Rows};
+use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
+use ryo_relations::terms::types::AbsenceCause;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy)]
 struct MemberPair {
@@ -110,14 +114,14 @@ macro_rules! absent_readers {
 
 impl ProjectUseCase for MockProjectUseCase {
     type Derived = Vec<MemberPair>;
-    type PerFile = crate::NoPerFileProject;
+    type PerFile = NoPerFileProject;
 
-    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [crate::EntryObservation] {
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
         observed.as_slice()
     }
 
-    fn per_file(&self) -> crate::PerFileHandle<'_, Self::PerFile> {
-        crate::PerFileHandle::Unsupported
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -133,8 +137,8 @@ impl ProjectUseCase for MockProjectUseCase {
         }
     }
 
-    fn entry_source(&self) -> crate::ProjectEntrySource<'_, Self> {
-        crate::ProjectEntrySource::Absent
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Absent
     }
 
     fn resolve(
@@ -162,9 +166,9 @@ impl ProjectUseCase for MockProjectUseCase {
         &self,
     ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
     where
-        Worker: instrumentation::Instruments,
+        Worker: Instruments,
     {
-        reads_manifests::<MembersReader, _>()
+        project::reads_manifests::<MembersReader, _>()
     }
     absent_readers! {
         package_dependency => ryo_relations::catalog::types::PackageDependency,
@@ -181,12 +185,12 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
     type Derived = Vec<MemberPair>;
     type PerFile = Self;
 
-    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [crate::EntryObservation] {
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
         observed.as_slice()
     }
 
-    fn per_file(&self) -> crate::PerFileHandle<'_, Self::PerFile> {
-        crate::PerFileHandle::Supported(self)
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Supported(self)
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -197,8 +201,8 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
         PrimaryFileRole::Source
     }
 
-    fn entry_source(&self) -> crate::ProjectEntrySource<'_, Self> {
-        crate::ProjectEntrySource::Absent
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Absent
     }
 
     fn resolve(
@@ -215,9 +219,9 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
         &self,
     ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
     where
-        Worker: instrumentation::Instruments,
+        Worker: Instruments,
     {
-        reads_manifests::<MembersReader, _>()
+        project::reads_manifests::<MembersReader, _>()
     }
     absent_readers! {
         package_dependency => ryo_relations::catalog::types::PackageDependency,
@@ -433,7 +437,7 @@ fn propagates_project_errors() {
 
 #[test]
 fn file_rows_drains_into_row_writer_preserving_partials() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let engine = LinkedProject::new(PerFileMockProjectUseCase, kit.clone());
     assert_eq!(engine.per_file_support(), PerFileSupport::Supported);
     assert_eq!(engine.per_file_relations(), &[Relation::WorkspaceMember]);
@@ -557,40 +561,35 @@ fn unrelated_wanted_relations_short_circuit_before_resolve() {
 
 struct MemberPlan;
 
-impl crate::ManifestPlan<MockProjectUseCase> for MemberPlan {
+impl ManifestPlan<MockProjectUseCase> for MemberPlan {
     type WorkspaceMember = MembersReader;
-    type FilePackage = crate::RegisteredManifest;
-    type AnalyzedSource = crate::RegisteredManifest;
-    type ManifestDiagnostic = crate::RegisteredManifest;
-    type ModuleIdentity = crate::RegisteredManifest;
-    type PackageDependency = crate::RegisteredManifest;
-    type ProjectNamespaceMembership = crate::RegisteredManifest;
-    type SourceDependency = crate::RegisteredManifest;
+    type FilePackage = RegisteredManifest;
+    type AnalyzedSource = RegisteredManifest;
+    type ManifestDiagnostic = RegisteredManifest;
+    type ModuleIdentity = RegisteredManifest;
+    type PackageDependency = RegisteredManifest;
+    type ProjectNamespaceMembership = RegisteredManifest;
+    type SourceDependency = RegisteredManifest;
 }
 
 #[derive(Default, Clone)]
-struct MemberProbe(
-    std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    std::sync::Arc<std::sync::atomic::AtomicUsize>,
-);
+struct MemberProbe(Arc<AtomicUsize>, Arc<AtomicUsize>);
 
-impl instrumentation::Instruments for MemberProbe {
+impl Instruments for MemberProbe {
     type Start = ();
 
-    fn enter(&self, point: instrumentation::PointName) {
+    fn enter(&self, point: PointName) {
         if point == instrumentation::point_literal(b"test.members.model") {
-            let _prior = self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let _prior = self.1.fetch_add(1, Ordering::Relaxed);
         }
-        if point
-            == instrumentation::PointName::from(concat!(module_path!(), "::MembersReader.read"))
-        {
-            let _prior = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if point == PointName::from(concat!(module_path!(), "::MembersReader.read")) {
+            let _prior = self.0.fetch_add(1, Ordering::Relaxed);
         }
     }
 
-    fn leave(&self, (): Self::Start, _: &[instrumentation::MeasurementCount]) {}
+    fn leave(&self, (): Self::Start, _: &[MeasurementCount]) {}
 
-    fn outcome(&self, _: instrumentation::PointName, _: instrumentation::OutcomeName) {}
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
 
 #[test]
@@ -614,14 +613,7 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
         .expect("unsupported request");
     rows.drain_into(&mut sink);
     assert_eq!(sink.members.len(), 0);
-    assert_eq!(
-        engine
-            .dispatcher
-            .instruments
-            .0
-            .load(std::sync::atomic::Ordering::Relaxed),
-        0
-    );
+    assert_eq!(engine.dispatcher.instruments.0.load(Ordering::Relaxed), 0);
     let prior = WorkspaceMemberRow {
         workspace: FileId::from(8_u32),
         package: FileId::from(9_u32),
@@ -633,14 +625,7 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
     rows.drain_into(&mut sink);
     assert_eq!(sink.members.len(), 3);
     assert_eq!(sink.members.first(), Some(&prior));
-    assert_eq!(
-        engine
-            .dispatcher
-            .instruments
-            .0
-            .load(std::sync::atomic::Ordering::Relaxed),
-        1
-    );
+    assert_eq!(engine.dispatcher.instruments.0.load(Ordering::Relaxed), 1);
 }
 
 #[test]
@@ -661,7 +646,7 @@ fn registered_and_typed_manifest_bodies_borrow_their_own_linked_worker() {
     };
     let first = LinkedProject::<_, _, MemberPlan>::with_manifests(project(), typed.clone());
     let second = LinkedProject::new(project(), registered.clone());
-    let calls = |probe: &MemberProbe| probe.1.load(std::sync::atomic::Ordering::Relaxed);
+    let calls = |probe: &MemberProbe| probe.1.load(Ordering::Relaxed);
     run(&first);
     assert_eq!([calls(&typed), calls(&registered)], [1, 0]);
     run(&second);

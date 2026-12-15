@@ -1,22 +1,23 @@
 //! Replay and synthetic growth workloads for `project`.
-
-use crate::language_capture::{
-    FixtureManifest, LanguageFixture, check_operation_count, decode_capture,
-};
-use crate::project_requests::{OwnedRequest, build_request};
+use crate::language_capture::{FixtureManifest, LanguageFixture};
+use crate::linked_fake::{BenchProject, MANIFEST_NAMES, ProjectRowCounter, WorkspaceMembersReader};
+use crate::project_requests::OwnedRequest;
+use crate::{language_capture, project_requests};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    AbsenceCause, Bytes, Coverage, FileId, FilePath, LanguagePort as _, LanguagePortService,
-    Languages, LinkedProject, ManifestDispatcher, ManifestInput, ManifestItem as _, ManifestRoute,
-    ObservedEntries, ProjectEngine as _, ProjectEntries, ProjectError, ProjectFileRows, Relation,
-    Resolved, Rows as _, Symbols, WorkspaceMemberRow,
+    AbsenceCause, Bytes, Coverage, EntryObservation, FileId, FileNote, FilePath, LanguageError,
+    LanguagePort as _, LanguagePortService, Languages, LinkedProject, ManifestDispatcher,
+    ManifestInput, ManifestItem as _, ManifestRoute, ManifestSink, ObservedEntries,
+    ObservedEntryState, ProjectAnswer, ProjectEngine as _, ProjectEntries, ProjectError,
+    ProjectFileRows, Relation, Resolved, Rows as _, Symbols, WorkspaceMemberRow,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use std::hint::black_box;
-
-use crate::linked_fake::{BenchProject, MANIFEST_NAMES, ProjectRowCounter, WorkspaceMembersReader};
+use ryo_replay::{
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
+};
+use std::hint;
 
 /// Observed totals from one `ProjectReplay` run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,8 +62,8 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture: LanguageFixture = decode_capture(capture)?;
-        check_operation_count(
+        let fixture: LanguageFixture = language_capture::decode_capture(capture)?;
+        language_capture::check_operation_count(
             capture,
             <Self as ReplayCase<I>>::OPERATION,
             fixture.manifests.len(),
@@ -81,7 +82,7 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
             .iter()
             .map(|file| FilePath::from(file.path.clone()))
             .collect();
-        let request = build_request(&fixture.manifests, &files);
+        let request = project_requests::build_request(&fixture.manifests, &files);
         let manifest_count = fixture.manifests.len();
         let project = BenchProject {
             manifests: fixture.manifests,
@@ -104,7 +105,7 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
                     &Off,
                     &input,
                     &mut Symbols::default(),
-                    ryo_language::ManifestSink::from(&mut rows),
+                    ManifestSink::from(&mut rows),
                 );
             },
         );
@@ -274,7 +275,7 @@ pub(crate) fn resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
             refused: false,
         });
     }
-    let owned_request = build_request(&manifests, &files);
+    let owned_request = project_requests::build_request(&manifests, &files);
     let request = owned_request.as_request();
     let engine = LinkedProject::new(BenchProject { manifests }, Off);
     let empty_bytes = Bytes::default();
@@ -301,7 +302,7 @@ pub(crate) fn resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
             );
             rows.drain_into(&mut file_sink);
         }
-        let _observed = black_box((
+        let _observed = hint::black_box((
             entries.0.len(),
             sink.workspace_rows,
             sink.dep_rows,
@@ -309,9 +310,6 @@ pub(crate) fn resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
         ));
     });
 }
-
-use ryo_language::{EntryObservation, ObservedEntryState};
-use ryo_replay::{ComponentKit, RecordingKit};
 
 /// One per-file request into the measured linked project.
 pub(crate) struct FileRowsReplay;
@@ -337,7 +335,7 @@ pub(crate) struct FileReceipt {
     observed: EntryObservation,
 }
 
-impl ryo_replay::Counterexample<FileRowsReplay> for FileReceipt {
+impl Counterexample<FileRowsReplay> for FileReceipt {
     fn change(&mut self) -> Result<(), ReplayError> {
         self.observed.state = match self.observed.state {
             ObservedEntryState::File => ObservedEntryState::Directory,
@@ -359,14 +357,14 @@ impl ReplayCase<RecordingKit> for FileRowsReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
-        let fixture = decode_capture(capture)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
+        let fixture = language_capture::decode_capture(capture)?;
         let files = fixture
             .files
             .into_iter()
             .map(|file| FilePath::from(file.path))
             .collect::<Vec<_>>();
-        let mut request = build_request(&fixture.manifests, &files);
+        let mut request = project_requests::build_request(&fixture.manifests, &files);
         let manifest = fixture
             .manifests
             .get(1)
@@ -470,7 +468,7 @@ pub(crate) struct EntryInput {
     /// Owned manifest and file data.
     request: OwnedRequest,
     /// One note slot per file.
-    notes: Vec<ryo_language::FileNote>,
+    notes: Vec<FileNote>,
 }
 impl ReplayCase<RecordingKit> for EntriesReplay {
     const OPERATION: OperationId = OperationId::new("language.project_entries");
@@ -508,14 +506,14 @@ impl EntryInput {
         capture: &Capture,
         kit: &RecordingKit,
     ) -> Result<Preparation<Self, Vec<FilePath>>, ReplayError> {
-        check_operation_count(capture, operation, 1)?;
-        let fixture = decode_capture(capture)?;
+        language_capture::check_operation_count(capture, operation, 1)?;
+        let fixture = language_capture::decode_capture(capture)?;
         let files = fixture
             .files
             .into_iter()
             .map(|file| FilePath::from(file.path))
             .collect::<Vec<_>>();
-        let mut request = build_request(&fixture.manifests, &files);
+        let mut request = project_requests::build_request(&fixture.manifests, &files);
         request.manifests.reverse();
         request.repeat_first_manifest()?;
         let kit = kit.at_point(operation.into());
@@ -530,7 +528,7 @@ impl EntryInput {
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let port = LanguagePortService::new(Languages(vec![connection]), kit);
         let expected = crate::file_roles::expected_entries(capture)?;
-        let notes = vec![ryo_language::FileNote::Unwritten; files.len()];
+        let notes = vec![FileNote::Unwritten; files.len()];
         Ok(Preparation {
             prepared: EntryInput {
                 port,
@@ -547,23 +545,20 @@ pub(crate) struct DeliveryReplay;
 impl ReplayCase<RecordingKit> for DeliveryReplay {
     const OPERATION: OperationId = OperationId::new("language.project.delivery");
     type Prepared = (EntryInput, ProjectRowCounter, Symbols);
-    type Expected = (Vec<FileId>, ryo_language::ProjectAnswer);
-    type Output<'a> = (
-        &'a ProjectRowCounter,
-        Result<ryo_language::ProjectAnswer, ryo_language::LanguageError>,
-    );
+    type Expected = (Vec<FileId>, ProjectAnswer);
+    type Output<'a> = (&'a ProjectRowCounter, Result<ProjectAnswer, LanguageError>);
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
-        let fixture = decode_capture(capture)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
+        let fixture = language_capture::decode_capture(capture)?;
         let files = fixture
             .files
             .into_iter()
             .map(|file| FilePath::from(file.path))
             .collect::<Vec<_>>();
-        let mut request = build_request(&fixture.manifests, &files);
+        let mut request = project_requests::build_request(&fixture.manifests, &files);
         request.wanted = vec![Relation::AnalyzedSource];
         let manifest = fixture
             .manifests
@@ -584,14 +579,14 @@ impl ReplayCase<RecordingKit> for DeliveryReplay {
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let port = LanguagePortService::new(Languages(vec![connection]), kit);
-        let notes = vec![ryo_language::FileNote::Unwritten; files.len()];
+        let notes = vec![FileNote::Unwritten; files.len()];
         let mut reference = str::from_utf8(capture.file("project-delivery.capture")?)
             .map_err(|error| ReplayError::new(error.to_string()))?
             .lines();
         let path = reference
             .next()
             .ok_or_else(|| ReplayError::new("missing expected delivery receipt"))?;
-        let answer = ryo_language::ProjectAnswer {
+        let answer = ProjectAnswer {
             observed_entries: vec![EntryObservation {
                 path: FilePath::from(path.to_owned()),
                 state: ObservedEntryState::File,
@@ -705,9 +700,9 @@ impl ReplayCase<RecordingKit> for AppendReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
-        let fixture = decode_capture(capture)?;
-        let mut request = build_request(&fixture.manifests, &[]);
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
+        let fixture = language_capture::decode_capture(capture)?;
+        let mut request = project_requests::build_request(&fixture.manifests, &[]);
         request
             .manifests
             .sort_by(|left, right| right.path.cmp(&left.path));
@@ -749,13 +744,13 @@ impl ReplayCase<RecordingKit> for AppendReplay {
     }
 }
 
-impl ryo_replay::Counterexample<ProjectReplay> for ProjectObserved {
+impl Counterexample<ProjectReplay> for ProjectObserved {
     fn change(&mut self) -> Result<(), ReplayError> {
-        ryo_replay::Counterexample::<ProjectReplay>::change(&mut self.workspace_rows)
+        Counterexample::<ProjectReplay>::change(&mut self.workspace_rows)
     }
 }
 
-impl ryo_replay::Counterexample<DeliveryReplay> for FileId {
+impl Counterexample<DeliveryReplay> for FileId {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = Self::from(u32::from(*self) ^ 1);
         Ok(())

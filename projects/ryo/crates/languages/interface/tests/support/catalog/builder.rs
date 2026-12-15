@@ -1,17 +1,21 @@
 //! Project the selected public catalog into a shape for the table fixture.
 use ryo_language as subject;
+use ryo_language::{CatalogService, Relation};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ShapeColumn;
+use subject::Catalog as _;
+
 /// Builds a `Shape` matching every declared column of catalog `relation`.
-pub(crate) fn catalog_shape(relation: subject::Relation) -> ryo_table::table::schema::Shape {
-    use subject::Catalog as _;
-    let cols: Vec<ryo_table::table::types::ShapeColumn> = subject::CatalogService
+pub(crate) fn catalog_shape(relation: Relation) -> Shape {
+    let cols: Vec<ShapeColumn> = CatalogService
         .columns(relation)
         .iter()
-        .map(|&column| ryo_table::table::types::ShapeColumn {
-            name: <&str>::from(subject::CatalogService.column_name(column))
+        .map(|&column| ShapeColumn {
+            name: <&str>::from(CatalogService.column_name(column))
                 .to_owned()
                 .into(),
-            kind: subject::CatalogService.kind(column),
+            kind: CatalogService.kind(column),
         })
         .collect();
-    ryo_table::table::schema::Shape::from(cols)
+    Shape::from(cols)
 }

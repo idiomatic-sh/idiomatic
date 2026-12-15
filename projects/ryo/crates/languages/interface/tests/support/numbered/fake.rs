@@ -1,27 +1,23 @@
 //! Captured numbered adapter for language interface replays.
-
 use crate::language_capture::{FixtureEvent, FixtureFile};
 use instrumentation::Instruments;
-use ryo_language::connection::concepts::vocabulary::types::{FieldNames, WalkKinds};
-
-use ryo_language::{
-    AbsenceCause, ByteSpan, Bytes, Cells as _, CellsService, Coverage, Demand, DiagnosticCode,
-    DiagnosticMetadata, DiagnosticPhase, FileCompleteness, FileId, Fill, FillCompleteness,
-    FillItem, Fillers, FixedNames, KindBits, NameText, Offset, Position, Relation, Rows, Symbol,
-    SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkRow, TreeImpact, WalkVocabulary,
-};
-use ryo_symbols::intern::types::Dictionary;
-
 use ryo_language::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory,
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds,
 };
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    Expansions, FileRelation, OptionalCapability, ParsedFile, ParsedVisitServicePort, ProjectUse,
-    Recognition, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    AbsenceCause, ByteSpan, Bytes, Cells as _, CellsService, Coverage, Demand, DiagnosticCode,
+    DiagnosticMetadata, DiagnosticPhase, Dictionaries, Expansions, FactSource, FieldCode,
+    FileCompleteness, FileId, FileNotes, FileRelation, Fill, FillCompleteness, FillDispatch,
+    FillItem, Fillers, FixedNames, KindBits, NameText, NamedFills, NoSyntaxRenderer,
+    NumberedConsumer, NumberedFile, Offset, OptionalCapability, ParsedFile, ParsedVisitServicePort,
+    Position, ProjectUse, Recognition, Relation, Rows, SourcePath, SourceWords, Symbol, Symbols,
+    SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkRow, TreeImpact, TreeRead,
+    UnknownName, WalkError, WalkFactoryServicePort, WalkRequest, WalkScratch, WalkVocabulary,
 };
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::table::types::Count;
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -103,7 +99,7 @@ impl<I> BatchWalkFactory<I> {
     }
 }
 
-impl<I: Instruments> ryo_language::WalkFactoryServicePort for BatchWalkFactory<I> {
+impl<I: Instruments> WalkFactoryServicePort for BatchWalkFactory<I> {
     type Worker = BatchWalk<I>;
 
     fn worker(&self) -> Self::Worker {
@@ -128,7 +124,7 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         &self.recorder
     }
     type File<'f> = WalkFileState<'f>;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
 
     ryo_relations::each_relation!(walk_no_fillers_except_token_link);
 
@@ -139,7 +135,7 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ryo_language::FillDispatch::filled(
+        FillDispatch::filled(
             &BatchTokenLinkFill(self.instruments()),
             file,
             words,
@@ -167,15 +163,15 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::FromFile(|file, out| {
+    fn notes() -> FileNotes<Self> {
+        FileNotes::FromFile(|file, out| {
             let mut owned = core::mem::take(out);
             let mut vec = Vec::from(owned);
             vec.extend_from_slice(file.note_bytes);
@@ -206,20 +202,20 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
 }
 
 /// Writes one corpus file's preorder events into `writer`.
-pub(crate) fn write_file_tree(writer: &mut impl ryo_language::TreeRead, events: &[FixtureEvent]) {
+pub(crate) fn write_file_tree(writer: &mut impl TreeRead, events: &[FixtureEvent]) {
     for event in events {
         match event {
             FixtureEvent::EnterNode { kind, start } => {
                 writer.enter_node(
                     KindBits::from(*kind),
-                    ryo_language::FieldCode::NO_FIELD,
+                    FieldCode::NO_FIELD,
                     Offset::from(*start),
                 );
             }
             FixtureEvent::Token { kind, start, end } => {
                 writer.token(
                     KindBits::from(*kind),
-                    ryo_language::FieldCode::NO_FIELD,
+                    FieldCode::NO_FIELD,
                     Offset::from(*start),
                     Offset::from(*end),
                 );
@@ -232,7 +228,7 @@ pub(crate) fn write_file_tree(writer: &mut impl ryo_language::TreeRead, events: 
             } => {
                 writer.decoded_token(
                     KindBits::from(*kind),
-                    ryo_language::FieldCode::NO_FIELD,
+                    FieldCode::NO_FIELD,
                     Offset::from(*start),
                     Offset::from(*end),
                     NameText::from(decoded.as_str()),
@@ -275,10 +271,9 @@ pub(crate) struct LayerObservation<D> {
 }
 
 /// Capture all ordinary slots only when both forward and reverse lookups agree.
-impl<D: ryo_language::Dictionaries> LayerObservation<D> {
+impl<D: Dictionaries> LayerObservation<D> {
     /// Check a round trip through the spelling index for each assigned ID.
     fn ordinary_slots(&self, words: &Dictionary) -> Option<Vec<Vec<u8>>> {
-        use ryo_symbols::lookup::types::{TextId, TextLookup};
         (0..u64::from(self.dictionaries.count(words)))
             .map(|slot| {
                 let id = TextId::from(u32::try_from(slot).ok()?);
@@ -289,15 +284,11 @@ impl<D: ryo_language::Dictionaries> LayerObservation<D> {
             .collect()
     }
 }
-impl<D: ryo_language::Dictionaries> ryo_language::NumberedConsumer for LayerObservation<D> {
-    fn consume<'file, F>(
-        &mut self,
-        file: ryo_language::NumberedFile<'file, F>,
-        _symbols: &mut ryo_language::Symbols,
-    ) where
-        F: ryo_language::FactSource + ?Sized + 'file,
+impl<D: Dictionaries> NumberedConsumer for LayerObservation<D> {
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, _symbols: &mut Symbols)
+    where
+        F: FactSource + ?Sized + 'file,
     {
-        use ryo_symbols::lookup::types::{TextBytes, TextLookup};
         self.fact = self.ordinary_slots(file.fact_words);
         self.named = self.ordinary_slots(file.named_words);
         let path = TextBytes::from(<&[u8]>::from(file.notes.as_slice()));
@@ -315,7 +306,7 @@ pub(crate) struct BatchScratch {
     active: Option<()>,
 }
 
-impl ryo_language::WalkScratch for BatchScratch {
+impl WalkScratch for BatchScratch {
     fn reset_after_file(&mut self) {
         if let Some(mut scratch) = self.active.take() {
             scratch.reset_after_file();
@@ -346,7 +337,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl<I: Instruments> WalkProviderServicePort for BatchWalk<I> {
-    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = BatchScratch;
@@ -390,8 +381,8 @@ impl<I: Instruments> WalkProviderServicePort for BatchWalk<I> {
     }
 }
 
-impl<Tree: ryo_language::TreeRead, I: Instruments, V: ParsedVisitServicePort<BatchWalk<I>>>
-    WalkUseCase for WalkUseCaseImpl<(&BatchWalk<I>, &mut Tree, &mut BatchScratch, &mut V)>
+impl<Tree: TreeRead, I: Instruments, V: ParsedVisitServicePort<BatchWalk<I>>> WalkUseCase
+    for WalkUseCaseImpl<(&BatchWalk<I>, &mut Tree, &mut BatchScratch, &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, scratch, visit) = &mut self.0;

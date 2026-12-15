@@ -1,11 +1,11 @@
 //! Every project must declare its source of extra observation paths.
-
-use ryo_language::project::interface::ProjectUseCase;
+use instrumentation::Off;
 use ryo_language::{
-    AbsenceCause, FileId, ManifestName, ManifestReader, Missing, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support, WorkspaceMember, absent,
-    reads_manifests,
+    AbsenceCause, EntryObservation, FileId, Instruments, ManifestName, ManifestReader, Missing,
+    NoPerFileProject, ObservedEntries, PerFileHandle, PrimaryFileRole, ProjectError,
+    ProjectRequest, Resolved, SourcePath, Support, WorkspaceMember, absent,
 };
+use ryo_language::project::interface::ProjectUseCase;
 
 struct MemberEntry {
     workspace: FileId,
@@ -61,12 +61,12 @@ struct DeclaredProject;
 impl ProjectUseCase for DeclaredProject {
     type Derived = Vec<MemberEntry>;
 
-    type PerFile = ryo_language::NoPerFileProject;
+    type PerFile = NoPerFileProject;
 
-    fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] { observed.as_slice() }
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] { observed.as_slice() }
 
-    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
-        ryo_language::PerFileHandle::Unsupported
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -77,13 +77,12 @@ impl ProjectUseCase for DeclaredProject {
         PrimaryFileRole::Source
     }
 
-
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved::default())
     }
 
-    fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
-        reads_manifests::<Members, _>()
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>> where Worker: Instruments {
+        ryo_language::reads_manifests::<Members, _>()
     }
 
     ryo_language::each_relation!(all_but_workspace_member);
@@ -91,5 +90,5 @@ impl ProjectUseCase for DeclaredProject {
 
 fn main() {
     let project = DeclaredProject;
-    let _support = project.workspace_member::<instrumentation::Off>();
+    let _support = project.workspace_member::<Off>();
 }

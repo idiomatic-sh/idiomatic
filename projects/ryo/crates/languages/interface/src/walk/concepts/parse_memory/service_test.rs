@@ -1,16 +1,13 @@
 //! Unit tests exercising every passing and failing branch of `check_parse_memory_multiplier`,
 //! `check_scratch_high_water_shrink`, and `check_naming_routing`.
-
 use super::constants::MIN_PARSE_MEMORY_SAMPLE_BYTES;
 use super::errors::{
     NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,
     ScratchShrinkError,
 };
 use super::interface::ParseMemory as _;
-use super::service::{
-    ParseMemoryService, check_naming_routing, check_parse_memory_multiplier,
-    check_project_wanted_gate, check_render_capability,
-};
+use super::service;
+use super::service::ParseMemoryService;
 use super::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryMultiplier, ParseMemorySample, ScratchShrinkSample,
 };
@@ -36,15 +33,19 @@ use crate::project::interface::{NoPerFileProject, PerFileHandle, ProjectUseCase}
 use crate::project::service::absent;
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkProviderServicePort, WalkUseCase};
-use instrumentation::Off;
-use ryo_operators::TextCarriage;
-use ryo_relations::{
-    catalog::types::{Expansions, OptionalCapability, Relation},
-    cells::types::FileId,
-    terms::types::{AbsenceCause, UnknownName},
+use crate::walk::service_test::WalkLeafLog;
+use crate::{
+    EntryObservation, FieldCode, FileNotes, NamedFills, ObservedEntries, ProjectEntrySource,
+    TableFill, TreeRead,
 };
+use instrumentation::{Instruments, Off, PointName};
+use ryo_operators::TextCarriage;
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_table::table::types::{Count, NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
+use std::path::Path;
 
 /// Configurable stub walk for exercising every contract branch in `check_parse_memory_multiplier`.
 #[derive(Clone, Copy)]
@@ -68,7 +69,7 @@ struct FakeFile {
     fills: FillCompleteness,
 }
 
-impl<I: instrumentation::Instruments> Fillers for FakeWalk<I> {
+impl<I: Instruments> Fillers for FakeWalk<I> {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
         &self.instruments
@@ -92,15 +93,15 @@ impl<I: instrumentation::Instruments> Fillers for FakeWalk<I> {
         file.fills
     }
 
-    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: crate::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        crate::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> crate::FileNotes<Self> {
-        crate::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
     fn spells(&self, _: KindBits) -> TextCarriage {
@@ -128,8 +129,8 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<I: instrumentation::Instruments> WalkProviderServicePort for FakeWalk<I> {
-    type UseCase<'a, Tree: crate::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+impl<I: Instruments> WalkProviderServicePort for FakeWalk<I> {
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = ();
@@ -152,7 +153,7 @@ impl<I: instrumentation::Instruments> WalkProviderServicePort for FakeWalk<I> {
     }
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        if std::path::Path::new(<&str>::from(path))
+        if Path::new(<&str>::from(path))
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("fake"))
         {
@@ -179,8 +180,8 @@ impl<I: instrumentation::Instruments> WalkProviderServicePort for FakeWalk<I> {
     }
 }
 
-impl<Tree: crate::TreeRead, I: instrumentation::Instruments, V: ParsedVisitServicePort<FakeWalk<I>>>
-    WalkUseCase for WalkUseCaseImpl<(&FakeWalk<I>, &mut Tree, &mut (), &mut V)>
+impl<Tree: TreeRead, I: Instruments, V: ParsedVisitServicePort<FakeWalk<I>>> WalkUseCase
+    for WalkUseCaseImpl<(&FakeWalk<I>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, (), visit) = &mut self.0;
@@ -199,13 +200,13 @@ impl<Tree: crate::TreeRead, I: instrumentation::Instruments, V: ParsedVisitServi
             let end = u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX);
             tree.enter_node(
                 KindBits::from(0_u16),
-                crate::FieldCode::NO_FIELD,
+                FieldCode::NO_FIELD,
                 Offset::from(0_u32),
             );
             if <&str>::from(request.path) == "diverge.fake" && request.file == FileId::from(1_u32) {
                 tree.enter_node(
                     KindBits::from(0_u16),
-                    crate::FieldCode::NO_FIELD,
+                    FieldCode::NO_FIELD,
                     Offset::from(0_u32),
                 );
                 tree.leave_node(Offset::from(end));
@@ -250,10 +251,7 @@ impl ProjectUseCase for NoProject {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
-    fn receipt<'a>(
-        &'a self,
-        observed: &'a crate::ObservedEntries,
-    ) -> &'a [crate::EntryObservation] {
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
         observed.as_slice()
     }
 
@@ -269,8 +267,8 @@ impl ProjectUseCase for NoProject {
         PrimaryFileRole::Source
     }
 
-    fn entry_source(&self) -> crate::ProjectEntrySource<'_, Self> {
-        crate::ProjectEntrySource::Absent
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Absent
     }
 
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
@@ -283,7 +281,7 @@ impl ProjectUseCase for NoProject {
 /// Links `walk` into a `LanguageConnection` for testing.
 fn link_fake<I>(walk: FakeWalk<I>) -> LanguageConnection
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     let instruments = walk.instruments.clone();
     crate::link!(
@@ -307,7 +305,7 @@ fn rejects_samples_smaller_than_minimum_size() {
         fail_walk: false,
     });
     let tiny = vec![b'a'; 128_usize];
-    let err = check_parse_memory_multiplier(
+    let err = service::check_parse_memory_multiplier(
         &linked,
         ParseMemorySample {
             path: SourcePath::from("tiny.fake"),
@@ -328,7 +326,7 @@ fn rejects_samples_smaller_than_minimum_size() {
 
 #[test]
 fn worker_checks_the_larger_probe_at_the_inclusive_ceiling() {
-    let kit = crate::walk::service_test::WalkLeafLog::default();
+    let kit = WalkLeafLog::default();
     let linked = link_fake(FakeWalk {
         instruments: kit.clone(),
         syntax: SyntaxCompleteness::Complete,
@@ -357,7 +355,7 @@ fn worker_checks_the_larger_probe_at_the_inclusive_ceiling() {
         assert_eq!(report.peak_heap_bytes, HeapBytes::from(450_000_usize));
         assert_eq!(report.budget_bytes(), report.peak_heap_bytes);
     }
-    let point = instrumentation::PointName::from(
+    let point = PointName::from(
         "ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_multiplier",
     );
     assert_eq!(
@@ -378,7 +376,7 @@ fn passes_when_peak_heap_is_within_multiplier_ceiling() {
         fail_walk: false,
     });
     let buf = vec![b'x'; 200_000_usize];
-    let report = check_parse_memory_multiplier(
+    let report = service::check_parse_memory_multiplier(
         &linked,
         ParseMemorySample {
             path: SourcePath::from("ok.fake"),
@@ -404,7 +402,7 @@ fn refuses_when_peak_heap_exceeds_multiplier_ceiling() {
         fail_walk: false,
     });
     let buf = vec![b'x'; 200_000_usize];
-    let err = check_parse_memory_multiplier(
+    let err = service::check_parse_memory_multiplier(
         &linked,
         ParseMemorySample {
             path: SourcePath::from("bloated.fake"),
@@ -434,7 +432,7 @@ fn rejects_walk_failure_incomplete_syntax_incomplete_fills_and_empty_tree() {
         max_multiplier: ParseMemoryMultiplier::from(25_u32),
     };
 
-    let walk_err = check_parse_memory_multiplier(
+    let walk_err = service::check_parse_memory_multiplier(
         &link_fake(FakeWalk {
             instruments: Off,
             syntax: SyntaxCompleteness::Complete,
@@ -448,7 +446,7 @@ fn rejects_walk_failure_incomplete_syntax_incomplete_fills_and_empty_tree() {
     .expect_err("walk failure must propagate");
     assert!(matches!(walk_err, ParseMemoryError::WalkFailed(_)));
 
-    let syntax_err = check_parse_memory_multiplier(
+    let syntax_err = service::check_parse_memory_multiplier(
         &link_fake(FakeWalk {
             instruments: Off,
             syntax: SyntaxCompleteness::Incomplete,
@@ -465,7 +463,7 @@ fn rejects_walk_failure_incomplete_syntax_incomplete_fills_and_empty_tree() {
         ParseMemoryError::IncompleteSyntax(SyntaxCompleteness::Incomplete)
     );
 
-    let fills_err = check_parse_memory_multiplier(
+    let fills_err = service::check_parse_memory_multiplier(
         &link_fake(FakeWalk {
             instruments: Off,
             syntax: SyntaxCompleteness::Complete,
@@ -482,7 +480,7 @@ fn rejects_walk_failure_incomplete_syntax_incomplete_fills_and_empty_tree() {
         ParseMemoryError::IncompleteFills(FillCompleteness::Incomplete)
     );
 
-    let empty_err = check_parse_memory_multiplier(
+    let empty_err = service::check_parse_memory_multiplier(
         &link_fake(FakeWalk {
             instruments: Off,
             syntax: SyntaxCompleteness::Complete,
@@ -605,7 +603,7 @@ fn naming_routing_contract_checks_passing_and_failing_cases() {
     });
     let tiny = ByteSlice::from(&b"x"[..]);
     let check = |conn: &LanguageConnection, good: &str, bad: &str| {
-        check_naming_routing(conn, SourcePath::from(good), SourcePath::from(bad), tiny)
+        service::check_naming_routing(conn, SourcePath::from(good), SourcePath::from(bad), tiny)
     };
 
     check(&linked, "ok.fake", "other.unknown").expect("naming routing passes for valid adapter");
@@ -661,11 +659,11 @@ fn naming_routing_contract_checks_passing_and_failing_cases() {
         NamingContractError::NamedUnrecognizedFailed(WalkError::Library)
     );
     assert_eq!(
-        super::service::require_refusal(None),
+        service::require_refusal(None),
         Err(NamingContractError::DetectedUnrecognizedNotRefused),
     );
     assert_eq!(
-        super::service::require_refusal(Some(WalkError::WorkerMismatch)),
+        service::require_refusal(Some(WalkError::WorkerMismatch)),
         Err(NamingContractError::DetectedUnrecognizedFailed(
             WalkError::WorkerMismatch
         )),
@@ -681,7 +679,7 @@ fn project_wanted_gate_and_render_capability_contracts_check_passing_and_failing
         emit_element: true,
         fail_walk: false,
     });
-    check_project_wanted_gate(
+    service::check_project_wanted_gate(
         &linked,
         BrokenManifestProbe::Broken {
             path: SourcePath::from("bad.toml"),
@@ -691,7 +689,7 @@ fn project_wanted_gate_and_render_capability_contracts_check_passing_and_failing
     )
     .expect("project wanted gate passes on unsupported per-file adapter");
     assert!(matches!(
-        check_project_wanted_gate(
+        service::check_project_wanted_gate(
             &linked,
             BrokenManifestProbe::None,
             PerFileSupport::Supported,
@@ -699,7 +697,7 @@ fn project_wanted_gate_and_render_capability_contracts_check_passing_and_failing
         Err(ProjectContractError::PerFileSupportMismatch { .. })
     ));
 
-    check_render_capability(
+    service::check_render_capability(
         &linked,
         SourcePath::from("ok.fake"),
         ByteSlice::from(&b"hello"[..]),
@@ -707,7 +705,7 @@ fn project_wanted_gate_and_render_capability_contracts_check_passing_and_failing
     )
     .expect("render capability passes for non-rendering adapter");
     assert!(matches!(
-        check_render_capability(
+        service::check_render_capability(
             &linked,
             SourcePath::from("ok.fake"),
             ByteSlice::from(&b"hello"[..]),
@@ -724,7 +722,7 @@ fn project_wanted_gate_and_render_capability_contracts_check_passing_and_failing
         fail_walk: true,
     });
     assert!(matches!(
-        check_render_capability(
+        service::check_render_capability(
             &failing_walk,
             SourcePath::from("ok.fake"),
             ByteSlice::from(&b"hello"[..]),

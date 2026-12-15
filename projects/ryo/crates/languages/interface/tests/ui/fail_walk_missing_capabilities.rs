@@ -1,20 +1,21 @@
 //! walk_missing_capabilities: the compiler rejects this.
-
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
+use instrumentation::Off;
 use ryo_language::{
-    AbsenceCause, Count, Coverage, Expansions, FileCompleteness, FileRelation,
-    FillCompleteness, Fillers, KindBits, ParseConfigurationIdentity, ParsedVisitServicePort,
-    ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
-    SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary,
+    AbsenceCause, Count, Coverage, Expansions, FileCompleteness, FileNotes, FileRelation,
+    FillCompleteness, Fillers, KindBits, NamedFills, NoSyntaxRenderer, ParseConfigurationIdentity,
+    ParsedVisitServicePort, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath,
+    SourceWords, SyntaxCompleteness, TableFill, TextCarriage, TreeRead, UnknownName, WalkError,
+    WalkRequest, WalkVocabulary,
 };
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 
 struct MissingCapabilities;
 
 impl Fillers for MissingCapabilities {
-    type Instruments = instrumentation::Off;
-    fn instruments(&self) -> &Self::Instruments { &instrumentation::Off }
+    type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments { &Off }
     type File<'f> = ();
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -33,15 +34,15 @@ impl Fillers for MissingCapabilities {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
     fn spells(&self, _: KindBits) -> TextCarriage {
@@ -66,7 +67,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for MissingCapabilities {
-    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
         &'a Self,
         &'a mut Tree,
         &'a mut Self::Scratch,
@@ -110,7 +111,7 @@ impl WalkProviderServicePort for MissingCapabilities {
     }
 }
 
-impl<Tree: ryo_language::TreeRead,V: ParsedVisitServicePort<MissingCapabilities>> WalkUseCase
+impl<Tree: TreeRead,V: ParsedVisitServicePort<MissingCapabilities>> WalkUseCase
     for WalkUseCaseImpl<(
         &MissingCapabilities,
         &mut Tree,

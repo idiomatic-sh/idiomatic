@@ -1,11 +1,11 @@
 //! Unit tests for `FilesService::primary_role_from_manifests`.
-
 use super::interface::FilesServicePort;
 use crate::author::types::{ManifestName, PrimaryFileRole, SourcePath};
+use instrumentation::Off;
 
 #[test]
 fn a_file_named_for_a_manifest_in_a_directory_is_configuration() {
-    check(&super::factory::new(instrumentation::Off));
+    check(&super::factory::new(Off));
 }
 
 /// Every classifier must match a complete basename at any depth.
@@ -25,7 +25,7 @@ fn check(classifier: &impl FilesServicePort) {
 fn a_file_named_for_no_manifest_is_source() {
     let manifests = [ManifestName::from("manifest.cfg")];
     assert_eq!(
-        super::factory::new(instrumentation::Off).primary_role_from_manifests(
+        super::factory::new(Off).primary_role_from_manifests(
             SourcePath::from("pkg/member/code.src"),
             manifests.into_iter(),
         ),
@@ -37,7 +37,7 @@ fn a_file_named_for_no_manifest_is_source() {
 #[test]
 fn a_language_without_manifests_reads_every_file_as_source() {
     assert_eq!(
-        super::factory::new(instrumentation::Off)
+        super::factory::new(Off)
             .primary_role_from_manifests(SourcePath::from("manifest.cfg"), core::iter::empty(),),
         PrimaryFileRole::Source,
         "empty manifest list classifies every file as Source"
@@ -46,7 +46,7 @@ fn a_language_without_manifests_reads_every_file_as_source() {
 
 #[test]
 fn a_matching_suffix_is_not_a_manifest_basename() {
-    let classifier = super::factory::new(instrumentation::Off);
+    let classifier = super::factory::new(Off);
     assert_eq!(
         classifier.primary_role_from_manifests(
             SourcePath::from("pkg/NotCargo.toml"),

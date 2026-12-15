@@ -1,5 +1,4 @@
 //! Admit one worker factory and its frozen vocabulary to registration.
-
 use crate::author::concepts::symbol_table::interface::SymbolTable;
 use crate::author::errors::FixedNamesError;
 use crate::author::service::FixedVocabulary;
@@ -9,9 +8,9 @@ use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::interface::Fillers as _;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
 use instrumentation::{Instruments, PointName};
-use ryo_symbols::{
-    intern::interface::InternServicePort as Dictionaries, lookup::types::FrozenDictionary,
-};
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_tree::trees::interface::TreesServicePort;
 
 /// Wraps a worker factory and its checked vocabulary as a walk engine.
 ///
@@ -25,7 +24,7 @@ use ryo_symbols::{
 /// positions of a duplicate name.
 pub struct NumberedWalk<W, I, D, S, Trees>
 where
-    Trees: ryo_tree::trees::interface::TreesServicePort,
+    Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {
@@ -57,7 +56,7 @@ pub(super) struct CheckedVocabulary {
 
 impl<W, I, D, S, F, Trees> TryFrom<(W, D, F, I, Trees)> for NumberedWalk<W, I, D, S, Trees>
 where
-    Trees: ryo_tree::trees::interface::TreesServicePort,
+    Trees: TreesServicePort,
     F: FnOnce() -> S,
     S: SymbolTable + Send + Sync + 'static,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,

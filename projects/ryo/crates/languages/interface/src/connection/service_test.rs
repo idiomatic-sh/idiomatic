@@ -1,69 +1,58 @@
 //! Unit tests for `ConnectionService`, `FactSource`, `fixed`, `syntax_error_rows`,
 //! `filled`, `filled_keyed`, `render`, and `named`.
-
-#[cfg(test)]
-#[path = "../../tests/support/tables/fake.rs"]
-pub(crate) mod test_tables;
-
-use super::{
-    concepts::vocabulary::types::WalkVocabulary,
-    constants::UNRENDERED_LANGUAGE_REASON,
-    errors::WalkError,
-    interface::{Connection as _, FactSource as _, Fillers, NoSyntaxRenderer, SyntaxRenderer},
-    service::ConnectionService,
-    types::{
-        Coverage, FactAnswer, FileColumn, FileCompleteness, FileRelation, FileRows, Fill,
-        FillCompleteness, FillExtent, NamedRequest,
-    },
+use super::concepts::vocabulary::types::WalkVocabulary;
+use super::constants::UNRENDERED_LANGUAGE_REASON;
+use super::errors::WalkError;
+use super::interface::{
+    Connection as _, FactSource as _, Fillers, NoSyntaxRenderer, SyntaxRenderer,
 };
-use crate::DiagnosticRows as _;
-use crate::FileTrees as _;
-use crate::author::{
-    concepts::diagnostics::types::SyntaxCompleteness,
-    types::{ByteSlice, Bytes, FixedNames, FixedWord, ToolMessage},
+use super::service::ConnectionService;
+use super::types::{
+    Coverage, FactAnswer, FileColumn, FileCompleteness, FileRelation, FileRows, Fill,
+    FillCompleteness, FillExtent, NamedRequest,
+};
+use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
+use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord, ToolMessage};
+use crate::{
+    DiagnosticRows as _, Dictionaries, FieldCode, FileTrees as _, NamedFills, SyntaxWriter,
+    TableFill, TreeRead as _,
 };
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName, point_literal};
 use ryo_operators::{
     ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
 };
-use ryo_relations::{
-    CatalogService, CellsService,
-    catalog::interface::Catalog as _,
-    catalog::interface::RelationsItem as _,
-    catalog::types::{Column, Relation, SyntaxErrorRow, TokenLink, TokenLinkColumn, TokenLinkRow},
-    cells::interface::Cells as _,
-    cells::types::FileId,
-    row_writer::interface::Rows,
-    row_writer::types::{Missing, ReportText},
-    terms::types::{AbsenceCause, Symbol},
+use ryo_relations::catalog::interface::{Catalog as _, RelationsItem as _};
+use ryo_relations::catalog::types::{
+    Column, Relation, SyntaxErrorRow, TokenLink, TokenLinkColumn, TokenLinkRow,
 };
-use ryo_symbols::{
-    intern::{interface::InternServicePort as _, types::Dictionary},
-    lookup::{
-        interface::LookupServicePort as _,
-        types::{FrozenDictionary, TextBytes, TextId},
-    },
+use ryo_relations::cells::interface::Cells as _;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::terms::types::{AbsenceCause, Symbol};
+use ryo_relations::{CatalogService, CellsService};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    ByteSpan, CellKind, CellWord, Count, NameText, Offset, Position, RowNumber, ShapeColumn,
 };
-use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{
-            ByteSpan, CellKind, CellWord, Count, NameText, Offset, Position, RowNumber, ShapeColumn,
-        },
-    },
-    table_columns::interface::TableColumnsServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as _,
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::types::{
+    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, KindBits, TreeImpact,
 };
-use ryo_tree::{
-    tree_events::interface::TreeEventsServicePort as _,
-    tree_read::types::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, KindBits, TreeImpact},
-};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[cfg(test)]
+#[path = "../../tests/support/tables/fake.rs"]
+pub(crate) mod test_tables;
 
 macro_rules! compact_methods {
     ($(fn $name:ident($($params:tt)*) $(-> $ret:ty)? { $($body:tt)* })*) => {
@@ -186,7 +175,7 @@ compact_methods! {
         let dictionaries=ryo_symbols::factory::new(Off);
         let mut tree = crate::testing::trees::factory::new(Off).empty();
         let writer = tree.writer(Count::from(2_usize));
-        writer.enter_node(KindBits::from(1_u16), crate::FieldCode::NO_FIELD, Offset::from(0_u32));
+        writer.enter_node(KindBits::from(1_u16), FieldCode::NO_FIELD, Offset::from(0_u32));
         let meta = DiagnosticMetadata { phase: DiagnosticPhase::Validation, impact: TreeImpact::Preserved, code: DiagnosticCode::from("E001") };
         let (start, end) = (Offset::from(2_u32), Offset::from(5_u32));
         writer.diagnose_with_metadata(start, end, NameText::from("bad token"), meta);
@@ -362,8 +351,8 @@ macro_rules! no_fillers_except_token_link_group {
     };
 }
 
-impl<I: Instruments, D: crate::Dictionaries> SyntaxRenderer<MockWalk<I, D>> for MockWalk<I, D> {
-    const RENDER: Option<crate::SyntaxWriter<Self>> = Some(|worker, file, request, words| {
+impl<I: Instruments, D: Dictionaries> SyntaxRenderer<MockWalk<I, D>> for MockWalk<I, D> {
+    const RENDER: Option<SyntaxWriter<Self>> = Some(|worker, file, request, words| {
         file.seen_renders.push(request.node);
         match u32::from(request.node) {
             0_u32 => Ok(RenderOutcome::Rendered(
@@ -376,7 +365,7 @@ impl<I: Instruments, D: crate::Dictionaries> SyntaxRenderer<MockWalk<I, D>> for 
     });
 }
 
-impl<I: Instruments, D: crate::Dictionaries> Fillers for MockWalk<I, D> {
+impl<I: Instruments, D: Dictionaries> Fillers for MockWalk<I, D> {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
         &self.0
@@ -385,11 +374,11 @@ impl<I: Instruments, D: crate::Dictionaries> Fillers for MockWalk<I, D> {
     type Renderer = Self;
     ryo_relations::each_relation!(no_fillers_except_token_link_group);
 
-    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: crate::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        crate::NamedFills::Provider(|worker, file, request, out| {
+        NamedFills::Provider(|worker, file, request, out| {
             if file.short_named {
                 return vec![Ok(FileRows::Complete)];
             }
@@ -509,11 +498,11 @@ impl<I: Instruments> Fillers for UnrenderedWalk<I> {
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
-    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: crate::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        crate::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
     compact_methods! {
@@ -563,7 +552,7 @@ fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
     let writer = tree.writer(Count::from(1_usize));
     writer.enter_node(
         KindBits::from(1_u16),
-        crate::FieldCode::NO_FIELD,
+        FieldCode::NO_FIELD,
         Offset::from(0_u32),
     );
     writer.leave_node(Offset::from(5_u32));
@@ -581,7 +570,3 @@ fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
     source.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:hello".to_vec()));
 }
-
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;
-
-use crate::TreeRead as _;

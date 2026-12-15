@@ -1,19 +1,25 @@
 //! Unit tests for `KeysService`: deduplication, hash collisions, and capacity retention.
-
-use super::interface::Keys as _;
-use super::service::{KeysService, key_class_at};
-use super::types::{InternedKey, KeyState, KeyWordPush, RetainedKeyIndex, ShapeWord};
+use super::interface::{KeyBatches as _, Keys as _};
+use super::service::{KeyBatchService, KeysService, key_class_at};
+use super::types::{
+    InternedKey, KeyBatch, KeyDigest, KeyState, KeyStep, KeyWordPush, RetainedKeyIndex, ShapeWord,
+    StructuralKeySlot,
+};
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_relations::terms::types::Symbol;
-use ryo_table::table::types::Position;
+use ryo_table::table::types::{Count, Position};
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Test word whose values all share a hash digest to force collision chains.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Colliding(u32);
 
-impl std::hash::Hash for Colliding {
+impl Hash for Colliding {
     fn hash<H>(&self, _state: &mut H)
     where
-        H: std::hash::Hasher,
+        H: Hasher,
     {
     }
 }
@@ -175,12 +181,8 @@ fn refused_arena_reservation_cannot_publish_a_fabricated_representative() {
     let mut index = RetainedKeyIndex::<Position, u32>::default();
     let at = Position::from(47_u32);
     index.scratch.push(9);
-    let representative = super::service::retain_distinct(
-        &mut index,
-        at,
-        super::types::KeyDigest(5),
-        Count::from(usize::MAX),
-    );
+    let representative =
+        super::service::retain_distinct(&mut index, at, KeyDigest(5), Count::from(usize::MAX));
     assert_eq!(index.state, KeyState::Partial);
     assert_eq!(index.records.len(), 0);
     assert_eq!(index.words.len(), 0);
@@ -207,17 +209,10 @@ fn refused_arena_reservation_cannot_publish_a_fabricated_representative() {
     );
 }
 
-use super::{
-    interface::KeyBatches as _,
-    service::KeyBatchService,
-    types::{KeyBatch, KeyStep, StructuralKeySlot},
-};
-use ryo_table::table::types::Count;
-
 #[derive(Clone, Default)]
-struct BatchProbe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
-impl instrumentation::Instruments for BatchProbe {
-    type Start = instrumentation::PointName;
+struct BatchProbe(Arc<AtomicUsize>);
+impl Instruments for BatchProbe {
+    type Start = PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
         assert_eq!(
             point,
@@ -225,7 +220,7 @@ impl instrumentation::Instruments for BatchProbe {
         );
         point
     }
-    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
         assert_eq!(
             start,
             instrumentation::point_literal(b"language.keys.classify")
@@ -234,9 +229,9 @@ impl instrumentation::Instruments for BatchProbe {
             panic!("missing key batch size")
         };
         assert_eq!(count.name, instrumentation::count_literal(b"elements"));
-        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _previous = self.0.fetch_add(1, Ordering::SeqCst);
     }
-    fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
+    fn outcome(&self, _point: Self::Start, _outcome: OutcomeName) {}
 }
 
 #[test]
@@ -282,7 +277,7 @@ fn reverse_key_pass_keeps_collisions_distinct_and_clears_skipped_scratch() {
             StructuralKeySlot::Class(Position::from(3))
         ]
     );
-    assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(probe.0.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -327,5 +322,5 @@ fn refused_key_pass_withholds_suffix_and_clears_on_the_next_empty_file() {
     );
     assert_eq!(classes.len(), 0);
     assert_eq!(index.records.len(), 0);
-    assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 3);
+    assert_eq!(probe.0.load(Ordering::SeqCst), 3);
 }

@@ -1,5 +1,4 @@
 //! Publish the first parsed model to the typed consumer and count every delivery.
-
 use super::interface::ParsedVisitServicePort;
 use super::types::{NumberedVisitState, ParsedFile};
 use crate::author::concepts::symbol_table::interface::TokenWordsServicePort;
@@ -12,8 +11,9 @@ use crate::connection::interface::{FactSource as _, Fillers};
 use crate::connection::types::{NoteRequest, WordRequest};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_operators::TextCarriage;
-use ryo_table::table::types::{Count, NameText, Position};
-use ryo_tree::tree_read::types::{ElementForm, TokenText};
+use ryo_table::table::types::{ByteSpan, Count, NameText, Position};
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+use ryo_tree::tree_read::types::{Element, ElementForm, FileSummary, TokenText};
 
 /// Bridge a provider's parsed model to a numbered file.
 pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C, T, L> {
@@ -35,7 +35,7 @@ pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C, T, L> {
 
 impl<'a, 'buffers, W, I, C, T, L> NumberedVisitService<'a, 'buffers, W, I, C, T, L>
 where
-    L: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    L: TreeLookupServicePort,
     W: Fillers<Instruments = I>,
     C: NumberedConsumer,
     I: Instruments,
@@ -65,7 +65,7 @@ where
 impl<W, I, C, T: TokenWordsServicePort, L> ParsedVisitServicePort<W>
     for NumberedVisitService<'_, '_, W, I, C, T, L>
 where
-    L: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    L: TreeLookupServicePort,
     W: Fillers<Instruments = I>,
     C: NumberedConsumer,
     I: Instruments,
@@ -90,7 +90,7 @@ where
         let source = request.source;
         let mut facts = crate::connection::factory::new(self.provider, model);
         let completeness = facts.completeness();
-        let kinds = ryo_tree::tree_read::types::FileSummary::from(tree).kinds;
+        let kinds = FileSummary::from(tree).kinds;
         self.state.elements = CountAmount::from(u64::try_from(kinds.len()).unwrap_or(u64::MAX));
         let words = if self.state.words_request == WordRequest::Wanted {
             let spellings = kinds.iter().enumerate().map(|(index, &kind)| {
@@ -98,7 +98,7 @@ where
                     return None;
                 }
                 let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-                let element = ryo_tree::tree_read::types::Element::from((tree, at));
+                let element = Element::from((tree, at));
                 if self.lookup.form_of(tree, at) != ElementForm::Token
                     && !element.children.is_empty()
                 {
@@ -156,7 +156,7 @@ where
 fn token_spelling<'a>(
     token: TokenText<'a>,
     source: ByteSlice<'a>,
-    span: ryo_table::table::types::ByteSpan,
+    span: ByteSpan,
 ) -> Option<NameText<'a>> {
     match token {
         TokenText::Decoded(decoded) => Some(decoded),

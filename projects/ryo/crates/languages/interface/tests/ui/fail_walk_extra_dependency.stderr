@@ -1,15 +1,15 @@
 error[E0050]: method `walk` has 3 parameters but the declaration in trait `walk` has 2
-  --> tests/ui/fail_walk_extra_dependency.rs:10:9
+  --> tests/ui/fail_walk_extra_dependency.rs:9:9
    |
-10 | /         &mut self,
-11 | |         _: WalkRequest<'_>,
-12 | |         _: &mut Tree,
+ 9 | /         &mut self,
+10 | |         _: WalkRequest<'_>,
+11 | |         _: &mut Tree,
    | |____________________^ expected 2 parameters, found 3
    |
    = note: `walk` from trait: `fn(&mut Self, WalkRequest<'_>) -> std::result::Result<(), WalkError>`
 help: remove the extra parameter to match the trait
    |
-11 -         _: WalkRequest<'_>,
-12 -         _: &mut Tree,
-11 +         _: WalkRequest<'_>,
+10 -         _: WalkRequest<'_>,
+11 -         _: &mut Tree,
+10 +         _: WalkRequest<'_>,
    |

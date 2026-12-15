@@ -1,17 +1,17 @@
 error[E0276]: impl has stricter requirements than trait
- --> tests/ui/fail_manifest_item_written_by_hand.rs:7:5
+ --> tests/ui/fail_manifest_item_written_by_hand.rs:9:5
   |
-7 |     const READER: ManifestReader<WorkspaceMember, (), Kit> = ManifestReader {
+9 |     const READER: ManifestReader<WorkspaceMember, (), Kit> = ManifestReader {
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ impl has extra requirement `ByHand: ryo_language::declared::Manifest`
 
 error[E0277]: the trait bound `ByHand: ryo_language::declared::Manifest` is not satisfied
- --> tests/ui/fail_manifest_item_written_by_hand.rs:6:63
+ --> tests/ui/fail_manifest_item_written_by_hand.rs:8:46
   |
-6 | impl<Kit: instrumentation::Instruments> ManifestItem<Kit> for ByHand {
-  |                                                               ^^^^^^ unsatisfied trait bound
+8 | impl<Kit: Instruments> ManifestItem<Kit> for ByHand {
+  |                                              ^^^^^^ unsatisfied trait bound
   |
 help: the trait `ryo_language::declared::Manifest` is not implemented for `ByHand`
- --> tests/ui/fail_manifest_item_written_by_hand.rs:4:1
+ --> tests/ui/fail_manifest_item_written_by_hand.rs:6:1
   |
-4 | struct ByHand;
+6 | struct ByHand;
   | ^^^^^^^^^^^^^

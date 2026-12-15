@@ -1,6 +1,12 @@
 //! Decoder for captured language requests and their independent count receipts.
-
+use ryo_language::author::service::AuthorService;
+use ryo_language::{
+    ElementReads as _, Elements, FieldCode, KeyStep, KeyWordPush, Keys, Position, PreparedShapes,
+    RetainedKeyIndex, ShapeClass, ShapeWord, Shapes as _, StructuralKeySlot,
+};
 use ryo_replay::{Capture, OperationId, ReplayError};
+use ryo_tree::tree_read::types::Flags;
+use std::array::TryFromSliceError;
 
 /// Magic header guarding `RYOLNG01` multi-file language replay captures.
 const MAGIC: &[u8; 8] = b"RYOLNG01";
@@ -211,34 +217,28 @@ impl<'a> Reader<'a> {
 
     /// Reads one little-endian `u16`.
     fn read_u16(&mut self) -> Result<u16, ReplayError> {
-        let raw: [u8; 2] =
-            self.take(2_usize)?
-                .try_into()
-                .map_err(|error: std::array::TryFromSliceError| {
-                    ReplayError::new(format!("short u16: {error}"))
-                })?;
+        let raw: [u8; 2] = self
+            .take(2_usize)?
+            .try_into()
+            .map_err(|error: TryFromSliceError| ReplayError::new(format!("short u16: {error}")))?;
         Ok(u16::from_le_bytes(raw))
     }
 
     /// Reads one little-endian `u32`.
     fn read_u32(&mut self) -> Result<u32, ReplayError> {
-        let raw: [u8; 4] =
-            self.take(4_usize)?
-                .try_into()
-                .map_err(|error: std::array::TryFromSliceError| {
-                    ReplayError::new(format!("short u32: {error}"))
-                })?;
+        let raw: [u8; 4] = self
+            .take(4_usize)?
+            .try_into()
+            .map_err(|error: TryFromSliceError| ReplayError::new(format!("short u32: {error}")))?;
         Ok(u32::from_le_bytes(raw))
     }
 
     /// Reads one little-endian `u64`.
     fn read_u64(&mut self) -> Result<u64, ReplayError> {
-        let raw: [u8; 8] =
-            self.take(8_usize)?
-                .try_into()
-                .map_err(|error: std::array::TryFromSliceError| {
-                    ReplayError::new(format!("short u64: {error}"))
-                })?;
+        let raw: [u8; 8] = self
+            .take(8_usize)?
+            .try_into()
+            .map_err(|error: TryFromSliceError| ReplayError::new(format!("short u64: {error}")))?;
         Ok(u64::from_le_bytes(raw))
     }
 
@@ -542,12 +542,6 @@ pub(crate) fn growth_source(count: u32) -> (Vec<u8>, Vec<(u32, u32)>) {
     (source_buf, spans)
 }
 
-use ryo_language::author::service::AuthorService;
-use ryo_language::{
-    ElementReads as _, Elements, KeyStep, KeyWordPush, Keys, Position, PreparedShapes,
-    RetainedKeyIndex, ShapeClass, ShapeWord, Shapes as _, StructuralKeySlot,
-};
-
 /// Describe each non-token occurrence by its kind and ordered child representatives.
 pub(crate) fn describe_key(
     keys: &impl Keys,
@@ -557,9 +551,7 @@ pub(crate) fn describe_key(
     assigned: &[StructuralKeySlot],
 ) -> KeyStep {
     let reads = AuthorService::element_reads();
-    if u16::from(reads.flags_at(elements, at)) & u16::from(ryo_tree::tree_read::types::Flags::TOKEN)
-        != 0
-    {
+    if u16::from(reads.flags_at(elements, at)) & u16::from(Flags::TOKEN) != 0 {
         return KeyStep::Skipped;
     }
     if keys.push_key_word(index, ShapeWord::Kind(reads.kind_at(elements, at)))
@@ -575,7 +567,7 @@ pub(crate) fn describe_key(
             && keys.push_key_word(
                 index,
                 ShapeWord::Child {
-                    field: ryo_language::FieldCode::NO_FIELD,
+                    field: FieldCode::NO_FIELD,
                     child: *rep,
                 },
             ) == KeyWordPush::IndexPartial

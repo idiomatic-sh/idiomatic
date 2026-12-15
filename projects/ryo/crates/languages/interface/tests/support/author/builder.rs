@@ -1,12 +1,25 @@
 //! Prepare independent author requests, invoke the public author services and check their answers.
-use crate::language_capture::check_operation_count;
+use crate::language_capture;
+use ryo_language::author::concepts::builders::service::TableBuilderService;
+use ryo_language::author::concepts::decoded::service::Binary64Writer;
+use ryo_language::author::concepts::element_reads::service::FirstTokenService;
+use ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService;
+use ryo_language::author::concepts::flow::service::FlowWordsService;
+use ryo_language::author::concepts::names::service::NameCompletionService;
+use ryo_language::author::concepts::notes::service::NoteAssignmentService;
+use ryo_language::author::concepts::targets::service::TargetResolutionService;
+use ryo_language::{
+    Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,
+    ExpansionMarks as _, FirstToken, FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowStepKind,
+    KindBits, NameNote, NameStart, NameText, Names as _, NamesService, Noted, Notes as _,
+    NotesService, Offset, Position, ReportText, ResolvedTarget, SourcePath, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TableBuilder, Targets as _,
+    WrittenTarget,
+};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
-
-use ryo_language::author::concepts::targets::service::TargetResolutionService;
-use ryo_language::{NameText, ResolvedTarget, SourcePath, Targets as _, WrittenTarget};
 
 /// Resolve a written link against the source path, retaining query and fragment exactly.
 pub(crate) struct TargetReplay;
@@ -21,7 +34,7 @@ impl ReplayCase<RecordingKit> for TargetReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let text = |path: &str| -> Result<String, ReplayError> {
             String::from_utf8(capture.file(path)?.to_vec())
                 .map_err(|error| ReplayError::new(error.to_string()))
@@ -57,9 +70,6 @@ impl ReplayCase<RecordingKit> for TargetReplay {
     }
 }
 
-use ryo_language::author::concepts::notes::service::NoteAssignmentService;
-use ryo_language::{NameNote, Noted, Notes as _, NotesService, Symbol, Symbols};
-
 /// Assign the second captured note after seeding the first one outside the measured operation.
 pub(crate) struct NoteReplay;
 
@@ -73,7 +83,7 @@ impl ReplayCase<RecordingKit> for NoteReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let &[seed, initial, index, value] = capture.file("writes.bin")? else {
             return Err(ReplayError::new(
                 "expected two byte-sized symbol and note pairs",
@@ -131,12 +141,6 @@ impl ReplayCase<RecordingKit> for NoteReplay {
     }
 }
 
-use ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService;
-use ryo_language::{
-    Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,
-    ExpansionMarks as _, KindBits, Offset, Position, TableBuilder,
-};
-
 /// Host 1 has a nested token under child 2, then two direct tokens. The outer root is 0.
 fn authored_host<'a>(
     elements: &'a mut Elements,
@@ -173,9 +177,6 @@ fn authored_host<'a>(
     builder
 }
 
-use ryo_language::author::concepts::builders::service::TableBuilderService;
-use ryo_language::{Names as _, NamesService, ReportText};
-
 /// Time only opening the new table. A subsequent write exposes retained rows and stale symbol slots.
 pub(crate) struct ReopenReplay;
 
@@ -189,7 +190,7 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let mut elements = Elements::default();
         let mut symbols = Symbols::default();
         let old = capture
@@ -280,9 +281,6 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
     }
 }
 
-use ryo_language::NameStart;
-use ryo_language::author::concepts::names::service::NameCompletionService;
-
 /// Complete a staged composite name after two prior internings.
 pub(crate) struct CompleteNameReplay;
 
@@ -296,7 +294,7 @@ impl ReplayCase<RecordingKit> for CompleteNameReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let mut symbols = Symbols::default();
         let source: [u8; 5] = capture
             .file("source.txt.capture")?
@@ -396,7 +394,7 @@ impl ReplayCase<RecordingKit> for AdoptionReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let source = capture
             .file("source.txt.capture")?
             .try_into()
@@ -447,9 +445,6 @@ impl ReplayCase<RecordingKit> for AdoptionReplay {
     }
 }
 
-use ryo_language::author::concepts::element_reads::service::FirstTokenService;
-use ryo_language::{FirstToken, SymbolTable as _, SymbolTableService, SymbolText};
-
 /// Search the same mixed tree shape that an expansion host uses.
 pub(crate) struct TokenReplay;
 
@@ -463,7 +458,7 @@ impl ReplayCase<RecordingKit> for TokenReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let source = capture
             .file("source.txt.capture")?
             .try_into()
@@ -507,9 +502,6 @@ impl ReplayCase<RecordingKit> for TokenReplay {
     }
 }
 
-use ryo_language::author::concepts::flow::service::FlowWordsService;
-use ryo_language::{Flow as _, FlowEdgeKind, FlowStepKind};
-
 /// One typed graph cell, as emitted by the one-statement TypeScript point test.
 macro_rules! flow_case {
     ($case:ident, $op:literal, $point:literal, $kind:ident, $variant:ident, $method:ident) => {
@@ -525,7 +517,7 @@ macro_rules! flow_case {
                 capture: &Capture,
                 kit: RecordingKit,
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-                check_operation_count(capture, Self::OPERATION, 1)?;
+                language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
                 if capture.file("kind.txt.capture")? != stringify!($variant).as_bytes() {
                     return Err(ReplayError::new(concat!(
                         "expected a ",
@@ -579,9 +571,6 @@ flow_case!(
     flow_edge_word
 );
 
-use ryo_language::author::concepts::decoded::service::Binary64Writer;
-use ryo_language::{FloatBits, FloatBuffer};
-
 /// Format one raw IEEE 754 value, including its sign and the mandatory fractional suffix.
 pub(crate) struct Binary64Replay;
 
@@ -595,7 +584,7 @@ impl ReplayCase<RecordingKit> for Binary64Replay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let bits = capture.file("bits.bin")?.try_into().map_err(|error| {
             ReplayError::new(format!("expected eight little-endian bytes: {error}"))
         })?;

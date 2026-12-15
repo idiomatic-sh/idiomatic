@@ -1,12 +1,11 @@
 //! External author-library contract tests (`tests.tsv:106`).
-
 use crate::recorder::PointLog;
 use crate::subject::{
     Bytes, DependencyFingerprint, FieldCode, Instruments as _, KeyWordPush, Keys as _, KeysService,
     KindBits, Offset, ParseConfigurationIdentity, PointName, Position, RetainedKeyIndex, ShapeWord,
     Symbol, TreeRead as _, TreeWrite as _,
 };
-use instrumentation::point_literal;
+use instrumentation::Off;
 use ryo_language::FileTrees as _;
 
 /// Static configuration identity constructed via `ParseConfigurationIdentity::literal`.
@@ -14,7 +13,7 @@ const STATIC_CONFIG: ParseConfigurationIdentity<'static> =
     ParseConfigurationIdentity::literal(b"author-contract-v1");
 
 /// External instrumentation point verified through public `PointName` and `Instruments`.
-const AUTHOR_POINT: PointName = point_literal(b"language.walk.syntax");
+const AUTHOR_POINT: PointName = instrumentation::point_literal(b"language.walk.syntax");
 
 /// Pushes every `ShapeWord` in `words` onto `index` and verifies each push succeeds.
 fn push_shape_words(
@@ -122,7 +121,7 @@ fn external_author_contract() {
     // Exercise public tree and instrumentation paths as an external author.
     let kit = PointLog::default();
     let start = kit.enter(AUTHOR_POINT);
-    let mut tree = crate::fixture_trees::new(instrumentation::Off).empty();
+    let mut tree = crate::fixture_trees::new(Off).empty();
     let writer = tree.writer(4_usize.into());
     writer.enter_node(
         KindBits::from(1_u16),

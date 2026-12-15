@@ -1,7 +1,7 @@
 //! Bind the reader's provider and scratch to the output tree and visitor for this file.
-
 use super::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// Borrow the existing provider and buffers without copying file data or allocating.
 ///
@@ -15,7 +15,7 @@ pub fn new<'a, W, Tree, V>(
 ) -> impl WalkUseCase + 'a
 where
     W: WalkProviderServicePort,
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Tree: TreeReadServicePort,
     V: ParsedVisitServicePort<W>,
 {
     W::UseCase::from((provider, tree, scratch, visit))

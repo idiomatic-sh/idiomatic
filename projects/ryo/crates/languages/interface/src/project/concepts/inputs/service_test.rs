@@ -1,12 +1,22 @@
 //! Behavioral checks for independently constructed inputs.
+use super::interface::ProjectInputsServicePort;
+use crate::author::concepts::files::interface::FilesServicePort as _;
+use crate::author::concepts::project_context::interface::ProjectContextServicePort as _;
+use crate::author::concepts::{files, project_context, shapes};
+use crate::author::types::{
+    EntryObservation, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
+    SourcePath,
+};
+use crate::{
+    Builders as _, BuildersService, ByteSlice, Elements, Position, PreparedShapes, ShapeClass,
+    ShapeExtent, ShapeIndex, ShapeStep, Shapes as _, ShapesService, ShapesServicePort as _,
+    Symbols,
+};
+use instrumentation::Off;
+use std::cell::Cell;
 
 #[test]
 fn selecting_one_project_input_never_constructs_its_sibling() {
-    use super::interface::ProjectInputsServicePort as _;
-    use crate::author::concepts::{files, project_context, shapes};
-    use instrumentation::Off;
-    use std::cell::Cell;
-
     let calls = Cell::new((0_u8, 0_u8));
     let shape_calls = Cell::new(0_u8);
     let binding = || {
@@ -45,9 +55,6 @@ fn selecting_one_project_input_never_constructs_its_sibling() {
 
 #[test]
 fn selected_services_classify_manifests_resolve_observations_and_index_syntax() {
-    use crate::author::concepts::{files, project_context, shapes};
-    use instrumentation::Off;
-
     check(
         super::factory::new(
             Off,
@@ -82,19 +89,11 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
 
 /// Each selection consumes its own binding and yields a usable project input.
 fn check(
-    registration: impl super::interface::ProjectInputsServicePort<Registration = &'static str>,
-    classifier: impl super::interface::ProjectInputsServicePort,
-    observations: impl super::interface::ProjectInputsServicePort,
-    syntax: impl super::interface::ProjectInputsServicePort,
+    registration: impl ProjectInputsServicePort<Registration = &'static str>,
+    classifier: impl ProjectInputsServicePort,
+    observations: impl ProjectInputsServicePort,
+    syntax: impl ProjectInputsServicePort,
 ) {
-    use crate::author::concepts::files::interface::FilesServicePort as _;
-    use crate::author::concepts::project_context::interface::ProjectContextServicePort as _;
-    use crate::author::types::{
-        EntryObservation, FilePath, ManifestName, ObservedEntries, ObservedEntryState,
-        PrimaryFileRole, SourcePath,
-    };
-
-    use crate::{ShapeExtent, ShapeIndex, ShapeStep, ShapesServicePort as _};
     assert_eq!(registration.registration(), "registered");
     let elements = root_elements();
     let index = ShapeIndex::default();
@@ -130,28 +129,23 @@ fn check(
 #[derive(Debug)]
 struct RootClass;
 
-impl PartialEq<RootClass> for crate::PreparedShapes<'_> {
+impl PartialEq<RootClass> for PreparedShapes<'_> {
     fn eq(&self, _: &RootClass) -> bool {
-        use crate::{Position, ShapeClass, Shapes as _};
         let Self::Ready(classes) = self else {
             return false;
         };
         let root = Position::from(0_u32);
-        crate::ShapesService.shape_class_at(classes, root) == ShapeClass::Class(root)
+        ShapesService.shape_class_at(classes, root) == ShapeClass::Class(root)
     }
 }
 
 /// Build a single root independently of the selected shape implementation.
-fn root_elements() -> crate::Elements {
-    use crate::{Builders as _, ByteSlice, Elements, Symbols};
+fn root_elements() -> Elements {
     let mut elements = Elements::default();
     let mut symbols = Symbols::default();
-    let mut builder = crate::BuildersService.table_builder(
-        &mut elements,
-        &mut symbols,
-        ByteSlice::from(&b"x"[..]),
-    );
-    crate::BuildersService.enter_node(&mut builder, 1_u16.into(), 0_u32.into());
-    crate::BuildersService.leave_node(&mut builder, 1_u32.into());
+    let mut builder =
+        BuildersService.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"x"[..]));
+    BuildersService.enter_node(&mut builder, 1_u16.into(), 0_u32.into());
+    BuildersService.leave_node(&mut builder, 1_u32.into());
     elements
 }

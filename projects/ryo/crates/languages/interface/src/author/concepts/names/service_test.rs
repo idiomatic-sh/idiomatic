@@ -1,11 +1,14 @@
 //! Unit tests for `NamesService`, exported places, and local spelling collision detection.
-
 use super::interface::Names as _;
-use super::service::{NamesService, name_of};
+use super::service;
+use super::service::{NameCompletionService, NamesService};
 use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-use crate::author::concepts::symbol_table::service::{SymbolTableService, intern};
+use crate::author::concepts::symbol_table::service as symbol_table;
+use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
+use crate::author::service_test::completion::fixtures::LeafLog;
 use crate::author::types::{ByteSlice, Bytes};
+use instrumentation::PointName;
 use ryo_relations::cells::types::{
     FileId, Name, NamePlace, Origin, PlaceNumber, TextHash, WorkerNumber,
 };
@@ -53,7 +56,7 @@ fn check_local_pair(
 fn a_name_of_pieces_is_the_symbol_of_its_whole_text() {
     let source = ByteSlice::from(&b"ab.cd"[..]);
     let mut symbols = Symbols::default();
-    let first = intern(
+    let first = symbol_table::intern(
         &mut symbols,
         source,
         Offset::from(0_u32),
@@ -68,8 +71,8 @@ fn a_name_of_pieces_is_the_symbol_of_its_whole_text() {
         Offset::from(3_u32),
         Offset::from(5_u32),
     );
-    let kit = crate::author::service_test::completion::fixtures::LeafLog::default();
-    let names = super::service::NameCompletionService::new(&kit);
+    let kit = LeafLog::default();
+    let names = NameCompletionService::new(&kit);
     let made = names.end_name(&mut symbols, source, start);
 
     let second_start = NamesService.begin_name(&symbols);
@@ -80,7 +83,7 @@ fn a_name_of_pieces_is_the_symbol_of_its_whole_text() {
         b"ab.cd",
         "duplicate name releases only the staged suffix"
     );
-    let point = instrumentation::PointName::from(
+    let point = PointName::from(
         "ryo_language::author::concepts::names::service::NameCompletionService.end_name",
     );
     assert_eq!(
@@ -108,7 +111,7 @@ fn a_name_of_pieces_is_the_symbol_of_its_whole_text() {
 fn a_name_leaves_its_file_as_a_place_or_a_copy() {
     let source = ByteSlice::from(&b"main"[..]);
     let mut symbols = Symbols::default();
-    let in_file = intern(
+    let in_file = symbol_table::intern(
         &mut symbols,
         source,
         Offset::from(0_u32),
@@ -117,7 +120,7 @@ fn a_name_leaves_its_file_as_a_place_or_a_copy() {
     let made = SymbolTableService.intern_derived(&mut symbols, source, NameText::from("made"));
     let mut arena = Bytes::default();
     let mut places = Vec::new();
-    let in_file_name = name_of(
+    let in_file_name = service::name_of(
         &symbols,
         source,
         in_file,
@@ -126,7 +129,7 @@ fn a_name_leaves_its_file_as_a_place_or_a_copy() {
         &mut arena,
         &mut places,
     );
-    let copied = name_of(
+    let copied = service::name_of(
         &symbols,
         source,
         made,

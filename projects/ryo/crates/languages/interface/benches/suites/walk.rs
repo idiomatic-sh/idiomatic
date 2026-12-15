@@ -1,32 +1,35 @@
 //! Replay and synthetic growth workloads for `walk`.
-
-use crate::language_capture::{LanguageFixture, check_operation_count, decode_capture};
-use crate::store_table::{PreparedShape, Store, open_worker};
+use crate::language_capture::LanguageFixture;
+use crate::numbered_fake::{BatchScratch, BatchWalkFactory, LayerObservation};
+use crate::store_table::{PreparedShape, Store};
+use crate::walk_requests::{ParseMemoryReplay, ScratchReplay};
+use crate::{language_capture, store_table};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::{
-    ByteSlice, Catalog as _, ColumnNumber, ColumnSet, Demand, FactAnswer, FactSource, FieldRequest,
-    FileCompleteness, FileId, LanguageNaming, NoteRequest, NumberedConsumer, NumberedFile,
-    NumberedWalk, Position, Relation, SourcePath, Symbol, Symbols, SyntaxCompleteness,
-    TypedReader as _, VisitRequest, WalkEngine as _, WalkError, WalkRequest, WordRequest,
+    ByteSlice, ByteSpan, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand,
+    Dictionaries, Element, FactAnswer, FactSource, FieldRequest, FileCompleteness, FileId,
+    FileSummary, FileTrees, HeapBytes, LanguageNaming, NoteRequest, NumberedConsumer, NumberedFile,
+    NumberedWalk, ParseMemory as _, ParseMemorySample, ParseMemoryService, Position, Relation,
+    ScratchShrinkSample, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
+    Symbols, SyntaxCompleteness, TypedReader as _, VisitRequest, WalkEngine as _, WalkError,
+    WalkRequest, WalkScratch as _, WordRequest,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _, table::schema::Shape,
-    worker_tables::interface::WorkerTablesServicePort as _,
+use ryo_replay::{
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
 };
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ShapeColumn;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::collections::HashMap;
-use std::hint::black_box;
-
-use crate::numbered_fake::BatchWalkFactory;
-use ryo_language::{
-    HeapBytes, ParseMemory as _, ParseMemorySample, ParseMemoryService, ScratchShrinkSample,
-};
+use std::hint;
 
 /// Verify that this fixture rejects an omitted reset and permits reuse after reset.
 fn check_fixture_reset_guard() -> Result<(), ReplayError> {
-    use ryo_language::WalkScratch as _;
-    let mut scratch = crate::numbered_fake::BatchScratch::default();
+    let mut scratch = BatchScratch::default();
     if scratch.enter().is_err() || scratch.enter() != Err(WalkError::Library) {
         return Err(ReplayError::new("unguarded reuse of file scratch"));
     }
@@ -38,14 +41,14 @@ fn check_fixture_reset_guard() -> Result<(), ReplayError> {
 
 /// Builds the 5-column shape matching `TokenLinkRow`.
 fn token_link_shape() -> Shape {
-    let cols: Vec<ryo_table::table::types::ShapeColumn> = ryo_language::CatalogService
+    let cols: Vec<ShapeColumn> = CatalogService
         .columns(Relation::TokenLink)
         .iter()
-        .map(|&column| ryo_table::table::types::ShapeColumn {
-            name: <&str>::from(ryo_language::CatalogService.column_name(column))
+        .map(|&column| ShapeColumn {
+            name: <&str>::from(CatalogService.column_name(column))
                 .to_owned()
                 .into(),
-            kind: ryo_language::CatalogService.kind(column),
+            kind: CatalogService.kind(column),
         })
         .collect();
     Shape::from(cols)
@@ -69,10 +72,8 @@ impl NumberedConsumer for StoreWalkConsumer<'_> {
         F: FactSource + ?Sized + 'file,
     {
         self.observed.files = self.observed.files.saturating_add(1_u64);
-        let elems = u64::try_from(usize::from(
-            ryo_language::FileSummary::from(file.tree).elements,
-        ))
-        .unwrap_or(u64::MAX);
+        let elems =
+            u64::try_from(usize::from(FileSummary::from(file.tree).elements)).unwrap_or(u64::MAX);
         self.observed.elements = self.observed.elements.saturating_add(elems);
         let non_empty = file
             .words
@@ -118,7 +119,7 @@ pub(crate) struct WalkObserved {
 pub(crate) struct WalkPrepared<I, D, T>
 where
     I: Instruments,
-    T: ryo_language::FileTrees,
+    T: FileTrees,
 {
     /// Constructed `NumberedWalk` bound to the replay's measuring kit.
     walk: NumberedWalk<BatchWalkFactory<I>, I, D, SymbolTableService, T>,
@@ -130,8 +131,8 @@ where
 /// Replay `WalkUseCase` + `NumberedWalk` single-parse visits across all four corpora.
 pub(crate) struct WalkReplay;
 
-impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>, T: ryo_language::FileTrees>
-    ReplayCase<I, (I, D, T)> for WalkReplay
+impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees> ReplayCase<I, (I, D, T)>
+    for WalkReplay
 {
     const OPERATION: OperationId = OperationId::new("language.walk.visit_batch");
     type Prepared = WalkPrepared<I, D, T>;
@@ -143,8 +144,8 @@ impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>, T: ryo_lang
         (kit, dictionaries, trees): (I, D, T),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_fixture_reset_guard()?;
-        let fixture: LanguageFixture = decode_capture(capture)?;
-        check_operation_count(
+        let fixture: LanguageFixture = language_capture::decode_capture(capture)?;
+        language_capture::check_operation_count(
             capture,
             <Self as ReplayCase<I, (I, D, T)>>::OPERATION,
             fixture.files.len(),
@@ -186,7 +187,7 @@ impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>, T: ryo_lang
         let mut observed = std::thread::scope(|scope| {
             scope
                 .spawn(move || {
-                    let mut store = open_worker(Off);
+                    let mut store = store_table::open_worker(Off);
                     let shape = store.prepare(&token_link_shape());
                     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
                     let mut reader = walk.open_typed();
@@ -316,7 +317,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     )) else {
         return;
     };
-    let mut store = open_worker(Off);
+    let mut store = store_table::open_worker(Off);
     let shape = store.prepare(&token_link_shape());
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
     let mut boxed_reader = walk.open();
@@ -338,7 +339,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
             },
             &mut probe_symbols,
             &mut |file, _symbols| {
-                visited_elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
+                visited_elements = usize::from(FileSummary::from(file.tree).elements);
             },
         );
         assert_eq!(
@@ -380,18 +381,15 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
             );
             assert_eq!(result, Ok(()), "failed synthetic visit of {path}");
         }
-        let _observed = black_box(consumer.observed);
+        let _observed = hint::black_box(consumer.observed);
     });
 }
-
-use ryo_language::{SymbolTable as _, SymbolTableService, SymbolText};
-use ryo_replay::{ComponentKit, RecordingKit};
 
 /// Owned observation buffers reserved before the numbered reader runs.
 #[derive(Default)]
 struct NumberedObservation {
     /// Element values borrowed only during delivery.
-    rows: Vec<(u16, ryo_language::ByteSpan)>,
+    rows: Vec<(u16, ByteSpan)>,
     /// One entry per tree element, including the no-symbol slots.
     words: Vec<Symbol>,
     /// The requested per-file project notes.
@@ -407,11 +405,11 @@ impl NumberedConsumer for NumberedObservation {
     {
         self.rows.extend(
             (0_u32..)
-                .zip(ryo_language::FileSummary::from(file.tree).kinds)
+                .zip(FileSummary::from(file.tree).kinds)
                 .map(|(id, kind)| {
                     (
                         u16::from(*kind),
-                        ryo_language::Element::from((file.tree, Position::from(id))).span,
+                        Element::from((file.tree, Position::from(id))).span,
                     )
                 }),
         );
@@ -423,7 +421,7 @@ impl NumberedConsumer for NumberedObservation {
 }
 
 /// Own the source and the reader's output so all spelling lookups happen after timing.
-pub(crate) struct SingleVisit<D, T: ryo_language::FileTrees> {
+pub(crate) struct SingleVisit<D, T: FileTrees> {
     /// Worker-bound numbered walker.
     walk: NumberedWalk<BatchWalkFactory<ComponentKit>, ComponentKit, D, SymbolTableService, T>,
     /// Path supplied to the walk.
@@ -439,7 +437,7 @@ pub(crate) struct SingleVisit<D, T: ryo_language::FileTrees> {
 
 /// Replay the first file's complete numbered tree and word sequence.
 pub(crate) struct NumberedReplay;
-impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language::FileTrees>
+impl<D: Dictionaries<Instruments = ComponentKit>, T: FileTrees>
     ReplayCase<RecordingKit, (ComponentKit, D, T)> for NumberedReplay
 {
     const OPERATION: OperationId = OperationId::new("language.walk");
@@ -536,9 +534,7 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language:
     }
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language::FileTrees>
-    SingleVisit<D, T>
-{
+impl<D: Dictionaries<Instruments = ComponentKit>, T: FileTrees> SingleVisit<D, T> {
     /// Prepare the first file with a selected worker clock.
     fn prepare(
         operation: OperationId,
@@ -547,8 +543,8 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language:
         dictionaries: D,
         trees: T,
     ) -> Result<Preparation<Self, (String, Vec<String>)>, ReplayError> {
-        check_operation_count(capture, operation, 1)?;
-        let record = decode_capture(capture)?
+        language_capture::check_operation_count(capture, operation, 1)?;
+        let record = language_capture::decode_capture(capture)?
             .files
             .into_iter()
             .next()
@@ -597,11 +593,8 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language:
 
 /// Measure either word interning or the complete numbered visitor during the same typed visit.
 pub(crate) struct VisitReplay<const NUMBERED_VISIT: bool>;
-impl<
-    const NUMBERED_VISIT: bool,
-    D: ryo_language::Dictionaries<Instruments = ComponentKit>,
-    T: ryo_language::FileTrees,
-> ReplayCase<RecordingKit, (ComponentKit, D, T)> for VisitReplay<NUMBERED_VISIT>
+impl<const NUMBERED_VISIT: bool, D: Dictionaries<Instruments = ComponentKit>, T: FileTrees>
+    ReplayCase<RecordingKit, (ComponentKit, D, T)> for VisitReplay<NUMBERED_VISIT>
 {
     const OPERATION: OperationId = OperationId::new(if NUMBERED_VISIT {
         "language.numbered_visit"
@@ -642,18 +635,18 @@ pub(crate) struct VocabularyReplay;
 #[derive(Eq, PartialEq)]
 pub(crate) struct FrozenSlots(Vec<Vec<u8>>);
 
-impl ryo_replay::Counterexample<VocabularyReplay> for FrozenSlots {
+impl Counterexample<VocabularyReplay> for FrozenSlots {
     fn change(&mut self) -> Result<(), ReplayError> {
         let spelling = self
             .0
             .iter_mut()
             .find(|word| !word.is_empty())
             .ok_or_else(|| ReplayError::new("no frozen spelling to challenge"))?;
-        ryo_replay::Counterexample::<VocabularyReplay>::change(spelling)
+        Counterexample::<VocabularyReplay>::change(spelling)
     }
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language::FileTrees>
+impl<D: Dictionaries<Instruments = ComponentKit>, T: FileTrees>
     ReplayCase<RecordingKit, (ComponentKit, D, T)> for VocabularyReplay
 {
     const OPERATION: OperationId = OperationId::new("language.vocabulary.freeze");
@@ -666,17 +659,17 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language:
         Vec<u8>,
     );
     type Expected = FrozenSlots;
-    type Output<'a> = Result<crate::numbered_fake::LayerObservation<D>, ReplayError>;
+    type Output<'a> = Result<LayerObservation<D>, ReplayError>;
     fn prepare(
         capture: &Capture,
         (kit, dictionaries, trees): (ComponentKit, D, T),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(
+        language_capture::check_operation_count(
             capture,
             <Self as ReplayCase<RecordingKit, (ComponentKit, D, T)>>::OPERATION,
             1,
         )?;
-        let record = decode_capture(capture)?
+        let record = language_capture::decode_capture(capture)?
             .files
             .into_iter()
             .next()
@@ -724,7 +717,7 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language:
             notes: NoteRequest::Wanted,
             words: WordRequest::Unwanted,
         };
-        let mut observed = crate::numbered_fake::LayerObservation {
+        let mut observed = LayerObservation {
             dictionaries: dictionaries.clone(),
             fact: None,
             named: None,
@@ -767,13 +760,13 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language:
     }
 }
 
-impl ryo_replay::Counterexample<WalkReplay> for WalkObserved {
+impl Counterexample<WalkReplay> for WalkObserved {
     fn change(&mut self) -> Result<(), ReplayError> {
-        ryo_replay::Counterexample::<WalkReplay>::change(&mut self.token_words)
+        Counterexample::<WalkReplay>::change(&mut self.token_words)
     }
 }
 
-impl crate::walk_requests::ParseMemoryReplay {
+impl ParseMemoryReplay {
     /// Measure one prepared sample through the production walk service.
     pub(crate) fn measure(
         (linked, source, ceiling, peaks, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
@@ -796,7 +789,7 @@ impl crate::walk_requests::ParseMemoryReplay {
     }
 }
 
-impl crate::walk_requests::ScratchReplay {
+impl ScratchReplay {
     /// Measure one prepared sample through the production walk service.
     pub(crate) fn measure(
         (linked, large, tiny, limit, live, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
@@ -819,5 +812,3 @@ impl crate::walk_requests::ScratchReplay {
         (result, calls)
     }
 }
-
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;

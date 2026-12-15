@@ -1,14 +1,16 @@
 //! Captured linked adapter for language interface replays.
-
 use crate::language_capture::FixtureManifest;
 use ryo_language::author::service::AuthorService;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, DependencyKind, DependencyOrigin, FileId, FilePath, Flag,
-    ManifestName, ManifestReader, NameText, ObservedEntries, Optionality, PackageDependency,
-    PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest, Refused, Relation, Resolved,
-    RowWriter, Rows, SourcePath, Support, Symbol, SymbolTable as _, Symbols, ToolMessage,
-    WorkspaceMember, WorkspaceMemberRow, absent, reads_manifests,
+    AbsenceCause, AnalyzedSource, AnalyzedSourceRow, ByteSlice, Bytes, DependencyKind,
+    DependencyOrigin, EntryObservation, FileId, FilePackage, FilePath, Flag, Instruments,
+    ManifestDiagnostic, ManifestName, ManifestReader, Missing, ModuleIdentity, NameText,
+    ObservedEntries, Optionality, PackageDependency, PackageDependencyRow, PerFileHandle,
+    PerFileProject, PerFileSupport, PrimaryFileRole, ProjectEntries, ProjectEntrySource,
+    ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused, Relation, ReportText,
+    Resolved, RowWriter, Rows, SourceDependency, SourcePath, Support, Symbol, SymbolTable as _,
+    Symbols, ToolMessage, WorkspaceMember, WorkspaceMemberRow,
 };
 
 /// Manifest basenames recognized across the four corpora.
@@ -100,8 +102,8 @@ pub(crate) struct BenchProject {
     pub(crate) manifests: Vec<FixtureManifest>,
 }
 
-impl ryo_language::PerFileProject for BenchProject {
-    const SUPPORT: ryo_language::PerFileSupport = ryo_language::PerFileSupport::Supported;
+impl PerFileProject for BenchProject {
+    const SUPPORT: PerFileSupport = PerFileSupport::Supported;
     const RELATIONS: &'static [Relation] = &[Relation::WorkspaceMember];
 
     fn file_entries(
@@ -153,15 +155,12 @@ impl ProjectUseCase for BenchProject {
     type Derived = DerivedProject;
     type PerFile = Self;
 
-    fn receipt<'a>(
-        &'a self,
-        observed: &'a ObservedEntries,
-    ) -> &'a [ryo_language::EntryObservation] {
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
         observed.as_slice()
     }
 
-    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
-        ryo_language::PerFileHandle::Supported(self)
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Supported(self)
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -179,8 +178,8 @@ impl ProjectUseCase for BenchProject {
         }
     }
 
-    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
-        ryo_language::ProjectEntrySource::Provider(self, |_project, request, out| {
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Provider(self, |_project, request, out| {
             for manifest in request.manifests {
                 out.0.push(manifest.path.clone());
             }
@@ -228,76 +227,73 @@ impl ProjectUseCase for BenchProject {
         &self,
     ) -> Support<ManifestReader<PackageDependency, Self::Derived, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        reads_manifests::<PackageDepsReader, _>()
+        ryo_language::reads_manifests::<PackageDepsReader, _>()
     }
 
     fn workspace_member<Worker>(
         &self,
     ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        reads_manifests::<WorkspaceMembersReader, _>()
+        ryo_language::reads_manifests::<WorkspaceMembersReader, _>()
     }
 
     fn source_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::SourceDependency, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<SourceDependency, Self::Derived, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        ryo_language::absent(AbsenceCause::NoManifests)
     }
 
     fn analyzed_source<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::AnalyzedSource, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<AnalyzedSource, Self::Derived, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        ryo_language::absent(AbsenceCause::NoManifests)
     }
 
-    fn file_package<Worker>(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::FilePackage, Self::Derived, Worker>>
+    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Self::Derived, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        ryo_language::absent(AbsenceCause::NoManifests)
     }
 
     fn module_identity<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ModuleIdentity, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<ModuleIdentity, Self::Derived, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        ryo_language::absent(AbsenceCause::NoManifests)
     }
 
     fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, Self::Derived, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        ryo_language::absent(AbsenceCause::NoManifests)
     }
 
     fn manifest_diagnostic<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<ManifestDiagnostic, Self::Derived, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        ryo_language::absent(AbsenceCause::NoManifests)
     }
 }
 
-use ryo_language::{Missing, PackageDependencyRow, ReportText};
 /// Counts manifest rows and retains the ordered source file identities.
 #[derive(Default)]
 pub(crate) struct ProjectRowCounter {
@@ -340,8 +336,8 @@ macro_rules! project_sink_other_rows {
 
 ryo_relations::each_relation!(project_sink_other_rows);
 
-impl Rows<ryo_language::AnalyzedSourceRow> for ProjectRowCounter {
-    fn write(&mut self, row: ryo_language::AnalyzedSourceRow) {
+impl Rows<AnalyzedSourceRow> for ProjectRowCounter {
+    fn write(&mut self, row: AnalyzedSourceRow) {
         self.sources.push(row.path);
     }
     fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {

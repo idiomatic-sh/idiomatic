@@ -1,15 +1,17 @@
 //! Owned project inputs and their borrowed engine and port request views.
-use crate::language_capture::{FixtureManifest, check_operation_count};
+use crate::language_capture;
+use crate::language_capture::FixtureManifest;
 use ryo_language::{
     EntryObservation, FileNote, FilePath, GivenProjectInventory, ManifestFile, ManifestText,
-    ObservedEntries, ObservedEntryState, ProjectContextServicePort as _, ProjectRequest,
-    ProjectSearchScope, ProjectToRead, Relation, Repository, RootPath,
+    ObservedEntries, ObservedEntryState, ProjectContextServicePort as _,
+    ProjectInputsServicePort as _, ProjectRequest, ProjectSearchScope, ProjectToRead, Relation,
+    Repository, RootPath, factory,
 };
-use ryo_language::{ProjectInputsServicePort as _, factory};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
+use std::fmt::Write as _;
 
 /// Owned backing storage for a borrowed `ProjectRequest<'_>` in benchmarks.
 pub(crate) struct OwnedRequest {
@@ -145,7 +147,7 @@ impl ReplayCase<RecordingKit> for ReceiptReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let kit = kit.at_point("ryo_language::author::concepts::project_context::service::ProjectContextService.receipt");
         Ok(Preparation {
             prepared: (observations(capture)?, kit),
@@ -172,7 +174,6 @@ impl ReplayCase<RecordingKit> for ReceiptReplay {
                 .and_then(|entries| {
                     let mut answer = String::new();
                     for entry in entries {
-                        use std::fmt::Write as _;
                         writeln!(
                             answer,
                             "{} {}",
@@ -206,7 +207,7 @@ impl<const SELECT: bool> ReplayCase<RecordingKit> for StateReplay<SELECT> {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let path = text(capture, "path.txt")?
             .strip_suffix('\n')
             .filter(|path| !path.is_empty() && !path.contains('\n'))

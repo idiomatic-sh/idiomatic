@@ -1,22 +1,27 @@
 //! Services implementing read-only queries over an `Elements` table.
-
 use super::interface::ElementReads;
+#[cfg(test)]
+use super::types::KindSum;
 use super::types::{
     BuilderEngine, ChildCursorState, Children, Elements, ElementsInner, FirstToken, Numbers,
-    TableBuilder,
+    SourceOrder, TableBuilder,
 };
-#[cfg(test)]
-use super::types::{CompletionEngine, ElementCompletion};
-use crate::author::concepts::diagnostics::service::{
-    clear as clear_diagnostics, count as diagnostic_count_of, incomplete_syntax, listed,
-};
+use crate::author::concepts::diagnostics::service as diagnostics;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
-use crate::author::concepts::flow::service::clear_flow;
+use crate::author::concepts::flow::service as flow;
+#[cfg(test)]
+use core::ops::Range;
+use instrumentation::{Instruments, PointName};
 use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{Count, Offset, Position};
 use ryo_tree::tree_read::types::{
     ChildOrdinal, Diagnostic, Extent, Flags, KindBits, SyntaxAcceptance,
 };
+#[cfg(test)]
+use ryo_tree::tree_read::types::{ElementOrigin, EmbeddedSource};
+
+#[cfg(test)]
+use super::types::{CompletionEngine, ElementCompletion};
 
 impl<'a> Children<'a> {
     /// Constructs a direct-child iterator over `[next, last]` in `elements`.
@@ -93,12 +98,12 @@ pub struct ElementReadsService;
 
 /// Read the first direct token of a syntax node with a worker's kit.
 #[derive(Debug)]
-pub struct FirstTokenService<'i, I: instrumentation::Instruments> {
+pub struct FirstTokenService<'i, I: Instruments> {
     /// The owning walk observes token searches through its selected instruments.
     instruments: &'i I,
 }
 
-impl<'i, I: instrumentation::Instruments> FirstTokenService<'i, I> {
+impl<'i, I: Instruments> FirstTokenService<'i, I> {
     /// Borrow the caller's kit for token searches.
     #[must_use = "use the bound reader to search direct tokens"]
     pub const fn new(instruments: &'i I) -> Self {
@@ -108,13 +113,11 @@ impl<'i, I: instrumentation::Instruments> FirstTokenService<'i, I> {
     /// Return the first token child, skipping entire nested nodes.
     #[must_use = "the token supplies the node's spelling"]
     pub fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken {
-        let mark = self
-            .instruments
-            .enter(instrumentation::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FirstTokenService.first_token_text)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FirstTokenService.first_token_text)
+        )));
         let answer = ElementReadsService.first_token_text(elements, of);
         self.instruments.leave(mark, &[]);
         answer
@@ -136,11 +139,11 @@ impl ElementReads for ElementReadsService {
     }
 
     fn diagnostic_count(&self, elements: &Elements) -> Count {
-        diagnostic_count_of(&elements.inner().engine.diagnostics)
+        diagnostics::count(&elements.inner().engine.diagnostics)
     }
 
     fn diagnostics<'e>(&self, elements: &'e Elements) -> impl Iterator<Item = Diagnostic<'e>> + 'e {
-        listed(&elements.inner().engine.diagnostics)
+        diagnostics::listed(&elements.inner().engine.diagnostics)
     }
 
     fn end_at(&self, elements: &Elements, position: Position) -> Offset {
@@ -235,7 +238,7 @@ pub(crate) fn real_count(elements: &Elements) -> Count {
 /// Whether any recorded diagnostic marks syntax as incomplete.
 #[must_use = "discarding completeness drops the syntax diagnostic verdict"]
 pub(crate) fn has_incomplete_syntax(elements: &Elements) -> SyntaxCompleteness {
-    incomplete_syntax(&elements.inner().engine.diagnostics)
+    diagnostics::incomplete_syntax(&elements.inner().engine.diagnostics)
 }
 
 /// Element capacity above which `Elements` columns shrink back to `RETAIN_ELEMENTS` (hysteresis).
@@ -277,12 +280,12 @@ pub(crate) fn clear_elements(elements: &mut Elements) {
     #[cfg(test)]
     {
         clear_and_shrink_vec(&mut inner.engine.names, trigger_sparse, retain_sparse);
-        inner.engine.vocabulary = super::types::KindSum(0_u64);
+        inner.engine.vocabulary = KindSum(0_u64);
         clear_and_shrink_vec(&mut inner.engine.kind_start, trigger_sparse, retain_sparse);
         clear_and_shrink_vec(&mut inner.engine.kind_order, trigger_sparse, retain_sparse);
         clear_and_shrink_vec(&mut inner.engine.field_names, trigger_sparse, retain_sparse);
     }
-    clear_flow(&mut inner.engine.flow);
+    flow::clear_flow(&mut inner.engine.flow);
     clear_and_shrink_vec(&mut inner.kind.values, trigger_elem, retain_elem);
     clear_and_shrink_vec(&mut inner.flags.values, trigger_elem, retain_elem);
     clear_and_shrink_vec(&mut inner.start.values, trigger_elem, retain_elem);
@@ -302,7 +305,7 @@ pub(crate) fn clear_elements(elements: &mut Elements) {
     inner.ordinal.added = zero;
     inner.field.added = zero;
     inner.text.added = zero;
-    inner.engine.source_order = super::types::SourceOrder::Forward;
+    inner.engine.source_order = SourceOrder::Forward;
     clear_and_shrink_vec(&mut inner.engine.expanded, trigger_sparse, retain_sparse);
     clear_and_shrink_vec(&mut inner.engine.embedded, trigger_sparse, retain_sparse);
     clear_and_shrink_vec(&mut inner.engine.decoded, trigger_sparse, retain_sparse);
@@ -313,7 +316,7 @@ pub(crate) fn clear_elements(elements: &mut Elements) {
     );
     clear_and_shrink_vec(&mut inner.engine.open, trigger_sparse, retain_sparse);
     clear_and_shrink_vec(inner.engine.notes.as_mut_vec(), trigger_bytes, retain_bytes);
-    clear_diagnostics(&mut inner.engine.diagnostics);
+    diagnostics::clear(&mut inner.engine.diagnostics);
     inner.engine.expanded_from = None;
     inner.engine.syntax_acceptance = SyntaxAcceptance::Undetermined;
 }
@@ -337,7 +340,7 @@ pub(crate) fn syntax_acceptance(elements: &Elements) -> SyntaxAcceptance {
 /// Whether native preorder preserved non-decreasing source start offsets.
 #[cfg(test)]
 #[must_use = "discarding source order drops the monotonicity state"]
-pub(crate) fn source_order(elements: &Elements) -> super::types::SourceOrder {
+pub(crate) fn source_order(elements: &Elements) -> SourceOrder {
     elements.inner().engine.source_order
 }
 
@@ -359,15 +362,12 @@ pub(crate) fn expanded_positions(elements: &Elements) -> impl Iterator<Item = Po
 /// Origin of the element at `at`: file, implied, embedded, or expansion.
 #[cfg(test)]
 #[must_use = "discarding the origin drops the element provenance"]
-pub(crate) fn origin_at(
-    elements: &Elements,
-    at: Position,
-) -> ryo_tree::tree_read::types::ElementOrigin {
+pub(crate) fn origin_at(elements: &Elements, at: Position) -> ElementOrigin {
     if u16::from(ElementReadsService.flags_at(elements, at)) & u16::from(Flags::IMPLIED) != 0_u16 {
-        return ryo_tree::tree_read::types::ElementOrigin::Implied;
+        return ElementOrigin::Implied;
     }
     if let Some(embedded) = embedded_source_at(elements, at) {
-        return ryo_tree::tree_read::types::ElementOrigin::Embedded {
+        return ElementOrigin::Embedded {
             host: embedded.host,
         };
     }
@@ -376,21 +376,16 @@ pub(crate) fn origin_at(
         Ok(found) => expanded.get(found),
         Err(_) => None,
     }
-    .map_or(ryo_tree::tree_read::types::ElementOrigin::File, |mark| {
-        ryo_tree::tree_read::types::ElementOrigin::Expansion {
-            call_site: mark.call_site,
-            expansion: mark.expansion,
-        }
+    .map_or(ElementOrigin::File, |mark| ElementOrigin::Expansion {
+        call_site: mark.call_site,
+        expansion: mark.expansion,
     })
 }
 
 /// Embedded source carrier enclosing `at`, if any.
 #[cfg(test)]
 #[must_use = "discarding the embedded carrier drops the host span lookup"]
-pub(crate) fn embedded_source_at(
-    elements: &Elements,
-    at: Position,
-) -> Option<ryo_tree::tree_read::types::EmbeddedSource> {
+pub(crate) fn embedded_source_at(elements: &Elements, at: Position) -> Option<EmbeddedSource> {
     let embedded = &elements.inner().engine.embedded;
     if embedded.first().is_none_or(|first| at < first.root) {
         return None;
@@ -401,10 +396,10 @@ pub(crate) fn embedded_source_at(
 /// Bisects sorted disjoint embedded carriers to locate the one holding `at`.
 #[cfg(test)]
 pub(crate) fn holding(
-    sources: &[ryo_tree::tree_read::types::EmbeddedSource],
+    sources: &[EmbeddedSource],
     at: Position,
-    mut bounds: impl FnMut(&ryo_tree::tree_read::types::EmbeddedSource) -> core::ops::Range<Position>,
-) -> Option<ryo_tree::tree_read::types::EmbeddedSource> {
+    mut bounds: impl FnMut(&EmbeddedSource) -> Range<Position>,
+) -> Option<EmbeddedSource> {
     let next = sources.partition_point(|source| bounds(source).start <= at);
     next.checked_sub(1_usize)
         .and_then(|index| sources.get(index))

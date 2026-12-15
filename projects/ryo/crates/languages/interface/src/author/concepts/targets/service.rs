@@ -1,5 +1,4 @@
 //! Services implementing `Targets` reach classification and path normalization.
-
 use super::constants::{
     EMPTY, FRAGMENT, HERE, HOST, QUERY, SCHEME_CHARACTERS, SCHEME_END, SEPARATOR, UP,
 };
@@ -8,7 +7,9 @@ use super::types::{
     PathPart, ResolvedTarget, ResolvedTargetText, Scheme, TargetReach, WrittenTarget,
 };
 use crate::author::types::SourcePath;
+use instrumentation::{Instruments, PointName};
 use ryo_table::table::types::Count;
+use std::borrow::Cow;
 
 impl ResolvedTarget {
     /// Creates an empty `ResolvedTarget` with preallocated byte capacity.
@@ -128,31 +129,31 @@ fn normalize(path: PathPart<'_>, out: &mut ResolvedTarget) {
 
 /// Resolve link targets with the instruments selected by the calling walk.
 #[derive(Debug)]
-pub struct TargetResolutionService<'i, I: instrumentation::Instruments> {
+pub struct TargetResolutionService<'i, I: Instruments> {
     /// Selected by the link reader or retained by a worker.
-    instruments: std::borrow::Cow<'i, I>,
+    instruments: Cow<'i, I>,
 }
 
-impl<'i, I: instrumentation::Instruments> TargetResolutionService<'i, I> {
+impl<'i, I: Instruments> TargetResolutionService<'i, I> {
     /// Bind target resolution to the caller's instruments.
     #[must_use = "use the bound service to resolve targets"]
     pub const fn new(instruments: &'i I) -> Self {
         Self {
-            instruments: std::borrow::Cow::Borrowed(instruments),
+            instruments: Cow::Borrowed(instruments),
         }
     }
 }
 
-impl<I: instrumentation::Instruments> TargetResolutionService<'static, I> {
+impl<I: Instruments> TargetResolutionService<'static, I> {
     /// Keep the caller's target resolver on a long-lived reader.
     #[must_use = "use the bound service to resolve targets"]
     pub const fn owned(instruments: I) -> Self {
         Self {
-            instruments: std::borrow::Cow::Owned(instruments),
+            instruments: Cow::Owned(instruments),
         }
     }
 }
-impl<I: instrumentation::Instruments> Targets for TargetResolutionService<'_, I> {
+impl<I: Instruments> Targets for TargetResolutionService<'_, I> {
     fn reach_of(&self, written: WrittenTarget<'_>) -> TargetReach {
         TargetsService.reach_of(written)
     }
@@ -162,13 +163,11 @@ impl<I: instrumentation::Instruments> Targets for TargetResolutionService<'_, I>
         located: SourcePath<'_>,
         written: WrittenTarget<'_>,
     ) -> ResolvedTarget {
-        let start = self
-            .instruments
-            .enter(instrumentation::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(TargetResolutionService.resolve_target)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(TargetResolutionService.resolve_target)
+        )));
         let resolved = TargetsService.resolve_target(located, written);
         self.instruments.leave(start, &[]);
         resolved

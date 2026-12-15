@@ -1,5 +1,4 @@
 //! Primary local walk language double and `FileProject` double for `ryo_language` contract suites.
-
 use crate::recorder::PointLog;
 use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
@@ -15,9 +14,13 @@ use crate::subject::{
     TextBytes, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, ToolMessage, UnknownName,
     UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
-use ryo_table::table::{schema::Shape, types::ShapeColumn};
+use ryo_language::{
+    Element, FieldCode, FileColumns, FileSummary, NamedFills, NoSyntaxRenderer, TableFill, TreeRead,
+};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ShapeColumn;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// Grammar kind for the file root node.
 const KIND_ROOT: u16 = 1;
@@ -91,7 +94,7 @@ pub(crate) struct FixtureWalk<D> {
     /// Function reader bound to the selected dictionary implementation.
     functions: FixtureFunction<PointLog, D>,
     /// Diagnostic writer recording on this worker.
-    diagnostics: std::sync::Arc<DiagnosticRowsService<PointLog, D>>,
+    diagnostics: Arc<DiagnosticRowsService<PointLog, D>>,
     /// Selected recorder shared with the worker.
     kit: PointLog,
     /// Optional forced refusal returned from `walk`.
@@ -107,7 +110,7 @@ impl<D: Dictionaries> FixtureWalk<D> {
     /// Creates a healthy fixture worker.
     pub(crate) fn new(kit: PointLog, dictionaries: D) -> Self {
         Self {
-            diagnostics: std::sync::Arc::new(DiagnosticRowsService::new(
+            diagnostics: Arc::new(DiagnosticRowsService::new(
                 kit.clone(),
                 dictionaries.clone(),
             )),
@@ -131,7 +134,7 @@ impl<D: Dictionaries> FixtureWalk<D> {
 /// Per-file state lent to `FixtureWalk`'s fillers.
 pub(crate) struct FixtureFile<'f> {
     /// Finished syntax tree lent for this file.
-    tree: &'f ryo_language::FileColumns,
+    tree: &'f FileColumns,
     /// Raw source bytes of this file.
     source: ByteSlice<'f>,
     /// File identifier of this file.
@@ -143,10 +146,10 @@ pub(crate) struct FixtureFile<'f> {
 }
 
 /// Collects token positions in preorder for `FixtureFile`.
-fn token_positions(tree: &ryo_language::FileColumns) -> Vec<Position> {
-    (0..usize::from(ryo_language::FileSummary::from(tree).elements))
+fn token_positions(tree: &FileColumns) -> Vec<Position> {
+    (0..usize::from(FileSummary::from(tree).elements))
         .map(|index| Position::from(u32::try_from(index).unwrap_or(u32::MAX)))
-        .filter(|&at| ryo_language::Element::from((tree, at)).kind == KindBits::from(KIND_WORD))
+        .filter(|&at| Element::from((tree, at)).kind == KindBits::from(KIND_WORD))
         .collect()
 }
 
@@ -173,7 +176,7 @@ fn emit_token_links(
                 target: CellsService.node_id(file.file, target_pos),
                 link_kind,
                 file: file.file,
-                span: ryo_language::Element::from((file.tree, source_pos)).span,
+                span: Element::from((file.tree, source_pos)).span,
             });
         }
     }
@@ -190,7 +193,7 @@ ryo_language::fills! {
     FixtureFunction<I,D:Dictionaries> => Function, file<'f>(FixtureFile<'f>) |file, words, rows,_kit,owner| {
         let raw = <&[u8]>::from(file.source);
         for at in token_positions(file.tree) {
-            let span = ryo_language::Element::from((file.tree,at)).span;
+            let span = Element::from((file.tree,at)).span;
             let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(0_usize);
             let sym = Symbol::from(u32::from(owner.dictionaries.intern(words,TextBytes::from(raw.get(start..end).unwrap_or(&[])))));
@@ -245,7 +248,7 @@ impl<D: Dictionaries> Fillers for FixtureWalk<D> {
         &self.kit
     }
     type File<'f> = FixtureFile<'f>;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
     ryo_language::each_relation!(fixture_default_fillers);
 
     compact_methods! {
@@ -289,11 +292,11 @@ impl<D: Dictionaries> Fillers for FixtureWalk<D> {
             }
         }
     }
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Provider(|worker, file, request, out| {
+        NamedFills::Provider(|worker, file, request, out| {
             let (tokens, expected_name) = (token_positions(file.tree), fixture_tag().name);
             let mut replies = Vec::with_capacity(request.relations.len());
             for (index, schema) in request.relations.iter().enumerate() {
@@ -340,7 +343,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl<D: Dictionaries> WalkProviderServicePort for FixtureWalk<D> {
-    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = ();
@@ -365,8 +368,8 @@ impl<D: Dictionaries> WalkProviderServicePort for FixtureWalk<D> {
     }
 }
 
-impl<Tree: ryo_language::TreeRead, D: Dictionaries, V: ParsedVisitServicePort<FixtureWalk<D>>>
-    WalkUseCase for WalkUseCaseImpl<(&FixtureWalk<D>, &mut Tree, &mut (), &mut V)>
+impl<Tree: TreeRead, D: Dictionaries, V: ParsedVisitServicePort<FixtureWalk<D>>> WalkUseCase
+    for WalkUseCaseImpl<(&FixtureWalk<D>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, (), visit) = &mut self.0;
@@ -377,7 +380,7 @@ impl<Tree: ryo_language::TreeRead, D: Dictionaries, V: ParsedVisitServicePort<Fi
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
         tree.enter_node(
             KindBits::from(KIND_ROOT),
-            ryo_language::FieldCode::NO_FIELD,
+            FieldCode::NO_FIELD,
             Offset::from(0_u32),
         );
         let mut cursor = 0_usize;
@@ -397,7 +400,7 @@ impl<Tree: ryo_language::TreeRead, D: Dictionaries, V: ParsedVisitServicePort<Fi
                     b"?" => {}
                     _ => tree.token(
                         KindBits::from(KIND_WORD),
-                        ryo_language::FieldCode::NO_FIELD,
+                        FieldCode::NO_FIELD,
                         start_off,
                         end_off,
                     ),

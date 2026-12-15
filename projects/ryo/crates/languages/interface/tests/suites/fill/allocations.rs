@@ -1,7 +1,5 @@
 //! DHAT heap allocation suite proving pooled column reuse across whole, keyed, and repeated-partial fills (`tests.tsv:51`).
-
-use crate::catalog_shape;
-use crate::store_table::open_worker;
+use crate::store_table;
 use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
     AbsenceCause, ByteSlice, CellWord, Cells as _, CellsService, Column, ColumnNumber,
@@ -15,13 +13,18 @@ use crate::subject::{
     TokenLinkRow, TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest,
     WalkVocabulary, WordRequest,
 };
-use crate::{blocks, live_bytes};
+use dhat::Profiler;
 use instrumentation::Off;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _, table::types::RowCount,
-    table_columns::interface::TableColumnsServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
+use ryo_language::{
+    Element, FieldCode, FileColumns, NamedFills, NoSyntaxRenderer, SymbolTableService, TableFill,
+    TreeRead,
 };
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::RowCount;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::ops::RangeInclusive;
 
 /// Base file count `N` compared against `4N` files.
 const BASE_FILES: usize = 8;
@@ -39,7 +42,7 @@ struct PooledFillWalk;
 /// Per-file state lent to `Function` and `TokenLink` filling.
 struct PooledFillState<'f> {
     /// Finished file tree lent for this visit.
-    tree: &'f ryo_language::FileColumns,
+    tree: &'f FileColumns,
     /// Identifier of the visited file.
     file: FileId,
     /// Extra `partial` / `partial_at` calls to emit after the first (`None` = complete).
@@ -56,19 +59,19 @@ ryo_language::fills! {
     PooledFunctionItem<I> => Function, file<'f>(<PooledFillWalk as Fillers>::File<'f>) |file, _words, rows| {
         for index in 0..usize::from(ryo_language::FileSummary::from(file.tree).elements) {
             let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-            if ryo_language::Element::from((file.tree,at)).kind == KindBits::from(KIND_FUNC)
+            if Element::from((file.tree,at)).kind == KindBits::from(KIND_FUNC)
             {
                 rows.write(FunctionRow {
                     id: CellsService.node_id(file.file, at),
                     name: Symbol::from(1_u32),
                     file: file.file,
-                    span: ryo_language::Element::from((file.tree,at)).span,
+                    span: Element::from((file.tree,at)).span,
                 });
             }
         }
         if let Some(extra) = file.extra_partials {
             rows.partial(ReportText::from("first partial report"), Missing::Any);
-            let before = blocks();
+            let before = crate::blocks();
             for step in 0..extra {
                 if step % 2_usize == 0_usize {
                     rows.partial(ReportText::from("repeated partial"), Missing::Any);
@@ -76,7 +79,7 @@ ryo_language::fills! {
                     rows.partial_at(file.file, ReportText::from("repeated partial_at"), Missing::Any);
                 }
             }
-            assert_eq!(blocks() - before, 0_u64, "repeated partial calls must allocate zero heap blocks");
+            assert_eq!(crate::blocks() - before, 0_u64, "repeated partial calls must allocate zero heap blocks");
         }
     }
 }
@@ -89,7 +92,7 @@ fn write_link(file: &PooledFillState<'_>, src: u32, dst: u32, rows: &mut impl Ro
         target: CellsService.node_id(file.file, end_pos),
         link_kind: Symbol::from(1_u32),
         file: file.file,
-        span: ryo_language::Element::from((file.tree, start_pos)).span,
+        span: Element::from((file.tree, start_pos)).span,
     });
 }
 
@@ -145,14 +148,14 @@ impl Fillers for PooledFillWalk {
         &Off
     }
     type File<'f> = PooledFillState<'f>;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_pooled);
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
     compact_methods! {
@@ -200,7 +203,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for PooledFillWalk {
-    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = ();
@@ -219,7 +222,7 @@ impl WalkProviderServicePort for PooledFillWalk {
     }
 }
 
-impl<Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<PooledFillWalk>> WalkUseCase
+impl<Tree: TreeRead, V: ParsedVisitServicePort<PooledFillWalk>> WalkUseCase
     for WalkUseCaseImpl<(&PooledFillWalk, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -228,13 +231,13 @@ impl<Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<PooledFillWalk>> Wa
             Offset::from(u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX));
         tree.enter_node(
             KindBits::from(KIND_ROOT),
-            ryo_language::FieldCode::NO_FIELD,
+            FieldCode::NO_FIELD,
             Offset::from(0_u32),
         );
         for (start, stop) in [(0_u32, 4_u32), (5_u32, 9_u32), (10_u32, 14_u32)] {
             tree.token(
                 KindBits::from(KIND_FUNC),
-                ryo_language::FieldCode::NO_FIELD,
+                FieldCode::NO_FIELD,
                 Offset::from(start),
                 Offset::from(stop),
             );
@@ -314,11 +317,11 @@ where
             }
         };
         let mut filler = self.store.write_filled(shape);
-        let before = blocks();
+        let before = crate::blocks();
         let ans = file
             .facts
             .fill(relation, &demand, file.fact_words, &mut filler);
-        self.fill_blocks += blocks() - before;
+        self.fill_blocks += crate::blocks() - before;
         match (self.mode, ans) {
             (MeasureMode::PartialFunction, FactAnswer::Partial(partial)) => {
                 assert_eq!(partial.cause.as_ref(), "first partial report");
@@ -344,26 +347,22 @@ where
 
 /// Runs a pooled-fill batch across N and 4N files, verifying zero column allocations and zero retained-heap growth.
 fn assert_pooled_mode_bounds(
-    run_batch: &mut impl FnMut(
-        MeasureMode,
-        &'static str,
-        std::ops::RangeInclusive<usize>,
-    ) -> (u64, usize),
+    run_batch: &mut impl FnMut(MeasureMode, &'static str, RangeInclusive<usize>) -> (u64, usize),
     mode: MeasureMode,
     rows_per_file: usize,
     label: &str,
 ) {
     let quad_files = BASE_FILES * 4_usize;
     let _warmup = run_batch(mode, "warmup.lang", 0..=0);
-    let live_before = live_bytes();
+    let live_before = crate::live_bytes();
     let (base_blocks, base_rows) = run_batch(mode, "batch_n.lang", 1..=BASE_FILES);
-    let live_after_base = live_bytes();
+    let live_after_base = crate::live_bytes();
     let (quad_blocks, quad_rows) = run_batch(
         mode,
         "batch_4n.lang",
         (BASE_FILES + 1_usize)..=(BASE_FILES + quad_files),
     );
-    let live_after_quad = live_bytes();
+    let live_after_quad = crate::live_bytes();
     assert_eq!(
         (base_rows, quad_rows),
         (BASE_FILES * rows_per_file, quad_files * rows_per_file),
@@ -397,19 +396,19 @@ ryo_replay::allocation_cases! {
 
 /// Measure retained bytes and column allocations across pooled fills.
 fn measure_fill() {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = Profiler::builder().testing().build();
 
     let numbered = NumberedWalk::try_from((
         || PooledFillWalk,
         ryo_symbols::factory::new(Off),
-        || ryo_language::SymbolTableService,
+        || SymbolTableService,
         Off,
         crate::fixture_trees::new(Off),
     ))
     .expect("pooled fill walk links");
-    let (mut reader, mut store) = (numbered.open_typed(), open_worker(Off));
-    let fn_shape = store.prepare(&catalog_shape(Relation::Function));
-    let link_shape = store.prepare(&catalog_shape(Relation::TokenLink));
+    let (mut reader, mut store) = (numbered.open_typed(), store_table::open_worker(Off));
+    let fn_shape = store.prepare(&crate::catalog_shape(Relation::Function));
+    let link_shape = store.prepare(&crate::catalog_shape(Relation::TokenLink));
     let mut symbols = Symbols::default();
     let source = ByteSlice::from(&b"fn_a fn_b fn_c"[..]);
     let mut consumer = MeasuringConsumer {
@@ -421,35 +420,34 @@ fn measure_fill() {
         verified_rows: 0_usize,
     };
 
-    let mut run_batch =
-        |mode: MeasureMode, path: &'static str, range: std::ops::RangeInclusive<usize>| {
-            consumer.mode = mode;
-            consumer.fill_blocks = 0_u64;
-            consumer.verified_rows = 0_usize;
-            for index in range {
-                let file = FileId::from(u32::try_from(index).expect("file id fits u32"));
-                let req = WalkRequest {
-                    path: SourcePath::from(path),
-                    file,
-                    source,
-                    fields: FieldRequest::Unwanted,
-                };
-                consumer.current_file = file;
-                reader
-                    .visit(
-                        VisitRequest {
-                            request: req,
-                            naming: LanguageNaming::Detected,
-                            notes: NoteRequest::Unwanted,
-                            words: WordRequest::Unwanted,
-                        },
-                        &mut symbols,
-                        &mut consumer,
-                    )
-                    .expect("visit ok");
-            }
-            (consumer.fill_blocks, consumer.verified_rows)
-        };
+    let mut run_batch = |mode: MeasureMode, path: &'static str, range: RangeInclusive<usize>| {
+        consumer.mode = mode;
+        consumer.fill_blocks = 0_u64;
+        consumer.verified_rows = 0_usize;
+        for index in range {
+            let file = FileId::from(u32::try_from(index).expect("file id fits u32"));
+            let req = WalkRequest {
+                path: SourcePath::from(path),
+                file,
+                source,
+                fields: FieldRequest::Unwanted,
+            };
+            consumer.current_file = file;
+            reader
+                .visit(
+                    VisitRequest {
+                        request: req,
+                        naming: LanguageNaming::Detected,
+                        notes: NoteRequest::Unwanted,
+                        words: WordRequest::Unwanted,
+                    },
+                    &mut symbols,
+                    &mut consumer,
+                )
+                .expect("visit ok");
+        }
+        (consumer.fill_blocks, consumer.verified_rows)
+    };
 
     for (mode, rows_per_file, label) in [
         (MeasureMode::WholeFunction, 3_usize, "whole Function"),
@@ -473,5 +471,3 @@ fn measure_fill() {
         "repeated partial calls allocate zero extra blocks"
     );
 }
-
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;

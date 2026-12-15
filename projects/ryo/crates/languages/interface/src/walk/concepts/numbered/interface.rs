@@ -1,5 +1,4 @@
 //! Registration contract invoked by `link!` before walk erasure.
-
 use super::schema::NumberedWalk;
 use crate::author::concepts::symbol_table::interface::SymbolTable;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
@@ -7,6 +6,8 @@ use crate::connection::concepts::vocabulary::types::LanguageBuild;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
 use instrumentation::Instruments;
 use ryo_relations::description::types::LanguageName;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_tree::trees::interface::TreesServicePort;
 
 /// Executes a registration once, after its inputs have been bound.
 #[must_use = "the language is only registered when register is called"]
@@ -21,7 +22,7 @@ pub trait RegistrationServicePort {
 /// Selects how to register each checked walk and its paired project engine.
 pub trait LanguageRegistration<I: Instruments>: Sized {
     /// Tree storage selected by the registration owner.
-    type Trees: ryo_tree::trees::interface::TreesServicePort;
+    type Trees: TreesServicePort;
     /// Selected file storage and read policy.
     fn trees(&self) -> &Self::Trees;
     /// Policy shared by the registered walk and its readers.
@@ -44,6 +45,6 @@ pub trait LanguageRegistration<I: Instruments>: Sized {
     where
         Self: 'a,
         W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+        D: InternServicePort<Instruments = I>,
         P: ProjectEngine + 'static;
 }

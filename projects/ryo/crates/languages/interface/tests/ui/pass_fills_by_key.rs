@@ -1,12 +1,12 @@
 //! fills_by_key: the compiler accepts this.
-
-use ryo_language::{Dictionaries as _};
+use instrumentation::Off;
 use ryo_language::{
-    AbsenceCause, ByteSpan, CellWord, Cells as _, CellsService, Column, ColumnNumber,
-      Coverage, Demand, FileCompleteness, FileId, Fill,
-    FillCompleteness, FillExtent, Fillers, FrozenDictionary, KeyedFillItem, KindBits, Missing,
-    NodeId, Offset, Position, Relation, ReportText, Rows, Symbol, SyntaxCompleteness, TextCarriage,
-    TokenLink, TokenLinkColumn, TokenLinkRow, WalkVocabulary,
+    AbsenceCause, ByteSpan, CellWord, Cells as _, CellsService, Column, ColumnNumber, Coverage,
+    Demand, Dictionaries as _, FileCompleteness, FileId, FileNotes, Fill, FillCompleteness,
+    FillExtent, Fillers, FrozenDictionary, Instruments, KeyedFillDispatch, KeyedFillItem, KindBits,
+    Missing, NamedFills, NoSyntaxRenderer, NodeId, Offset, Position, Relation, ReportText, Rows,
+    Symbol, SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow,
+    WalkVocabulary,
 };
 
 struct KeyedWalk;
@@ -52,10 +52,10 @@ ryo_language::fills! {
 }
 
 impl Fillers for KeyedWalk {
-    type Instruments = instrumentation::Off;
-    fn instruments(&self) -> &Self::Instruments { &instrumentation::Off }
+    type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments { &Off }
     type File<'f> = KeyedFile;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -74,15 +74,15 @@ impl Fillers for KeyedWalk {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
     fn spells(&self, _: KindBits) -> TextCarriage {
@@ -107,14 +107,14 @@ impl Rows<TokenLinkRow> for Kept {
     fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {}
 }
 
-fn new<I: ryo_language::Instruments>(instruments: I)
+fn new<I: Instruments>(instruments: I)
     -> impl for<'f> KeyedFillItem<Instruments=I, Relation=TokenLink, File<'f>=KeyedFile>
 {
     Links { instruments }
 }
 
 fn main() {
-    let reader = new(instrumentation::Off);
+    let reader = new(Off);
     assert_eq!(
         <Links<instrumentation::Off> as KeyedFillItem>::KEYS,
         [
@@ -127,10 +127,10 @@ fn main() {
         count: 3_u32,
     };
     let base = FrozenDictionary::default();
-    let mut words = ryo_symbols::factory::new(instrumentation::Off).layer(&base);
+    let mut words = ryo_symbols::factory::new(Off).layer(&base);
 
     let mut whole = Kept::default();
-    let fill = ryo_language::KeyedFillDispatch::filled_keyed(
+    let fill = KeyedFillDispatch::filled_keyed(
         &reader,
         &mut file,
         &mut words,
@@ -144,7 +144,7 @@ fn main() {
     let key = CellWord::from(u64::from(
         CellsService.node_id(FileId::from(1_u32), Position::from(1_u32)),
     ));
-    let fill = ryo_language::KeyedFillDispatch::filled_keyed(
+    let fill = KeyedFillDispatch::filled_keyed(
         &reader,
         &mut file,
         &mut words,

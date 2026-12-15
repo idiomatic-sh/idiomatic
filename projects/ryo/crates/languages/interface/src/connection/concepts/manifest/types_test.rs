@@ -1,5 +1,4 @@
 //! Unit tests for manifest value types (`ManifestText`, `ManifestInput`, `ManifestReader`, `Support`).
-
 use super::types::{
     ManifestInput, ManifestReader, ManifestText, ProjectRequest, Support, SupportAnswer,
 };
@@ -7,6 +6,7 @@ use crate::author::types::{
     GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
 };
 use core::marker::PhantomData;
+use instrumentation::Off;
 use ryo_relations::catalog::types::WorkspaceMember;
 use ryo_relations::terms::types::AbsenceCause;
 
@@ -46,7 +46,7 @@ fn manifest_types_round_trip_and_format() {
         "ManifestInput implements Debug"
     );
 
-    let reader = ManifestReader::<WorkspaceMember, (), instrumentation::Off> {
+    let reader = ManifestReader::<WorkspaceMember, (), Off> {
         read: |_, _, _, _| {},
         relation: PhantomData,
     };

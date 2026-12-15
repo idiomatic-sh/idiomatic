@@ -1,23 +1,25 @@
 //! Tests for project entry collection, `absent`, `reads_manifests`, and the `reads!` macro.
-
 use super::interface::ProjectEntryServicePort;
-use super::service::{absent, reads_manifests};
+use super::service;
+use crate::author::concepts::symbol_table::interface::SymbolTable as _;
+use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
-    GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
+    ByteSlice, GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
 };
 use crate::connection::concepts::manifest::types::{ManifestInput, ProjectRequest, SupportAnswer};
 use crate::{
     FilePath, ManifestDispatcher, ManifestItem as _, ManifestRoute, ManifestSink, ProjectEntries,
     ProjectEntrySource, ProjectFileRows,
 };
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::{WorkspaceMember, WorkspaceMemberRow};
-use ryo_relations::{
-    cells::types::FileId,
-    row_writer::interface::Rows,
-    row_writer::types::{Missing, ReportText},
-    terms::types::AbsenceCause,
-};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::terms::types::{AbsenceCause, Symbol};
+use ryo_table::table::types::NameText;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -46,7 +48,7 @@ crate::reads! {
 
 #[test]
 fn reads_macro_filters_rows_and_emits_partials() {
-    let support = reads_manifests::<FilteredMembers, instrumentation::Off>();
+    let support = service::reads_manifests::<FilteredMembers, Off>();
     let SupportAnswer::Reads(reader) = support.as_answer() else {
         panic!("reads_manifests must produce Reads");
     };
@@ -83,12 +85,7 @@ fn reads_macro_filters_rows_and_emits_partials() {
     };
     let mut symbols = Symbols::default();
     let mut actual = ProjectFileRows::new();
-    (reader.read)(
-        &instrumentation::Off,
-        &input,
-        &mut symbols,
-        ManifestSink::from(&mut actual),
-    );
+    (reader.read)(&Off, &input, &mut symbols, ManifestSink::from(&mut actual));
 
     let mut expected = ProjectFileRows::new();
     expected.write(WorkspaceMemberRow {
@@ -160,11 +157,11 @@ fn reader_delivers_each_write_to_a_borrowed_sink_before_continuing() {
         },
     };
     ManifestRoute::<StreamingMembers, _, _, _>::emit(
-        &ManifestDispatcher::new(instrumentation::Off),
+        &ManifestDispatcher::new(Off),
         &StreamingMembers::READER,
         |reader| {
             (reader.read)(
-                &instrumentation::Off,
+                &Off,
                 &input,
                 &mut Symbols::default(),
                 ManifestSink::from(&mut BorrowedSink(&delivered)),
@@ -176,7 +173,7 @@ fn reader_delivers_each_write_to_a_borrowed_sink_before_continuing() {
 
 #[test]
 fn absent_preserves_cause() {
-    let support = absent::<()>(AbsenceCause::NoManifests);
+    let support = service::absent::<()>(AbsenceCause::NoManifests);
     assert_eq!(
         support.as_answer(),
         &SupportAnswer::NotInThisLanguage(AbsenceCause::NoManifests),
@@ -199,20 +196,17 @@ impl SymbolModelItem {
 struct InternedModel {
     workspace: FileId,
     package: FileId,
-    interned: ryo_relations::terms::types::Symbol,
+    interned: Symbol,
 }
 
 fn build_model_with_symbols(
     input: &ManifestInput<'_, (FileId, FileId)>,
     symbols: &mut Symbols,
 ) -> InternedModel {
-    use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-    use crate::author::concepts::symbol_table::service::SymbolTableService;
-    use crate::author::types::ByteSlice;
     let interned = SymbolTableService.intern_derived(
         symbols,
         ByteSlice::default(),
-        ryo_table::table::types::NameText::from("model-symbol"),
+        NameText::from("model-symbol"),
     );
     InternedModel {
         workspace: input.derived.0,
@@ -224,7 +218,7 @@ fn build_model_with_symbols(
 crate::reads! {
     SymbolModelItem => WorkspaceMember, manifests((FileId, FileId)) |input, symbols|
     model built: InternedModel = (Some(build_model_with_symbols(input, symbols))) {
-        require built.interned != ryo_relations::terms::types::Symbol::NO_SYMBOL;
+        require built.interned != Symbol::NO_SYMBOL;
         row {
             workspace: value(built.workspace),
             package: value(built.package),
@@ -237,7 +231,7 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
     assert_eq!(SymbolModelItem::read(), 1_usize, "user read does not clash");
     assert_eq!(SymbolModelItem::rows(), 2_usize, "user rows does not clash");
 
-    let support = reads_manifests::<SymbolModelItem, instrumentation::Off>();
+    let support = service::reads_manifests::<SymbolModelItem, Off>();
     let SupportAnswer::Reads(reader) = support.as_answer() else {
         panic!("reads_manifests must produce Reads");
     };
@@ -263,12 +257,7 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
     };
     let mut symbols = Symbols::default();
     let mut actual = ProjectFileRows::new();
-    (reader.read)(
-        &instrumentation::Off,
-        &input,
-        &mut symbols,
-        ManifestSink::from(&mut actual),
-    );
+    (reader.read)(&Off, &input, &mut symbols, ManifestSink::from(&mut actual));
 
     let mut expected = ProjectFileRows::new();
     expected.write(WorkspaceMemberRow {
@@ -309,7 +298,7 @@ fn check(
 
 #[test]
 fn project_entries_preserve_prior_paths_and_count_only_provider_writes() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let calls = Cell::new(0);
     let append = |counter: &Cell<usize>, input: &ProjectRequest<'_>, out: &mut ProjectEntries| {
         counter.set(counter.get() + 1);

@@ -1,15 +1,11 @@
 //! Unit tests for private `words` value, cell-kind, and name-place codecs.
-
-use super::fixtures::{
-    decode_kind, decode_places, decode_value, encode_kind, encode_places, encode_value,
+use super::fixtures;
+use super::fixtures::{decode_kind, decode_places};
+use ryo_relations::cells::types::{
+    FileId, Flag, Integer, Name, NamePlace, NodeId, Origin, PlaceNumber, TextHash, Value as Cell,
+    WorkerNumber,
 };
-use ryo_relations::{
-    cells::types::{
-        FileId, Flag, Integer, Name, NamePlace, NodeId, Origin, PlaceNumber, TextHash,
-        Value as Cell, WorkerNumber,
-    },
-    terms::types::Symbol,
-};
+use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellKind, Offset};
 
 #[test]
@@ -35,11 +31,15 @@ fn every_kind_of_value_survives_being_words() {
     ];
     let mut encoded = Vec::new();
     for value in values {
-        encode_value(value, &mut encoded);
+        fixtures::encode_value(value, &mut encoded);
     }
     let mut read = encoded.iter().copied();
     for expected in values {
-        assert_eq!(decode_value(&mut read), Some(expected), "value round-trips");
+        assert_eq!(
+            fixtures::decode_value(&mut read),
+            Some(expected),
+            "value round-trips"
+        );
     }
 
     let kinds = [
@@ -52,7 +52,7 @@ fn every_kind_of_value_survives_being_words() {
     ];
     let mut encoded_kinds = Vec::new();
     for kind in kinds {
-        encode_kind(kind, &mut encoded_kinds);
+        fixtures::encode_kind(kind, &mut encoded_kinds);
     }
     let mut read_kinds = encoded_kinds.iter().copied();
     for expected in kinds {
@@ -81,7 +81,7 @@ fn places_survive_being_words() {
         },
     ];
     let mut encoded = Vec::new();
-    encode_places(&places, &mut encoded);
+    fixtures::encode_places(&places, &mut encoded);
     let mut decoded = Vec::new();
     assert!(
         decode_places(&mut encoded.iter().copied(), &mut decoded).is_some(),
@@ -97,9 +97,9 @@ fn a_name_survives_being_words_with_its_place() {
         place: PlaceNumber::from(9_u32),
     };
     let mut encoded = Vec::new();
-    encode_value(Cell::Name(expected), &mut encoded);
+    fixtures::encode_value(Cell::Name(expected), &mut encoded);
     let mut read = encoded.iter().copied();
-    let Some(Cell::Name(actual)) = decode_value(&mut read) else {
+    let Some(Cell::Name(actual)) = fixtures::decode_value(&mut read) else {
         panic!("encoded Name should decode as Cell::Name");
     };
     let actual_hash = actual.hash;

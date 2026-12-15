@@ -1,13 +1,10 @@
 //! Instrumentation point coverage, multi-language linking, shared skips, and fixed-word stability (`tests.tsv:94`).
-
-use crate::catalog_shape;
 use crate::project_fixture::{FIXTURE_MANIFEST, FixtureProject, ProjectMode, ProjectRowSink};
 use crate::recorder::PointLog;
 use crate::second_fixture::SecondWalk;
-use crate::store_table::open_worker;
 use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Demand, FactAnswer,
-    FactSource, FieldRequest, FileId, FileNote, FilePath, FileRows, FillExtent, FixedWord,
+    FactSource, FieldRequest, FileId, FileNote, FilePath, FileRows, FillExtent, Fillers, FixedWord,
     GivenProjectInventory, LanguageConnection, LanguageName, LanguageNaming, LanguageNumber,
     LanguagePort as _, LanguagePortService, Languages, ManifestFile, ManifestReading, ManifestText,
     NamedRequest, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, ObservedEntries,
@@ -15,33 +12,34 @@ use crate::subject::{
     ReasonName, Recognition, Relation, Repository, RootPath, SourcePath, Symbols, TextBytes,
     TextId, TypedReader, UnknownName, UnknownReason, VisitRequest, WalkRequest, WordRequest,
 };
-use crate::walk_fixture::{
-    FIXTURE_SKIP, FixtureWalk, NoProject, SECOND_SKIP, SHARED_SKIP, fixture_tag, named_shape,
-};
-use instrumentation::{Off, outcome_literal, point_literal};
+use crate::walk_fixture::{FIXTURE_SKIP, FixtureWalk, NoProject, SECOND_SKIP, SHARED_SKIP};
+use crate::{store_table, walk_fixture};
+use instrumentation::{Off, outcome_literal};
+use ryo_language::{Dictionaries, SymbolTableService};
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Every `language.*` point emitted during vocabulary load, open, walk, numbered visit, fill, named, notes, `token_words`, consume, and project paths.
 const REQUIRED_POINTS: [PointName; 19] = [
-    point_literal(b"language.vocabulary"),
-    point_literal(b"language.vocabulary.freeze"),
-    point_literal(b"language.open"),
-    point_literal(b"language.open.layer"),
-    point_literal(b"language.walk"),
-    point_literal(b"language.walk.clear"),
-    point_literal(b"language.walk.writer"),
-    point_literal(b"language.token_words"),
-    point_literal(b"language.notes"),
-    point_literal(b"language.numbered_visit"),
-    point_literal(b"language.consume"),
-    point_literal(b"language.fill.function"),
-    point_literal(b"language.fill.comment"),
-    point_literal(b"language.named"),
-    point_literal(b"language.project_entries"),
-    point_literal(b"language.project"),
-    point_literal(b"language.project.resolve"),
-    point_literal(b"language.project.file_entries"),
-    point_literal(b"language.project.file_rows"),
+    instrumentation::point_literal(b"language.vocabulary"),
+    instrumentation::point_literal(b"language.vocabulary.freeze"),
+    instrumentation::point_literal(b"language.open"),
+    instrumentation::point_literal(b"language.open.layer"),
+    instrumentation::point_literal(b"language.walk"),
+    instrumentation::point_literal(b"language.walk.clear"),
+    instrumentation::point_literal(b"language.walk.writer"),
+    instrumentation::point_literal(b"language.token_words"),
+    instrumentation::point_literal(b"language.notes"),
+    instrumentation::point_literal(b"language.numbered_visit"),
+    instrumentation::point_literal(b"language.consume"),
+    instrumentation::point_literal(b"language.fill.function"),
+    instrumentation::point_literal(b"language.fill.comment"),
+    instrumentation::point_literal(b"language.named"),
+    instrumentation::point_literal(b"language.project_entries"),
+    instrumentation::point_literal(b"language.project"),
+    instrumentation::point_literal(b"language.project.resolve"),
+    instrumentation::point_literal(b"language.project.file_entries"),
+    instrumentation::point_literal(b"language.project.file_rows"),
 ];
 
 /// Builds a `WalkRequest` with `alpha beta` sample bytes.
@@ -86,11 +84,11 @@ fn fill_and_check<T>(
 
 /// Runs walk, `token_words`, notes, catalog fills, and named fills on `connection`, returning written notes.
 fn exercise_walk_points(connection: &LanguageConnection, symbols: &mut Symbols) -> Bytes {
-    let mut store = open_worker(Off);
-    let fn_shape = store.prepare(&catalog_shape(Relation::Function));
-    let comment_shape = store.prepare(&catalog_shape(Relation::Comment));
-    let tag = fixture_tag();
-    let tag_shape = store.prepare(&named_shape(tag));
+    let mut store = store_table::open_worker(Off);
+    let fn_shape = store.prepare(&crate::catalog_shape(Relation::Function));
+    let comment_shape = store.prepare(&crate::catalog_shape(Relation::Comment));
+    let tag = walk_fixture::fixture_tag();
+    let tag_shape = store.prepare(&walk_fixture::named_shape(tag));
     let mut reader = connection.walk().open();
     let request = walk_req("src/main.fx", 1_u32);
     let mut notes = Bytes::default();
@@ -208,7 +206,7 @@ fn language_enters_every_point() {
         project: FixtureProject::primary(ProjectMode::Normal),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService,crate::fixture_trees::new(Off)),
+        register: &mut ryo_language::OrdinaryRegistration(SymbolTableService,crate::fixture_trees::new(Off)),
     )
     .expect("fixture language links");
 
@@ -224,7 +222,7 @@ fn language_enters_every_point() {
     }
     macro_rules! pair {
         ($p:literal, $o:literal) => {
-            (point_literal($p), outcome_literal($o))
+            (instrumentation::point_literal($p), outcome_literal($o))
         };
     }
     for (point, outcome) in [
@@ -246,7 +244,7 @@ fn multi_language_linking_and_shared_skips() {
         project: FixtureProject::primary(ProjectMode::Normal),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService,crate::fixture_trees::new(Off)),
+        register: &mut ryo_language::OrdinaryRegistration(SymbolTableService,crate::fixture_trees::new(Off)),
     )
     .expect("alpha links");
     let second = ryo_language::link!(
@@ -255,7 +253,7 @@ fn multi_language_linking_and_shared_skips() {
         project: FixtureProject::secondary(ProjectMode::Normal),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService,crate::fixture_trees::new(Off)),
+        register: &mut ryo_language::OrdinaryRegistration(SymbolTableService,crate::fixture_trees::new(Off)),
     )
     .expect("beta links");
 
@@ -317,7 +315,7 @@ struct FixedCheck<D> {
     other_text: &'static [u8],
 }
 
-impl<D: ryo_language::Dictionaries> NumberedConsumer for FixedCheck<D> {
+impl<D: Dictionaries> NumberedConsumer for FixedCheck<D> {
     fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, _symbols: &mut Symbols)
     where
         F: FactSource + ?Sized + 'file,
@@ -343,7 +341,7 @@ fn visit_fixed<R>(
     path: &str,
     index: u32,
     ctx: &mut (NoProject, Symbols),
-    check: &mut FixedCheck<impl ryo_language::Dictionaries>,
+    check: &mut FixedCheck<impl Dictionaries>,
 ) where
     R: TypedReader,
 {
@@ -367,12 +365,12 @@ fn fixed_words_remain_stable_across_files_and_languages() {
     let kit = PointLog::default();
     let provider_a = FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone()));
     let provider_b = SecondWalk::factory(kit.clone());
-    let vocab_a = crate::subject::Fillers::vocabulary(&provider_a());
-    let vocab_b = crate::subject::Fillers::vocabulary(&provider_b());
+    let vocab_a = Fillers::vocabulary(&provider_a());
+    let vocab_b = Fillers::vocabulary(&provider_b());
     let first = NumberedWalk::try_from((
         provider_a,
         ryo_symbols::factory::new(kit.clone()),
-        || ryo_language::SymbolTableService,
+        || SymbolTableService,
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
     ))
@@ -380,7 +378,7 @@ fn fixed_words_remain_stable_across_files_and_languages() {
     let second = NumberedWalk::try_from((
         provider_b,
         ryo_symbols::factory::new(kit.clone()),
-        || ryo_language::SymbolTableService,
+        || SymbolTableService,
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
     ))
@@ -412,5 +410,3 @@ fn fixed_words_remain_stable_across_files_and_languages() {
         visit_fixed(&mut r_b, "f.sec", index, &mut ctx, &mut check_b);
     }
 }
-
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;

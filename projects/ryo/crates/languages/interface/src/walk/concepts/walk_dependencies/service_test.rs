@@ -1,10 +1,11 @@
 //! Project inputs are selected once, worker inputs are independent per reader.
-
 use super::interface::WalkDependenciesServicePort;
 use crate::author::types::ProjectDependencies;
 use crate::walk::concepts::bound_walk::interface::BoundWalkServicePort;
 use crate::walk::concepts::bound_walk::types::WalkParts;
 use instrumentation::Off;
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Independent project and worker observations through both typed contracts.
 fn check(
@@ -42,8 +43,7 @@ fn check_worker(service: &impl BoundWalkServicePort<Roles = u32, Constructors = 
 
 #[test]
 fn reader_bindings_preserve_the_selected_roles() {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    let projects = std::cell::Cell::new(0_u32);
+    let projects = Cell::new(0_u32);
     let next = AtomicU32::new(11);
     let service = super::factory::new(
         Off,

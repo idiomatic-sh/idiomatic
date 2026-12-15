@@ -1,11 +1,12 @@
 //! Unit tests for control-flow catalog vocabulary words and graph clearing.
-
 use super::interface::Flow as _;
-use super::service::{FlowService, clear_flow};
+use super::service;
+use super::service::{FlowService, FlowWordsService};
 use super::types::{
     BlockNumber, EdgeOrdinal, FlowBlockFact, FlowEdgeFact, FlowEdgeKind, FlowGraph, FlowMemberFact,
     FlowStepFact, FlowStepKind, StepOrdinal,
 };
+use instrumentation::Off;
 use ryo_relations::cells::types::Flag;
 use ryo_table::table::types::Position;
 
@@ -34,7 +35,7 @@ fn a_cleared_graph_writes_no_row() {
             block: BlockNumber::from(0_u32),
         }],
     };
-    clear_flow(&mut graph);
+    service::clear_flow(&mut graph);
     assert_eq!(
         graph.blocks.len() + graph.edges.len() + graph.steps.len() + graph.members.len(),
         0_usize,
@@ -55,7 +56,7 @@ fn each_edge_kind_has_its_catalog_word() {
         FlowEdgeKind::ErrorExplicit,
         FlowEdgeKind::ErrorImplicit,
     ];
-    let vocabulary = super::service::FlowWordsService::new(&instrumentation::Off);
+    let vocabulary = FlowWordsService::new(&Off);
     let words = kinds.map(|kind| {
         let measured = vocabulary.flow_edge_word(kind);
         assert_eq!(measured, FlowService.flow_edge_word(kind));
@@ -93,7 +94,7 @@ fn each_step_kind_has_its_catalog_word() {
         FlowStepKind::IterationOf,
         FlowStepKind::IterationIn,
     ];
-    let vocabulary = super::service::FlowWordsService::new(&instrumentation::Off);
+    let vocabulary = FlowWordsService::new(&Off);
     let words = kinds.map(|kind| {
         let measured = vocabulary.flow_step_word(kind);
         assert_eq!(measured, FlowService.flow_step_word(kind));

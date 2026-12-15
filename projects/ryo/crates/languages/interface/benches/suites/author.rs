@@ -1,25 +1,29 @@
 //! Replay and synthetic growth workloads for `author`.
-
-use crate::language_capture::{
-    FixtureEvent, FixtureFile, LanguageFixture, check_operation_count, decode_capture,
-};
-use instrumentation::Instruments;
+use crate::connection_fake::DiagnosticBatch;
+use crate::language_capture;
+use crate::language_capture::{AuthorObserved, FixtureEvent, FixtureFile, LanguageFixture};
+use instrumentation::{Instruments, Off};
 use ryo_language::author::service::AuthorService;
 use ryo_language::{
-    Builders as _, ByteSlice, CellWord, Decoded as _, DecodedText, ElementReads as _, Elements,
-    ExpansionId, ExpansionMarks as _, FilesServicePort as _, Flag, FloatBits, FloatBuffer,
-    Flow as _, FlowEdgeKind, FlowStepKind, Keys as _, KindBits, ManifestName, NameNote, NameText,
-    Names as _, Noted, Notes as _, ObservedEntries, ObservedEntryState, Offset, PlaceLookup,
-    Position, PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _,
+    Builders as _, ByteSlice, CellWord, Count, Decoded as _, DecodedText, DiagnosticRows as _,
+    DiagnosticRowsService, Dictionaries, ElementReads as _, Elements, ExpansionId,
+    ExpansionMarks as _, FieldCode, FileDiagnostics, FileId, FilePath, FileTrees,
+    FilesServicePort as _, Flag, FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowStepKind,
+    InternedKey, KeyBatch, KeyBatchService, KeyBatches as _, Keys as _, KindBits, ManifestName,
+    NameNote, NameText, Names as _, Noted, Notes as _, ObservedEntries, ObservedEntryState, Offset,
+    PlaceLookup, Position, PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _,
     ProjectInputsServicePort as _, PropertyId, ReportText, RetainedKeyIndex, ShapeClass,
     ShapeExtent, ShapeIndex, ShapeStep, ShapeWord, Shapes as _, ShapesServicePort as _, SourcePath,
-    Symbol, SymbolTable as _, SymbolText, Symbols, TableBuilder, TargetReach, Targets as _,
-    Trees as _, WrittenTarget,
+    SourceTextService, StructuralKeySlot, Symbol, SymbolTable as _, SymbolText, Symbols,
+    TableBuilder, TargetReach, Targets as _, Trees as _, WrittenTarget,
 };
 use ryo_relations::cells::types::{Name, PlaceNumber, TextHash};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-
-use crate::language_capture::AuthorObserved;
+use ryo_replay::{
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
+};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
 
 /// Prepared state for one `AuthorReplay` iteration.
 pub(crate) struct AuthorPrepared {
@@ -101,7 +105,7 @@ pub(crate) fn index_shapes_and_keys(
     keys: &mut RetainedKeyIndex<Position, u32>,
 ) -> (u64, u64) {
     let reads = AuthorService::element_reads();
-    let shape_svc = ryo_language::factory::new(instrumentation::Off).shapes();
+    let shape_svc = ryo_language::factory::new(Off).shapes();
     let key_svc = AuthorService::keys();
 
     shape_svc.clear_shapes(shapes);
@@ -114,7 +118,7 @@ pub(crate) fn index_shapes_and_keys(
                 shape_svc.push_shape_word(
                     key,
                     ShapeWord::Child {
-                        field: ryo_language::FieldCode::NO_FIELD,
+                        field: FieldCode::NO_FIELD,
                         child: rep,
                     },
                 );
@@ -146,7 +150,7 @@ pub(crate) fn index_shapes_and_keys(
         let text_word = u32::from(reads.text_at(elements, pos));
         let _push_text = key_svc.push_key_word(keys, text_word);
         let rep = key_svc.intern_key(keys, pos);
-        if rep == ryo_language::InternedKey::Representative(pos) {
+        if rep == InternedKey::Representative(pos) {
             distinct = distinct.saturating_add(1_u64);
         }
     }
@@ -383,9 +387,9 @@ fn build_lossless_scratch(
 fn exercise_author_contract_coverage(file: &FixtureFile) {
     let decoded_svc = AuthorService::decoded();
     let reads = AuthorService::element_reads();
-    let files_svc = ryo_language::factory::new(instrumentation::Off).files();
+    let files_svc = ryo_language::factory::new(Off).files();
     let name_svc = AuthorService::names();
-    let project_ctx = ryo_language::factory::new(instrumentation::Off).context();
+    let project_ctx = ryo_language::factory::new(Off).context();
     let sym_svc = AuthorService::symbol_table();
     let trees_svc = AuthorService::trees();
 
@@ -411,7 +415,7 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
     let observed_entries = ObservedEntries::default();
     let receipt = project_ctx.receipt(&observed_entries);
     assert_eq!(receipt, [], "empty receipt");
-    let unobserved = ryo_language::FilePath::default();
+    let unobserved = FilePath::default();
     let state = project_ctx.state(&observed_entries, &unobserved);
     assert_eq!(state, ObservedEntryState::Unknown, "absent path");
 
@@ -496,8 +500,8 @@ impl<I: Instruments> ReplayCase<I> for AuthorReplay {
         capture: &Capture,
         _kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = decode_capture(capture)?;
-        check_operation_count(
+        let fixture = language_capture::decode_capture(capture)?;
+        language_capture::check_operation_count(
             capture,
             <Self as ReplayCase<I>>::OPERATION,
             fixture.files.len(),
@@ -565,15 +569,10 @@ impl<I: Instruments> ReplayCase<I> for AuthorReplay {
     }
 }
 
-use crate::connection_fake::DiagnosticBatch;
-use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, FileId};
-use ryo_replay::{ComponentKit, RecordingKit};
-use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
-
 /// Project the captured parser diagnostic of the last file in each corpus.
 pub(crate) struct DiagnosticsReplay;
-impl<D: ryo_language::Dictionaries, T: ryo_language::FileTrees>
-    ReplayCase<RecordingKit, (ComponentKit, D, T)> for DiagnosticsReplay
+impl<D: Dictionaries, T: FileTrees> ReplayCase<RecordingKit, (ComponentKit, D, T)>
+    for DiagnosticsReplay
 {
     const OPERATION: OperationId = OperationId::new("language.diagnostics.rows");
     type Prepared = (
@@ -589,7 +588,7 @@ impl<D: ryo_language::Dictionaries, T: ryo_language::FileTrees>
         capture: &Capture,
         (kit, dictionaries, trees): (ComponentKit, D, T),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(
+        language_capture::check_operation_count(
             capture,
             <Self as ReplayCase<RecordingKit, (ComponentKit, D, T)>>::OPERATION,
             1,
@@ -609,12 +608,7 @@ impl<D: ryo_language::Dictionaries, T: ryo_language::FileTrees>
         })
     }
     fn run((tree, file, words, rows, service): &mut Self::Prepared) -> Self::Output<'_> {
-        service.write_diagnostics(
-            ryo_language::FileDiagnostics::from(tree.as_ref()),
-            *file,
-            words,
-            rows,
-        );
+        service.write_diagnostics(FileDiagnostics::from(tree.as_ref()), *file, words, rows);
         (rows, words)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -654,8 +648,8 @@ impl<const SELECT: bool> ReplayCase<RecordingKit> for ShapeReplay<SELECT> {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
-        let (file, expected) = crate::language_capture::shape_input(capture)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
+        let (file, expected) = language_capture::shape_input(capture)?;
         let mut elements = Elements::default();
         populate_file(&mut elements, &mut Symbols::default(), &file);
         let point = if SELECT {
@@ -678,7 +672,7 @@ impl<const SELECT: bool> ReplayCase<RecordingKit> for ShapeReplay<SELECT> {
                     shapes.push_shape_word(
                         key,
                         ShapeWord::Child {
-                            field: ryo_language::FieldCode::NO_FIELD,
+                            field: FieldCode::NO_FIELD,
                             child: rep,
                         },
                     );
@@ -697,12 +691,10 @@ impl<const SELECT: bool> ReplayCase<RecordingKit> for ShapeReplay<SELECT> {
     {
         checks.check(
             "representatives",
-            crate::language_capture::verify_shapes(elements, classes, expected),
+            language_capture::verify_shapes(elements, classes, expected),
         );
     }
 }
-
-use ryo_language::SourceTextService;
 
 /// One parser input, including empty files and malformed byte sequences.
 pub(crate) struct PrefixReplay<const INPUT: usize>;
@@ -719,7 +711,7 @@ impl<const INPUT: usize> ReplayCase<RecordingKit> for PrefixReplay<INPUT> {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         Ok(Preparation {
             prepared: (
                 capture.file("source.bin")?.to_vec(),
@@ -748,8 +740,6 @@ impl<const INPUT: usize> ReplayCase<RecordingKit> for PrefixReplay<INPUT> {
     }
 }
 
-use ryo_language::{Count, KeyBatch, KeyBatchService, KeyBatches as _, StructuralKeySlot};
-
 /// Reverse structural keys of one captured file, checked against the pinned class vector.
 pub(crate) struct KeyReplay;
 impl ReplayCase<RecordingKit> for KeyReplay {
@@ -767,8 +757,8 @@ impl ReplayCase<RecordingKit> for KeyReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
-        let (file, expected) = crate::language_capture::shape_input(capture)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
+        let (file, expected) = language_capture::shape_input(capture)?;
         let mut elements = Elements::default();
         populate_file(&mut elements, &mut Symbols::default(), &file);
         let count = Count::from(AuthorService::element_reads().positions(&elements).count());
@@ -786,7 +776,7 @@ impl ReplayCase<RecordingKit> for KeyReplay {
     fn run((elements, index, classes, count, kit): &mut Self::Prepared) -> Self::Output<'_> {
         let keys = KeyBatchService::new(kit);
         let state = keys.classify(index, classes, *count, |at, index, assigned| {
-            crate::language_capture::describe_key(&keys, elements, at, index, assigned)
+            language_capture::describe_key(&keys, elements, at, index, assigned)
         });
         (state, classes)
     }
@@ -805,13 +795,13 @@ impl ReplayCase<RecordingKit> for KeyReplay {
         );
         checks.check(
             "representatives",
-            crate::language_capture::verify_keys(classes, expected),
+            language_capture::verify_keys(classes, expected),
         );
     }
 }
 
-impl ryo_replay::Counterexample<AuthorReplay> for AuthorObserved {
+impl Counterexample<AuthorReplay> for AuthorObserved {
     fn change(&mut self) -> Result<(), ReplayError> {
-        ryo_replay::Counterexample::<AuthorReplay>::change(&mut self.elements)
+        Counterexample::<AuthorReplay>::change(&mut self.elements)
     }
 }

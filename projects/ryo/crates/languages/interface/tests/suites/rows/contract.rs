@@ -1,5 +1,4 @@
 //! Spelling-coverage and embedded-segment canonicalization contract tests (`tests.tsv:79-82`).
-
 use crate::recorder::PointLog;
 use crate::subject::{
     ByteSlice, Catalog as _, CatalogService, CellKind, FactSource, FieldRequest, FileId,
@@ -8,6 +7,7 @@ use crate::subject::{
     VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::FixtureWalk;
+use ryo_language::{Element, FileSummary, SymbolTableService};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeSet, HashMap};
 
@@ -24,9 +24,9 @@ impl NumberedConsumer for WordCollector<'_> {
     where
         F: FactSource + ?Sized + 'file,
     {
-        for pos in 0..usize::from(ryo_language::FileSummary::from(file.tree).elements) {
+        for pos in 0..usize::from(FileSummary::from(file.tree).elements) {
             let at = Position::from(u32::try_from(pos).expect("pos fits u32"));
-            let kind = usize::from(u16::from(ryo_language::Element::from((file.tree, at)).kind));
+            let kind = usize::from(u16::from(Element::from((file.tree, at)).kind));
             if file
                 .words
                 .get(pos)
@@ -60,7 +60,7 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
     let walk = NumberedWalk::try_from((
         factory,
         ryo_symbols::factory::new(kit.clone()),
-        || ryo_language::SymbolTableService,
+        || SymbolTableService,
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
     ))

@@ -1,17 +1,18 @@
 //! key_clause_on_an_undeclared_column: the compiler rejects this.
-
+use instrumentation::Off;
 use ryo_language::{
-    AbsenceCause, Column, Coverage, FileCompleteness, FillCompleteness, Fillers, KindBits,
-    Relation, SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkColumn, WalkVocabulary,
+    AbsenceCause, Column, Coverage, FileCompleteness, FileNotes, FillCompleteness, Fillers,
+    KindBits, NamedFills, NoSyntaxRenderer, Relation, SyntaxCompleteness, TableFill, TextCarriage,
+    TokenLink, TokenLinkColumn, WalkVocabulary,
 };
 
 struct BadKeyWalk;
 
 impl Fillers for BadKeyWalk {
-    type Instruments = instrumentation::Off;
-    fn instruments(&self) -> &Self::Instruments { &instrumentation::Off }
+    type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments { &Off }
     type File<'f> = ();
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -30,15 +31,15 @@ impl Fillers for BadKeyWalk {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
     fn spells(&self, _: KindBits) -> TextCarriage {

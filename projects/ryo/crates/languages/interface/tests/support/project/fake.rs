@@ -1,12 +1,15 @@
 //! Local `ProjectUseCase` doubles and `RowWriter` sink for `ryo_language` contract suites.
-
+use crate::subject;
 use crate::subject::project::interface::ProjectUseCase;
 use crate::subject::{
     AbsenceCause, Bytes, DependencyFingerprint, EntryObservation, FileId, FilePath, ManifestName,
     ManifestReader, Missing, ObservedEntries, ObservedEntryState, PrimaryFileRole,
     ProjectDependency, ProjectDependencyState, ProjectEntries, ProjectError, ProjectRequest,
     Refused, ReportText, Resolved, RowWriter, Rows, SourcePath, Support, Symbols, ToolMessage,
-    WorkspaceMember, WorkspaceMemberRow, absent, reads_manifests,
+    WorkspaceMember, WorkspaceMemberRow, absent,
+};
+use ryo_language::{
+    Instruments, PerFileHandle, PerFileProject, PerFileSupport, ProjectEntrySource, Relation,
 };
 use std::sync::{Arc, Mutex};
 
@@ -123,9 +126,9 @@ impl FixtureProject {
     }
 }
 
-impl ryo_language::PerFileProject for FixtureProject {
-    const SUPPORT: ryo_language::PerFileSupport = ryo_language::PerFileSupport::Supported;
-    const RELATIONS: &'static [ryo_language::Relation] = &[ryo_language::Relation::WorkspaceMember];
+impl PerFileProject for FixtureProject {
+    const SUPPORT: PerFileSupport = PerFileSupport::Supported;
+    const RELATIONS: &'static [Relation] = &[Relation::WorkspaceMember];
 
     fn file_entries(
         &self,
@@ -171,8 +174,8 @@ impl ProjectUseCase for FixtureProject {
         observed.as_slice()
     }
 
-    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
-        ryo_language::PerFileHandle::Supported(self)
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Supported(self)
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -195,8 +198,8 @@ impl ProjectUseCase for FixtureProject {
         }
     }
 
-    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
-        ryo_language::ProjectEntrySource::Provider(self, |project, _request, out| {
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Provider(self, |project, _request, out| {
             let manifest = project.manifests()[0];
             out.0
                 .push(FilePath::from(<&str>::from(manifest).to_owned()));
@@ -289,9 +292,9 @@ impl ProjectUseCase for FixtureProject {
         &self,
     ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        reads_manifests::<FixtureMembers, _>()
+        subject::reads_manifests::<FixtureMembers, _>()
     }
 
     ryo_language::each_relation!(project_skip_workspace_member);

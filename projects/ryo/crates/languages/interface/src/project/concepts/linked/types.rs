@@ -1,7 +1,7 @@
 //! Storage type for `LinkedProject`.
-
 use crate::project::interface::ProjectUseCase;
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use core::marker::PhantomData;
 use instrumentation::Instruments;
 
 /// Wraps a language's `ProjectUseCase` and measuring kit as the `ProjectEngine` the engine calls.
@@ -11,19 +11,19 @@ where
     I: Instruments,
 {
     /// Static routing plan chosen by the provider composition root.
-    pub(super) plan: core::marker::PhantomData<fn() -> D>,
+    pub(super) plan: PhantomData<fn() -> D>,
     /// The crate root borrows this provider alongside the dispatcher's instruments.
     pub(crate) project: P,
     /// Measuring adapter injected at link time.
     pub(crate) dispatcher: ManifestDispatcher<I>,
 }
 
-impl<P, I, D> fmt::Debug for LinkedProject<P, I, D>
+impl<P, I, D> Debug for LinkedProject<P, I, D>
 where
     P: ProjectUseCase,
     I: Instruments,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(core::any::type_name::<Self>())
             .finish_non_exhaustive()
     }

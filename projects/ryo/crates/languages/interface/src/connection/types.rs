@@ -1,12 +1,11 @@
 //! Shared per-file walk, fill, and named-relation request and answer types.
-
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, SourcePath, ToolMessage};
-use core::fmt;
-use ryo_relations::{
-    catalog::types::NameRef, cells::types::FileId, row_writer::types::Missing,
-    terms::types::AbsenceCause,
-};
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use ryo_relations::catalog::types::NameRef;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::types::Missing;
+use ryo_relations::terms::types::AbsenceCause;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::CellKind;
 
@@ -214,8 +213,8 @@ pub struct NamedRequest<'a, 'w> {
     pub words: &'w mut Dictionary,
 }
 
-impl fmt::Debug for NamedRequest<'_, '_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Debug for NamedRequest<'_, '_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(NamedRequest))
             .field(stringify!(relations), &self.relations)
             .finish_non_exhaustive()

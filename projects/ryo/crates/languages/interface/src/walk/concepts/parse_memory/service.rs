@@ -1,5 +1,4 @@
 //! Uniform syntax-only parse-memory multiplier contract check shared by every language adapter.
-
 use super::constants::{MIN_PARSE_MEMORY_SAMPLE_BYTES, RENDER_PROBE_CONTEXT};
 use super::errors::{
     NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,
@@ -28,16 +27,15 @@ use crate::connection::types::{
     FieldRequest, FileCompleteness, FillCompleteness, LanguageNaming, NoteRequest, Recognition,
     RenderSupport, VisitRequest, WalkRequest, WordRequest,
 };
-use core::hint::black_box;
-use instrumentation::Instruments;
+use core::hint;
+use instrumentation::{Instruments, PointName};
 use ryo_operators::{RenderContext, RenderOutcome, RenderRequest};
-use ryo_relations::{
-    catalog::types::Relation,
-    cells::types::FileId,
-    row_writer::interface::Rows,
-    row_writer::types::{Missing, ReportText},
-};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_table::table::types::{Count, Position};
+use ryo_tree::tree_read::types::FileSummary;
 
 /// Checks syntax-only parse budgets on the adapter's worker.
 #[derive(Debug)]
@@ -126,8 +124,8 @@ where
     reader.visit(visit, &mut symbols, &mut |file, _syms| {
         syntax = file.completeness.syntax;
         fills = file.facts.fills_are_complete();
-        elements = ryo_tree::tree_read::types::FileSummary::from(file.tree).elements;
-        let _tree = black_box(file.tree);
+        elements = FileSummary::from(file.tree).elements;
+        let _tree = hint::black_box(file.tree);
         peak_during = peak_heap_bytes();
     })?;
 
@@ -191,9 +189,9 @@ where
         words: WordRequest::Wanted,
     };
     reader.visit(visit, &mut symbols, &mut |file, _syms| {
-        elements = ryo_tree::tree_read::types::FileSummary::from(file.tree).elements;
-        let _notes = black_box(file.notes);
-        let _words = black_box(file.words);
+        elements = FileSummary::from(file.tree).elements;
+        let _notes = hint::black_box(file.notes);
+        let _words = hint::black_box(file.words);
     })?;
     reader.release_tree();
     if usize::from(elements) == 0_usize {
@@ -213,7 +211,7 @@ impl<I: Instruments> ParseMemory for ParseMemoryService<'_, I> {
         P: FnMut() -> HeapBytes,
     {
         self.instruments.measure_leaf(
-            instrumentation::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(ParseMemoryService.check_multiplier)
@@ -232,7 +230,7 @@ impl<I: Instruments> ParseMemory for ParseMemoryService<'_, I> {
         L: FnMut() -> HeapBytes,
     {
         self.instruments.measure_leaf(
-            instrumentation::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(ParseMemoryService.check_scratch_high_water_shrink)
@@ -355,7 +353,7 @@ pub fn check_naming_routing(
         };
         reader.visit(visit, &mut symbols, &mut |file, _syms| {
             observed = Some(ObservedWalk {
-                elements: ryo_tree::tree_read::types::FileSummary::from(file.tree).elements,
+                elements: FileSummary::from(file.tree).elements,
                 completeness: file.completeness,
             });
         })?;

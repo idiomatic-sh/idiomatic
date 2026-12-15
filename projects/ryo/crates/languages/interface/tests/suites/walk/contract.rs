@@ -1,29 +1,25 @@
 //! Numbered walk adapter, whole/keyed/named fills, and walk refusal contract tests (`tests.tsv:60`).
-
-use crate::catalog_shape;
 use crate::recorder::PointLog;
 use crate::recording_table::RecordingTable;
-use crate::store_table::open_worker;
 use crate::subject::{
     ByteSlice, ByteSpan, CellWord, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Demand,
     FactAnswer, FactSource, FieldRequest, FileId, FileRows, FillCompleteness, FillExtent,
     LanguageNaming, Missing, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile,
-    NumberedWalk, Offset, Position, Relation, RowNumber, SourcePath, Symbols, TextId, ToolMessage,
-    TypedReader, Value, VisitRequest, WalkError, WalkRequest, WordRequest,
+    NumberedWalk, Offset, Position, Relation, RowNumber, SourcePath, Symbol, SymbolTable,
+    SymbolTableService, Symbols, TextId, ToolMessage, TypedReader, Value, VisitRequest, WalkError,
+    WalkRequest, WordRequest,
 };
-use crate::subject::{Symbol, SymbolTable, SymbolTableService};
-use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
-use instrumentation::{Off, outcome_literal, point_literal};
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _, table::types::RowCount,
-    table_columns::interface::TableColumnsServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
-
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use crate::walk_fixture::FixtureWalk;
+use crate::{store_table, walk_fixture};
+use instrumentation::{Off, outcome_literal};
+use ryo_language::{LanguageRegistration, OrdinaryRegistration};
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::RowCount;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Encodes `(file, pos)` as a table `CellWord`.
 fn node_word(file: FileId, pos: u32) -> CellWord {
@@ -83,7 +79,7 @@ where
 {
     let mut writer = store.write_filled(shape);
     let named_req = NamedRequest {
-        relations: &[fixture_tag()],
+        relations: &[walk_fixture::fixture_tag()],
         words: file.named_words,
     };
     let replies = file.facts.named(named_req, &mut [&mut writer]);
@@ -241,7 +237,7 @@ where
         );
         assert!(
             self.kit
-                .outcomes(point_literal(b"language.fill"))
+                .outcomes(instrumentation::point_literal(b"language.fill"))
                 .is_empty(),
             "fills_are_complete must never eagerly trigger relation fills"
         );
@@ -325,13 +321,13 @@ fn numbered_adapter_matches_local_expected_rows() {
         crate::fixture_trees::new(kit.clone()),
     ))
     .expect("fixture");
-    let (mut reader, mut store) = (numbered.open_typed(), open_worker(Off));
+    let (mut reader, mut store) = (numbered.open_typed(), store_table::open_worker(Off));
 
-    let fn_shape = store.prepare(&catalog_shape(Relation::Function));
-    let link_shape = store.prepare(&catalog_shape(Relation::TokenLink));
-    let diag_shape = store.prepare(&catalog_shape(Relation::SyntaxError));
-    let tag = fixture_tag();
-    let tag_shape = store.prepare(&named_shape(tag));
+    let fn_shape = store.prepare(&crate::catalog_shape(Relation::Function));
+    let link_shape = store.prepare(&crate::catalog_shape(Relation::TokenLink));
+    let diag_shape = store.prepare(&crate::catalog_shape(Relation::SyntaxError));
+    let tag = walk_fixture::fixture_tag();
+    let tag_shape = store.prepare(&walk_fixture::named_shape(tag));
 
     let req = simple_request("ordered.fx", 7_u32, b"one two ! three");
     let mut verifier = OrderedRowVerifier {
@@ -367,7 +363,7 @@ fn walk_refusals_and_partial_fills() {
         assert_eq!(res, Err(error), "{label}");
     }
     let want = vec![outcome_literal(b"library"), outcome_literal(b"unsupported")];
-    let got = kit.outcomes(point_literal(b"language.walk"));
+    let got = kit.outcomes(instrumentation::point_literal(b"language.walk"));
     assert_eq!(got, want, "walk outcomes distinguish failure modes");
 
     let partial = NumberedWalk::try_from((
@@ -378,10 +374,10 @@ fn walk_refusals_and_partial_fills() {
         crate::fixture_trees::new(kit.clone()),
     ))
     .expect("partial");
-    let mut store = open_worker(Off);
-    let fn_shape = store.prepare(&catalog_shape(Relation::Function));
-    let tag = fixture_tag();
-    let tag_shape = store.prepare(&named_shape(tag));
+    let mut store = store_table::open_worker(Off);
+    let fn_shape = store.prepare(&crate::catalog_shape(Relation::Function));
+    let tag = walk_fixture::fixture_tag();
+    let tag_shape = store.prepare(&walk_fixture::named_shape(tag));
     let mut reader = partial.open_typed();
     let mut check = PartialCheck {
         store: &mut store,
@@ -405,11 +401,11 @@ impl NumberedConsumer for TokenBatch {
 
 fn check_registered_table(table: impl SymbolTable + Clone + Send + Sync + 'static) {
     let kit = PointLog::default();
-    let registrar = ryo_language::OrdinaryRegistration(table, crate::fixture_trees::new(Off));
+    let registrar = OrdinaryRegistration(table, crate::fixture_trees::new(Off));
     let numbered = NumberedWalk::try_from((
         FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
         ryo_symbols::factory::new(kit.clone()),
-        || ryo_language::LanguageRegistration::<PointLog>::symbol_table(&registrar),
+        || LanguageRegistration::<PointLog>::symbol_table(&registrar),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
     ))
@@ -448,5 +444,3 @@ fn typed_reader_uses_the_registered_symbol_table_across_files() {
     check_registered_table(RecordingTable(Arc::clone(&calls)));
     assert_eq!(calls.load(Ordering::SeqCst), 6);
 }
-
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;

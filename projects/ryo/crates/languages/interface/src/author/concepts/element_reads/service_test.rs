@@ -1,16 +1,16 @@
 //! Unit tests for `ElementReadsService`, foreign-position safety, and embedded bisection.
-
 use super::interface::ElementReads as _;
+use super::service;
 use super::service::{
-    ElementReadsService, child_of_kind, clear_elements, embedded_source_at, holding, set_number,
-    size_at, syntax_acceptance,
+    ElementReadsService, FirstTokenService, child_of_kind, size_at, syntax_acceptance,
 };
-use super::types::Elements;
-use super::types::FirstToken;
+use super::types::{Elements, FirstToken};
 use crate::author::concepts::builders::interface::Builders as _;
-use crate::author::concepts::builders::service::{BuildersService, set_syntax_acceptance};
+use crate::author::concepts::builders::service as builders;
+use crate::author::concepts::builders::service::BuildersService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
+use instrumentation::Off;
 use ryo_table::table::types::{Offset, Position};
 use ryo_tree::tree_read::types::{
     EmbeddedMapping, EmbeddedSource, Extent, KindBits, SyntaxAcceptance,
@@ -31,14 +31,14 @@ fn syntax_acceptance_is_separate_and_resets_conservatively() {
     {
         let mut builder =
             BuildersService.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"x"[..]));
-        set_syntax_acceptance(&mut builder, SyntaxAcceptance::Rejected);
+        builders::set_syntax_acceptance(&mut builder, SyntaxAcceptance::Rejected);
     }
     assert_eq!(
         syntax_acceptance(&elements),
         SyntaxAcceptance::Rejected,
         "explicit acceptance verdict is retained"
     );
-    clear_elements(&mut elements);
+    service::clear_elements(&mut elements);
     assert_eq!(
         syntax_acceptance(&elements),
         SyntaxAcceptance::Undetermined,
@@ -116,7 +116,7 @@ fn a_child_is_found_by_its_kind_and_a_node_holds_the_text_of_its_first_token() {
         None,
         "absent child kind returns none"
     );
-    let tokens = super::service::FirstTokenService::new(&instrumentation::Off);
+    let tokens = FirstTokenService::new(&Off);
     assert_eq!(
         tokens.first_token_text(&elements, Position::from(0_u32)),
         FirstToken::Text(ElementReadsService.text_at(&elements, Position::from(1_u32))),
@@ -132,7 +132,7 @@ fn a_child_is_found_by_its_kind_and_a_node_holds_the_text_of_its_first_token() {
 #[test]
 fn a_foreign_position_read_returns_default_and_write_is_ignored() {
     let mut elements = Elements::default();
-    set_number(
+    service::set_number(
         &mut elements.inner_mut().size,
         Position::from(3_u32),
         Extent::from(1_u32),
@@ -171,11 +171,11 @@ fn an_embedded_source_is_found_in_logarithmic_comparisons() {
             .checked_sub(NATIVE)
             .filter(|offset| offset % 4_u32 < 3_u32)
             .map(|offset| Position::from(offset / 4_u32));
-        let counted = holding(&elements.inner().engine.embedded, at, |source| {
+        let counted = service::holding(&elements.inner().engine.embedded, at, |source| {
             comparisons += 1_u64;
             source.root..source.end
         });
-        let found = embedded_source_at(&elements, at);
+        let found = service::embedded_source_at(&elements, at);
         assert_eq!(found, counted, "bisection matches counted search");
         assert_eq!(
             found.map(|source| source.host),

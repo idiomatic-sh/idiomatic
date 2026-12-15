@@ -1,17 +1,17 @@
 //! missing_named: the compiler rejects this.
-
+use instrumentation::Off;
 use ryo_language::{
-    AbsenceCause, Coverage, FileCompleteness, FillCompleteness, Fillers, KindBits, Relation,
-    SyntaxCompleteness, TextCarriage, WalkVocabulary,
+    AbsenceCause, Coverage, FileCompleteness, FileNotes, FillCompleteness, Fillers, KindBits,
+    NoSyntaxRenderer, Relation, SyntaxCompleteness, TextCarriage, WalkVocabulary,
 };
 
 struct MissingNamed;
 
 impl Fillers for MissingNamed {
-    type Instruments = instrumentation::Off;
-    fn instruments(&self) -> &Self::Instruments { &instrumentation::Off }
+    type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments { &Off }
     type File<'f> = ();
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -30,8 +30,8 @@ impl Fillers for MissingNamed {
         FillCompleteness::Complete
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
     fn spells(&self, _: KindBits) -> TextCarriage {

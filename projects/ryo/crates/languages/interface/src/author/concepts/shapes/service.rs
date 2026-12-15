@@ -1,25 +1,26 @@
 //! Stateless service implementing `Shapes` bottom-up expression-shape indexing.
-
-use super::interface::Shapes;
+use super::interface::{Shapes, ShapesServicePort};
+#[cfg(test)]
+use super::types::KeptShapeWords;
 use super::types::{
     KeyGrowth, PreparedShapes, ShapeClass, ShapeClasses, ShapeExtent, ShapeIndex, ShapeKey,
     ShapeStep,
 };
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::element_reads::interface::ElementReads as _;
-use crate::author::concepts::element_reads::service::{
-    ElementReadsService, has_incomplete_syntax, real_count,
-};
+use crate::author::concepts::element_reads::service as element_reads;
+use crate::author::concepts::element_reads::service::ElementReadsService;
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::keys::interface::Keys as _;
-use crate::author::concepts::keys::service::{KeysService, key_class_at};
+use crate::author::concepts::keys::service as keys;
+use crate::author::concepts::keys::service::KeysService;
 use crate::author::concepts::keys::types::{
     InternedKey, KeyState, KeyWordPush, RetainedKeyIndex, ShapeWord,
 };
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_table::table::types::{Count, Position};
-
+use ryo_tree::tree_read::types::Flags;
 use std::cell::{Ref, RefCell};
 
 impl ShapeIndex {
@@ -91,7 +92,7 @@ pub struct ShapesService;
 
 impl Shapes for ShapesService {
     fn child_class(&self, key: &ShapeKey<'_>, child: Position) -> ShapeClass {
-        key_class_at(key.index(), child).map_or(ShapeClass::Unclassed, ShapeClass::Class)
+        keys::key_class_at(key.index(), child).map_or(ShapeClass::Unclassed, ShapeClass::Class)
     }
 
     fn clear_shapes(&self, index: &mut ShapeIndex) {
@@ -105,7 +106,7 @@ impl Shapes for ShapesService {
     }
 
     fn shape_class_at(&self, classes: &ShapeClasses<'_>, at: Position) -> ShapeClass {
-        key_class_at(classes.index(), at).map_or(ShapeClass::Unclassed, ShapeClass::Class)
+        keys::key_class_at(classes.index(), at).map_or(ShapeClass::Unclassed, ShapeClass::Class)
     }
 }
 
@@ -113,7 +114,7 @@ impl Shapes for ShapesService {
 #[cfg(test)]
 pub(super) fn rewrite_shape_words<Compact>(key: &mut ShapeKey<'_>, compact: Compact)
 where
-    Compact: FnOnce(&mut [ShapeWord]) -> super::types::KeptShapeWords,
+    Compact: FnOnce(&mut [ShapeWord]) -> KeptShapeWords,
 {
     let kept = compact(key.index_mut().scratch.as_mut_slice());
     key.index_mut().scratch.truncate(usize::from(kept.0));
@@ -149,7 +150,7 @@ impl<I: Instruments> Shapes for ShapePreparationService<I> {
     }
 }
 
-impl<I: Instruments> super::interface::ShapesServicePort for ShapePreparationService<I> {
+impl<I: Instruments> ShapesServicePort for ShapePreparationService<I> {
     fn prepare_shapes<'a, Build>(
         &self,
         index: &'a ShapeIndex,
@@ -182,14 +183,14 @@ fn pending(index: &ShapeIndex, elements: &Elements, extent: ShapeExtent) -> Opti
     if index.cell().borrow().state != KeyState::Fresh {
         return None;
     }
-    if has_incomplete_syntax(elements) == SyntaxCompleteness::Incomplete {
+    if element_reads::has_incomplete_syntax(elements) == SyntaxCompleteness::Incomplete {
         index.cell().borrow_mut().state = KeyState::IncompleteSyntax;
         return None;
     }
     let end = match extent {
         ShapeExtent::Table => u32::from(ElementReadsService.end_of(elements)),
         ShapeExtent::OwnTree => {
-            u32::try_from(usize::from(real_count(elements))).unwrap_or(u32::MAX)
+            u32::try_from(usize::from(element_reads::real_count(elements))).unwrap_or(u32::MAX)
         }
     };
     let Ok(count) = usize::try_from(end) else {
@@ -227,7 +228,7 @@ fn build_classes(
         return;
     }
     held.classes.resize(count, None);
-    let token_bit = u16::from(ryo_tree::tree_read::types::Flags::TOKEN);
+    let token_bit = u16::from(Flags::TOKEN);
     for raw in (0_usize..count).rev() {
         let Ok(position) = u32::try_from(raw) else {
             held.state = KeyState::Partial;
@@ -249,7 +250,7 @@ fn build_classes(
                 continue;
             }
             (ShapeStep::SameAs(inner), KeyGrowth::Whole | KeyGrowth::Refused) => {
-                key_class_at(held, inner)
+                keys::key_class_at(held, inner)
             }
             (ShapeStep::Built, KeyGrowth::Whole) => match KeysService.intern_key(held, at) {
                 InternedKey::Representative(class) => Some(class),

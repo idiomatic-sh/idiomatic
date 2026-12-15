@@ -1,28 +1,33 @@
 //! Stateless service implementing `Builders` over a `TableBuilder`.
-
 use super::interface::Builders;
 use super::types::{DecodedBuffer, ElementPlacement, Parent};
 use crate::author::concepts::diagnostics::constants::UNSPECIFIED_CODE;
-use crate::author::concepts::diagnostics::service::record;
+use crate::author::concepts::diagnostics::service as diagnostics;
 use crate::author::concepts::element_reads::interface::ElementReads as _;
-use crate::author::concepts::element_reads::service::{
-    ElementReadsService, clear_elements, set_number,
-};
+use crate::author::concepts::element_reads::service as element_reads;
+use crate::author::concepts::element_reads::service::ElementReadsService;
 use crate::author::concepts::element_reads::types::{
     BuilderEngine, DecodedProperty, DecodedRetention, ElementPropertyKey, Elements, OpenElement,
     SourceOrder, TableBuilder, TableWriting,
 };
 use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-use crate::author::concepts::symbol_table::service::{SymbolTableService, intern};
+use crate::author::concepts::symbol_table::service as symbol_table;
+use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_relations::{row_writer::types::ReportText, terms::types::Symbol};
+use instrumentation::{Instruments, PointName};
+use ryo_relations::row_writer::types::ReportText;
+use ryo_relations::terms::types::Symbol;
+#[cfg(test)]
+use ryo_table::table::types::ByteSpan;
 use ryo_table::table::types::{NameText, Offset, Position};
+#[cfg(test)]
+use ryo_tree::tree_read::types::SyntaxAcceptance;
 use ryo_tree::tree_read::types::{
     ChildOrdinal, DiagnosticMetadata, DiagnosticPhase, Extent, Flags, KindBits, PropertyId,
     TreeImpact,
 };
-use std::fmt::Write as _;
+use std::fmt::{Arguments, Result as FmtResult, Write};
 
 /// Stateless unit service for `Builders` operations.
 #[derive(Clone, Copy, Debug, Default)]
@@ -30,12 +35,12 @@ pub struct BuildersService;
 
 /// Open a file table on the worker hydrating the walk.
 #[derive(Debug)]
-pub struct TableBuilderService<'i, I: instrumentation::Instruments> {
+pub struct TableBuilderService<'i, I: Instruments> {
     /// Borrowed from the current walk.
     instruments: &'i I,
 }
 
-impl<'i, I: instrumentation::Instruments> TableBuilderService<'i, I> {
+impl<'i, I: Instruments> TableBuilderService<'i, I> {
     /// Bind table initialization to this worker.
     #[must_use = "use the bound service to open the table"]
     pub const fn new(instruments: &'i I) -> Self {
@@ -51,7 +56,7 @@ impl<'i, I: instrumentation::Instruments> TableBuilderService<'i, I> {
         source: ByteSlice<'a>,
     ) -> TableBuilder<'a> {
         self.instruments.measure_leaf(
-            instrumentation::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(TableBuilderService.table_builder)
@@ -61,8 +66,8 @@ impl<'i, I: instrumentation::Instruments> TableBuilderService<'i, I> {
     }
 }
 
-impl std::fmt::Write for DecodedBuffer<'_> {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+impl Write for DecodedBuffer<'_> {
+    fn write_str(&mut self, s: &str) -> FmtResult {
         self.0.extend_from_slice(s.as_bytes());
         Ok(())
     }
@@ -148,10 +153,10 @@ impl Builders for BuildersService {
             let current_end = u32::from(ElementReadsService.end_of(elements));
             let open_pos = u32::from(open.position);
             let below = Extent::from(current_end.saturating_sub(open_pos).saturating_sub(1_u32));
-            set_number(&mut elements.inner_mut().size, open.position, below);
+            element_reads::set_number(&mut elements.inner_mut().size, open.position, below);
             let flags = u16::from(ElementReadsService.flags_at(elements, open.position));
             if flags & u16::from(Flags::IMPLIED) == 0_u16 {
-                set_number(&mut elements.inner_mut().end, open.position, end);
+                element_reads::set_number(&mut elements.inner_mut().end, open.position, end);
             }
         }
     }
@@ -174,8 +179,8 @@ impl Builders for BuildersService {
         &self,
         builder: &mut TableBuilder<'_>,
         property: PropertyId,
-        value: std::fmt::Arguments<'_>,
-    ) -> std::fmt::Result {
+        value: Arguments<'_>,
+    ) -> FmtResult {
         let engine = builder.engine_mut();
         if engine.writing != TableWriting::Writes {
             return Ok(());
@@ -214,7 +219,7 @@ impl Builders for BuildersService {
     }
 
     fn clear_elements(&self, elements: &mut Elements) {
-        clear_elements(elements);
+        element_reads::clear_elements(elements);
     }
 
     fn table_builder<'a>(
@@ -223,7 +228,7 @@ impl Builders for BuildersService {
         symbols: &'a mut Symbols,
         source: ByteSlice<'a>,
     ) -> TableBuilder<'a> {
-        clear_elements(elements);
+        element_reads::clear_elements(elements);
         SymbolTableService.clear_symbols(symbols);
         let expected = <&[u8]>::from(source).len() / 2_usize;
         let inner = elements.inner_mut();
@@ -333,7 +338,7 @@ fn token_name(engine: &mut BuilderEngine<'_>, start: Offset, end: Offset) -> Sym
         let text = std::str::from_utf8(bytes).unwrap_or_default();
         SymbolTableService.intern_derived(engine.symbols, engine.source, NameText::from(text))
     } else {
-        intern(engine.symbols, engine.source, start, end)
+        symbol_table::intern(engine.symbols, engine.source, start, end)
     }
 }
 
@@ -349,7 +354,7 @@ pub(crate) fn diagnose_with_metadata(
     if engine.writing != TableWriting::Writes {
         return;
     }
-    record(
+    diagnostics::record(
         &mut engine.elements.inner_mut().engine.diagnostics,
         metadata,
         message,
@@ -377,10 +382,7 @@ pub(crate) fn discarding_builder<'a>(
 
 /// Records the parser's syntax acceptance verdict on the underlying table.
 #[cfg(test)]
-pub(crate) fn set_syntax_acceptance(
-    builder: &mut TableBuilder<'_>,
-    acceptance: ryo_tree::tree_read::types::SyntaxAcceptance,
-) {
+pub(crate) fn set_syntax_acceptance(builder: &mut TableBuilder<'_>, acceptance: SyntaxAcceptance) {
     builder
         .engine_mut()
         .elements
@@ -400,8 +402,8 @@ pub(crate) fn enter_implied_node(builder: &mut TableBuilder<'_>, kind: KindBits)
         engine.elements,
         kind,
         Flags::IMPLIED,
-        ryo_table::table::types::ByteSpan::NO_SPAN.start,
-        ryo_table::table::types::ByteSpan::NO_SPAN.end,
+        ByteSpan::NO_SPAN.start,
+        ByteSpan::NO_SPAN.end,
         Symbol::NO_SYMBOL,
     );
     engine.elements.inner_mut().engine.open.push(OpenElement {

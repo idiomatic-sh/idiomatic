@@ -1,12 +1,10 @@
 //! Restored unit tests for table completion (`name_kind`, `name_field`, `write_fields`, `write_notes`).
-
-use super::fixtures::{completion, name_field, name_kind};
+use super::fixtures;
 use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::BuildersService;
 use crate::author::concepts::element_reads::interface::ElementReads as _;
-use crate::author::concepts::element_reads::service::{
-    ElementReadsService, clear_elements, expanded_positions, kind_names, set_number,
-};
+use crate::author::concepts::element_reads::service as element_reads;
+use crate::author::concepts::element_reads::service::ElementReadsService;
 use crate::author::concepts::element_reads::types::{ElementCompletion, Elements, Tree};
 use crate::author::concepts::names::interface::Names as _;
 use crate::author::concepts::names::service::NamesService;
@@ -14,7 +12,8 @@ use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, Bytes};
-use ryo_relations::{cells::types::FileId, terms::types::Symbol};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{NameText, Offset, Position};
 use ryo_tree::tree_read::types::{FieldCode, KindBits};
 
@@ -48,9 +47,9 @@ fn write_fields(
     };
     for at in ElementReadsService
         .positions(engine.elements)
-        .chain(expanded_positions(engine.elements))
+        .chain(element_reads::expanded_positions(engine.elements))
     {
-        set_number(&mut roles, at, assign(&tree, at));
+        element_reads::set_number(&mut roles, at, assign(&tree, at));
     }
     engine.elements.inner_mut().field = roles;
 }
@@ -59,27 +58,28 @@ fn write_fields(
 fn a_named_kind_is_found_by_its_number() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let source = ByteSlice::from(&b"fn"[..]);
-    clear_elements(&mut elements);
+    element_reads::clear_elements(&mut elements);
     SymbolTableService.clear_symbols(&mut symbols);
     {
-        let mut completing = completion(&mut elements, &mut symbols, source, FileId::from(0_u32));
-        name_kind(
+        let mut completing =
+            fixtures::completion(&mut elements, &mut symbols, source, FileId::from(0_u32));
+        fixtures::name_kind(
             &mut completing,
             KindBits::from(2_u16),
             NameText::from("name"),
         );
-        name_kind(
+        fixtures::name_kind(
             &mut completing,
             KindBits::from(2_u16),
             NameText::from("name"),
         );
-        name_kind(
+        fixtures::name_kind(
             &mut completing,
             KindBits::from(0_u16),
             NameText::from("root"),
         );
     }
-    let names = kind_names(&elements);
+    let names = element_reads::kind_names(&elements);
     assert!(
         names
             .get(2_usize)
@@ -115,8 +115,9 @@ fn completion_records_field_names_roles_and_notes() {
         BuildersService.leave_node(&mut builder, Offset::from(2_u32));
     }
     {
-        let mut completing = completion(&mut elements, &mut symbols, source, FileId::from(1_u32));
-        name_field(
+        let mut completing =
+            fixtures::completion(&mut elements, &mut symbols, source, FileId::from(1_u32));
+        fixtures::name_field(
             &mut completing,
             FieldCode::from(1_u16),
             NameText::from("body"),

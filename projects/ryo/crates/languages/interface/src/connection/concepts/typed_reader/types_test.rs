@@ -1,8 +1,5 @@
 //! Unit tests for `NumberedFile` debug formatting.
-
 use super::types::NumberedFile;
-use crate::Dictionaries as _;
-use crate::FileTrees as _;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, Bytes};
 use crate::connection::concepts::vocabulary::types::FieldNames;
@@ -11,9 +8,13 @@ use crate::connection::interface::FactSource;
 use crate::connection::types::{
     FactAnswer, FileCompleteness, FileRows, FillCompleteness, NamedRequest,
 };
+use crate::{Dictionaries as _, FileColumns, FileTrees as _};
+use instrumentation::Off;
 use ryo_operators::{Demand, RenderOutcome, RenderRequest};
-use ryo_relations::{catalog::types::Relation, terms::types::AbsenceCause};
-use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::terms::types::AbsenceCause;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 
 struct DummyFacts;
@@ -44,7 +45,7 @@ impl FactSource for DummyFacts {
     ) -> Vec<Result<FileRows, WalkError>> {
         Vec::new()
     }
-    fn notes(&mut self, _: &crate::FileColumns, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes(&mut self, _: &FileColumns, _: ByteSlice<'_>, _: &mut Bytes) {}
     fn render(
         &mut self,
         _: RenderRequest<'_>,
@@ -56,11 +57,9 @@ impl FactSource for DummyFacts {
 
 #[test]
 fn numbered_file_formats_debug() {
-    let tree = crate::testing::trees::factory::new(instrumentation::Off).empty();
-    let mut fact_words =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
-    let mut named_words =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let tree = crate::testing::trees::factory::new(Off).empty();
+    let mut fact_words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut named_words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let fields = FieldNames::default();
     let notes = Bytes::default();
     let mut facts = DummyFacts;

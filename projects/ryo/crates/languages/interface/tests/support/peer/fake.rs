@@ -1,5 +1,4 @@
 //! Second local language double with distinct vocabulary and shared skip directory.
-
 use crate::recorder::PointLog;
 use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
@@ -11,6 +10,7 @@ use crate::subject::{
     WalkRequest, WalkVocabulary,
 };
 use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
+use ryo_language::{FieldCode, FileNotes, NamedFills, NoSyntaxRenderer, TableFill, TreeRead};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -47,7 +47,7 @@ impl Fillers for SecondWalk {
         &self.0
     }
     type File<'f> = ();
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -63,14 +63,14 @@ impl Fillers for SecondWalk {
     fn fills_are_complete(&(): &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
     fn spells(&self, _: KindBits) -> TextCarriage {
         TextCarriage::Omitted
@@ -97,7 +97,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for SecondWalk {
-    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = ();
@@ -140,14 +140,14 @@ impl WalkProviderServicePort for SecondWalk {
     }
 }
 
-impl<Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<SecondWalk>> WalkUseCase
+impl<Tree: TreeRead, V: ParsedVisitServicePort<SecondWalk>> WalkUseCase
     for WalkUseCaseImpl<(&SecondWalk, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (_, tree, (), visit) = &mut self.0;
         tree.enter_node(
             KindBits::from(1_u16),
-            ryo_language::FieldCode::NO_FIELD,
+            FieldCode::NO_FIELD,
             Offset::from(0_u32),
         );
         tree.leave_node(Offset::from(0_u32));

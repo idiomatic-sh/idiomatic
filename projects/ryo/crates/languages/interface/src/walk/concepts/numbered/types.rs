@@ -1,15 +1,14 @@
 //! Storage types for `NumberedWalk`, its per-worker reader, and internal visit bridges.
-
 use super::schema::NumberedWalk;
-use crate::author::concepts::symbol_table::interface::SymbolTable;
-use crate::author::concepts::symbol_table::interface::TokenWordWorkers;
+use crate::author::concepts::symbol_table::interface::{SymbolTable, TokenWordWorkers};
 use crate::author::types::Bytes;
 use crate::connection::errors::WalkError;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_tree::trees::interface::TreesServicePort;
 
 /// Request a connection that can be placed in the ordinary language registry.
 #[derive(Clone, Copy, Debug)]
@@ -20,13 +19,13 @@ pub struct OrdinaryRegistration<S, Trees>(
     pub Trees,
 );
 
-impl<W, I, D, S, Trees> fmt::Debug for NumberedWalk<W, I, D, S, Trees>
+impl<W, I, D, S, Trees> Debug for NumberedWalk<W, I, D, S, Trees>
 where
-    Trees: ryo_tree::trees::interface::TreesServicePort,
+    Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(core::any::type_name::<Self>())
             .finish_non_exhaustive()
     }
@@ -35,7 +34,7 @@ where
 /// Per-worker reader opened from `NumberedWalk`, reusing scratch and per-file dictionaries.
 pub struct TypedWalkReader<'a, W, I, D, S: SymbolTable, Trees>
 where
-    Trees: ryo_tree::trees::interface::TreesServicePort,
+    Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {
@@ -59,13 +58,13 @@ where
     pub(super) notes: Bytes,
 }
 
-impl<W, I, D, S: SymbolTable, Trees> fmt::Debug for TypedWalkReader<'_, W, I, D, S, Trees>
+impl<W, I, D, S: SymbolTable, Trees> Debug for TypedWalkReader<'_, W, I, D, S, Trees>
 where
-    Trees: ryo_tree::trees::interface::TreesServicePort,
+    Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(core::any::type_name::<Self>())
             .finish_non_exhaustive()
     }

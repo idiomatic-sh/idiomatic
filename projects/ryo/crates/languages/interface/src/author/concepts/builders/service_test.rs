@@ -1,7 +1,7 @@
 //! Restored unit tests for `BuildersService` properties, implied nodes, and diagnostics.
-
 use super::interface::Builders as _;
-use super::service::{BuildersService, diagnose_with_metadata, enter_implied_node};
+use super::service;
+use super::service::{BuildersService, TableBuilderService};
 use crate::author::concepts::decoded::interface::Decoded as _;
 use crate::author::concepts::decoded::service::DecodedService;
 use crate::author::concepts::decoded::types::DecodedText;
@@ -12,10 +12,13 @@ use crate::author::concepts::element_reads::service::{
     ElementReadsService, has_incomplete_syntax, origin_at, source_order,
 };
 use crate::author::concepts::element_reads::types::{Elements, SourceOrder};
+use crate::author::concepts::names::interface::Names as _;
+use crate::author::concepts::names::service::NamesService;
 use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
-use crate::author::service_test::completion::fixtures::intern_decoded;
+use crate::author::service_test::completion::fixtures;
+use crate::author::service_test::completion::fixtures::LeafLog;
 use crate::author::types::ByteSlice;
 use ryo_relations::row_writer::types::ReportText;
 use ryo_table::table::types::{Count, NameText, Offset, Position};
@@ -23,14 +26,15 @@ use ryo_tree::tree_read::types::{
     DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, ElementOrigin, KindBits, PropertyId,
     TreeImpact,
 };
+use std::fmt::{Display, Error as FmtError, Formatter, Result as FmtResult};
 
 /// Test formatter that writes partial text then returns `fmt::Error`.
 struct RefusingScalar;
 
-impl std::fmt::Display for RefusingScalar {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for RefusingScalar {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str("must roll back")?;
-        Err(std::fmt::Error)
+        Err(FmtError)
     }
 }
 
@@ -87,7 +91,7 @@ fn implied_nodes_keep_properties_without_claiming_bytes() {
     let source = ByteSlice::from(&b"<p>&amp;"[..]);
     let mut builder = BuildersService.table_builder(&mut elements, &mut symbols, source);
     BuildersService.enter_node(&mut builder, KindBits::from(1_u16), Offset::from(0_u32));
-    enter_implied_node(&mut builder, KindBits::from(2_u16));
+    service::enter_implied_node(&mut builder, KindBits::from(2_u16));
     BuildersService.node_property(
         &mut builder,
         PropertyId::from(2_u16),
@@ -112,7 +116,7 @@ fn implied_nodes_keep_properties_without_claiming_bytes() {
         Offset::from(8_u32),
     );
     BuildersService.leave_node(&mut builder, Offset::from(8_u32));
-    intern_decoded(&mut elements, &mut symbols, source);
+    fixtures::intern_decoded(&mut elements, &mut symbols, source);
 
     assert_eq!(
         ElementReadsService.start_at(&elements, Position::from(1_u32)),
@@ -175,7 +179,7 @@ fn diagnostics_retain_metadata_and_reset_between_sources() {
         Offset::from(0_u32),
         Offset::from(1_u32),
     );
-    diagnose_with_metadata(
+    service::diagnose_with_metadata(
         &mut builder,
         DiagnosticMetadata {
             phase: DiagnosticPhase::Validation,
@@ -232,7 +236,7 @@ fn diagnostics_retain_metadata_and_reset_between_sources() {
 
     let mut validation_builder =
         BuildersService.table_builder(&mut elements, &mut next_symbols, next_source);
-    diagnose_with_metadata(
+    service::diagnose_with_metadata(
         &mut validation_builder,
         DiagnosticMetadata {
             phase: DiagnosticPhase::Validation,
@@ -267,7 +271,6 @@ fn diagnostics_retain_metadata_and_reset_between_sources() {
 
 #[test]
 fn reopening_a_dirty_table_keeps_only_the_new_source_and_its_first_symbol() {
-    use crate::author::concepts::names::{interface::Names as _, service::NamesService};
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let old = ByteSlice::from(&b"old"[..]);
     let source = ByteSlice::from(&b"new"[..]);
@@ -277,12 +280,9 @@ fn reopening_a_dirty_table_keeps_only_the_new_source_and_its_first_symbol() {
     BuildersService.enter_node(&mut dirty, KindBits::from(2_u16), start);
     BuildersService.token(&mut dirty, KindBits::from(3_u16), start, end);
     BuildersService.diagnose(&mut dirty, ReportText::from("old error"), start, end);
-    let kit = crate::author::service_test::completion::fixtures::LeafLog::default();
-    let mut fresh = super::service::TableBuilderService::new(&kit).table_builder(
-        &mut elements,
-        &mut symbols,
-        source,
-    );
+    let kit = LeafLog::default();
+    let mut fresh =
+        TableBuilderService::new(&kit).table_builder(&mut elements, &mut symbols, source);
     BuildersService.token(&mut fresh, KindBits::from(7_u16), start, end);
     assert_eq!(
         ElementReadsService.positions(&elements).count(),

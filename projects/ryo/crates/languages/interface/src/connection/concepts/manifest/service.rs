@@ -1,17 +1,15 @@
 //! Crate-internal constructors and accessors for `Support`.
-
 use super::types::{ManifestSink, Support, SupportAnswer, WantedMatch};
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::types::Coverage;
+use core::marker::PhantomData;
 use instrumentation::{Instruments, PointName};
-use ryo_relations::{
-    catalog::interface::RelationsItem,
-    catalog::types::CatalogMembership,
-    cells::types::FileId,
-    row_writer::interface::Rows,
-    row_writer::types::{Missing, ReportText},
-    terms::types::AbsenceCause,
-};
+use ryo_relations::catalog::interface::RelationsItem;
+use ryo_relations::catalog::types::CatalogMembership;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::terms::types::AbsenceCause;
 
 impl<'a, R, Out> From<&'a mut Out> for ManifestSink<'a, R, Out>
 where
@@ -23,7 +21,7 @@ where
     fn from(out: &'a mut Out) -> Self {
         Self {
             out,
-            relation: core::marker::PhantomData,
+            relation: PhantomData,
         }
     }
 }

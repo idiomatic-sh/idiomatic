@@ -1,6 +1,6 @@
 //! Public `ryo_language` contracts exercised as an external caller.
 #![cfg(test)]
-
+use catalog::catalog_shape;
 use ryo_language as subject;
 
 #[path = "support/project/fake.rs"]
@@ -18,7 +18,6 @@ mod walk_fixture;
 
 #[path = "support/catalog/builder.rs"]
 mod catalog;
-use catalog::catalog_shape;
 
 #[path = "support/trees/builder.rs"]
 mod fixture_trees;

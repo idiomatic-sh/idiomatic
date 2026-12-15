@@ -1,20 +1,18 @@
 //! Stateless service implementing per-file symbol interning and place lookup.
-
 use super::interface::{SymbolTable, TokenWordsServicePort};
 use super::types::{PlaceLookup, SymbolStorage, SymbolText, Symbols, SymbolsEngine};
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use hashbrown::HashTable;
 use hashbrown::hash_table::OccupiedEntry;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use rustc_hash::FxHasher;
-use ryo_relations::{
-    TermsService,
-    cells::types::{FileId, Name, NamePlace, Origin, PlaceNumber, TextHash, WorkerNumber},
-    terms::{
-        interface::Terms as _,
-        types::{Symbol, SymbolMeaning},
-    },
+use ryo_relations::TermsService;
+use ryo_relations::cells::types::{
+    FileId, Name, NamePlace, Origin, PlaceNumber, TextHash, WorkerNumber,
 };
+use ryo_relations::terms::interface::Terms as _;
+use ryo_relations::terms::types::{Symbol, SymbolMeaning};
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
 use std::hash::Hasher as _;
@@ -89,7 +87,7 @@ impl SymbolTable for SymbolTableService {
         clear_and_shrink_vec(&mut engine.end, trigger_syms, retain_syms);
         clear_and_shrink_vec(&mut engine.hash, trigger_syms, retain_syms);
         if engine.index.capacity() > TRIGGER_SYMBOLS {
-            engine.index = hashbrown::HashTable::new();
+            engine.index = HashTable::new();
         } else {
             engine.index.clear();
         }

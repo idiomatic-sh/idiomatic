@@ -1,16 +1,18 @@
 //! linked_with_a_walk: the compiler accepts this.
-
 use instrumentation::Off;
+use ryo_language::{
+    AbsenceCause, Count, Coverage, EntryObservation, Expansions, FLOAT_TEXT_BYTES,
+    FileCompleteness, FileNotes, FileRelation, FillCompleteness, Fillers, KindBits, ManifestName,
+    ManifestReader, NamedFills, NoPerFileProject, NoSyntaxRenderer, ObservedEntries,
+    OptionalCapability, ParseConfigurationIdentity, ParsedVisitServicePort, PerFileHandle,
+    PrimaryFileRole, ProjectEntrySource, ProjectError, ProjectRequest, ProjectUse, Recognition,
+    Relation, Resolved, SkippedDirectory, SourcePath, SourceWords, Support, SyntaxCompleteness,
+    TableFill, TextCarriage, TreeRead, UnknownName, WalkError, WalkRequest, WalkVocabulary, absent,
+};
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
-use ryo_language::{
-    AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation,
-     FillCompleteness, Fillers, KindBits, ManifestName, ManifestReader,
-    OptionalCapability, ParseConfigurationIdentity, ParsedVisitServicePort, PrimaryFileRole,
-    ProjectError, ProjectRequest, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory,
-    SourcePath, SourceWords, Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError,
-    WalkRequest, WalkVocabulary, absent,
-};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
 
 macro_rules! no_manifests {
     (
@@ -32,7 +34,7 @@ impl Fillers for WordsWalk {
     type Instruments = Off;
     fn instruments(&self) -> &Self::Instruments { &Off }
     type File<'f> = ();
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -51,15 +53,15 @@ impl Fillers for WordsWalk {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
     fn spells(&self, _: KindBits) -> TextCarriage {
@@ -84,7 +86,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for WordsWalk {
-    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
         &'a Self,
         &'a mut Tree,
         &'a mut Self::Scratch,
@@ -132,7 +134,7 @@ impl WalkProviderServicePort for WordsWalk {
     }
 }
 
-impl<Tree: ryo_language::TreeRead,V: ParsedVisitServicePort<WordsWalk>> WalkUseCase
+impl<Tree: TreeRead,V: ParsedVisitServicePort<WordsWalk>> WalkUseCase
     for WalkUseCaseImpl<(&WordsWalk, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -145,12 +147,12 @@ struct WordsProject;
 impl ProjectUseCase for WordsProject {
     type Derived = ();
 
-    type PerFile = ryo_language::NoPerFileProject;
+    type PerFile = NoPerFileProject;
 
-    fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] { observed.as_slice() }
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] { observed.as_slice() }
 
-    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
-        ryo_language::PerFileHandle::Unsupported
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -161,8 +163,8 @@ impl ProjectUseCase for WordsProject {
         PrimaryFileRole::Source
     }
 
-    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
-        ryo_language::ProjectEntrySource::Absent
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Absent
     }
 
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
@@ -173,8 +175,8 @@ impl ProjectUseCase for WordsProject {
 }
 
 fn main() {
-    use ryo_table::table::interface::TableServicePort as _;
-    let tables = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+
+    let tables = ryo_table::factory::new(Off, IndexSpare::default());
     let trees = ryo_tree::factory::new(Off, tables.row_lookup());
     let linked = ryo_language::link!(
         "words",

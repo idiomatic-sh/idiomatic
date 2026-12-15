@@ -1,18 +1,17 @@
 //! Unit tests for `TargetsService` resolution and reach classification.
-
 use super::interface::Targets as _;
-use super::service::TargetsService;
+use super::service::{TargetResolutionService, TargetsService};
 use super::types::{TargetReach, WrittenTarget};
 use crate::author::types::SourcePath;
+use instrumentation::Off;
 use ryo_table::table::types::NameText;
 
 /// Resolves `written` against `located` and compares with `expected`.
 fn assert_resolved(located: &str, written: &str, expected: &str) {
-    let resolved = super::service::TargetResolutionService::new(&instrumentation::Off)
-        .resolve_target(
-            SourcePath::from(located),
-            WrittenTarget(NameText::from(written)),
-        );
+    let resolved = TargetResolutionService::new(&Off).resolve_target(
+        SourcePath::from(located),
+        WrittenTarget(NameText::from(written)),
+    );
     assert_eq!(
         resolved,
         TargetsService.resolve_target(

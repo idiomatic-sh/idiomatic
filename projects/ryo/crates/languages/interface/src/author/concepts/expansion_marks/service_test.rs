@@ -1,18 +1,21 @@
 //! Restored unit tests for `ExpansionMarksService` and embedded source traversal.
-
 use super::interface::ExpansionMarks as _;
-use super::service::{ExpansionMarksService, embedded_expressions, write_embedded};
+use super::service;
+use super::service::{ExpansionAdoptionService, ExpansionMarksService, embedded_expressions};
 use crate::author::concepts::builders::interface::Builders as _;
-use crate::author::concepts::builders::service::{BuildersService, discarding_builder};
+use crate::author::concepts::builders::service as builders;
+use crate::author::concepts::builders::service::BuildersService;
 use crate::author::concepts::element_reads::interface::ElementReads as _;
+use crate::author::concepts::element_reads::service as element_reads;
 use crate::author::concepts::element_reads::service::{
-    ElementReadsService, clear_elements, origin_at, real_count, source_order,
+    ElementReadsService, origin_at, real_count, source_order,
 };
 use crate::author::concepts::element_reads::types::{Elements, SourceOrder};
 use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::types::ByteSlice;
+use instrumentation::Off;
 use ryo_table::table::types::{Count, NameText, Offset, Position};
 use ryo_tree::tree_read::types::{ElementOrigin, EmbeddedMapping, ExpansionId, KindBits};
 
@@ -35,8 +38,7 @@ fn adopted_elements_are_marked_and_are_not_the_files_own() {
         Offset::from(2_u32),
     );
     BuildersService.leave_node(&mut builder, Offset::from(2_u32));
-    super::service::ExpansionAdoptionService::new(&instrumentation::Off)
-        .adopt(&mut builder, Position::from(0_u32));
+    ExpansionAdoptionService::new(&Off).adopt(&mut builder, Position::from(0_u32));
     BuildersService.token(
         &mut builder,
         KindBits::from(3_u16),
@@ -98,7 +100,7 @@ fn embedded_text_and_physical_spans_are_independent() {
         Offset::from(6_u32),
     );
     BuildersService.leave_node(&mut builder, Offset::from(6_u32));
-    write_embedded(
+    service::write_embedded(
         &mut builder,
         Position::from(0_u32),
         ByteSlice::from(&b"a"[..]),
@@ -160,7 +162,7 @@ fn embedded_text_and_physical_spans_are_independent() {
         1_usize,
         "one embedded source region is recorded"
     );
-    clear_elements(&mut elements);
+    element_reads::clear_elements(&mut elements);
     assert!(
         embedded_expressions(&elements).next().is_none(),
         "clearing removes embedded regions"
@@ -170,9 +172,10 @@ fn embedded_text_and_physical_spans_are_independent() {
 #[test]
 fn discarded_embedding_never_reads_or_writes_a_host() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    let mut builder = discarding_builder(&mut elements, &mut symbols, ByteSlice::from(&[][..]));
+    let mut builder =
+        builders::discarding_builder(&mut elements, &mut symbols, ByteSlice::from(&[][..]));
     let mut traversed = 0_usize;
-    write_embedded(
+    service::write_embedded(
         &mut builder,
         Position::from(0_u32),
         ByteSlice::from(&b"x"[..]),

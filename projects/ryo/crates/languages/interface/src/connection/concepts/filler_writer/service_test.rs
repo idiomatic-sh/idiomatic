@@ -1,33 +1,27 @@
 //! Unit tests for `FillerWriter` and `run_fill` backed by the local pooled table mock.
-
 use super::service::{ColumnFill, FillRunner};
-use crate::connection::service_test::test_tables::open_worker;
+use crate::connection::service_test::test_tables;
 use crate::connection::types::{FactAnswer, Fill, FillExtent, FillerSentence, PartialRows};
-use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName, point_literal};
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use ryo_relations::CellsService;
 use ryo_relations::catalog::types::{SyntaxError, SyntaxErrorRow};
-use ryo_relations::{
-    CellsService,
-    cells::interface::Cells as _,
-    cells::types::FileId,
-    row_writer::interface::Rows,
-    row_writer::types::{Missing, ReportText, RowKind},
-    terms::types::{AbsenceCause, Symbol},
-};
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as _,
-    stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{ByteSpan, CellKind, CellWord, Offset, RowNumber, ShapeColumn},
-    },
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
+use ryo_relations::cells::interface::Cells as _;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
+use ryo_relations::terms::types::{AbsenceCause, Symbol};
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{ByteSpan, CellKind, CellWord, Offset, RowNumber, ShapeColumn};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_tree::tree_read::types::ChildOrdinal;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const POINT_FILL_TAKE: PointName = point_literal(b"store.fill.take");
-const POINT_FILL_COLUMN: PointName = point_literal(b"store.fill.column");
+const POINT_FILL_TAKE: PointName = instrumentation::point_literal(b"store.fill.take");
+const POINT_FILL_COLUMN: PointName = instrumentation::point_literal(b"store.fill.column");
 
 #[derive(Clone, Default)]
 struct FillProbe {
@@ -61,7 +55,7 @@ impl Instruments for FillProbe {
     }
 
     fn leave(&self, (point, before): Self::Start, counts: &[MeasurementCount]) {
-        if point == point_literal(b"language.columns.submit") {
+        if point == instrumentation::point_literal(b"language.columns.submit") {
             assert_eq!(
                 self.columns() - before,
                 7,
@@ -183,7 +177,7 @@ impl FillRunner<SyntaxError> for FillCase {
 #[test]
 fn filler_writer_preserves_columns_and_partials() {
     let probe = FillProbe::default();
-    let mut store = open_worker(probe.clone());
+    let mut store = test_tables::open_worker(probe.clone());
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
@@ -252,7 +246,7 @@ fn filler_writer_preserves_columns_and_partials() {
 #[test]
 fn absent_fill_leaves_table_fill_untouched() {
     let probe = FillProbe::default();
-    let mut store = open_worker(probe.clone());
+    let mut store = test_tables::open_worker(probe.clone());
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
@@ -274,7 +268,7 @@ fn absent_fill_leaves_table_fill_untouched() {
 #[test]
 fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
     let probe = FillProbe::default();
-    let mut store = open_worker(probe.clone());
+    let mut store = test_tables::open_worker(probe.clone());
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
@@ -290,5 +284,3 @@ fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
         "repeated partial and partial_at calls preserve only the first report"
     );
 }
-
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;

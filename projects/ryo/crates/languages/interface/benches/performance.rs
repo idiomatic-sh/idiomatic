@@ -1,4 +1,34 @@
 //! Register language interface replays across the four-corpus matrix and Divan growth workloads.
+use author_requests::{
+    AdoptionReplay, Binary64Replay, CompleteNameReplay, FlowEdgeReplay, FlowStepReplay, NoteReplay,
+    ReopenReplay, TargetReplay, TokenReplay,
+};
+use divan::{Bencher, Divan};
+use file_roles::{BindingReplay, FileRoleReplay};
+use instrumentation::Instruments;
+use kind_requests::KindReplay;
+use project_requests::{ReceiptReplay, StateReplay};
+use ryo_language::author::service::AuthorService;
+use ryo_language::{
+    Builders as _, ByteSlice, Decoded as _, Dictionaries, Elements, FileTrees, FloatBits,
+    FloatBuffer, KindBits, NameText, Offset, Position, RetainedKeyIndex, ShapeIndex, SourcePath,
+    Symbols, Targets as _, WrittenTarget,
+};
+use ryo_replay::{ReplayError, Suite};
+use std::io::{BufRead, Error as IoError, ErrorKind, Result as IoResult, Write as _};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::{hint, io};
+use suites::author::{AuthorReplay, DiagnosticsReplay, KeyReplay, PrefixReplay, ShapeReplay};
+use suites::connection::{
+    ColumnReplay, ConnectionReplay, FillReplay, LinkedVocabularyReplay, RegistrationReplay,
+};
+use suites::project::{
+    AppendReplay, CandidateReplay, DeliveryReplay, EntriesReplay, FileRowsReplay, ProjectReplay,
+};
+use suites::walk::{NumberedReplay, VisitReplay, VocabularyReplay, WalkReplay};
+use suites::{author, connection, project, walk};
+use walk_requests::{KeyReplay as WalkRequestsKeyReplay, ParseMemoryReplay, ScratchReplay};
 
 /// Independent author service requests.
 #[path = "../tests/support/author/builder.rs"]
@@ -37,12 +67,6 @@ mod suites;
 #[path = "../tests/support/walk/builder.rs"]
 mod walk_requests;
 
-use divan::Bencher;
-use ryo_replay::{ReplayError, Suite};
-use std::io::{self, Write as _};
-use std::process::{Command, Stdio};
-use suites::{author, connection, project, walk};
-
 /// The measurement operations present in a complete growth run.
 const OPERATIONS: [&str; 4] = [
     "author/build_and_index",
@@ -63,9 +87,8 @@ struct StackPad<const BYTES: usize>([u8; BYTES]);
 
 /// Replay the borrowed receipt and independently timed exact path lookups.
 fn replay_project_context(suite: &mut Suite) -> Result<(), ReplayError> {
-    let context =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project_context");
-    suite.run::<project_requests::ReceiptReplay>(context.join("receipt/case.toml"))?;
+    let context = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project_context");
+    suite.run::<ReceiptReplay>(context.join("receipt/case.toml"))?;
     // Each lookup has its own production clock and independent answer.
     for case in [
         "state",
@@ -73,141 +96,125 @@ fn replay_project_context(suite: &mut Suite) -> Result<(), ReplayError> {
         "state_duplicate",
         "state_absent",
     ] {
-        suite.run::<project_requests::StateReplay>(context.join(case).join("case.toml"))?;
+        suite.run::<StateReplay>(context.join(case).join("case.toml"))?;
     }
     Ok(())
 }
 
 /// Compose the word service on the selected worker kit before measurement.
-fn symbols<I>(kit: I) -> (I, impl ryo_language::Dictionaries<Instruments = I>)
+fn symbols<I>(kit: I) -> (I, impl Dictionaries<Instruments = I>)
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     let dictionaries = ryo_symbols::factory::new(kit.clone());
     (kit, dictionaries)
 }
 /// Replay all four language interface services across the standard four-corpus matrix.
 fn replay() -> Result<(), ReplayError> {
-    let subject_dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/language");
+    let subject_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/language");
     let mut suite = Suite::from_env(io::stdout())?;
-    let roles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/file_roles");
-    suite.run::<file_roles::FileRoleReplay<true>>(roles.join("manifest/case.toml"))?;
-    suite.run::<file_roles::FileRoleReplay<false>>(roles.join("suffix/case.toml"))?;
+    let roles = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/file_roles");
+    suite.run::<FileRoleReplay<true>>(roles.join("manifest/case.toml"))?;
+    suite.run::<FileRoleReplay<false>>(roles.join("suffix/case.toml"))?;
     replay_project_context(&mut suite)?;
     // Check each selected service through its output, timing only its constructor.
-    let inputs =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project_inputs");
-    suite.run::<file_roles::FileRoleReplay<true, true>>(inputs.join("files/case.toml"))?;
-    suite.run::<file_roles::BindingReplay>(inputs.join("files/case.toml"))?;
-    suite.run::<project_requests::StateReplay<true>>(inputs.join("context/case.toml"))?;
-    suite.run::<kind_requests::KindReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/kind_names/case.toml"),
+    let inputs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project_inputs");
+    suite.run::<FileRoleReplay<true, true>>(inputs.join("files/case.toml"))?;
+    suite.run::<BindingReplay>(inputs.join("files/case.toml"))?;
+    suite.run::<StateReplay<true>>(inputs.join("context/case.toml"))?;
+    suite.run::<KindReplay>(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/kind_names/case.toml"),
     )?;
-    suite.run_corpus_matrix_with::<author::DiagnosticsReplay, _>(&subject_dir, |kit| {
+    suite.run_corpus_matrix_with::<DiagnosticsReplay, _>(&subject_dir, |kit| {
         bindings(kit.at_point("language.diagnostics.rows"))
     })?;
-    suite.run_corpus_matrix::<author::ShapeReplay<true>>(&subject_dir)?;
-    suite.run_corpus_matrix::<author::ShapeReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<author::KeyReplay>(&subject_dir)?;
-    suite.run::<author_requests::TargetReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    suite.run_corpus_matrix::<ShapeReplay<true>>(&subject_dir)?;
+    suite.run_corpus_matrix::<ShapeReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<KeyReplay>(&subject_dir)?;
+    suite.run::<TargetReplay>(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/author/relative_target/case.toml"),
     )?;
-    suite.run::<author_requests::NoteReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/indexed_note/case.toml"),
+    suite.run::<NoteReplay>(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/indexed_note/case.toml"),
     )?;
-    suite.run::<author_requests::ReopenReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/reopen_table/case.toml"),
+    suite.run::<ReopenReplay>(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/reopen_table/case.toml"),
     )?;
-    suite.run::<author_requests::Binary64Replay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/negative_zero/case.toml"),
+    suite.run::<Binary64Replay>(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/negative_zero/case.toml"),
     )?;
-    suite.run::<author_requests::CompleteNameReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    suite.run::<CompleteNameReplay>(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/author/duplicate_name/case.toml"),
     )?;
-    suite.run::<author_requests::AdoptionReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/adoption/case.toml"),
+    suite.run::<AdoptionReplay>(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/adoption/case.toml"),
     )?;
-    suite.run::<author_requests::TokenReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/direct_token/case.toml"),
+    suite.run::<TokenReplay>(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/direct_token/case.toml"),
     )?;
-    suite.run::<author_requests::FlowStepReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/flow_step/case.toml"),
+    suite.run::<FlowStepReplay>(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/flow_step/case.toml"),
     )?;
-    suite.run::<author_requests::FlowEdgeReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/flow_edge/case.toml"),
+    suite.run::<FlowEdgeReplay>(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/flow_edge/case.toml"),
     )?;
-    let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/utf8");
-    suite.run::<author::PrefixReplay<0>>(sources.join("complete/case.toml"))?;
-    suite.run::<author::PrefixReplay<1>>(sources.join("invalid/case.toml"))?;
-    suite.run::<author::PrefixReplay<2>>(sources.join("empty/case.toml"))?;
-    suite.run_corpus_matrix::<author::AuthorReplay>(&subject_dir)?;
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/utf8");
+    suite.run::<PrefixReplay<0>>(sources.join("complete/case.toml"))?;
+    suite.run::<PrefixReplay<1>>(sources.join("invalid/case.toml"))?;
+    suite.run::<PrefixReplay<2>>(sources.join("empty/case.toml"))?;
+    suite.run_corpus_matrix::<AuthorReplay>(&subject_dir)?;
     replay_walks(&mut suite, &subject_dir)?;
-    suite.run_corpus_matrix::<project::ProjectReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<project::FileRowsReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<project::DeliveryReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<project::AppendReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<project::CandidateReplay<true>>(&subject_dir)?;
-    suite.run_corpus_matrix::<project::CandidateReplay<false>>(&subject_dir)?;
-    suite.run_corpus_matrix::<project::EntriesReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<ProjectReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<FileRowsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<DeliveryReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<AppendReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<CandidateReplay<true>>(&subject_dir)?;
+    suite.run_corpus_matrix::<CandidateReplay<false>>(&subject_dir)?;
+    suite.run_corpus_matrix::<EntriesReplay>(&subject_dir)?;
     suite.finish()
 }
 
 /// Exercise linked workers, demand dispatch and single-file visits with their own recording kits.
-fn replay_walks(suite: &mut Suite, subject_dir: &std::path::Path) -> Result<(), ReplayError> {
-    suite.run_with::<connection::RegistrationReplay, _>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/linked/registration/case.toml"),
+fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError> {
+    suite.run_with::<RegistrationReplay, _>(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked/registration/case.toml"),
         |kit| bindings(kit.at_point("language.connection.register")),
     )?;
-    suite.run::<connection::LinkedVocabularyReplay<true>>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/linked/projection/case.toml"),
+    suite.run::<LinkedVocabularyReplay<true>>(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked/projection/case.toml"),
     )?;
-    suite.run::<connection::LinkedVocabularyReplay<false>>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/linked/vocabularies/case.toml"),
+    suite.run::<LinkedVocabularyReplay<false>>(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked/vocabularies/case.toml"),
     )?;
-    suite.run_corpus_matrix_with::<connection::ConnectionReplay, _>(subject_dir, bindings)?;
-    suite.run_corpus_matrix_with::<connection::FillReplay, _>(subject_dir, |kit| {
+    suite.run_corpus_matrix_with::<ConnectionReplay, _>(subject_dir, bindings)?;
+    suite.run_corpus_matrix_with::<FillReplay, _>(subject_dir, |kit| {
         symbols(kit.at_point("language.fill.token_link"))
     })?;
-    suite.run_corpus_matrix_with::<connection::ColumnReplay, _>(subject_dir, |kit| {
+    suite.run_corpus_matrix_with::<ColumnReplay, _>(subject_dir, |kit| {
         symbols(kit.at_point("language.columns.submit"))
     })?;
-    suite.run_corpus_matrix_with::<walk::WalkReplay, _>(subject_dir, bindings)?;
-    suite.run_corpus_matrix_with::<walk::VocabularyReplay, _>(subject_dir, |kit| {
+    suite.run_corpus_matrix_with::<WalkReplay, _>(subject_dir, bindings)?;
+    suite.run_corpus_matrix_with::<VocabularyReplay, _>(subject_dir, |kit| {
         bindings(kit.at_point("language.vocabulary.freeze"))
     })?;
-    suite.run::<walk_requests::KeyReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/walk/keyed_fill/case.toml"),
+    suite.run::<WalkRequestsKeyReplay>(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/walk/keyed_fill/case.toml"),
     )?;
-    suite.run::<walk_requests::ParseMemoryReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/walk/parse_memory/case.toml"),
+    suite.run::<ParseMemoryReplay>(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/walk/parse_memory/case.toml"),
     )?;
-    suite.run::<walk_requests::ScratchReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/walk/scratch_shrink/case.toml"),
+    suite.run::<ScratchReplay>(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/walk/scratch_shrink/case.toml"),
     )?;
-    suite.run_corpus_matrix_with::<walk::VisitReplay<false>, _>(subject_dir, |kit| {
+    suite.run_corpus_matrix_with::<VisitReplay<false>, _>(subject_dir, |kit| {
         bindings(kit.at_point("language.token_words"))
     })?;
-    suite.run_corpus_matrix_with::<walk::NumberedReplay, _>(subject_dir, |kit| {
+    suite.run_corpus_matrix_with::<NumberedReplay, _>(subject_dir, |kit| {
         bindings(kit.at_point("language.walk"))
     })?;
-    suite.run_corpus_matrix_with::<walk::VisitReplay<true>, _>(subject_dir, |kit| {
+    suite.run_corpus_matrix_with::<VisitReplay<true>, _>(subject_dir, |kit| {
         bindings(kit.at_point("language.numbered_visit"))
     })?;
     Ok(())
@@ -216,13 +223,6 @@ fn replay_walks(suite: &mut Suite, subject_dir: &std::path::Path) -> Result<(), 
 /// Time `AuthorService` element building, symbol interning, shapes, keys, targets, and decoded floats.
 #[divan::bench(name = "author/build_and_index", args = [SIZE, 4 * SIZE])]
 fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
-    use ryo_language::author::service::AuthorService;
-    use ryo_language::{
-        Builders as _, ByteSlice, Decoded as _, Elements, FloatBits, FloatBuffer, KindBits,
-        NameText, Offset, Position, RetainedKeyIndex, ShapeIndex, SourcePath, Symbols,
-        Targets as _, WrittenTarget,
-    };
-    use std::hint::black_box;
     let (source_buf, spans) = language_capture::growth_source(count);
     let total_end = Offset::from(u32::try_from(source_buf.len()).unwrap_or(u32::MAX));
     let mut elements = Elements::default();
@@ -265,7 +265,7 @@ fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
                 .saturating_add(<&str>::from(formatted).len())
                 .saturating_add(idx & 1_usize);
         }
-        let _observed = black_box((classed, distinct, resolved_len));
+        let _observed = hint::black_box((classed, distinct, resolved_len));
     });
 }
 
@@ -288,24 +288,24 @@ fn bench_project_resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
 }
 
 /// Captures the standard Divan report without wrapping a second clock around measured work.
-fn divan_report(program: &std::path::Path, samples: u32) -> io::Result<String> {
+fn divan_report(program: &Path, samples: u32) -> IoResult<String> {
     let child = Command::new(program)
         .arg("--divan-samples")
         .arg(samples.to_string())
         .stderr(Stdio::inherit())
         .output()?;
     if !child.status.success() {
-        return Err(io::Error::other(format!(
+        return Err(IoError::other(format!(
             "{} failed: {}",
             program.display(),
             child.status
         )));
     }
-    String::from_utf8(child.stdout).map_err(io::Error::other)
+    String::from_utf8(child.stdout).map_err(IoError::other)
 }
 
 /// Print both the Divan table and its per-element scaling costs.
-fn measure(samples: u32) -> io::Result<()> {
+fn measure(samples: u32) -> IoResult<()> {
     let table = divan_report(&std::env::current_exe()?, samples)?;
     let mut output = io::stdout().lock();
     output.write_all(table.as_bytes())?;
@@ -315,29 +315,29 @@ fn measure(samples: u32) -> io::Result<()> {
 /// Keep each recursive frame alive until the stock registration returns.
 #[inline(never)]
 fn positioned<const BYTES: usize>(depth: u8, action: &mut dyn FnMut()) {
-    let pad = std::hint::black_box(StackPad([0_u8; BYTES]));
+    let pad = hint::black_box(StackPad([0_u8; BYTES]));
     if depth == 0_u8 {
-        std::hint::black_box(action)();
+        hint::black_box(action)();
     } else {
         positioned::<BYTES>(depth - 1_u8, action);
     }
-    let _kept = std::hint::black_box(&pad);
+    let _kept = hint::black_box(&pad);
 }
 
 /// Observe the live marker in the frame calling native Divan, in both probe and run modes.
 #[inline(never)]
-fn invoke_divan(divan: &divan::Divan, target: Option<usize>) -> io::Result<usize> {
+fn invoke_divan(divan: &Divan, target: Option<usize>) -> IoResult<usize> {
     let marker = StackPad([0_u8; 16]);
-    let address = std::ptr::from_ref(std::hint::black_box(&marker.0)).addr() % STACK_WINDOW;
+    let address = std::ptr::from_ref(hint::black_box(&marker.0)).addr() % STACK_WINDOW;
     if let Some(expected) = target {
         if address != expected {
-            return Err(io::Error::other(
+            return Err(IoError::other(
                 "native caller did not reach the calibrated stack position",
             ));
         }
         divan.run_benches();
     }
-    let _kept = std::hint::black_box(&marker);
+    let _kept = hint::black_box(&marker);
     Ok(address)
 }
 
@@ -346,9 +346,9 @@ fn invoke_divan(divan: &divan::Divan, target: Option<usize>) -> io::Result<usize
 fn run_at<const BYTES: usize>(
     depth: u8,
     target: Option<usize>,
-    divan: &divan::Divan,
-) -> io::Result<(usize, u128)> {
-    let mut result = Err(io::Error::other("native stack callback missing"));
+    divan: &Divan,
+) -> IoResult<(usize, u128)> {
+    let mut result = Err(IoError::other("native stack callback missing"));
     positioned::<BYTES>(depth, &mut || {
         let timed = ryo_replay::sample(|| invoke_divan(divan, target));
         result = timed
@@ -359,7 +359,7 @@ fn run_at<const BYTES: usize>(
 }
 
 /// Reach the target aligned stack residue and attest the invocation.
-fn reach_position<const BYTES: usize>(target: usize, divan: &divan::Divan) -> io::Result<bool> {
+fn reach_position<const BYTES: usize>(target: usize, divan: &Divan) -> IoResult<bool> {
     let initial = run_at::<BYTES>(0_u8, None, divan)?.0;
     let next = run_at::<BYTES>(1_u8, None, divan)?.0;
     let stride = (next + STACK_WINDOW - initial) % STACK_WINDOW;
@@ -378,10 +378,10 @@ fn reach_position<const BYTES: usize>(target: usize, divan: &divan::Divan) -> io
 }
 
 /// Execute the stock-worker schedule protocol over `input`.
-fn run_stock_worker(input: impl io::BufRead) -> io::Result<()> {
+fn run_stock_worker(input: impl BufRead) -> IoResult<()> {
     let large = SIZE
         .checked_mul(4_u32)
-        .ok_or_else(|| io::Error::other("invalid native input sizes"))?;
+        .ok_or_else(|| IoError::other("invalid native input sizes"))?;
     let root = env!("CARGO_CRATE_NAME");
     writeln!(
         io::stderr(),
@@ -397,18 +397,18 @@ fn run_stock_worker(input: impl io::BufRead) -> io::Result<()> {
         let name = fields
             .next()
             .filter(|candidate| OPERATIONS.contains(candidate))
-            .ok_or_else(|| io::Error::other("unknown stock registration"))?;
+            .ok_or_else(|| IoError::other("unknown stock registration"))?;
         let mut next_u32 = || {
             fields
                 .next()
-                .ok_or_else(|| io::Error::other("missing stock argument"))?
+                .ok_or_else(|| IoError::other("missing stock argument"))?
                 .parse::<u32>()
-                .map_err(io::Error::other)
+                .map_err(IoError::other)
         };
         let requested = next_u32()?;
         let batch = next_u32()?;
         let samples = next_u32()?;
-        let position = usize::try_from(next_u32()?).map_err(io::Error::other)?;
+        let position = usize::try_from(next_u32()?).map_err(IoError::other)?;
         if ![SIZE, large].contains(&requested)
             || batch == 0_u32
             || samples == 0_u32
@@ -417,13 +417,11 @@ fn run_stock_worker(input: impl io::BufRead) -> io::Result<()> {
             || !position.is_multiple_of(16_usize)
             || fields.next().is_some()
         {
-            return Err(io::Error::other(
+            return Err(IoError::other(
                 "invalid stock workload dimensions or position",
             ));
         }
-        let mut divan = divan::Divan::default()
-            .sample_count(samples)
-            .sample_size(batch);
+        let mut divan = Divan::default().sample_count(samples).sample_size(batch);
         for other in OPERATIONS {
             for other_size in [SIZE, large] {
                 if (other, other_size) != (name, requested) {
@@ -438,34 +436,34 @@ fn run_stock_worker(input: impl io::BufRead) -> io::Result<()> {
         if !reach_position::<17_usize>(position, &divan)?
             && !reach_position::<33_usize>(position, &divan)?
         {
-            return Err(io::Error::other("unsupported native stack frame alignment"));
+            return Err(IoError::other("unsupported native stack frame alignment"));
         }
     }
-    Err(io::Error::new(
-        io::ErrorKind::UnexpectedEof,
+    Err(IoError::new(
+        ErrorKind::UnexpectedEof,
         "stock schedule missing end marker",
     ))
 }
 
 /// Run the four-corpus replay matrix and Divan growth report by default.
-fn main() -> io::Result<()> {
+fn main() -> IoResult<()> {
     let args: Vec<_> = std::env::args()
         .skip(1_usize)
         .filter(|arg| arg != "--bench")
         .collect();
     match args.as_slice() {
         [flag, count] if flag == "--divan-samples" => {
-            let samples = count.parse::<u32>().map_err(io::Error::other)?;
-            divan::Divan::default().sample_count(samples).run_benches();
+            let samples = count.parse::<u32>().map_err(IoError::other)?;
+            Divan::default().sample_count(samples).run_benches();
         }
         [flag] if flag == "--stock-worker" => {
             run_stock_worker(io::stdin().lock())?;
         }
         [flag, reference] if flag == "--compare-growth" => {
             let program = std::env::current_exe()?.canonicalize()?;
-            let reference = std::path::Path::new(reference).canonicalize()?;
+            let reference = Path::new(reference).canonicalize()?;
             if reference == program {
-                return Err(io::Error::other("choose a separate reference bench"));
+                return Err(IoError::other("choose a separate reference bench"));
             }
             let mut output = io::stdout().lock();
             writeln!(
@@ -484,20 +482,20 @@ fn main() -> io::Result<()> {
             )?;
         }
         [flag, ..] if flag == "--compare-growth" || flag.starts_with("--compare-growth=") => {
-            return Err(io::Error::other(
+            return Err(IoError::other(
                 "--compare-growth needs one reference bench path",
             ));
         }
         [flag, count] if flag == "--sample-count" => {
-            measure(count.parse::<u32>().map_err(io::Error::other)?)?;
+            measure(count.parse::<u32>().map_err(IoError::other)?)?;
         }
         [] => {
-            let cases = replay().map_err(io::Error::other);
+            let cases = replay().map_err(IoError::other);
             let measurements = measure(3_u32);
             cases.and(measurements)?;
         }
         _ if ryo_replay::selected_from_args(&args) => {
-            replay().map_err(io::Error::other)?;
+            replay().map_err(IoError::other)?;
         }
         _ => divan::main(),
     }
@@ -508,15 +506,9 @@ fn main() -> io::Result<()> {
 mod fixture_trees;
 
 /// Select both worker services outside the observed operation.
-fn bindings<I>(
-    kit: I,
-) -> (
-    I,
-    impl ryo_language::Dictionaries<Instruments = I>,
-    impl ryo_language::FileTrees,
-)
+fn bindings<I>(kit: I) -> (I, impl Dictionaries<Instruments = I>, impl FileTrees)
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     let trees = fixture_trees::new(kit.clone());
     let (kit, words) = symbols(kit);

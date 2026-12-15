@@ -1,5 +1,4 @@
 //! Unit tests for `Languages::reads` and `Languages::skipped`.
-
 use super::types::Languages;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
@@ -15,7 +14,7 @@ use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::{
-    LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::types::{
@@ -23,12 +22,10 @@ use crate::connection::types::{
 };
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
-use ryo_relations::{
-    catalog::types::{Expansions, OptionalCapability, Relation},
-    cells::types::FileId,
-    description::types::LanguageName,
-    terms::types::{AbsenceCause, UnknownName},
-};
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::KindBits;
 
@@ -105,9 +102,9 @@ impl WalkEngine for ExtWalk {
     }
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
-            kinds: crate::connection::concepts::vocabulary::types::WalkKinds(vec![
-                ryo_table::table::types::NameText::from(self.extension),
-            ]),
+            kinds: WalkKinds(vec![ryo_table::table::types::NameText::from(
+                self.extension,
+            )]),
             ..WalkVocabulary::default()
         }
     }

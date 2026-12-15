@@ -5,15 +5,21 @@
 //! inherent `const fn from_repr(u16) -> Option<Self>`, and `Into<&'static str>`. A kind's number
 //! is its variant's cast to `u16`: the compiler's cast lints leave the casts of a macro to the
 //! crate that defines it, and this crate's own expansions, in its tests, allow them.
+#[cfg(test)]
+use crate::author::concepts::element_reads::types::Elements;
+use crate::{NameText, WalkKinds};
+use instrumentation::{Instruments, PointName};
+#[cfg(test)]
+use ryo_table::table::types::{Count, Position};
 
 /// Collect grammar names using the worker that requested the vocabulary.
 #[derive(Debug)]
-pub struct KindIndexService<'i, I: instrumentation::Instruments> {
+pub struct KindIndexService<'i, I: Instruments> {
     /// Borrowed from the walk constructing the vocabulary.
     instruments: &'i I,
 }
 
-impl<'i, I: instrumentation::Instruments> KindIndexService<'i, I> {
+impl<'i, I: Instruments> KindIndexService<'i, I> {
     /// Bind the registering walk's worker.
     #[must_use = "use the bound collector to assemble grammar names"]
     pub const fn new(instruments: &'i I) -> Self {
@@ -22,17 +28,14 @@ impl<'i, I: instrumentation::Instruments> KindIndexService<'i, I> {
 
     /// Collect the language's lazy spelling projection in field-independent kind code order.
     #[must_use = "the ordered names define the walk vocabulary"]
-    pub fn collect_names(
-        &self,
-        names: impl Iterator<Item = crate::NameText<'static>>,
-    ) -> crate::WalkKinds {
+    pub fn collect_names(&self, names: impl Iterator<Item = NameText<'static>>) -> WalkKinds {
         self.instruments.measure_leaf(
-            instrumentation::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(KindIndexService.collect_names)
             )),
-            || crate::WalkKinds(names.collect()),
+            || WalkKinds(names.collect()),
         )
     }
 }
@@ -270,9 +273,7 @@ macro_rules! kinds {
 
 /// Groups element positions by kind into `kind_start`/`kind_order` for O(1) kind slicing.
 #[cfg(test)]
-pub(crate) fn index_kinds(elements: &mut crate::author::concepts::element_reads::types::Elements) {
-    use ryo_table::table::types::{Count, Position};
-
+pub(crate) fn index_kinds(elements: &mut Elements) {
     let mut starts = std::mem::take(&mut elements.inner_mut().engine.kind_start);
     let mut order = std::mem::take(&mut elements.inner_mut().engine.kind_order);
     let kinds = &elements.inner().kind.values;

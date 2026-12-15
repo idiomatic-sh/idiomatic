@@ -1,8 +1,9 @@
 //! fillers_missing_a_relation: the compiler rejects this.
-
+use instrumentation::Off;
 use ryo_language::{
-    AbsenceCause, Coverage, FileCompleteness, FillCompleteness, Fillers, KindBits,
-    SyntaxCompleteness, TextCarriage, WalkVocabulary,
+    AbsenceCause, Coverage, FileCompleteness, FileNotes, FillCompleteness, Fillers, KindBits,
+    NamedFills, NoSyntaxRenderer, Relation, SyntaxCompleteness, TableFill, TextCarriage,
+    WalkVocabulary,
 };
 
 macro_rules! all_but_function_entry {
@@ -21,10 +22,10 @@ macro_rules! all_but_function {
 struct Missing;
 
 impl Fillers for Missing {
-    type Instruments = instrumentation::Off;
-    fn instruments(&self) -> &Self::Instruments { &instrumentation::Off }
+    type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments { &Off }
     type File<'f> = ();
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
 
     ryo_language::each_relation!(all_but_function);
 
@@ -35,7 +36,7 @@ impl Fillers for Missing {
         }
     }
 
-    fn coverage(&self, _: ryo_language::Relation) -> Coverage {
+    fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
@@ -43,15 +44,15 @@ impl Fillers for Missing {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
     fn spells(&self, _: KindBits) -> TextCarriage {

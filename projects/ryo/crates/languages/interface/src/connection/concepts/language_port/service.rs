@@ -1,5 +1,4 @@
 //! Linked adapter implementation and factory for `LanguagePort`.
-
 use super::constants::{OBSERVATION_RECEIPT_DIFFERS, TWO_LANGUAGES_UNLISTED};
 use super::errors::LanguageError;
 use super::interface::LanguagePort;
@@ -20,7 +19,11 @@ use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
 use crate::connection::types::Coverage;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_relations::{description::types::KindVocabularies, terms::types::UnknownName};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::terms::types::UnknownName;
+use std::ffi::OsStr;
+use std::path::Path;
 
 /// Four little-endian bytes encoding a 32-bit language index.
 type LeWordBytes = [u8; 4];
@@ -125,10 +128,7 @@ enum ProjectDemand {
 }
 
 /// Reports whether `language` declares support for at least one relation in `wanted`.
-fn language_wants_project(
-    language: &LanguageConnection,
-    wanted: &[ryo_relations::catalog::types::Relation],
-) -> ProjectDemand {
+fn language_wants_project(language: &LanguageConnection, wanted: &[Relation]) -> ProjectDemand {
     if wanted
         .iter()
         .any(|&relation| language.project().coverage(relation) == Coverage::Answers)
@@ -297,9 +297,9 @@ where
 
     fn reads_manifest(&self, path: &FilePath) -> ManifestReading {
         let spelling = path.as_ref();
-        let file_name = std::path::Path::new(spelling)
+        let file_name = Path::new(spelling)
             .file_name()
-            .and_then(std::ffi::OsStr::to_str)
+            .and_then(OsStr::to_str)
             .unwrap_or(spelling);
         let basename = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
         let reads = self.languages.0.iter().any(|connection| {

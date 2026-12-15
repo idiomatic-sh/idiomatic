@@ -1,15 +1,13 @@
 //! `Rows<R>` implementations and ordered draining for `ProjectFileRows`.
-
 use super::types::{ProjectEntry, ProjectFileRows, ProjectRow, ProjectRun};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::types::FillerSentence;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_relations::{
-    catalog::types::Relation,
-    cells::types::FileId,
-    row_writer::interface::{RowWriter, Rows},
-    row_writer::types::{Missing, ReportText},
-};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::form::interface::TypedBatch;
+use ryo_relations::row_writer::interface::{RowWriter, Rows};
+use ryo_relations::row_writer::types::{Missing, ReportText};
 
 /// Generates `Rows<Row>` for every catalog relation and ordered dispatch for one `ProjectEntry`.
 macro_rules! project_rows_impls {
@@ -181,7 +179,7 @@ impl ProjectFileRows {
     }
 }
 
-impl ryo_relations::form::interface::TypedBatch for ProjectFileRows {
+impl TypedBatch for ProjectFileRows {
     #[inline]
     fn drain(&mut self, out: &mut impl RowWriter) {
         self.drain_into(out);

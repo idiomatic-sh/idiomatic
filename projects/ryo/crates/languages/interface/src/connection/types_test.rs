@@ -1,5 +1,4 @@
 //! Unit tests for connection value types (`FillerSentence`, `NamedRequest`, `ProjectUse`, `FillCompleteness`).
-
 use super::concepts::file_project::interface::FileProject;
 use crate::Dictionaries as _;
 use crate::author::types::{
@@ -9,6 +8,7 @@ use crate::connection::types::{
     FieldRequest, FillCompleteness, FillerSentence, LanguageNaming, NamedRequest, NoteRequest,
     ProjectUse, VisitRequest, WalkRequest, WordRequest,
 };
+use instrumentation::Off;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use std::path::Path;
@@ -52,8 +52,7 @@ fn connection_types_round_trip_and_format() {
         "FillCompleteness variants are distinct"
     );
 
-    let mut words =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let walk_request = WalkRequest {
         path: SourcePath::from("a.src"),
         file: FileId::from(1_u32),

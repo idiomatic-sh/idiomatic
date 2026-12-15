@@ -1,6 +1,7 @@
 //! Worker-bound walk requests with separately decoded answers.
 use crate::connection_fake::ConnProject;
-use crate::language_capture::{FixtureEvent, FixtureFile, check_operation_count};
+use crate::language_capture;
+use crate::language_capture::{FixtureEvent, FixtureFile};
 use crate::numbered_fake::BatchWalkFactory;
 use ryo_language::walk::service::FillKeyService;
 use ryo_language::{
@@ -11,6 +12,7 @@ use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
+use std::collections::HashMap;
 
 /// Select one typed arm in the supplied declaration order without invoking a provider.
 pub(crate) struct KeyReplay;
@@ -24,7 +26,7 @@ impl ReplayCase<RecordingKit> for KeyReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let column = |name: &str| match name {
             "source" => Ok(Column::TokenLink(TokenLinkColumn::Source)),
             "target" => Ok(Column::TokenLink(TokenLinkColumn::Target)),
@@ -158,7 +160,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let [repeat, ceiling, during, after]: [usize; 4] =
             std::str::from_utf8(capture.file("request.txt.capture")?)
                 .map_err(|err| ReplayError::new(err.to_string()))?
@@ -180,10 +182,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
         let kit = kit.at_point(
             "ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_multiplier",
         );
-        let walk = BatchWalkFactory::new(
-            kit.clone(),
-            std::collections::HashMap::from([(0_u32, file)]),
-        );
+        let walk = BatchWalkFactory::new(kit.clone(), HashMap::from([(0_u32, file)]));
         let linked = ryo_language::link!(
             "bench-lang",
             walk: walk,
@@ -255,7 +254,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let [repeat, limit, baseline, after_large, after_tiny]: [usize; 5] =
             std::str::from_utf8(capture.file("request.txt.capture")?)
                 .map_err(|err| ReplayError::new(err.to_string()))?
@@ -274,7 +273,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
         let kit = kit.at_point("ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_scratch_high_water_shrink");
         let walk = BatchWalkFactory::new(
             kit.clone(),
-            std::collections::HashMap::from([
+            HashMap::from([
                 (0_u32, fixture_file(&tiny)?),
                 (1_u32, fixture_file(&large)?),
                 (2_u32, fixture_file(&tiny)?),

@@ -1,9 +1,7 @@
 //! Measuring point, count, and outcome identifiers and their closed vocabulary conversions.
-
-use super::constants;
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use super::constants as ids;
+use instrumentation as perf;
+use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_relations::catalog::types::Relation;
 
 /// Stable measuring points entered by the language contract and services.
@@ -112,7 +110,7 @@ macro_rules! relation_point_fns {
         const fn fill_point_name(relation: Relation) -> PointName {
             match relation {
                 $( $( Relation::$variant => const {
-                    point_literal(constants::fill_bytes(Relation::$variant))
+                    perf::point_literal(ids::fill_bytes(Relation::$variant))
                 }, )* )*
             }
         }
@@ -121,7 +119,7 @@ macro_rules! relation_point_fns {
         const fn projection_point_name(relation: Relation) -> PointName {
             match relation {
                 $( $( Relation::$variant => const {
-                    point_literal(constants::projection_bytes(Relation::$variant))
+                    perf::point_literal(ids::projection_bytes(Relation::$variant))
                 }, )* )*
             }
         }
@@ -132,86 +130,86 @@ ryo_relations::each_relation!(relation_point_fns);
 impl From<LanguagePoint> for PointName {
     fn from(point: LanguagePoint) -> Self {
         match point {
-            LanguagePoint::Connection => const { point_literal(constants::POINT_CONNECTION) },
+            LanguagePoint::Connection => const { perf::point_literal(ids::POINT_CONNECTION) },
             LanguagePoint::LinkedVocabularies => {
-                const { point_literal(constants::POINT_LINKED_VOCABULARIES) }
+                const { perf::point_literal(ids::POINT_LINKED_VOCABULARIES) }
             }
-            LanguagePoint::Vocabulary => const { point_literal(constants::POINT_VOCABULARY) },
+            LanguagePoint::Vocabulary => const { perf::point_literal(ids::POINT_VOCABULARY) },
             LanguagePoint::VocabularyFreeze => {
-                const { point_literal(constants::POINT_VOCABULARY_FREEZE) }
+                const { perf::point_literal(ids::POINT_VOCABULARY_FREEZE) }
             }
-            LanguagePoint::Open => const { point_literal(constants::POINT_OPEN) },
-            LanguagePoint::OpenLayer => const { point_literal(constants::POINT_OPEN_LAYER) },
-            LanguagePoint::Walk => const { point_literal(constants::POINT_WALK) },
-            LanguagePoint::WalkClear => const { point_literal(constants::POINT_WALK_CLEAR) },
-            LanguagePoint::WalkWriter => const { point_literal(constants::POINT_WALK_WRITER) },
+            LanguagePoint::Open => const { perf::point_literal(ids::POINT_OPEN) },
+            LanguagePoint::OpenLayer => const { perf::point_literal(ids::POINT_OPEN_LAYER) },
+            LanguagePoint::Walk => const { perf::point_literal(ids::POINT_WALK) },
+            LanguagePoint::WalkClear => const { perf::point_literal(ids::POINT_WALK_CLEAR) },
+            LanguagePoint::WalkWriter => const { perf::point_literal(ids::POINT_WALK_WRITER) },
             #[cfg(test)]
-            LanguagePoint::WalkSyntax => const { point_literal(constants::POINT_WALK_SYNTAX) },
+            LanguagePoint::WalkSyntax => const { perf::point_literal(ids::POINT_WALK_SYNTAX) },
             #[cfg(test)]
-            LanguagePoint::WalkTree => const { point_literal(constants::POINT_WALK_TREE) },
+            LanguagePoint::WalkTree => const { perf::point_literal(ids::POINT_WALK_TREE) },
             #[cfg(test)]
-            LanguagePoint::WalkModel => const { point_literal(constants::POINT_WALK_MODEL) },
+            LanguagePoint::WalkModel => const { perf::point_literal(ids::POINT_WALK_MODEL) },
             #[cfg(test)]
             LanguagePoint::WalkRecognize => {
-                const { point_literal(constants::POINT_WALK_RECOGNIZE) }
+                const { perf::point_literal(ids::POINT_WALK_RECOGNIZE) }
             }
             #[cfg(test)]
-            LanguagePoint::WalkFinished => const { point_literal(constants::POINT_WALK_FINISHED) },
+            LanguagePoint::WalkFinished => const { perf::point_literal(ids::POINT_WALK_FINISHED) },
             LanguagePoint::NumberedVisit => {
-                const { point_literal(constants::POINT_NUMBERED_VISIT) }
+                const { perf::point_literal(ids::POINT_NUMBERED_VISIT) }
             }
-            LanguagePoint::Consume => const { point_literal(constants::POINT_CONSUME) },
-            LanguagePoint::ReadPrefix => const { point_literal(constants::POINT_READ_PREFIX) },
-            LanguagePoint::KeyClasses => const { point_literal(constants::POINT_KEY_CLASSES) },
-            LanguagePoint::ShapeIndex => const { point_literal(constants::POINT_SHAPE_INDEX) },
+            LanguagePoint::Consume => const { perf::point_literal(ids::POINT_CONSUME) },
+            LanguagePoint::ReadPrefix => const { perf::point_literal(ids::POINT_READ_PREFIX) },
+            LanguagePoint::KeyClasses => const { perf::point_literal(ids::POINT_KEY_CLASSES) },
+            LanguagePoint::ShapeIndex => const { perf::point_literal(ids::POINT_SHAPE_INDEX) },
             LanguagePoint::DiagnosticRows => {
-                const { point_literal(constants::POINT_DIAGNOSTIC_ROWS) }
+                const { perf::point_literal(ids::POINT_DIAGNOSTIC_ROWS) }
             }
             LanguagePoint::SubmitColumns => {
-                const { point_literal(constants::POINT_SUBMIT_COLUMNS) }
+                const { perf::point_literal(ids::POINT_SUBMIT_COLUMNS) }
             }
-            LanguagePoint::TokenWords => const { point_literal(constants::POINT_TOKEN_WORDS) },
-            LanguagePoint::Notes => const { point_literal(constants::POINT_NOTES) },
+            LanguagePoint::TokenWords => const { perf::point_literal(ids::POINT_TOKEN_WORDS) },
+            LanguagePoint::Notes => const { perf::point_literal(ids::POINT_NOTES) },
             LanguagePoint::Fill(relation) => fill_point_name(relation),
-            LanguagePoint::Named => const { point_literal(constants::POINT_NAMED) },
+            LanguagePoint::Named => const { perf::point_literal(ids::POINT_NAMED) },
             #[cfg(test)]
             LanguagePoint::Projection(relation) => projection_point_name(relation),
-            LanguagePoint::Project => const { point_literal(constants::POINT_PROJECT) },
+            LanguagePoint::Project => const { perf::point_literal(ids::POINT_PROJECT) },
             LanguagePoint::ProjectDelivery => {
-                const { point_literal(constants::POINT_PROJECT_DELIVERY) }
+                const { perf::point_literal(ids::POINT_PROJECT_DELIVERY) }
             }
             LanguagePoint::ProjectAppend => {
-                const { point_literal(constants::POINT_PROJECT_APPEND) }
+                const { perf::point_literal(ids::POINT_PROJECT_APPEND) }
             }
             LanguagePoint::ManifestDemand => {
-                const { point_literal(constants::POINT_MANIFEST_DEMAND) }
+                const { perf::point_literal(ids::POINT_MANIFEST_DEMAND) }
             }
             LanguagePoint::ProjectCandidates => {
-                const { point_literal(constants::POINT_PROJECT_CANDIDATES) }
+                const { perf::point_literal(ids::POINT_PROJECT_CANDIDATES) }
             }
             LanguagePoint::ProjectEntries => {
-                const { point_literal(constants::POINT_PROJECT_ENTRIES) }
+                const { perf::point_literal(ids::POINT_PROJECT_ENTRIES) }
             }
             LanguagePoint::ProjectResolve => {
-                const { point_literal(constants::POINT_PROJECT_RESOLVE) }
+                const { perf::point_literal(ids::POINT_PROJECT_RESOLVE) }
             }
             LanguagePoint::ProjectFileRows => {
-                const { point_literal(constants::POINT_PROJECT_FILE_ROWS) }
+                const { perf::point_literal(ids::POINT_PROJECT_FILE_ROWS) }
             }
             LanguagePoint::ProjectFileEntries => {
-                const { point_literal(constants::POINT_PROJECT_FILE_ENTRIES) }
+                const { perf::point_literal(ids::POINT_PROJECT_FILE_ENTRIES) }
             }
             #[cfg(test)]
             LanguagePoint::ProjectContext => {
-                const { point_literal(constants::POINT_PROJECT_CONTEXT) }
+                const { perf::point_literal(ids::POINT_PROJECT_CONTEXT) }
             }
             #[cfg(test)]
             LanguagePoint::ProjectManifest => {
-                const { point_literal(constants::POINT_PROJECT_MANIFEST) }
+                const { perf::point_literal(ids::POINT_PROJECT_MANIFEST) }
             }
             #[cfg(test)]
             LanguagePoint::ProjectSpread => {
-                const { point_literal(constants::POINT_PROJECT_SPREAD) }
+                const { perf::point_literal(ids::POINT_PROJECT_SPREAD) }
             }
         }
     }
@@ -241,14 +239,14 @@ pub(crate) enum LanguageCount {
 impl From<LanguageCount> for CountName {
     fn from(count: LanguageCount) -> Self {
         match count {
-            LanguageCount::Languages => const { count_literal(constants::COUNT_LANGUAGES) },
-            LanguageCount::Consulted => const { count_literal(constants::COUNT_CONSULTED) },
-            LanguageCount::Entries => const { count_literal(constants::COUNT_ENTRIES) },
-            LanguageCount::Rows => const { count_literal(constants::COUNT_ROWS) },
-            LanguageCount::Relations => const { count_literal(constants::COUNT_RELATIONS) },
-            LanguageCount::Refused => const { count_literal(constants::COUNT_REFUSED) },
-            LanguageCount::Elements => const { count_literal(constants::COUNT_ELEMENTS) },
-            LanguageCount::Bytes => const { count_literal(constants::COUNT_BYTES) },
+            LanguageCount::Languages => const { perf::count_literal(ids::COUNT_LANGUAGES) },
+            LanguageCount::Consulted => const { perf::count_literal(ids::COUNT_CONSULTED) },
+            LanguageCount::Entries => const { perf::count_literal(ids::COUNT_ENTRIES) },
+            LanguageCount::Rows => const { perf::count_literal(ids::COUNT_ROWS) },
+            LanguageCount::Relations => const { perf::count_literal(ids::COUNT_RELATIONS) },
+            LanguageCount::Refused => const { perf::count_literal(ids::COUNT_REFUSED) },
+            LanguageCount::Elements => const { perf::count_literal(ids::COUNT_ELEMENTS) },
+            LanguageCount::Bytes => const { perf::count_literal(ids::COUNT_BYTES) },
         }
     }
 }
@@ -279,19 +277,19 @@ pub(crate) enum LanguageOutcome {
 impl From<LanguageOutcome> for OutcomeName {
     fn from(outcome: LanguageOutcome) -> Self {
         match outcome {
-            LanguageOutcome::Written => const { outcome_literal(constants::OUTCOME_WRITTEN) },
-            LanguageOutcome::Absent => const { outcome_literal(constants::OUTCOME_ABSENT) },
-            LanguageOutcome::Resolved => const { outcome_literal(constants::OUTCOME_RESOLVED) },
-            LanguageOutcome::Context => const { outcome_literal(constants::OUTCOME_CONTEXT) },
-            LanguageOutcome::Manifest => const { outcome_literal(constants::OUTCOME_MANIFEST) },
+            LanguageOutcome::Written => const { perf::outcome_literal(ids::OUTCOME_WRITTEN) },
+            LanguageOutcome::Absent => const { perf::outcome_literal(ids::OUTCOME_ABSENT) },
+            LanguageOutcome::Resolved => const { perf::outcome_literal(ids::OUTCOME_RESOLVED) },
+            LanguageOutcome::Context => const { perf::outcome_literal(ids::OUTCOME_CONTEXT) },
+            LanguageOutcome::Manifest => const { perf::outcome_literal(ids::OUTCOME_MANIFEST) },
             LanguageOutcome::Unsupported => {
-                const { outcome_literal(constants::OUTCOME_UNSUPPORTED) }
+                const { perf::outcome_literal(ids::OUTCOME_UNSUPPORTED) }
             }
-            LanguageOutcome::Walked => const { outcome_literal(constants::OUTCOME_WALKED) },
+            LanguageOutcome::Walked => const { perf::outcome_literal(ids::OUTCOME_WALKED) },
             LanguageOutcome::WorkerMismatch => {
-                const { outcome_literal(constants::OUTCOME_WORKER_MISMATCH) }
+                const { perf::outcome_literal(ids::OUTCOME_WORKER_MISMATCH) }
             }
-            LanguageOutcome::Library => const { outcome_literal(constants::OUTCOME_LIBRARY) },
+            LanguageOutcome::Library => const { perf::outcome_literal(ids::OUTCOME_LIBRARY) },
         }
     }
 }

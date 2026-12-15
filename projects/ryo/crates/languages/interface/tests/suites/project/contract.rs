@@ -1,15 +1,16 @@
 //! End-to-end `ProjectUseCase` and `LanguagePort::project` contract tests.
-
 use crate::project_fixture::{FixtureProject, ProjectMode, ProjectRowSink};
 use crate::recorder::PointLog;
 use crate::second_fixture::SecondWalk;
 use crate::subject::{
     Bytes, FileId, FileNote, FilePath, GivenProjectInventory, LanguageError, LanguageName,
     LanguageNumber, LanguagePort as _, LanguagePortService, Languages, ManifestFile, ManifestText,
-    Missing, ObservedEntries, ProjectSearchScope, ProjectToRead, RefusedManifest, Relation,
-    Repository, RootPath, Symbols, ToolMessage, WorkspaceMemberRow,
+    Missing, ObservedEntries, ProjectAnswer, ProjectSearchScope, ProjectToRead, RefusedManifest,
+    Relation, Repository, RootPath, Symbols, ToolMessage, WorkspaceMemberRow,
 };
 use crate::walk_fixture::FixtureWalk;
+use ryo_language::ProjectFileRows;
+use std::sync::{Arc, Mutex};
 
 /// Fixture manifest list mixing one refused manifest and two readable manifests across languages.
 fn mixed_manifests() -> [ManifestFile; 3] {
@@ -46,10 +47,10 @@ fn mixed_notes() -> [FileNote; 3] {
 
 /// Verifies rows, partials, consulted deps, and per-language note isolation from `project`.
 fn assert_mixed_project_outcome(
-    answer: &crate::subject::ProjectAnswer,
+    answer: &ProjectAnswer,
     sink: &ProjectRowSink,
-    seen_one: &std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
-    seen_two: &std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+    seen_one: &Arc<Mutex<Vec<Vec<u8>>>>,
+    seen_two: &Arc<Mutex<Vec<Vec<u8>>>>,
 ) {
     assert_eq!(
         answer.refused,
@@ -164,7 +165,7 @@ fn project_refused_and_readable_manifests_across_languages() {
     );
 
     let mut symbols = Symbols::default();
-    let mut rows = ryo_language::ProjectFileRows::new();
+    let mut rows = ProjectFileRows::new();
     let answer = port
         .project(&to_read, &mut symbols, &mut rows)
         .expect("project succeeds with one refused manifest and two readable manifests");
@@ -193,7 +194,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         wanted: &[Relation::WorkspaceMember],
     };
     let mut symbols = Symbols::default();
-    let mut rows = ryo_language::ProjectFileRows::new();
+    let mut rows = ProjectFileRows::new();
 
     let lang_a = ryo_language::link!(
         "a",
@@ -223,7 +224,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         }
         other => panic!("expected conflicting unlisted manifest error, got {other:?}"),
     }
-    assert_eq!(rows, ryo_language::ProjectFileRows::new());
+    assert_eq!(rows, ProjectFileRows::new());
 
     let receipt_lang = ryo_language::link!(
         "tamper",
@@ -244,7 +245,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         }
         other => panic!("expected observation receipt error, got {other:?}"),
     }
-    assert_eq!(rows, ryo_language::ProjectFileRows::new());
+    assert_eq!(rows, ProjectFileRows::new());
 
     let err_lang = ryo_language::link!(
         "failing",
@@ -262,5 +263,5 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         }
         other => panic!("expected manifest error, got {other:?}"),
     }
-    assert_eq!(rows, ryo_language::ProjectFileRows::new());
+    assert_eq!(rows, ProjectFileRows::new());
 }

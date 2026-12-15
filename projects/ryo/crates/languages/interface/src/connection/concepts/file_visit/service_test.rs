@@ -1,20 +1,20 @@
 //! Check the typed visitor and its spelling policy on a real file tree.
-
 use super::interface::ParsedVisitServicePort;
 use super::types::{NumberedVisitState, ParsedFile};
 use crate::author::concepts::symbol_table::interface::TokenWordsServicePort;
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::walk::concepts::numbered::service_test::SpelledWalk;
 use crate::{
-    ByteSlice, Bytes, Dictionaries as _, FactSource, FieldNames, FieldRequest, FileCompleteness,
-    FileId, FileTrees as _, FrozenDictionary, NoteRequest, NumberedConsumer, NumberedFile,
-    SourcePath, SymbolTable as _, SymbolTableService, SymbolText, Symbols, SyntaxCompleteness,
-    WalkRequest, WordRequest,
+    ByteSlice, Bytes, Dictionaries as _, FactSource, FieldCode, FieldNames, FieldRequest,
+    FileColumns, FileCompleteness, FileId, FileTrees as _, FrozenDictionary, NoteRequest,
+    NumberedConsumer, NumberedFile, SourcePath, SymbolTable as _, SymbolTableService, SymbolText,
+    Symbols, SyntaxCompleteness, TreeRead as _, WalkRequest, WordRequest,
 };
 use instrumentation::{CountAmount, Off};
 use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{Count, NameText, Offset};
-use ryo_tree::{tree_events::interface::TreeEventsServicePort as _, tree_read::types::KindBits};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::types::KindBits;
 use std::cell::Cell;
 
 struct Sink<'a>(&'a Cell<usize>, &'a [Option<&'a str>]);
@@ -52,7 +52,7 @@ impl NumberedConsumer for Sink<'_> {
 fn check(
     service: &mut impl ParsedVisitServicePort<SpelledWalk>,
     seen: &Cell<usize>,
-    tree: &crate::FileColumns,
+    tree: &FileColumns,
 ) {
     let request = WalkRequest {
         source: ByteSlice::from(&b"one"[..]),
@@ -115,12 +115,12 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
     let writer = tree.writer(Count::from(4_usize));
     writer.enter_node(
         KindBits::from(1_u16),
-        crate::FieldCode::NO_FIELD,
+        FieldCode::NO_FIELD,
         Offset::from(0_u32),
     );
     writer.token(
         KindBits::from(2_u16),
-        crate::FieldCode::NO_FIELD,
+        FieldCode::NO_FIELD,
         Offset::from(0_u32),
         Offset::from(3_u32),
     );
@@ -184,31 +184,31 @@ fn only_text_bearing_leaves_publish_spellings() {
     let writer = tree.writer(Count::from(4_usize));
     writer.enter_node(
         KindBits::from(1_u16),
-        crate::FieldCode::NO_FIELD,
+        FieldCode::NO_FIELD,
         Offset::from(0_u32),
     );
     // A token with valid source bytes still has no spelling if its kind omits text.
     writer.token(
         KindBits::from(1_u16),
-        crate::FieldCode::NO_FIELD,
+        FieldCode::NO_FIELD,
         Offset::from(0_u32),
         Offset::from(3_u32),
     );
     writer.enter_node(
         KindBits::from(2_u16),
-        crate::FieldCode::NO_FIELD,
+        FieldCode::NO_FIELD,
         Offset::from(0_u32),
     );
     writer.token(
         KindBits::from(2_u16),
-        crate::FieldCode::NO_FIELD,
+        FieldCode::NO_FIELD,
         Offset::from(0_u32),
         Offset::from(3_u32),
     );
     writer.leave_node(Offset::from(3_u32));
     writer.enter_node(
         KindBits::from(2_u16),
-        crate::FieldCode::NO_FIELD,
+        FieldCode::NO_FIELD,
         Offset::from(0_u32),
     );
     writer.leave_node(Offset::from(3_u32));
@@ -246,5 +246,3 @@ fn only_text_bearing_leaves_publish_spellings() {
     assert_eq!(state.visits, Count::from(2_usize));
     assert_eq!(state.elements, CountAmount::from(5_u64));
 }
-
-use crate::TreeRead as _;

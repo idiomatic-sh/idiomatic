@@ -1,5 +1,4 @@
 //! Registration metadata, reusable provider state and the request-only walk contract.
-
 use crate::author::types::{ByteSlice, SourcePath};
 use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
 use crate::connection::concepts::source_words::types::SourceWords;
@@ -10,13 +9,12 @@ use crate::connection::errors::WalkError;
 use crate::connection::interface::Fillers;
 use crate::connection::types::{FileRelation, ProjectUse, Recognition, WalkRequest};
 use instrumentation::Instruments;
-use ryo_relations::{
-    catalog::types::{Expansions, OptionalCapability, Relation},
-    cells::types::{FileId, NodeId},
-    terms::types::UnknownName,
-};
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::cells::types::{FileId, NodeId};
+use ryo_relations::terms::types::UnknownName;
 use ryo_table::table::types::{Count, NameText, Position};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::FileColumns;
 
 /// Lifecycle contract for per-worker scratch buffers reused across file walks.
 ///
@@ -45,16 +43,12 @@ pub trait SyntaxServicePort {
     fn node(&self, file: FileId, at: Position) -> NodeId;
 
     /// Look up the grammar name for a tree element.
-    fn kind(
-        &self,
-        table: &ryo_tree::tree_read::types::FileColumns,
-        at: Position,
-    ) -> NameText<'static>;
+    fn kind(&self, table: &FileColumns, at: Position) -> NameText<'static>;
 
     /// Borrow a token's exact bytes. Return an empty slice for non-tokens or unavailable spans.
     fn token_text<'a>(
         &self,
-        table: &ryo_tree::tree_read::types::FileColumns,
+        table: &FileColumns,
         source: ByteSlice<'a>,
         at: Position,
     ) -> ByteSlice<'a>;

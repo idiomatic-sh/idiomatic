@@ -1,18 +1,21 @@
 //! Macros expanding per-relation `Fillers` methods, `fills!` items, and `FactSource` fill arms.
+use super::interface::WalkScratch;
+use crate::{Column, Count};
+use instrumentation::{Instruments, PointName};
 
-impl super::interface::WalkScratch for () {
+impl WalkScratch for () {
     #[inline]
     fn reset_after_file(&mut self) {}
 }
 
 /// Select the declared fill arm for a key supplied by the reader.
 #[derive(Debug)]
-pub struct FillKeyService<'i, I: instrumentation::Instruments> {
+pub struct FillKeyService<'i, I: Instruments> {
     /// Worker that requested the keyed relation.
     instruments: &'i I,
 }
 
-impl<'i, I: instrumentation::Instruments> FillKeyService<'i, I> {
+impl<'i, I: Instruments> FillKeyService<'i, I> {
     /// Borrow the worker for this dispatch.
     #[must_use = "use the bound service to select a keyed fill"]
     pub const fn new(instruments: &'i I) -> Self {
@@ -22,19 +25,15 @@ impl<'i, I: instrumentation::Instruments> FillKeyService<'i, I> {
     /// Return the one-based arm ordinal for this column, or zero for an undeclared column.
     #[inline]
     #[must_use = "the ordinal selects which provider arm can fill this request"]
-    pub fn key_ordinal(
-        &self,
-        declared: &[crate::Column],
-        requested: crate::Column,
-    ) -> crate::Count {
+    pub fn key_ordinal(&self, declared: &[Column], requested: Column) -> Count {
         self.instruments.measure_leaf(
-            instrumentation::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(FillKeyService.key_ordinal)
             )),
             || {
-                crate::Count::from(
+                Count::from(
                     declared
                         .iter()
                         .position(|column| *column == requested)

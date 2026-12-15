@@ -1,5 +1,4 @@
 //! Unit tests for `NumberedWalk` validation and walk error mapping.
-
 use super::schema::NumberedWalk;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -20,20 +19,21 @@ use crate::connection::types::{
 };
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
-use crate::{FactSource, NumberedConsumer, NumberedFile};
-use instrumentation::Off;
-use ryo_operators::TextCarriage;
-use ryo_relations::{
-    catalog::types::{Expansions, OptionalCapability, Relation},
-    cells::types::FileId,
-    terms::types::{AbsenceCause, UnknownName},
+use crate::{
+    Dictionaries as _, FactSource, FieldCode, FileNotes, NamedFills, NumberedConsumer,
+    NumberedFile, NumberedReader, SymbolTableService, TableFill, TextBytes, TreeRead, TypedReader,
 };
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_operators::TextCarriage;
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_table::table::types::{Count, NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
 pub(crate) struct WalkUseCaseImpl<T>(
@@ -170,7 +170,7 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
     let walk = NumberedWalk::try_from((
         || SpelledWalk,
         ryo_symbols::factory::new(Off),
-        || crate::SymbolTableService,
+        || SymbolTableService,
         Off,
         crate::testing::trees::factory::new(Off),
     ))
@@ -210,7 +210,7 @@ fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
     let walk = NumberedWalk::try_from((
         || ZeroVisitWalk,
         ryo_symbols::factory::new(Off),
-        || crate::SymbolTableService,
+        || SymbolTableService,
         Off,
         crate::testing::trees::factory::new(Off),
     ))
@@ -256,7 +256,6 @@ impl WalkScratch for TrackingScratch {
     }
 }
 
-use instrumentation::recording::Recorder;
 /// Keep the original recognition-only fixture separate from the two metadata configurations.
 #[derive(Clone, Copy)]
 enum Metadata {
@@ -311,14 +310,14 @@ impl Fillers for GatedWalk {
     fn fills_are_complete((): &()) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: crate::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        crate::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
-    fn notes() -> crate::FileNotes<Self> {
-        crate::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
     fn spells(&self, _: KindBits) -> TextCarriage {
         if matches!(self.metadata, Metadata::Words) {
@@ -346,7 +345,7 @@ impl Fillers for GatedWalk {
 }
 
 impl WalkProviderServicePort for GatedWalk {
-    type UseCase<'a, Tree: crate::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = TrackingScratch;
@@ -364,7 +363,7 @@ impl WalkProviderServicePort for GatedWalk {
         &[]
     }
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        if std::path::Path::new(<&str>::from(path))
+        if Path::new(<&str>::from(path))
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("demo"))
         {
@@ -387,7 +386,7 @@ impl WalkProviderServicePort for GatedWalk {
     }
 }
 
-impl<Tree: crate::TreeRead, V: ParsedVisitServicePort<GatedWalk>> WalkUseCase
+impl<Tree: TreeRead, V: ParsedVisitServicePort<GatedWalk>> WalkUseCase
     for WalkUseCaseImpl<(&GatedWalk, &mut Tree, &mut TrackingScratch, &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -404,7 +403,7 @@ impl<Tree: crate::TreeRead, V: ParsedVisitServicePort<GatedWalk>> WalkUseCase
         }
         tree.enter_node(
             KindBits::from(0_u16),
-            crate::FieldCode::NO_FIELD,
+            FieldCode::NO_FIELD,
             Offset::from(0_u32),
         );
         tree.leave_node(Offset::from(1_u32));
@@ -456,7 +455,6 @@ impl NumberedConsumer for ForwardedVisits {
 
 #[test]
 fn rejects_duplicate_visit_and_reuses_the_reader() {
-    use crate::{NumberedReader as _, TreeRead as _};
     let kit = Recorder::default();
     let chosen = kit.clone();
     let resets = Arc::new(AtomicUsize::new(usize::MAX));
@@ -467,7 +465,7 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
             ..GatedWalk::recorded(&chosen, Metadata::Words)
         },
         ryo_symbols::factory::new(kit.clone()),
-        || crate::SymbolTableService,
+        || SymbolTableService,
         kit.clone(),
         crate::testing::trees::factory::new(kit.clone()),
     ))
@@ -479,7 +477,8 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
         ("ok.demo", 2, Ok(())),
     ] {
         let mut consumed = ForwardedVisits::default();
-        let result = reader.visit(
+        let result = NumberedReader::visit(
+            &mut reader,
             test_visit(path, file, LanguageNaming::Detected),
             &mut symbols,
             &mut |numbered, table| consumed.consume(numbered, table),
@@ -503,7 +502,7 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
 
     let mut direct = ForwardedVisits::default();
     let mut typed = walk.open_typed();
-    crate::TypedReader::visit(
+    TypedReader::visit(
         &mut typed,
         test_visit("ok.demo", 3, LanguageNaming::Detected),
         &mut symbols,
@@ -513,7 +512,7 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
     assert_eq!(direct.0, 1);
     assert_eq!(typed.tree.kind_codes(), &[]);
     let duplicate = test_visit("duplicate.demo", 4, LanguageNaming::Detected);
-    let result = crate::TypedReader::visit(&mut typed, duplicate, &mut symbols, &mut direct);
+    let result = TypedReader::visit(&mut typed, duplicate, &mut symbols, &mut direct);
     assert_eq!(result, Err(WalkError::Unsupported));
     assert_eq!(direct.0, 2);
     assert_eq!(typed.tree.kind_codes(), &[]);
@@ -536,7 +535,7 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
             }
         },
         ryo_symbols::factory::new(kit.clone()),
-        || crate::SymbolTableService,
+        || SymbolTableService,
         kit.clone(),
         crate::testing::trees::factory::new(kit.clone()),
     ))
@@ -603,7 +602,7 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
                 }
             },
             ryo_symbols::factory::new(kit.clone()),
-            || crate::SymbolTableService,
+            || SymbolTableService,
             kit.clone(),
             crate::testing::trees::factory::new(kit.clone()),
         ))
@@ -631,7 +630,7 @@ fn explicit_vocabulary_reads_still_execute_the_registered_provider() {
     let walk = NumberedWalk::try_from((
         move || GatedWalk::recorded(&chosen, Metadata::Words),
         ryo_symbols::factory::new(kit.clone()),
-        || crate::SymbolTableService,
+        || SymbolTableService,
         kit.clone(),
         crate::testing::trees::factory::new(kit.clone()),
     ))
@@ -652,7 +651,7 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
         NumberedWalk::try_from((
             move || GatedWalk::recorded(&chosen, metadata),
             ryo_symbols::factory::new(kit.clone()),
-            || crate::SymbolTableService,
+            || SymbolTableService,
             kit.clone(),
             crate::testing::trees::factory::new(kit.clone()),
         ))
@@ -682,7 +681,6 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
     );
 
     for (walk, expected, carries) in [(&plain, b"root", false), (&words, b"word", true)] {
-        use crate::{Dictionaries as _, TextBytes};
         let dictionaries = ryo_symbols::factory::new(Off);
         let mut reader = walk.open();
         let mut visit = test_visit("ok.demo", 0_u32, LanguageNaming::Detected);
@@ -723,7 +721,7 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
             ..GatedWalk::recorded(&chosen, Metadata::RecognitionOnly)
         },
         ryo_symbols::factory::new(kit.clone()),
-        || crate::SymbolTableService,
+        || SymbolTableService,
         kit.clone(),
         crate::testing::trees::factory::new(kit.clone()),
     ))

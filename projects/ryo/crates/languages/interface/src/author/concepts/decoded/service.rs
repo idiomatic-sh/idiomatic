@@ -1,5 +1,4 @@
 //! Stateless service implementing decoded property reads and binary64 formatting/exactness.
-
 use super::constants::{
     BINARY_DIGIT_BITS, EXPONENT_BIAS, EXPONENT_MASK, FLOAT_SUFFIX, FLOAT_TEXT_CAPACITY,
     HEX_DIGIT_BITS, MANTISSA_BITS, MANTISSA_MASK, OCTAL_DIGIT_BITS, PRINTED_DIGITS_LIMIT,
@@ -8,6 +7,7 @@ use super::interface::Decoded;
 use super::types::{DecodedText, FloatBits, FloatBuffer};
 use crate::author::concepts::element_reads::types::{ElementPropertyKey, Elements};
 use crate::author::types::ByteSlice;
+use instrumentation::{Instruments, PointName};
 use ryo_relations::cells::types::Flag;
 use ryo_table::table::types::{NameText, Position};
 use ryo_tree::tree_read::types::PropertyId;
@@ -55,11 +55,11 @@ pub struct DecodedService;
 
 /// Format binary64 values on the worker which requested the literal rows.
 #[derive(Debug)]
-pub struct Binary64Writer<'i, I: instrumentation::Instruments> {
+pub struct Binary64Writer<'i, I: Instruments> {
     /// Borrowed from the caller for the duration of the request.
     instruments: &'i I,
 }
-impl<'i, I: instrumentation::Instruments> Binary64Writer<'i, I> {
+impl<'i, I: Instruments> Binary64Writer<'i, I> {
     /// Use the requesting worker without copying the kit.
     #[must_use = "bind the worker to the binary64 writer"]
     pub const fn new(instruments: &'i I) -> Self {
@@ -70,7 +70,7 @@ impl<'i, I: instrumentation::Instruments> Binary64Writer<'i, I> {
     #[must_use = "the returned text borrows the formatted portion of the buffer"]
     pub fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
         self.instruments.measure_leaf(
-            instrumentation::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(Binary64Writer.binary64_text)

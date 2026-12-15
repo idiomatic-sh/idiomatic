@@ -1,23 +1,18 @@
 //! Unit tests for `SymbolTableService` interning, hashing, and closed-term lookups.
-
 use super::interface::{SymbolTable, TokenWordsServicePort};
-use super::service::{
-    SymbolTableService, bytes_of, find_hashed_in, find_or_add_hashed, hash_of, intern,
-    name_made_across,
-};
+use super::service;
+use super::service::{SymbolTableService, bytes_of};
 use super::types::{PlaceLookup, SymbolStorage, SymbolText, Symbols, SymbolsEngine};
 use crate::author::concepts::names::interface::Names as _;
-use crate::author::concepts::names::service::{NamesService, name_of};
+use crate::author::concepts::names::service as names;
+use crate::author::concepts::names::service::NamesService;
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::author::types::{ByteSlice, Bytes};
-use ryo_relations::{
-    TermsService,
-    cells::types::{FileId, Name, NamePlace, Origin, TextHash, WorkerNumber},
-    terms::{
-        interface::Terms as _,
-        types::{DeclarationKind, Symbol},
-    },
-};
+use instrumentation::Off;
+use ryo_relations::TermsService;
+use ryo_relations::cells::types::{FileId, Name, NamePlace, Origin, TextHash, WorkerNumber};
+use ryo_relations::terms::interface::Terms as _;
+use ryo_relations::terms::types::{DeclarationKind, Symbol};
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
 use std::cell::RefCell;
@@ -54,12 +49,12 @@ fn a_name_made_after_the_files_were_read_keeps_its_text_where_it_was_made() {
     let made = SymbolTableService.intern_derived(&mut symbols, empty, NameText::from("crates/x"));
     let again = SymbolTableService.intern_derived(&mut symbols, empty, NameText::from("crates/x"));
     assert_eq!(made, again, "equal derived names share one symbol");
-    let Some(name) = name_made_across(&symbols, made) else {
+    let Some(name) = service::name_made_across(&symbols, made) else {
         panic!("derived symbol should export across files");
     };
     assert_eq!(
         Some(name),
-        name_made_across(&symbols, again),
+        service::name_made_across(&symbols, again),
         "re-exporting the same symbol yields the same cross-file name"
     );
     let PlaceLookup::Found(place) = SymbolTableService.place_of(name, &[], &symbols) else {
@@ -83,13 +78,13 @@ fn a_name_made_after_the_files_were_read_keeps_its_text_where_it_was_made() {
 fn the_same_text_twice_is_one_symbol_and_nothing_is_copied() {
     let source = ByteSlice::from(SOURCE_BYTES);
     let mut symbols = Symbols::default();
-    let first = intern(
+    let first = service::intern(
         &mut symbols,
         source,
         Offset::from(0_u32),
         Offset::from(4_u32),
     );
-    let again = intern(
+    let again = service::intern(
         &mut symbols,
         source,
         Offset::from(4_u32),
@@ -116,7 +111,7 @@ fn the_same_text_twice_is_one_symbol_and_nothing_is_copied() {
 fn a_derived_name_is_kept_beside_the_names_of_the_file() {
     let source = ByteSlice::from(SOURCE_BYTES);
     let mut symbols = Symbols::default();
-    let read = intern(
+    let read = service::intern(
         &mut symbols,
         source,
         Offset::from(0_u32),
@@ -139,7 +134,7 @@ fn a_derived_name_is_kept_beside_the_names_of_the_file() {
 fn a_name_leaves_its_file_as_a_place_and_a_made_name_as_a_copy() {
     let source = ByteSlice::from(SOURCE_BYTES);
     let mut symbols = Symbols::default();
-    let read = intern(
+    let read = service::intern(
         &mut symbols,
         source,
         Offset::from(0_u32),
@@ -148,7 +143,7 @@ fn a_name_leaves_its_file_as_a_place_and_a_made_name_as_a_copy() {
     let made = SymbolTableService.intern_derived(&mut symbols, source, NameText::from("src/lib"));
     let mut arena = Bytes::default();
     let mut places = Vec::new();
-    let Some(out) = name_of(
+    let Some(out) = names::name_of(
         &symbols,
         source,
         read,
@@ -159,7 +154,7 @@ fn a_name_leaves_its_file_as_a_place_and_a_made_name_as_a_copy() {
     ) else {
         panic!("source symbol should leave the file");
     };
-    let Some(copied) = name_of(
+    let Some(copied) = names::name_of(
         &symbols,
         source,
         made,
@@ -198,7 +193,7 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
     let mut engine = SymbolsEngine::default();
     let source = ByteSlice::from(b"leftright".as_slice());
     let hash = TextHash::from(7_u64);
-    let left = find_or_add_hashed(
+    let left = service::find_or_add_hashed(
         &mut engine,
         source,
         ByteSlice::from(b"left".as_slice()),
@@ -209,7 +204,7 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
             end: Offset::from(4_u32),
         },
     );
-    let right = find_or_add_hashed(
+    let right = service::find_or_add_hashed(
         &mut engine,
         source,
         ByteSlice::from(b"right".as_slice()),
@@ -220,7 +215,7 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
             end: Offset::from(9_u32),
         },
     );
-    let left_again = find_or_add_hashed(
+    let left_again = service::find_or_add_hashed(
         &mut engine,
         source,
         ByteSlice::from(b"left".as_slice()),
@@ -245,7 +240,7 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
     );
     let symbols = Symbols::from_engine(engine);
     assert_eq!(
-        find_hashed_in(
+        service::find_hashed_in(
             symbols.engine(),
             source,
             ByteSlice::from(b"left".as_slice()),
@@ -255,7 +250,7 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
         "lookup finds left"
     );
     assert_eq!(
-        find_hashed_in(
+        service::find_hashed_in(
             symbols.engine(),
             source,
             ByteSlice::from(b"right".as_slice()),
@@ -265,7 +260,7 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
         "lookup finds right"
     );
     assert_eq!(
-        find_hashed_in(
+        service::find_hashed_in(
             symbols.engine(),
             source,
             ByteSlice::from(b"other".as_slice()),
@@ -285,7 +280,7 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
 fn lookup_of_source_and_derived_names_does_not_add_a_name() {
     let source = ByteSlice::from(SOURCE_BYTES);
     let mut symbols = Symbols::default();
-    let source_name = intern(
+    let source_name = service::intern(
         &mut symbols,
         source,
         Offset::from(0_u32),
@@ -296,31 +291,31 @@ fn lookup_of_source_and_derived_names_does_not_add_a_name() {
     let before_names = NamesService.name_count(&symbols);
     let before_bytes = <&[u8]>::from(NamesService.derived_of(&symbols).as_slice()).len();
     assert_eq!(
-        find_hashed_in(
+        service::find_hashed_in(
             symbols.engine(),
             source,
             ByteSlice::from(b"main".as_slice()),
-            hash_of(ByteSlice::from(b"main".as_slice())),
+            service::hash_of(ByteSlice::from(b"main".as_slice())),
         ),
         Some(source_name),
         "lookup finds source name"
     );
     assert_eq!(
-        find_hashed_in(
+        service::find_hashed_in(
             symbols.engine(),
             source,
             ByteSlice::from(b"src/lib".as_slice()),
-            hash_of(ByteSlice::from(b"src/lib".as_slice())),
+            service::hash_of(ByteSlice::from(b"src/lib".as_slice())),
         ),
         Some(derived_name),
         "lookup finds derived name"
     );
     assert_eq!(
-        find_hashed_in(
+        service::find_hashed_in(
             symbols.engine(),
             source,
             ByteSlice::from(b"missing".as_slice()),
-            hash_of(ByteSlice::from(b"missing".as_slice())),
+            service::hash_of(ByteSlice::from(b"missing".as_slice())),
         ),
         None,
         "missing lookup returns none"
@@ -344,11 +339,11 @@ fn lookup_of_term_text_returns_only_the_file_symbol() {
     let dynamic = SymbolTableService.intern_derived(&mut symbols, empty, NameText::from("class"));
     let closed = TermsService.term_symbol(DeclarationKind::Class);
     let before_names = NamesService.name_count(&symbols);
-    let found = find_hashed_in(
+    let found = service::find_hashed_in(
         symbols.engine(),
         empty,
         ByteSlice::from(b"class".as_slice()),
-        hash_of(ByteSlice::from(b"class".as_slice())),
+        service::hash_of(ByteSlice::from(b"class".as_slice())),
     );
     assert_ne!(
         dynamic, closed,
@@ -371,13 +366,13 @@ fn lookup_of_term_text_returns_only_the_file_symbol() {
 fn intern_returns_no_symbol_for_invalid_or_out_of_bounds_ranges() {
     let source = ByteSlice::from(SOURCE_BYTES);
     let mut symbols = Symbols::default();
-    let inverted = intern(
+    let inverted = service::intern(
         &mut symbols,
         source,
         Offset::from(6_u32),
         Offset::from(2_u32),
     );
-    let past_end = intern(
+    let past_end = service::intern(
         &mut symbols,
         source,
         Offset::from(0_u32),
@@ -448,15 +443,14 @@ fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
 
 fn check_table(table: &impl SymbolTable) {
     check(&super::factory::new::<_, _, TokenWordsService<'_, _, _>>(
-        table,
-        &instrumentation::Off,
+        table, &Off,
     ));
 }
 
 fn check(worker: &impl TokenWordsServicePort) {
     let mut symbols = Symbols::default();
     let source = ByteSlice::from(&b"first"[..]);
-    let first = intern(&mut symbols, source, Offset::from(0), Offset::from(5));
+    let first = service::intern(&mut symbols, source, Offset::from(0), Offset::from(5));
     let mut words = vec![first; 8];
     let buffer = words.as_ptr();
     let spellings = [

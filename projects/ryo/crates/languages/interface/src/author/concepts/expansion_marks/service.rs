@@ -1,11 +1,21 @@
 //! Services implementing `ExpansionMarks` and test-only embedded traversal helpers.
-
 use super::interface::ExpansionMarks;
 use crate::author::concepts::element_reads::interface::ElementReads as _;
 use crate::author::concepts::element_reads::service::ElementReadsService;
+#[cfg(test)]
+use crate::author::concepts::element_reads::types::Elements;
+#[cfg(test)]
+use crate::author::concepts::element_reads::types::{BuilderEngine, DecodedRetention};
 use crate::author::concepts::element_reads::types::{OpenElement, TableBuilder, TableWriting};
+#[cfg(test)]
+use crate::author::types::ByteSlice;
+use instrumentation::{Instruments, PointName};
+#[cfg(test)]
+use ryo_table::table::types::Offset;
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::{ChildOrdinal, Expanded, ExpansionId};
+#[cfg(test)]
+use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedSource};
 
 /// Stateless unit service for `ExpansionMarks` operations.
 #[derive(Clone, Copy, Debug, Default)]
@@ -74,12 +84,12 @@ impl ExpansionMarks for ExpansionMarksService {
 
 /// Adopt a closed node for an expansion on the current walk.
 #[derive(Debug)]
-pub struct ExpansionAdoptionService<'i, I: instrumentation::Instruments> {
+pub struct ExpansionAdoptionService<'i, I: Instruments> {
     /// The worker kit used to observe adoption independently of hydration.
     instruments: &'i I,
 }
 
-impl<'i, I: instrumentation::Instruments> ExpansionAdoptionService<'i, I> {
+impl<'i, I: Instruments> ExpansionAdoptionService<'i, I> {
     /// Borrow the current walk's kit for this expansion.
     #[must_use = "use the bound service to adopt an expansion host"]
     pub const fn new(instruments: &'i I) -> Self {
@@ -87,15 +97,13 @@ impl<'i, I: instrumentation::Instruments> ExpansionAdoptionService<'i, I> {
     }
 }
 
-impl<I: instrumentation::Instruments> ExpansionMarks for ExpansionAdoptionService<'_, I> {
+impl<I: Instruments> ExpansionMarks for ExpansionAdoptionService<'_, I> {
     fn adopt(&self, builder: &mut TableBuilder<'_>, host: Position) {
-        let mark = self
-            .instruments
-            .enter(instrumentation::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ExpansionAdoptionService.adopt)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ExpansionAdoptionService.adopt)
+        )));
         ExpansionMarksService.adopt(builder, host);
         self.instruments.leave(mark, &[]);
     }
@@ -120,14 +128,10 @@ impl<I: instrumentation::Instruments> ExpansionMarks for ExpansionAdoptionServic
 pub(crate) fn write_embedded(
     builder: &mut TableBuilder<'_>,
     host: Position,
-    source: crate::author::types::ByteSlice<'_>,
-    mapping: ryo_tree::tree_read::types::EmbeddedMapping,
+    source: ByteSlice<'_>,
+    mapping: EmbeddedMapping,
     write: impl FnOnce(&mut TableBuilder<'_>),
 ) {
-    use crate::author::concepts::element_reads::types::{BuilderEngine, DecodedRetention};
-    use ryo_table::table::types::Offset;
-    use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedSource};
-
     if builder.engine_mut().writing != TableWriting::Writes {
         let engine = builder.engine_mut();
         let mut logical = TableBuilder::from_engine(BuilderEngine {
@@ -197,7 +201,7 @@ pub(crate) fn write_embedded(
 /// Iterates embedded source regions recorded on `elements` in append order.
 #[cfg(test)]
 pub(crate) fn embedded_expressions(
-    elements: &crate::author::concepts::element_reads::types::Elements,
-) -> impl Iterator<Item = ryo_tree::tree_read::types::EmbeddedSource> + '_ {
+    elements: &Elements,
+) -> impl Iterator<Item = EmbeddedSource> + '_ {
     elements.inner().engine.embedded.iter().copied()
 }

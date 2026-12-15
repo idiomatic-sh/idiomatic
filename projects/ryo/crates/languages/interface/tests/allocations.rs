@@ -2,8 +2,10 @@
 //! worker can race with allocations in the controller thread.
 // Required so `clippy.toml`'s `allow-*-in-tests` rules apply to this integration test crate root.
 #![cfg(test)]
-
+use catalog::catalog_shape;
+use dhat::{Alloc, HeapStats};
 use ryo_language as subject;
+use std::io::Result as IoResult;
 
 #[path = "support/tables/fake.rs"]
 mod store_table;
@@ -12,23 +14,22 @@ mod suites;
 
 #[path = "support/catalog/builder.rs"]
 mod catalog;
-use catalog::catalog_shape;
 
 /// Counts every heap allocation inside this isolated allocation test process.
 #[global_allocator]
-static ALLOC: dhat::Alloc = dhat::Alloc;
+static ALLOC: Alloc = Alloc;
 
 /// Returns total heap blocks allocated since profiler startup.
 fn blocks() -> u64 {
-    dhat::HeapStats::get().total_blocks
+    HeapStats::get().total_blocks
 }
 
 /// Returns currently retained heap bytes.
 fn live_bytes() -> usize {
-    dhat::HeapStats::get().curr_bytes
+    HeapStats::get().curr_bytes
 }
 
-fn main() -> std::io::Result<()> {
+fn main() -> IoResult<()> {
     ryo_replay::run_allocations(&[
         suites::fill::allocations::ALLOCATION_CASES,
         suites::language::allocations::ALLOCATION_CASES,

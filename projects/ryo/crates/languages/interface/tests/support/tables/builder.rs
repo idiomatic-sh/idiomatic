@@ -1,40 +1,31 @@
 //! `PackTables` and `Tables` implementations for the local pooled mock `Store`.
-
-use super::{
-    Contents, DistinctKeys, PreparedShape, Store, TestReader, TestTable, TestWriter, fail_fake,
-    lock_mutex,
-};
+use super::{Contents, DistinctKeys, PreparedShape, Store, TestReader, TestTable, TestWriter};
 use instrumentation::Instruments;
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as PackTables,
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        errors::TableError,
-        schema::{ColumnNumber, Shape},
-        types::{
-            CellWord, FileRenumbering, KeyReach, PackedColumn, PopulationEquality, RowCount,
-            WordMap, WordRenumbering,
-        },
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
+use ryo_table::fill_writer::interface::FillWriterServicePort;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellWord, Count, FileRenumbering, KeyReach, PackedColumn, PopulationEquality, RowCount,
+    WordBinding, WordMap, WordRenumbering,
 };
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::iter::Once;
 use std::sync::Arc;
 
 /// Compares row `left_row` of `left` against row `right_row` of `right` lexicographically in place.
-fn compare_rows(
-    left: &Contents,
-    left_row: usize,
-    right: &Contents,
-    right_row: usize,
-) -> std::cmp::Ordering {
+fn compare_rows(left: &Contents, left_row: usize, right: &Contents, right_row: usize) -> Ordering {
     for (left_col, right_col) in left.columns.iter().zip(right.columns.iter()) {
         let ord = left_col.get(left_row).cmp(&right_col.get(right_row));
-        if ord != std::cmp::Ordering::Equal {
+        if ord != Ordering::Equal {
             return ord;
         }
     }
-    std::cmp::Ordering::Equal
+    Ordering::Equal
 }
 
 /// Returns row indices of `contents` sorted lexicographically by row cells without copying cells.
@@ -67,11 +58,11 @@ impl<I: Instruments> PackTables for Store<I> {
         _origin: CellWord,
         _columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
     ) -> Result<Self::Packed, TableError> {
-        fail_fake("PackTables::pack is not implemented in the language test fake")
+        super::fail_fake("PackTables::pack is not implemented in the language test fake")
     }
 }
 
-impl<I: Instruments> ryo_table::worker_tables::interface::WorkerTablesServicePort for Store<I> {
+impl<I: Instruments> WorkerTablesServicePort for Store<I> {
     type Reader<'t>
         = TestReader<'t>
     where
@@ -84,7 +75,7 @@ impl<I: Instruments> ryo_table::worker_tables::interface::WorkerTablesServicePor
     type AnswerWriter = TestWriter<I>;
     type DistinctKeys = DistinctKeys;
     type Pieces<'t>
-        = std::iter::Once<TestReader<'t>>
+        = Once<TestReader<'t>>
     where
         Self: 't;
 
@@ -96,7 +87,7 @@ impl<I: Instruments> ryo_table::worker_tables::interface::WorkerTablesServicePor
     }
 
     fn prepare(&mut self, shape: &Shape) -> Self::Prepared {
-        let mut shapes = lock_mutex(&self.shapes, "Tables::prepare shape mutex poisoned");
+        let mut shapes = super::lock_mutex(&self.shapes, "Tables::prepare shape mutex poisoned");
         let next = shapes.len();
         shapes.push(Arc::new(shape.clone()));
         PreparedShape(next)
@@ -109,7 +100,7 @@ impl<I: Instruments> ryo_table::worker_tables::interface::WorkerTablesServicePor
     fn write_prefix(
         &mut self,
         shape: &Self::Prepared,
-        _width: ryo_table::table::types::Count,
+        _width: Count,
         rows: RowCount,
     ) -> Self::Writer {
         self.open_writer(*shape, usize::from(rows))
@@ -130,11 +121,11 @@ impl<I: Instruments> ryo_table::worker_tables::interface::WorkerTablesServicePor
         TestReader(&slot.0)
     }
 
-    fn words_bound(&self, _slot: &Self::Validated) -> ryo_table::table::types::WordBinding {
-        ryo_table::table::types::WordBinding::Unbound
+    fn words_bound(&self, _slot: &Self::Validated) -> WordBinding {
+        WordBinding::Unbound
     }
     fn bind_words(&mut self, _slot: &Self::Validated, _map: WordMap) {
-        fail_fake("Tables::bind_words is not implemented in the language test fake")
+        super::fail_fake("Tables::bind_words is not implemented in the language test fake")
     }
 
     fn bound(&self, slot: &Self::Validated) -> Self::Table {
@@ -142,7 +133,7 @@ impl<I: Instruments> ryo_table::worker_tables::interface::WorkerTablesServicePor
     }
 
     fn distinct(&mut self, _table: Self::Table) -> Self::Table {
-        fail_fake("Tables::distinct is not implemented in the language test fake")
+        super::fail_fake("Tables::distinct is not implemented in the language test fake")
     }
 
     fn each_key(&self, table: &Self::Table, column: ColumnNumber) -> Self::DistinctKeys {
@@ -190,7 +181,7 @@ impl<I: Instruments> ryo_table::worker_tables::interface::WorkerTablesServicePor
         if let Some(slot) = Arc::get_mut(&mut table.0) {
             if !slot.columns.is_empty() {
                 let mut buffers =
-                    lock_mutex(&self.buffers, "Tables::release buffers mutex poisoned");
+                    super::lock_mutex(&self.buffers, "Tables::release buffers mutex poisoned");
                 for mut column in slot.columns.drain(..) {
                     if column.capacity() > 0_usize {
                         column.clear();
@@ -199,7 +190,7 @@ impl<I: Instruments> ryo_table::worker_tables::interface::WorkerTablesServicePor
                 }
             }
             slot.rows = 0_usize;
-            lock_mutex(&self.pool, "Tables::release pool mutex poisoned").push(table.0);
+            super::lock_mutex(&self.pool, "Tables::release pool mutex poisoned").push(table.0);
         }
     }
 
@@ -209,7 +200,7 @@ impl<I: Instruments> ryo_table::worker_tables::interface::WorkerTablesServicePor
         _files: FileRenumbering<'_>,
         _words: WordRenumbering<'_>,
     ) -> Self::Packed {
-        fail_fake("Tables::renumber is not implemented in the language test fake")
+        super::fail_fake("Tables::renumber is not implemented in the language test fake")
     }
 
     fn population(
@@ -217,7 +208,7 @@ impl<I: Instruments> ryo_table::worker_tables::interface::WorkerTablesServicePor
         _shape: &Self::Prepared,
         _pieces: &[&Self::Packed],
     ) -> Result<Self::Table, TableError> {
-        fail_fake("Tables::population is not implemented in the language test fake")
+        super::fail_fake("Tables::population is not implemented in the language test fake")
     }
 
     fn write_answers(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::AnswerWriter {
@@ -233,7 +224,7 @@ impl<I: Instruments> ryo_table::worker_tables::interface::WorkerTablesServicePor
     where
         Self: 't,
     {
-        fail_fake("Tables::pieces is not implemented in the language test fake")
+        super::fail_fake("Tables::pieces is not implemented in the language test fake")
     }
 
     fn reach(&self, _table: &Self::Table, _column: ColumnNumber) -> KeyReach {
@@ -241,7 +232,7 @@ impl<I: Instruments> ryo_table::worker_tables::interface::WorkerTablesServicePor
     }
 }
 
-impl<I: Instruments> ryo_table::fill_writer::interface::FillWriterServicePort for TestWriter<I> {
+impl<I: Instruments> FillWriterServicePort for TestWriter<I> {
     type Validated = TestTable;
     fn filled(self) -> Result<Self::Validated, TableError> {
         let mut fill = self;

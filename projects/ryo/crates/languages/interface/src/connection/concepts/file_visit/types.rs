@@ -1,26 +1,26 @@
 //! The syntax tree, request and typed model for one file.
-
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::Bytes;
 use crate::connection::types::{NoteRequest, WalkRequest, WordRequest};
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::CountAmount;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::FileColumns;
 
 /// Parsed syntax with an owned model or a short borrow for the visitor.
 pub struct ParsedFile<'file, M> {
     /// Syntax columns for the completed file.
-    pub tree: &'file ryo_tree::tree_read::types::FileColumns,
+    pub tree: &'file FileColumns,
     /// Identifies the parsed input without copying source bytes.
     pub request: WalkRequest<'file>,
     /// The provider's typed file state, available for lazy reads during this visit.
     pub model: M,
 }
 
-impl<M> fmt::Debug for ParsedFile<'_, M> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<M> Debug for ParsedFile<'_, M> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ParsedFile))
             .field(stringify!(file), &self.request.file)
             .field(stringify!(path), &self.request.path)

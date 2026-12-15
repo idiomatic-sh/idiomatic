@@ -1,6 +1,5 @@
 //! DHAT allocation comparison proving `NumberedWalk` reading allocates no more blocks than its parser library (`tests.tsv:50`).
-
-use crate::store_table::open_worker;
+use crate::store_table;
 use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
     AbsenceCause, ByteSlice, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Count,
@@ -14,14 +13,16 @@ use crate::subject::{
     Symbols, SyntaxAcceptance, SyntaxCompleteness, TextCarriage, TreeImpact, TypedReader as _,
     UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest, WalkVocabulary, WordRequest,
 };
-use crate::{blocks, catalog_shape, live_bytes};
+use dhat::Profiler;
 use instrumentation::Off;
-use ryo_language::FileTrees as _;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table_columns::interface::TableColumnsServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
+use ryo_language::{
+    FieldCode, FileColumns, FileSummary, FileTrees as _, NamedFills, NoSyntaxRenderer,
+    SymbolTableService, TableFill, TreeRead,
 };
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Number of paired warm-up iterations before measuring.
 const WARMUPS: usize = 3;
@@ -48,7 +49,7 @@ struct AllocatingLanguage {
 /// Per-file state lent to `Function` filling during one walk.
 struct AllocatingFile<'f> {
     /// Finished file tree lent for this file.
-    tree: &'f ryo_language::FileColumns,
+    tree: &'f FileColumns,
     /// File identifier being walked.
     file: FileId,
     /// Whether to allocate per element while filling `function`.
@@ -63,7 +64,7 @@ struct FunctionFiller<I> {
 
 ryo_language::fills! {
     FunctionFiller<I> => Function, file<'f>(<AllocatingLanguage as Fillers>::File<'f>) |file, _words, rows| {
-        for index in 0..usize::from(ryo_language::FileSummary::from(file.tree).elements) {
+        for index in 0..usize::from(FileSummary::from(file.tree).elements) {
             if file.greedy { drop(std::hint::black_box(Box::new(0_u8))); }
             let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
             if ryo_language::Element::from((file.tree,at)).kind == KindBits::from(KIND_TOKEN) {
@@ -104,14 +105,14 @@ impl Fillers for AllocatingLanguage {
         &Off
     }
     type File<'f> = AllocatingFile<'f>;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_function);
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
     compact_methods! {
@@ -145,32 +146,25 @@ impl Fillers for AllocatingLanguage {
 }
 
 /// Writes one unfielded token of `kind` spanning `start..end`.
-fn write_token(tree: &mut impl ryo_language::TreeRead, kind: u16, start: u32, end: u32) {
+fn write_token(tree: &mut impl TreeRead, kind: u16, start: u32, end: u32) {
     tree.token(
         KindBits::from(kind),
-        ryo_language::FieldCode::NO_FIELD,
+        FieldCode::NO_FIELD,
         Offset::from(start),
         Offset::from(end),
     );
 }
 
 /// Runs the library parse traversal over `bytes` into `tree`, allocating one library scratch buffer per file.
-fn library_parse(bytes: ByteSlice<'_>, tree: &mut impl ryo_language::TreeRead) {
+fn library_parse(bytes: ByteSlice<'_>, tree: &mut impl TreeRead) {
     let raw = <&[u8]>::from(bytes);
     let scratch = Vec::<u8>::with_capacity(raw.len() + 64_usize);
     drop(std::hint::black_box(scratch));
 
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     let zero = Offset::from(0_u32);
-    tree.enter_node(
-        KindBits::from(KIND_ROOT),
-        ryo_language::FieldCode::NO_FIELD,
-        zero,
-    );
-    tree.enter_implied_node(
-        KindBits::from(KIND_IMPLIED),
-        ryo_language::FieldCode::NO_FIELD,
-    );
+    tree.enter_node(KindBits::from(KIND_ROOT), FieldCode::NO_FIELD, zero);
+    tree.enter_implied_node(KindBits::from(KIND_IMPLIED), FieldCode::NO_FIELD);
     write_token(tree, KIND_TOKEN, 3_u32, 6_u32);
     write_token(tree, KIND_TOKEN, 15_u32, 18_u32);
     tree.leave_node(end);
@@ -190,11 +184,7 @@ fn library_parse(bytes: ByteSlice<'_>, tree: &mut impl ryo_language::TreeRead) {
     };
     let root = tree.embed(Position::from(0_u32), embedded);
     assert_eq!(u32::from(root.0), 4_u32, "embedded segment follows");
-    tree.enter_node(
-        KindBits::from(KIND_EMBEDDED),
-        ryo_language::FieldCode::NO_FIELD,
-        zero,
-    );
+    tree.enter_node(KindBits::from(KIND_EMBEDDED), FieldCode::NO_FIELD, zero);
     write_token(tree, KIND_EMBEDDED, 0_u32, 3_u32);
     tree.leave_node(Offset::from(3_u32));
 }
@@ -212,7 +202,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for AllocatingLanguage {
-    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = ();
@@ -231,7 +221,7 @@ impl WalkProviderServicePort for AllocatingLanguage {
     }
 }
 
-impl<Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<AllocatingLanguage>> WalkUseCase
+impl<Tree: TreeRead, V: ParsedVisitServicePort<AllocatingLanguage>> WalkUseCase
     for WalkUseCaseImpl<(&AllocatingLanguage, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -277,9 +267,8 @@ where
     where
         F: FactSource + ?Sized + 'file,
     {
-        self.last_accepted =
-            ryo_language::FileSummary::from(file.tree).acceptance == SyntaxAcceptance::Accepted;
-        self.last_diagnostics = usize::from(ryo_language::FileSummary::from(file.tree).errors);
+        self.last_accepted = FileSummary::from(file.tree).acceptance == SyntaxAcceptance::Accepted;
+        self.last_diagnostics = usize::from(FileSummary::from(file.tree).errors);
         let mut writer = self.store.write_filled(self.shape);
         let ans = file.facts.fill(
             Relation::Function,
@@ -308,17 +297,17 @@ where
 
 /// Runs `step` `count` times, returning total DHAT heap blocks allocated or `None` on failure.
 fn measure_blocks(count: usize, mut step: impl FnMut() -> bool) -> Option<u64> {
-    let before = blocks();
+    let before = crate::blocks();
     for _ in 0..count {
         if !step() {
             return None;
         }
     }
-    Some(blocks() - before)
+    Some(crate::blocks() - before)
 }
 
 /// Runs the parser-only baseline over `source` into `tree`.
-fn run_baseline(tree: &mut impl ryo_language::TreeRead, source: ByteSlice<'_>) -> bool {
+fn run_baseline(tree: &mut impl TreeRead, source: ByteSlice<'_>) -> bool {
     let writer = tree.writer(AllocatingLanguage::KIND_COUNT);
     library_parse(source, writer);
     let finished = writer.finished();
@@ -332,15 +321,15 @@ fn held(language: AllocatingLanguage) -> bool {
     let Ok(numbered) = NumberedWalk::try_from((
         move || language,
         ryo_symbols::factory::new(Off),
-        || ryo_language::SymbolTableService,
+        || SymbolTableService,
         Off,
         crate::fixture_trees::new(Off),
     )) else {
         return false;
     };
     let mut reader = numbered.open_typed();
-    let mut store = open_worker(Off);
-    let prepared = store.prepare(&catalog_shape(Relation::Function));
+    let mut store = store_table::open_worker(Off);
+    let prepared = store.prepare(&crate::catalog_shape(Relation::Function));
     let (mut baseline_tree, mut symbols) =
         (crate::fixture_trees::new(Off).empty(), Symbols::default());
     let request = WalkRequest {
@@ -374,13 +363,13 @@ fn held(language: AllocatingLanguage) -> bool {
     assert!(consumer.last_accepted, "syntax acceptance recorded");
     assert_eq!(consumer.last_diagnostics, 1_usize, "metadata diagnostic");
 
-    let live_before = live_bytes();
+    let live_before = crate::live_bytes();
     let Some(reading_blocks) = measure_blocks(ITERATIONS, || {
         reader.visit(visit, &mut symbols, &mut consumer).is_ok()
     }) else {
         return false;
     };
-    let live_after = live_bytes();
+    let live_after = crate::live_bytes();
     assert_eq!(
         live_after, live_before,
         "warmed language reading must not retain heap across iterations"
@@ -401,13 +390,13 @@ ryo_replay::allocation_cases! {
 
 /// Check both the baseline reader and a deliberately allocating reader.
 fn measure_language() {
-    let baseline = dhat::Profiler::builder().testing().build();
+    let baseline = Profiler::builder().testing().build();
     let library_only = held(AllocatingLanguage {
         greedy_reader: false,
     });
     drop(baseline);
 
-    let control = dhat::Profiler::builder().testing().build();
+    let control = Profiler::builder().testing().build();
     let extra_allocation = held(AllocatingLanguage {
         greedy_reader: true,
     });
@@ -418,5 +407,3 @@ fn measure_language() {
         "expected library-only reads to meet the budget ({library_only}) and a reader allocating per element to exceed it ({extra_allocation})"
     );
 }
-
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;

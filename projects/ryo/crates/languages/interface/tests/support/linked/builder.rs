@@ -1,13 +1,13 @@
 //! Captured primary file roles and project entry inventories.
-
-use crate::language_capture::check_operation_count;
+use crate::language_capture;
 use crate::linked_fake::MANIFEST_NAMES;
 use ryo_language::{
-    FilePath, FilesServicePort as _, PrimaryFileRole, ProjectInputsServicePort as _, SourcePath,
+    BoundWalkServicePort as _, FilePath, FilesServicePort, PrimaryFileRole, ProjectDependencies,
+    ProjectInputsServicePort as _, SourcePath, WalkDependenciesServicePort, WalkSelection,
 };
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
 };
 
 /// Classify a single path under the same worker binding as a provider.
@@ -31,7 +31,7 @@ impl<const MANIFEST: bool, const SELECT: bool> ReplayCase<RecordingKit>
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let path = std::str::from_utf8(capture.file("path.txt")?)
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let path = path
@@ -87,8 +87,8 @@ pub(crate) fn expected_entries(capture: &Capture) -> Result<Vec<FilePath>, Repla
     Ok(expected)
 }
 
-impl<const MANIFEST: bool, const SELECT: bool>
-    ryo_replay::Counterexample<FileRoleReplay<MANIFEST, SELECT>> for PrimaryFileRole
+impl<const MANIFEST: bool, const SELECT: bool> Counterexample<FileRoleReplay<MANIFEST, SELECT>>
+    for PrimaryFileRole
 {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = match self {
@@ -112,7 +112,7 @@ impl ReplayCase<RecordingKit> for BindingReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let path = std::str::from_utf8(capture.file("path.txt")?)
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let path = path
@@ -128,10 +128,9 @@ impl ReplayCase<RecordingKit> for BindingReplay {
     }
 
     fn run((path, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_language::WalkSelection;
         let service = ryo_language::factory::new(WalkSelection {
             instruments: kit.clone(),
-            project: || ryo_language::ProjectDependencies {
+            project: || ProjectDependencies {
                 files: ryo_language::factory::new(kit.clone()).files(),
                 context: ryo_language::factory::new(kit.clone()).context(),
             },
@@ -161,7 +160,7 @@ impl ReplayCase<RecordingKit> for BindingReplay {
 /// Apply the selected policy over the captured name, using the provider's declared manifests.
 fn classify<F>(classifier: &F, path: &str) -> PrimaryFileRole
 where
-    F: ryo_language::FilesServicePort,
+    F: FilesServicePort,
 {
     classifier.primary_role_from_manifests(SourcePath::from(path), MANIFEST_NAMES.iter().copied())
 }
@@ -169,13 +168,12 @@ where
 /// Bind the manifest reader as a private constructor before requesting a worker.
 fn bound_roles<D, F, C, W>(service: D, path: &str) -> [PrimaryFileRole; 2]
 where
-    D: ryo_language::WalkDependenciesServicePort<ComponentKit>,
-    D::Project: Fn() -> ryo_language::ProjectDependencies<F, C>,
+    D: WalkDependenciesServicePort<ComponentKit>,
+    D::Project: Fn() -> ProjectDependencies<F, C>,
     D::Worker: Fn(ComponentKit) -> W + Send + Sync + 'static,
-    F: ryo_language::FilesServicePort,
-    W: ryo_language::FilesServicePort + 'static,
+    F: FilesServicePort,
+    W: FilesServicePort + 'static,
 {
-    use ryo_language::BoundWalkServicePort as _;
     let project = service.project();
     let bound = D::Bound::from((service, classify::<W>));
     let worker = bound.parts();
@@ -185,7 +183,7 @@ where
     ]
 }
 
-impl ryo_replay::Counterexample<BindingReplay> for PrimaryFileRole {
+impl Counterexample<BindingReplay> for PrimaryFileRole {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = match self {
             Self::Source => Self::Configuration,

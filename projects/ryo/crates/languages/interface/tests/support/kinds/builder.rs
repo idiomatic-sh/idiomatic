@@ -1,5 +1,5 @@
 //! Requests for the shared language author operations.
-use crate::language_capture::check_operation_count;
+use crate::language_capture;
 use ryo_language::author::concepts::kind_index::service::KindIndexService;
 use ryo_language::{NameText, WalkKinds};
 use ryo_replay::{
@@ -20,7 +20,7 @@ impl ReplayCase<RecordingKit> for KindReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let vocabulary = ["equals", "space", "document", "word"];
         let names = capture
             .file("codes.bin")?

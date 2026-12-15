@@ -1,23 +1,26 @@
 //! Operations over retained parser diagnostics and tree diagnostic streams.
-
-use super::constants::UNSPECIFIED_CODE;
 use super::constants::{
-    INCOMPLETE_IMPACT, LEXICALLY_COMPLETE_IMPACT, PARSE_PHASE, PRESERVED_IMPACT, VALIDATION_PHASE,
+    INCOMPLETE_IMPACT, LEXICALLY_COMPLETE_IMPACT, PARSE_PHASE, PRESERVED_IMPACT, UNSPECIFIED_CODE,
+    VALIDATION_PHASE,
 };
 use super::interface::DiagnosticRows;
 use super::types::{Diagnostics, SyntaxCompleteness};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_relations::{
-    CellsService, catalog::types::SyntaxErrorRow, cells::interface::Cells as _,
-    cells::types::FileId, row_writer::interface::Rows, row_writer::types::ReportText,
-    terms::types::Symbol,
+use ryo_relations::CellsService;
+use ryo_relations::catalog::types::SyntaxErrorRow;
+use ryo_relations::cells::interface::Cells as _;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::row_writer::types::ReportText;
+use ryo_relations::terms::types::Symbol;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
+use ryo_tree::tree_read::types::{
+    ChildOrdinal, Diagnostic, DiagnosticMetadata, DiagnosticPhase, TreeImpact,
 };
-use ryo_symbols::{intern::types::Dictionary, lookup::types::TextBytes};
-use ryo_table::table::types::ByteSpan;
-use ryo_table::table::types::{Count, NameText, Offset};
-use ryo_tree::tree_read::types::ChildOrdinal;
-use ryo_tree::tree_read::types::{Diagnostic, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
 
 /// Maximum diagnostic entry capacity retained between files.
 const SOFT_CAP_DIAGNOSTICS: usize = 256;
@@ -166,9 +169,7 @@ pub struct DiagnosticRowsService<I: Instruments, D> {
     dictionaries: D,
 }
 
-impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort>
-    DiagnosticRowsService<I, D>
-{
+impl<I: Instruments, D: InternServicePort> DiagnosticRowsService<I, D> {
     /// Intern one diagnostic spelling in the caller's file dictionary.
     fn intern_symbol(&self, words: &mut Dictionary, text: TextBytes<'_>) -> Symbol {
         Symbol::from(u32::from(self.dictionaries.intern(words, text)))
@@ -184,9 +185,7 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort>
     }
 }
 
-impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort> DiagnosticRows
-    for DiagnosticRowsService<I, D>
-{
+impl<I: Instruments, D: InternServicePort> DiagnosticRows for DiagnosticRowsService<I, D> {
     fn write_diagnostics<'a>(
         &self,
         diagnostics: impl ExactSizeIterator<Item = Diagnostic<'a>>,

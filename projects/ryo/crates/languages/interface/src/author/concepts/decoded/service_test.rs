@@ -1,13 +1,14 @@
 //! Unit tests for `DecodedService`: decoded tokens, binary64 spellings, and exactness checks.
-
 use super::interface::Decoded as _;
-use super::service::DecodedService;
+use super::service::{Binary64Writer, DecodedService};
 use super::types::{DecodedText, FloatBits, FloatBuffer};
 use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::BuildersService;
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::service_test::completion::fixtures::LeafLog;
 use crate::author::types::ByteSlice;
+use instrumentation::PointName;
 use ryo_relations::cells::types::Flag;
 use ryo_table::table::types::{NameText, Offset, Position};
 use ryo_tree::tree_read::types::KindBits;
@@ -329,8 +330,8 @@ fn removing_leading_zeros_preserves_zero_in_each_radix() {
 
 #[test]
 fn binary64_writer_preserves_negative_zero_and_reuses_the_worker_and_buffer() {
-    let kit = crate::author::service_test::completion::fixtures::LeafLog::default();
-    let writer = super::service::Binary64Writer::new(&kit);
+    let kit = LeafLog::default();
+    let writer = Binary64Writer::new(&kit);
     let mut buffer = FloatBuffer::default();
     for (value, expected) in [
         (123.125_f64, "123.125"),
@@ -340,7 +341,7 @@ fn binary64_writer_preserves_negative_zero_and_reuses_the_worker_and_buffer() {
         let text = writer.binary64_text(FloatBits::from(value.to_bits()), &mut buffer);
         assert_eq!(<&str>::from(text), expected);
     }
-    let point = instrumentation::PointName::from(
+    let point = PointName::from(
         "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text",
     );
     assert_eq!(

@@ -1,8 +1,8 @@
 error[E0277]: the trait bound `(): Rows<WorkspaceMemberRow>` is not satisfied
-  --> tests/ui/fail_manifest_reader_wrong_sink.rs:13:15
+  --> tests/ui/fail_manifest_reader_wrong_sink.rs:14:15
    |
-13 | const READER: ManifestReader<WorkspaceMember, FileId, instrumentation::Off, ()> =
-   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Rows<WorkspaceMemberRow>` is not implemented for `()`
+14 | const READER: ManifestReader<WorkspaceMember, FileId, Off, ()> =
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Rows<WorkspaceMemberRow>` is not implemented for `()`
    |
 help: the trait `Rows<WorkspaceMemberRow>` is implemented for `ProjectFileRows`
   --> src/connection/concepts/project_rows/service.rs
@@ -22,9 +22,9 @@ note: required by a bound in `ManifestReader`
    = note: this error originates in the macro `project_rows_impls` which comes from the expansion of the macro `ryo_relations::each_relation` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `(): Rows<WorkspaceMemberRow>` is not satisfied
-  --> tests/ui/fail_manifest_reader_wrong_sink.rs:14:5
+  --> tests/ui/fail_manifest_reader_wrong_sink.rs:15:5
    |
-14 |     Members::READER;
+15 |     Members::READER;
    |     ^^^^^^^ the trait `Rows<WorkspaceMemberRow>` is not implemented for `()`
    |
 help: the trait `Rows<WorkspaceMemberRow>` is implemented for `ProjectFileRows`

@@ -1,10 +1,10 @@
 //! project_missing_a_manifest_relation: the compiler rejects this.
-
-use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, PrimaryFileRole,  ProjectError,
+    AbsenceCause, EntryObservation, ManifestName, ManifestReader, NoPerFileProject,
+    ObservedEntries, PerFileHandle, PrimaryFileRole, ProjectEntrySource, ProjectError,
     ProjectRequest, Resolved, SourcePath, Support, absent,
 };
+use ryo_language::project::interface::ProjectUseCase;
 
 macro_rules! all_but_package_dependency {
     (
@@ -29,12 +29,12 @@ struct Missing;
 impl ProjectUseCase for Missing {
     type Derived = ();
 
-    type PerFile = ryo_language::NoPerFileProject;
+    type PerFile = NoPerFileProject;
 
-    fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] { observed.as_slice() }
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] { observed.as_slice() }
 
-    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
-        ryo_language::PerFileHandle::Unsupported
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -45,7 +45,7 @@ impl ProjectUseCase for Missing {
         PrimaryFileRole::Source
     }
 
-    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> { ProjectEntrySource::Absent }
 
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved::default())

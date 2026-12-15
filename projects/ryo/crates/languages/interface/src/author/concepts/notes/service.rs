@@ -1,9 +1,9 @@
 //! Services implementing `Notes` on `Symbols`.
-
 use super::interface::Notes;
 use super::types::Noted;
 use crate::author::concepts::symbol_table::types::{NoteWord, Symbols};
 use crate::author::types::NameNote;
+use instrumentation::{Instruments, PointName};
 use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::CellWord;
 
@@ -49,12 +49,12 @@ impl Notes for NotesService {
 
 /// Indexed note assignment on a worker's symbol table.
 #[derive(Debug)]
-pub struct NoteAssignmentService<'i, I: instrumentation::Instruments> {
+pub struct NoteAssignmentService<'i, I: Instruments> {
     /// Selected by the caller for the current file.
     instruments: &'i I,
 }
 
-impl<'i, I: instrumentation::Instruments> NoteAssignmentService<'i, I> {
+impl<'i, I: Instruments> NoteAssignmentService<'i, I> {
     /// Borrow the caller's instruments for indexed writes.
     #[must_use = "use the bound service to assign symbol notes"]
     pub const fn new(instruments: &'i I) -> Self {
@@ -62,7 +62,7 @@ impl<'i, I: instrumentation::Instruments> NoteAssignmentService<'i, I> {
     }
 }
 
-impl<I: instrumentation::Instruments> Notes for NoteAssignmentService<'_, I> {
+impl<I: Instruments> Notes for NoteAssignmentService<'_, I> {
     fn has_noted_words(&self, symbols: &Symbols) -> Noted {
         NotesService.has_noted_words(symbols)
     }
@@ -73,13 +73,11 @@ impl<I: instrumentation::Instruments> Notes for NoteAssignmentService<'_, I> {
         NotesService.note_word(symbols, word);
     }
     fn set_note(&self, symbols: &mut Symbols, name: Symbol, value: NameNote) {
-        let mark = self
-            .instruments
-            .enter(instrumentation::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NoteAssignmentService.set_note)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NoteAssignmentService.set_note)
+        )));
         NotesService.set_note(symbols, name, value);
         self.instruments.leave(mark, &[]);
     }

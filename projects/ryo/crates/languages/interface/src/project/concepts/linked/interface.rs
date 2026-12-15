@@ -1,20 +1,22 @@
 //! Statically dispatched manifest reader for one relation and derived model.
-
 use super::types::ManifestPlan;
 use crate::connection::concepts::manifest::types::ManifestReader;
 use crate::project::interface::ProjectUseCase;
+use ryo_relations::catalog::interface::RelationsItem;
+use ryo_relations::catalog::types::CatalogMembership;
+use ryo_relations::row_writer::interface::Rows;
 
 /// A relation's reader supplies its entry point at the declaring item.
 /// The registered route keeps the SDK's original reader when no item is selected.
 pub trait ManifestRoute<Item, R, D, I>
 where
-    R: ryo_relations::catalog::interface::RelationsItem,
-    ryo_relations::catalog::types::CatalogMembership: From<[R; 0]>,
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
 {
     /// Run the selected reader with the kit supplied by the linked project.
     fn emit<Out, F>(&self, registered: &ManifestReader<R, D, I, Out>, emit: F)
     where
-        Out: ryo_relations::row_writer::interface::Rows<R::Row>,
+        Out: Rows<R::Row>,
         F: FnOnce(&ManifestReader<R, D, I, Out>);
 }
 

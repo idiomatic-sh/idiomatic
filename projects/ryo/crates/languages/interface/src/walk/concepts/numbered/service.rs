@@ -1,5 +1,4 @@
 //! `NumberedWalk` constructor, `WalkEngine`, `TypedReader`, and `NumberedReader`.
-
 use super::constants::{
     PROJECTIONS, RETAIN_NOTES_BYTES, RETAIN_WORDS, TRIGGER_NOTES_BYTES, TRIGGER_WORDS,
 };
@@ -32,24 +31,25 @@ use crate::walk::interface::{
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
+use ryo_operators::TextCarriage;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::{
+    Expansions, OptionalCapability, Provenance, Relation, RelationPromise,
+};
+use ryo_relations::description::interface::Description as _;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
+use ryo_relations::{CatalogService, DescriptionService};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::types::Count;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::trees::interface::TreesServicePort;
 
 /// Builds a single measurement count entry for `Instruments::leave`.
 const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount; 1] {
     [MeasurementCount { name, value }]
 }
-
-use ryo_operators::TextCarriage;
-use ryo_relations::{
-    CatalogService, DescriptionService,
-    catalog::interface::Catalog as _,
-    catalog::types::{Expansions, OptionalCapability, Provenance, Relation, RelationPromise},
-    description::interface::Description as _,
-    description::types::LanguageName,
-    terms::types::{AbsenceCause, Symbol, UnknownName},
-};
-use ryo_table::table::types::Count;
-use ryo_tree::tree_read::types::KindBits;
 
 impl<F, T> WalkFactoryServicePort for F
 where
@@ -67,7 +67,7 @@ where
 #[derive(Debug)]
 pub struct RegistrationService<W, I, D, P, S, Trees>
 where
-    Trees: ryo_tree::trees::interface::TreesServicePort,
+    Trees: TreesServicePort,
     I: Instruments,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
 {
@@ -81,7 +81,7 @@ where
     pub(super) project: P,
 }
 
-impl<I: Instruments, S, Trees: ryo_tree::trees::interface::TreesServicePort> LanguageRegistration<I>
+impl<I: Instruments, S, Trees: TreesServicePort> LanguageRegistration<I>
     for OrdinaryRegistration<S, Trees>
 where
     S: SymbolTable + Clone + Send + Sync + 'static,
@@ -102,17 +102,17 @@ where
     where
         Self: 'a,
         W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+        D: InternServicePort<Instruments = I>,
         P: ProjectEngine + 'static;
 }
 
 impl<W, I, D, P, S: SymbolTable + Send + Sync + 'static, Trees> RegistrationServicePort
     for RegistrationService<W, I, D, P, S, Trees>
 where
-    Trees: ryo_tree::trees::interface::TreesServicePort,
+    Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     P: ProjectEngine + 'static,
 {
     type Registered = LanguageConnection;
@@ -129,9 +129,9 @@ where
 
 impl<W, I, D, S: SymbolTable + Send + Sync + 'static, Trees> NumberedWalk<W, I, D, S, Trees>
 where
-    Trees: ryo_tree::trees::interface::TreesServicePort,
+    Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
     /// Bind the registrar's symbol policy to an already checked walk.
@@ -201,9 +201,9 @@ where
 impl<W, I, D, S: SymbolTable + Send + Sync + 'static, Trees> WalkEngine
     for NumberedWalk<W, I, D, S, Trees>
 where
-    Trees: ryo_tree::trees::interface::TreesServicePort,
+    Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
     fn capabilities(&self) -> Vec<OptionalCapability> {
@@ -278,9 +278,9 @@ where
 impl<W, I, D, S: SymbolTable + Send + Sync + 'static, Trees> TypedReader
     for TypedWalkReader<'_, W, I, D, S, Trees>
 where
-    Trees: ryo_tree::trees::interface::TreesServicePort,
+    Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
     fn visit(
@@ -297,9 +297,9 @@ where
 
 impl<W, I, D, S: SymbolTable + Send + Sync + 'static, Trees> TypedWalkReader<'_, W, I, D, S, Trees>
 where
-    Trees: ryo_tree::trees::interface::TreesServicePort,
+    Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
     /// The engine trims tree buffers after each typed visit. Erased readers own
@@ -423,9 +423,9 @@ impl<C: FnMut(NumberedFile<'_>, &mut Symbols) + ?Sized> NumberedConsumer
 impl<W, I, D, S: SymbolTable + Send + Sync + 'static, Trees> NumberedReader
     for TypedWalkReader<'_, W, I, D, S, Trees>
 where
-    Trees: ryo_tree::trees::interface::TreesServicePort,
+    Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
     fn release_tree(&mut self) {

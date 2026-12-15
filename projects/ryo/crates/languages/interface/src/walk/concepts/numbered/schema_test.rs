@@ -1,14 +1,12 @@
 //! Registration rejects invalid names before selecting the symbol table.
-
 use super::schema::NumberedWalk;
 use super::service_test::{DuplicateFixedWalk, EmptyFixedWalk, SpelledWalk};
+use crate::SymbolTableService;
 use crate::author::errors::FixedNamesError;
 use crate::author::types::FixedWord;
 use instrumentation::Off;
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[test]
 fn construction_keeps_the_worker_that_supplied_the_vocabulary() {
@@ -21,7 +19,7 @@ fn construction_keeps_the_worker_that_supplied_the_vocabulary() {
     let walk = NumberedWalk::try_from((
         workers,
         ryo_symbols::factory::new(Off),
-        || crate::SymbolTableService,
+        || SymbolTableService,
         Off,
         crate::testing::trees::factory::new(Off),
     ))
@@ -41,7 +39,7 @@ fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
         ryo_symbols::factory::new(Off),
         || {
             selected = true;
-            crate::SymbolTableService
+            SymbolTableService
         },
         Off,
         crate::testing::trees::factory::new(Off),
@@ -62,7 +60,7 @@ fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
     let result = NumberedWalk::try_from((
         || DuplicateFixedWalk,
         ryo_symbols::factory::new(Off),
-        || crate::SymbolTableService,
+        || SymbolTableService,
         Off,
         crate::testing::trees::factory::new(Off),
     ));
@@ -81,7 +79,7 @@ fn an_empty_fixed_name_is_refused_at_link() {
         ryo_symbols::factory::new(Off),
         || {
             selected = true;
-            crate::SymbolTableService
+            SymbolTableService
         },
         Off,
         crate::testing::trees::factory::new(Off),

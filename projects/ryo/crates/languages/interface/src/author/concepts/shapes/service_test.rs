@@ -1,7 +1,7 @@
 //! Restored unit tests for `ShapesService` bottom-up expression-shape indexing.
-
 use super::interface::{Shapes as _, ShapesServicePort};
-use super::service::{ShapesService, rewrite_shape_words};
+use super::service;
+use super::service::ShapesService;
 use super::types::{
     KeptShapeWords, PreparedShapes, ShapeClass, ShapeExtent, ShapeIndex, ShapeKey, ShapeStep,
 };
@@ -15,9 +15,13 @@ use crate::author::concepts::expansion_marks::service::ExpansionMarksService;
 use crate::author::concepts::keys::types::ShapeWord;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_relations::{row_writer::types::ReportText, terms::types::Symbol};
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
+use ryo_relations::row_writer::types::ReportText;
+use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{Count, Offset, Position};
-use ryo_tree::tree_read::types::{FieldCode, KindBits};
+use ryo_tree::tree_read::types::{FieldCode, Flags, KindBits};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn off(byte: u32) -> Offset {
     Offset::from(byte)
@@ -63,7 +67,7 @@ fn leaf(builder: &mut TableBuilder<'_>, kind: u16, start: u32) {
 fn kind_and_children(elements: &Elements, at: Position, key: &mut ShapeKey<'_>) -> ShapeStep {
     let kind = ElementReadsService.kind_at(elements, at);
     ShapesService.push_shape_word(key, ShapeWord::Kind(kind));
-    let token_bit = u16::from(ryo_tree::tree_read::types::Flags::TOKEN);
+    let token_bit = u16::from(Flags::TOKEN);
     for child in ElementReadsService.children(elements, at) {
         if u16::from(ElementReadsService.flags_at(elements, child)) & token_bit != 0_u16 {
             continue;
@@ -102,8 +106,7 @@ fn prepare_classes(
     build: impl FnMut(Position, &mut ShapeKey<'_>) -> ShapeStep,
 ) -> String {
     let index = ShapeIndex::default();
-    let prepared =
-        super::factory::new(instrumentation::Off).prepare_shapes(&index, elements, extent, build);
+    let prepared = super::factory::new(Off).prepare_shapes(&index, elements, extent, build);
     classes_of(elements, &prepared)
 }
 
@@ -120,7 +123,7 @@ fn built_classes(elements: &Elements) -> String {
 
 fn run_unbuilt(offered: &mut Vec<u32>) -> bool {
     let (elements, index) = (twins(), ShapeIndex::default());
-    let prepared = super::factory::new(instrumentation::Off).prepare_shapes(
+    let prepared = super::factory::new(Off).prepare_shapes(
         &index,
         &elements,
         ShapeExtent::Table,
@@ -193,7 +196,7 @@ fn different_words_get_different_classes() {
 #[test]
 fn tokens_are_never_offered_children_first() {
     let (elements, index, mut offered) = (twins(), ShapeIndex::default(), Vec::new());
-    let prepared = super::factory::new(instrumentation::Off).prepare_shapes(
+    let prepared = super::factory::new(Off).prepare_shapes(
         &index,
         &elements,
         ShapeExtent::Table,
@@ -225,7 +228,7 @@ fn incomplete_syntax_has_no_classes() {
         );
     });
     let (index, mut calls) = (ShapeIndex::default(), 0_u32);
-    let prepared = super::factory::new(instrumentation::Off).prepare_shapes(
+    let prepared = super::factory::new(Off).prepare_shapes(
         &index,
         &elements,
         ShapeExtent::Table,
@@ -307,7 +310,7 @@ fn same_as_an_unclassed_node_takes_unclassed() {
 fn built_once_until_cleared() {
     let (elements, mut index, mut calls) = (twins(), ShapeIndex::default(), 0_u32);
     let run = |idx: &ShapeIndex, count: &mut u32| {
-        let prepared = super::factory::new(instrumentation::Off).prepare_shapes(
+        let prepared = super::factory::new(Off).prepare_shapes(
             idx,
             &elements,
             ShapeExtent::Table,
@@ -366,7 +369,7 @@ fn a_rewrite_keeps_the_compacted_prefix() {
         ShapesService.push_shape_word(key, ShapeWord::Literal(Symbol::from(2_u32)));
         if at == pos(1_u32) {
             ShapesService.push_shape_word(key, ShapeWord::Literal(Symbol::from(2_u32)));
-            rewrite_shape_words(key, |_words| KeptShapeWords(Count::from(2_usize)));
+            service::rewrite_shape_words(key, |_words| KeptShapeWords(Count::from(2_usize)));
         }
         ShapeStep::Built
     });
@@ -395,18 +398,10 @@ fn child_class_reads_a_built_child() {
 fn two_reads_borrow_at_once() {
     let (elements, index) = (twins(), ShapeIndex::default());
     let build = |at, key: &mut ShapeKey<'_>| kind_and_children(&elements, at, key);
-    let first = super::factory::new(instrumentation::Off).prepare_shapes(
-        &index,
-        &elements,
-        ShapeExtent::Table,
-        build,
-    );
-    let second = super::factory::new(instrumentation::Off).prepare_shapes(
-        &index,
-        &elements,
-        ShapeExtent::Table,
-        build,
-    );
+    let first =
+        super::factory::new(Off).prepare_shapes(&index, &elements, ShapeExtent::Table, build);
+    let second =
+        super::factory::new(Off).prepare_shapes(&index, &elements, ShapeExtent::Table, build);
     assert_eq!(
         classes_of(&elements, &first),
         classes_of(&elements, &second),
@@ -415,9 +410,9 @@ fn two_reads_borrow_at_once() {
 }
 
 #[derive(Clone, Default)]
-struct ShapeProbe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
-impl instrumentation::Instruments for ShapeProbe {
-    type Start = instrumentation::PointName;
+struct ShapeProbe(Arc<AtomicUsize>);
+impl Instruments for ShapeProbe {
+    type Start = PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
         assert_eq!(
             point,
@@ -425,7 +420,7 @@ impl instrumentation::Instruments for ShapeProbe {
         );
         point
     }
-    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
         assert_eq!(
             start,
             instrumentation::point_literal(b"language.shapes.index")
@@ -435,14 +430,14 @@ impl instrumentation::Instruments for ShapeProbe {
         };
         assert_eq!(count.name, instrumentation::count_literal(b"elements"));
         assert_eq!(u64::from(count.value), 5);
-        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _previous = self.0.fetch_add(1, Ordering::SeqCst);
     }
-    fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
+    fn outcome(&self, _point: Self::Start, _outcome: OutcomeName) {}
 }
 
 #[test]
 fn cold_shape_index_preserves_representatives_and_reuses_the_first_scan() {
-    check(&super::factory::new(instrumentation::Off));
+    check(&super::factory::new(Off));
     let probe = ShapeProbe::default();
     let service = super::factory::new(probe.clone());
     let mut index = ShapeIndex::default();
@@ -468,7 +463,7 @@ fn cold_shape_index_preserves_representatives_and_reuses_the_first_scan() {
         );
     }
     assert_eq!(visited, [3, 1, 0]);
-    assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(probe.0.load(Ordering::SeqCst), 1);
 }
 
 /// Decode the borrowed representatives in fixture order.

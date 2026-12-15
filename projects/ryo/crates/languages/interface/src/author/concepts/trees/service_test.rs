@@ -1,7 +1,6 @@
 //! Unit tests for `LosslessTreesService` lossless gap filling and UTF-8 prefix slicing.
-
 use super::interface::Trees as _;
-use super::service::LosslessTreesService;
+use super::service::{LosslessTreesService, SourceTextService};
 use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::BuildersService;
 use crate::author::concepts::decoded::interface::Decoded as _;
@@ -12,8 +11,10 @@ use crate::author::concepts::element_reads::service::ElementReadsService;
 use crate::author::concepts::element_reads::types::{Elements, TableBuilder};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_table::table::types::{NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
+use std::sync::{Arc, Mutex};
 
 /// Kind for explicit event tokens.
 const EVENT: u16 = 1;
@@ -200,9 +201,9 @@ fn text_is_read_up_to_its_first_byte_that_is_not_utf8() {
 }
 
 #[derive(Clone, Default)]
-struct SourceProbe(std::sync::Arc<std::sync::Mutex<Vec<u64>>>);
-impl instrumentation::Instruments for SourceProbe {
-    type Start = instrumentation::PointName;
+struct SourceProbe(Arc<Mutex<Vec<u64>>>);
+impl Instruments for SourceProbe {
+    type Start = PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
         assert_eq!(
             point,
@@ -210,7 +211,7 @@ impl instrumentation::Instruments for SourceProbe {
         );
         point
     }
-    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
         assert_eq!(
             start,
             instrumentation::point_literal(b"language.source.prefix")
@@ -224,14 +225,14 @@ impl instrumentation::Instruments for SourceProbe {
             .expect("source probe")
             .push(u64::from(count.value));
     }
-    fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
+    fn outcome(&self, _point: Self::Start, _outcome: OutcomeName) {}
 }
 
 #[test]
 fn source_reader_counts_empty_and_invalid_buffers_and_borrows_the_valid_prefix() {
     let probe = SourceProbe::default();
-    let borrowed = super::service::SourceTextService::new(&probe);
-    let owned = super::service::SourceTextService::owned(probe.clone());
+    let borrowed = SourceTextService::new(&probe);
+    let owned = SourceTextService::owned(probe.clone());
     for reader in [borrowed, owned] {
         for (bytes, expected) in [
             (&b""[..], ""),

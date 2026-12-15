@@ -1,6 +1,15 @@
 //! Unit tests for `SkippedDirectory::literal` and `ParseConfigurationIdentity::literal`.
-
-use super::types::{ParseConfigurationIdentity, SegmentSeparator, SkippedDirectory};
+use super::service::VocabularyExport;
+use super::types::{
+    FieldNames, ParseConfigurationIdentity, SegmentSeparator, SkippedDirectory, WalkKinds,
+    WalkVocabulary,
+};
+use crate::author::types::FixedNames;
+use instrumentation::Off;
+use ryo_relations::description::types::{
+    FieldWord, FixedName, KindVocabulary, KindWord, LanguageName,
+};
+use ryo_table::table::types::NameText;
 
 #[test]
 fn literal_constructors_preserve_valid_utf8() {
@@ -42,12 +51,6 @@ fn parse_configuration_identity_literal_rejects_invalid_utf8() {
 
 #[test]
 fn projection_keeps_repeat_and_empty_slots_at_their_original_codes() {
-    use super::types::{FieldNames, WalkKinds, WalkVocabulary};
-    use crate::author::types::FixedNames;
-    use ryo_relations::description::types::{
-        FieldWord, FixedName, KindVocabulary, KindWord, LanguageName,
-    };
-    use ryo_table::table::types::NameText;
     let language = LanguageName::from("sample".to_owned());
     let names = WalkVocabulary {
         kinds: WalkKinds(vec![
@@ -58,8 +61,7 @@ fn projection_keeps_repeat_and_empty_slots_at_their_original_codes() {
         fields: FieldNames(vec![NameText::from(""), NameText::from("x")]),
         fixed: FixedNames(vec![NameText::from("keyword")]),
     };
-    let exported =
-        super::service::VocabularyExport::new(&instrumentation::Off).project(&language, names);
+    let exported = VocabularyExport::new(&Off).project(&language, names);
     assert_eq!(
         exported,
         KindVocabulary {

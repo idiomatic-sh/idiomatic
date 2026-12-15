@@ -1,9 +1,8 @@
 //! Storage representation of a linked `LanguageConnection`.
-
 use super::interface::WalkEngine;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_relations::description::types::LanguageName;
 use std::sync::Arc;
 
@@ -32,8 +31,8 @@ impl Clone for LanguageConnection {
     }
 }
 
-impl fmt::Debug for LanguageConnection {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Debug for LanguageConnection {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(LanguageConnection))
             .field(stringify!(name), &self.name)
             .field(stringify!(build), &self.build)

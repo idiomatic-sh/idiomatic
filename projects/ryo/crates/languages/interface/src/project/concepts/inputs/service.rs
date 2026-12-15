@@ -1,7 +1,8 @@
 //! Bind one language dependency to the selected recorder.
-
+use super::interface::ProjectInputsServicePort;
 use crate::author::concepts::files::interface::FilesServicePort;
 use crate::author::concepts::project_context::interface::ProjectContextServicePort;
+use crate::author::concepts::shapes::interface::ShapesServicePort;
 use instrumentation::{Instruments, PointName};
 
 /// Typed, single-use binding of a project input to its caller’s recorder.
@@ -42,8 +43,8 @@ where
     }
 }
 
-impl<I, F, C, S, Registration, Binding, Files, Context, Index>
-    super::interface::ProjectInputsServicePort for ProjectInputsService<I, F, C, S, Registration>
+impl<I, F, C, S, Registration, Binding, Files, Context, Index> ProjectInputsServicePort
+    for ProjectInputsService<I, F, C, S, Registration>
 where
     I: Instruments,
     F: FnOnce(I) -> Files,
@@ -52,7 +53,7 @@ where
     Registration: FnOnce(I) -> Binding,
     Files: FilesServicePort + Send + Sync + 'static,
     Context: ProjectContextServicePort + Send + Sync + 'static,
-    Index: crate::author::concepts::shapes::interface::ShapesServicePort + Send + Sync + 'static,
+    Index: ShapesServicePort + Send + Sync + 'static,
 {
     type Registration = Binding;
     fn registration(self) -> Self::Registration {
@@ -80,10 +81,7 @@ where
         )
     }
 
-    fn shapes(
-        self,
-    ) -> impl crate::author::concepts::shapes::interface::ShapesServicePort + Send + Sync + 'static
-    {
+    fn shapes(self) -> impl ShapesServicePort + Send + Sync + 'static {
         self.kit.clone().measure_leaf(
             PointName::from(concat!(
                 module_path!(),

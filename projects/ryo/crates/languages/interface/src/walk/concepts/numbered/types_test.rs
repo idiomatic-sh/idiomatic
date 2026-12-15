@@ -1,5 +1,4 @@
 //! Unit tests for `NumberedWalk` storage accessors and `Debug`.
-
 use super::schema::NumberedWalk;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::SourcePath;
@@ -16,12 +15,11 @@ use crate::connection::types::{
 };
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkProviderServicePort, WalkUseCase};
+use crate::{FileNotes, NamedFills, SymbolTableService, TableFill, TreeRead};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
-use ryo_relations::{
-    catalog::types::{Expansions, OptionalCapability, Relation},
-    terms::types::{AbsenceCause, UnknownName},
-};
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::KindBits;
 
@@ -47,14 +45,14 @@ impl Fillers for StubWalk {
     fn fills_are_complete(_file: &()) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: crate::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        crate::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
-    fn notes() -> crate::FileNotes<Self> {
-        crate::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
     fn spells(&self, _: KindBits) -> TextCarriage {
         TextCarriage::Omitted
@@ -77,7 +75,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for StubWalk {
-    type UseCase<'a, Tree: crate::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = ();
@@ -111,7 +109,7 @@ impl WalkProviderServicePort for StubWalk {
     }
 }
 
-impl<Tree: crate::TreeRead, V: ParsedVisitServicePort<StubWalk>> WalkUseCase
+impl<Tree: TreeRead, V: ParsedVisitServicePort<StubWalk>> WalkUseCase
     for WalkUseCaseImpl<(&StubWalk, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -124,7 +122,7 @@ fn numbered_walk_accessors_and_debug() {
     let numbered = NumberedWalk::try_from((
         || StubWalk,
         ryo_symbols::factory::new(Off),
-        || crate::SymbolTableService,
+        || SymbolTableService,
         Off,
         crate::testing::trees::factory::new(Off),
     ))

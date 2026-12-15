@@ -1,17 +1,17 @@
 //! missing_notes: the compiler rejects this.
-
+use instrumentation::Off;
 use ryo_language::{
-    AbsenceCause, Coverage, FileCompleteness, FillCompleteness, Fillers, KindBits, Relation,
-    SyntaxCompleteness, TextCarriage, WalkVocabulary,
+    AbsenceCause, Coverage, FileCompleteness, FillCompleteness, Fillers, KindBits, NamedFills,
+    NoSyntaxRenderer, Relation, SyntaxCompleteness, TableFill, TextCarriage, WalkVocabulary,
 };
 
 struct MissingNotes;
 
 impl Fillers for MissingNotes {
-    type Instruments = instrumentation::Off;
-    fn instruments(&self) -> &Self::Instruments { &instrumentation::Off }
+    type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments { &Off }
     type File<'f> = ();
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -30,11 +30,11 @@ impl Fillers for MissingNotes {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
     fn spells(&self, _: KindBits) -> TextCarriage {

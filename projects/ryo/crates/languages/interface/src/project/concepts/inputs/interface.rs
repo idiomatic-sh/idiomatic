@@ -1,7 +1,7 @@
 //! Independent bindings for project input ports.
-
 use crate::author::concepts::files::interface::FilesServicePort;
 use crate::author::concepts::project_context::interface::ProjectContextServicePort;
+use crate::author::concepts::shapes::interface::ShapesServicePort;
 
 /// Bind one dependency to the caller's recorder for a project or a file walk.
 /// Each selection consumes its own binding and constructs just the requested service.
@@ -18,7 +18,5 @@ pub trait ProjectInputsServicePort {
     fn context(self) -> impl ProjectContextServicePort + Send + Sync + 'static;
 
     /// Select a measured shape index for this worker.
-    fn shapes(
-        self,
-    ) -> impl crate::author::concepts::shapes::interface::ShapesServicePort + Send + Sync + 'static;
+    fn shapes(self) -> impl ShapesServicePort + Send + Sync + 'static;
 }

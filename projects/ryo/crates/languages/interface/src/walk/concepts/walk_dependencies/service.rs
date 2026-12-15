@@ -3,7 +3,7 @@ use super::interface::WalkDependenciesServicePort;
 use crate::author::types::ProjectDependencies;
 use crate::walk::concepts::bound_walk::interface::BoundWalkServicePort;
 use crate::walk::concepts::bound_walk::types::WalkParts;
-use instrumentation::Instruments;
+use instrumentation::{Instruments, PointName};
 
 /// Keep the project selector only until the provider binds its worker components.
 pub(super) struct WalkDependenciesService<I, P, W> {
@@ -39,7 +39,7 @@ impl<I: Instruments, P, W> WalkDependenciesServicePort<I> for WalkDependenciesSe
         P: Fn() -> ProjectDependencies<F, C>,
     {
         self.instruments.measure_leaf(
-            instrumentation::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(WalkDependenciesService.project)
@@ -82,7 +82,7 @@ impl<I: Instruments, C: Copy, W: Fn(I) -> R, R> BoundWalkServicePort for BoundWa
     type Constructors = C;
     fn parts(&self) -> WalkParts<R, C> {
         self.instruments.measure_leaf(
-            instrumentation::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(BoundWalkService.parts)

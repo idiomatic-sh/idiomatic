@@ -1,13 +1,15 @@
 //! Unit tests for the `kinds!` macro (4 cases) and `index_kinds`.
-
-use super::service::index_kinds;
+use super::service;
 use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::BuildersService;
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_table::table::types::{Count, Offset, Position};
 use ryo_tree::tree_read::types::KindBits;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Fixture node kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -269,7 +271,7 @@ fn index_kinds_groups_positions_by_kind_in_order() {
         );
         BuildersService.leave_node(&mut builder, Offset::from(2_u32));
     }
-    index_kinds(&mut elements);
+    service::index_kinds(&mut elements);
     assert_eq!(
         elements.inner().engine.kind_start,
         vec![
@@ -293,7 +295,7 @@ fn index_kinds_groups_positions_by_kind_in_order() {
 
 #[test]
 fn vocabulary_batches_preserve_every_kind_in_numeric_order() {
-    let kit = instrumentation::Off;
+    let kit = Off;
     for (names, expected) in [
         (kind_names(&kit), "document key-value equals word space"),
         (
@@ -311,41 +313,38 @@ fn vocabulary_batches_preserve_every_kind_in_numeric_order() {
 }
 
 #[derive(Clone, Default)]
-struct GrammarProbe(
-    std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    std::sync::Arc<std::sync::Mutex<Vec<instrumentation::PointName>>>,
-);
+struct GrammarProbe(Arc<AtomicUsize>, Arc<Mutex<Vec<PointName>>>);
 
-impl instrumentation::Instruments for GrammarProbe {
-    type Start = instrumentation::PointName;
+impl Instruments for GrammarProbe {
+    type Start = PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
         self.1
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .push(point);
         point
     }
-    fn leave(&self, start: Self::Start, _counts: &[instrumentation::MeasurementCount]) {
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
         self.1
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .push(start);
     }
     fn measure_leaf<T>(&self, point: Self::Start, operation: impl FnOnce() -> T) -> T {
         self.1
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .push(point);
         operation()
     }
-    fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
+    fn outcome(&self, _point: Self::Start, _outcome: OutcomeName) {}
     fn measure_with_counts<T>(
         &self,
         _point: Self::Start,
-        _counts: &[instrumentation::MeasurementCount],
+        _counts: &[MeasurementCount],
         operation: impl FnOnce() -> T,
     ) -> T {
-        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _previous = self.0.fetch_add(1, Ordering::SeqCst);
         operation()
     }
 }
@@ -354,17 +353,13 @@ impl instrumentation::Instruments for GrammarProbe {
 fn preparing_vocabulary_does_not_dispatch_a_second_lending_component() {
     let probe = GrammarProbe::default();
     let _names = with_extras::kind_names(&probe);
-    assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 0);
-    let outer =
-        instrumentation::PointName::from(concat!(module_path!(), "::with_extras::kind_names"));
-    let inner = instrumentation::PointName::from(
+    assert_eq!(probe.0.load(Ordering::SeqCst), 0);
+    let outer = PointName::from(concat!(module_path!(), "::with_extras::kind_names"));
+    let inner = PointName::from(
         "ryo_language::author::concepts::kind_index::service::KindIndexService.collect_names",
     );
     assert_eq!(
-        *probe
-            .1
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        *probe.1.lock().unwrap_or_else(PoisonError::into_inner),
         [outer, inner, outer],
         "one selected kind collection inside the provider clock"
     );
@@ -376,15 +371,12 @@ crate::kinds!(@names pub(super), without_extras);
 fn split_vocabulary_runs_once_under_the_collecting_module() {
     let probe = GrammarProbe::default();
     let _names = kind_names(&probe);
-    let outer = instrumentation::PointName::from(concat!(module_path!(), "::kind_names"));
-    let inner = instrumentation::PointName::from(
+    let outer = PointName::from(concat!(module_path!(), "::kind_names"));
+    let inner = PointName::from(
         "ryo_language::author::concepts::kind_index::service::KindIndexService.collect_names",
     );
     assert_eq!(
-        *probe
-            .1
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        *probe.1.lock().unwrap_or_else(PoisonError::into_inner),
         [outer, inner, outer]
     );
 }

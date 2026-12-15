@@ -1,9 +1,9 @@
 //! Bind the selected constructors without constructing an unused sibling.
-
 use super::interface::ProjectInputsServicePort;
 use super::service::ProjectInputsService;
 use crate::author::concepts::files::interface::FilesServicePort;
 use crate::author::concepts::project_context::interface::ProjectContextServicePort;
+use crate::author::concepts::shapes::interface::ShapesServicePort;
 use instrumentation::Instruments;
 
 /// Only the constructor chosen by the caller will consume the kit.
@@ -18,7 +18,7 @@ where
     I: Instruments,
     F: FilesServicePort + Send + Sync + 'static,
     C: ProjectContextServicePort + Send + Sync + 'static,
-    S: crate::author::concepts::shapes::interface::ShapesServicePort + Send + Sync + 'static,
+    S: ShapesServicePort + Send + Sync + 'static,
 {
     ProjectInputsService::new(kit, files, context, shapes, registration)
 }

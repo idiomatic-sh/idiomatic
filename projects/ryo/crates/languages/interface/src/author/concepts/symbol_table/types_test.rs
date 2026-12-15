@@ -1,23 +1,22 @@
 //! Unit tests for `Symbols` storage ownership across interleaved source, derived, and cross-file pools.
-
 use super::interface::SymbolTable as _;
-use super::service::{SymbolTableService, hash_of, intern, name_made_across};
+use super::service;
+use super::service::SymbolTableService;
 use super::types::{NoteWord, PlaceLookup, SymbolText, Symbols};
 use crate::author::concepts::names::interface::Names as _;
-use crate::author::concepts::names::service::{NamesService, name_of};
+use crate::author::concepts::names::service as names;
+use crate::author::concepts::names::service::NamesService;
 use crate::author::types::{ByteSlice, Bytes};
-use ryo_relations::{
-    cells::types::{FileId, Name, Origin, PlaceNumber, WorkerNumber},
-    terms::types::Symbol,
-};
-use ryo_table::table::types::{Count, NameText, Offset};
+use ryo_relations::cells::types::{FileId, Name, Origin, PlaceNumber, WorkerNumber};
+use ryo_relations::terms::types::Symbol;
+use ryo_table::table::types::{CellWord, Count, NameText, Offset};
 
 #[test]
 fn interleaved_source_and_derived_names_keep_text_and_retention() {
     let source = ByteSlice::from(b"x.Z".as_slice());
     let mut symbols = Symbols::default();
     let derived = SymbolTableService.intern_derived(&mut symbols, source, NameText::from("x.A"));
-    let original = intern(
+    let original = service::intern(
         &mut symbols,
         source,
         Offset::from(0_u32),
@@ -35,7 +34,7 @@ fn interleaved_source_and_derived_names_keep_text_and_retention() {
     );
     let mut arena = Bytes::default();
     let mut places = Vec::new();
-    let Some(retained) = name_of(
+    let Some(retained) = names::name_of(
         &symbols,
         source,
         derived,
@@ -49,7 +48,7 @@ fn interleaved_source_and_derived_names_keep_text_and_retention() {
     let retained_hash = retained.hash;
     assert_eq!(
         retained_hash,
-        hash_of(ByteSlice::from(b"x.A".as_slice())),
+        service::hash_of(ByteSlice::from(b"x.A".as_slice())),
         "retained hash matches"
     );
     assert_eq!(
@@ -67,7 +66,7 @@ fn interleaved_source_and_derived_names_keep_text_and_retention() {
         Origin::Derived(WorkerNumber::from(0_u32)),
         "origin is worker derived"
     );
-    let Some(retained_source) = name_of(
+    let Some(retained_source) = names::name_of(
         &symbols,
         source,
         original,
@@ -97,7 +96,7 @@ fn a_source_alias_does_not_reclassify_existing_derived_storage() {
     let mut symbols = Symbols::default();
     let prefix = SymbolTableService.intern_derived(&mut symbols, source, NameText::from("prefix"));
     let derived = SymbolTableService.intern_derived(&mut symbols, source, NameText::from("x.A"));
-    let alias = intern(
+    let alias = service::intern(
         &mut symbols,
         source,
         Offset::from(0_u32),
@@ -129,7 +128,7 @@ fn interleaved_names_compose_and_clear_without_changing_storage() {
     let source = ByteSlice::from(b"x.Z".as_slice());
     let mut symbols = Symbols::default();
     let derived = SymbolTableService.intern_derived(&mut symbols, source, NameText::from("x.A"));
-    let original = intern(
+    let original = service::intern(
         &mut symbols,
         source,
         Offset::from(0_u32),
@@ -155,7 +154,7 @@ fn interleaved_names_compose_and_clear_without_changing_storage() {
         Count::from(0_usize),
         "clearing empties symbols"
     );
-    let fresh = intern(
+    let fresh = service::intern(
         &mut symbols,
         source,
         Offset::from(0_u32),
@@ -176,19 +175,19 @@ fn interleaved_names_compose_and_clear_without_changing_storage() {
 fn cross_file_names_require_derived_storage_and_report_missing_places() {
     let source = ByteSlice::from(b"x.A x.Z".as_slice());
     let mut symbols = Symbols::default();
-    let from_source = intern(
+    let from_source = service::intern(
         &mut symbols,
         source,
         Offset::from(0_u32),
         Offset::from(3_u32),
     );
     assert_eq!(
-        name_made_across(&symbols, from_source),
+        service::name_made_across(&symbols, from_source),
         None,
         "source symbol cannot be exported as cross-file derived"
     );
     let forged = Name {
-        hash: hash_of(ByteSlice::from(b"x.A".as_slice())),
+        hash: service::hash_of(ByteSlice::from(b"x.A".as_slice())),
         place: PlaceNumber::from(u32::from(PlaceNumber::CROSS_PLACE) | u32::from(from_source)),
     };
     assert_eq!(
@@ -197,7 +196,7 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
         "forged cross-file source symbol is refused"
     );
     let missing_file_name = Name {
-        hash: hash_of(ByteSlice::from(b"x.A".as_slice())),
+        hash: service::hash_of(ByteSlice::from(b"x.A".as_slice())),
         place: PlaceNumber::from(5_u32),
     };
     assert_eq!(
@@ -207,10 +206,10 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
     );
     let from_derived =
         SymbolTableService.intern_derived(&mut symbols, source, NameText::from("x.Z"));
-    let Some(retained) = name_made_across(&symbols, from_derived) else {
+    let Some(retained) = service::name_made_across(&symbols, from_derived) else {
         panic!("derived name exports across files");
     };
-    let alias = intern(
+    let alias = service::intern(
         &mut symbols,
         source,
         Offset::from(4_u32),
@@ -218,7 +217,7 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
     );
     assert_eq!(alias, from_derived, "alias shares derived symbol");
     assert_eq!(
-        name_made_across(&symbols, alias),
+        service::name_made_across(&symbols, alias),
         Some(retained),
         "alias keeps cross-file export"
     );
@@ -231,7 +230,7 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
         "cross-file origin"
     );
     let non_utf8 = ByteSlice::from(&[0xff_u8][..]);
-    let bad = intern(
+    let bad = service::intern(
         &mut symbols,
         non_utf8,
         Offset::from(0_u32),
@@ -252,7 +251,7 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
 #[test]
 fn note_word_round_trips_u64_and_cell_word() {
     let from_raw = NoteWord::from(99_u64);
-    let from_cell = NoteWord::from(ryo_table::table::types::CellWord::from(99_u64));
+    let from_cell = NoteWord::from(CellWord::from(99_u64));
     assert_eq!(
         from_raw, from_cell,
         "NoteWord matches across u64 and CellWord"

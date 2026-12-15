@@ -1,24 +1,25 @@
 //! Bind the shared language inputs to the recorder selected by the caller.
-
 use crate::author::concepts::symbol_table::interface::{SymbolTable, TokenWordWorkers};
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::author::concepts::{files, project_context, shapes};
 use crate::project::interface::{ProjectEntryServicePort, ProjectUseCase};
 use crate::walk::interface::WalkProviderServicePort;
 use crate::{
-    Instruments, LinkedProject, NumberedWalk, ProjectInputsServicePort, WalkFactoryServicePort,
+    Instruments, LinkedProject, NumberedWalk, ProjectInputsServicePort,
+    WalkDependenciesServicePort, WalkFactoryServicePort, WalkSelection,
 };
+use ryo_tree::trees::interface::TreesServicePort;
 
 /// Select one production input for a project or syntax worker.
 pub fn new<I, P, W>(
-    input: impl Into<crate::WalkSelection<I, P, W>>,
+    input: impl Into<WalkSelection<I, P, W>>,
 ) -> impl ProjectInputsServicePort<
-    Registration = impl crate::WalkDependenciesServicePort<I, Project = P, Worker = W>,
+    Registration = impl WalkDependenciesServicePort<I, Project = P, Worker = W>,
 >
 where
     I: Instruments,
 {
-    let crate::WalkSelection {
+    let WalkSelection {
         instruments: kit,
         project,
         worker,
@@ -46,7 +47,7 @@ impl<P: ProjectUseCase, I: Instruments, D> LinkedProject<P, I, D> {
 
 impl<W, I, D, S: SymbolTable, Trees> TokenWordWorkers for NumberedWalk<W, I, D, S, Trees>
 where
-    Trees: ryo_tree::trees::interface::TreesServicePort,
+    Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {

@@ -1,30 +1,28 @@
 //! Self-contained pooled `Tables` / `TableFill` mock for `ryo_language` tests and benchmarks.
-
-mod builder;
-
-use instrumentation::{Instruments, PointName, point_literal};
-
-use ryo_table::{
-    answer_write::interface::AnswerWriteServicePort as AnswerWrite,
-    column_read::interface::ColumnReadServicePort as ColumnRead,
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{AnswerLocation, CellKind, CellWord, Count, MatchedRows, RowCount, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
-    table_fill::interface::TableFillServicePort as TableFill,
-    table_read::interface::TableReadServicePort as TableRead,
-    table_write::interface::TableWriteServicePort as TableWrite,
-    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
+use instrumentation::{Instruments, PointName};
+use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    AnswerLocation, CellKind, CellWord, Count, DirectSlice, MatchedRows, RowCount, RowNumber,
 };
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_table::tables::types::WorkerShare;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+mod builder;
+
 /// Stable store fill take point name observed by unit tests.
-const POINT_FILL_TAKE: PointName = point_literal(b"store.fill.take");
+const POINT_FILL_TAKE: PointName = instrumentation::point_literal(b"store.fill.take");
 /// Stable store fill column point name observed by unit tests.
-const POINT_FILL_COLUMN: PointName = point_literal(b"store.fill.column");
+const POINT_FILL_COLUMN: PointName = instrumentation::point_literal(b"store.fill.column");
 
 /// Panics loudly with `message` when an unimplemented fake operation or broken invariant is hit.
 pub(crate) fn fail_fake(message: &'static str) -> ! {
@@ -89,8 +87,8 @@ impl ColumnRead for TestCursor<'_> {
             .copied()
             .unwrap_or_else(|| fail_fake("TestCursor::at row out of bounds"))
     }
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
-        ryo_table::table::types::DirectSlice::Translated
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Translated
     }
 }
 
@@ -533,7 +531,7 @@ impl<I: Instruments> StoreFactory for Store<I> {
     where
         Self: 'a,
     {
-        ryo_table::pack_tables::interface::PackTablesServicePort::packed(self, packed)
+        PackTablesServicePort::packed(self, packed)
     }
 
     fn worker(&self, _share: WorkerShare) -> Self {

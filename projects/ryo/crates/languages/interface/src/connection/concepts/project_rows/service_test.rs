@@ -1,14 +1,13 @@
 //! Unit tests for `ProjectFileRows`.
-
+use super::service::ProjectDelivery;
 use super::types::ProjectFileRows;
-use ryo_relations::catalog::types::SourceDependencyRow;
-use ryo_relations::catalog::types::WorkspaceMemberRow;
-use ryo_relations::{
-    catalog::types::Relation,
-    cells::types::FileId,
-    row_writer::interface::Rows,
-    row_writer::types::{Missing, ReportText, RowKind},
-};
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
+use ryo_relations::catalog::types::{Relation, SourceDependencyRow, WorkspaceMemberRow};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Recorded {
@@ -99,9 +98,9 @@ fn drains_rows_and_partials_in_emission_order() {
 }
 
 #[derive(Default, Clone)]
-struct DeliveryProbe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
-impl instrumentation::Instruments for DeliveryProbe {
-    type Start = instrumentation::PointName;
+struct DeliveryProbe(Arc<AtomicUsize>);
+impl Instruments for DeliveryProbe {
+    type Start = PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
         assert_eq!(
             point,
@@ -109,7 +108,7 @@ impl instrumentation::Instruments for DeliveryProbe {
         );
         point
     }
-    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
         assert_eq!(
             start,
             instrumentation::point_literal(b"language.project.delivery")
@@ -119,9 +118,9 @@ impl instrumentation::Instruments for DeliveryProbe {
         };
         assert_eq!(count.name, instrumentation::count_literal(b"entries"));
         assert_eq!(u64::from(count.value), 2);
-        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _previous = self.0.fetch_add(1, Ordering::SeqCst);
     }
-    fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
+    fn outcome(&self, _point: Self::Start, _outcome: OutcomeName) {}
 }
 
 #[test]
@@ -140,10 +139,10 @@ fn validated_delivery_counts_only_nonempty_batches_and_includes_partial_scope() 
         package: FileId::from(9),
     });
     let mut destination = ProjectFileRows::new();
-    super::service::ProjectDelivery::new(&mut destination, &probe).deliver(rows);
-    super::service::ProjectDelivery::new(&mut destination, &probe).deliver(ProjectFileRows::new());
+    ProjectDelivery::new(&mut destination, &probe).deliver(rows);
+    ProjectDelivery::new(&mut destination, &probe).deliver(ProjectFileRows::new());
     destination.drain_into(&mut recorded);
-    assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(probe.0.load(Ordering::SeqCst), 1);
     assert_eq!(
         recorded.events,
         [
@@ -163,13 +162,13 @@ fn delivery_moves_the_batch_and_reuses_a_drained_destination() {
     first.write(row);
     let storage = first.entries.as_ptr();
     let mut destination = ProjectFileRows::new();
-    super::service::ProjectDelivery::new(&mut destination, &instrumentation::Off).deliver(first);
+    ProjectDelivery::new(&mut destination, &Off).deliver(first);
     assert_eq!(destination.entries.as_ptr(), storage);
 
     destination.drain_into(&mut Recorded::default());
     let mut next = ProjectFileRows::new();
     next.write(row);
-    super::service::ProjectDelivery::new(&mut destination, &instrumentation::Off).deliver(next);
+    ProjectDelivery::new(&mut destination, &Off).deliver(next);
     assert_eq!(destination.entries.as_ptr(), storage);
     assert_eq!(destination.entries.len(), 1);
 }
@@ -186,13 +185,13 @@ fn delivery_counts_each_compact_row_and_keeps_partial_reports_in_order() {
     let probe = DeliveryProbe::default();
     let mut destination = ProjectFileRows::new();
     destination.write(row(1));
-    super::service::ProjectDelivery::new(&mut destination, &probe).deliver(batch);
+    ProjectDelivery::new(&mut destination, &probe).deliver(batch);
     let mut expected = ProjectFileRows::new();
     expected.write(row(1));
     expected.write(row(2));
     expected.write(row(3));
     assert_eq!(destination, expected);
-    assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(probe.0.load(Ordering::SeqCst), 1);
     Rows::<SourceDependencyRow>::partial(&mut destination, ReportText::from("gap"), Missing::Any);
     destination.write(row(4));
     let mut recorded = Recorded::default();

@@ -1,17 +1,21 @@
 //! Private helpers finishing an element table: interning decoded node values and naming kinds/fields.
-
 use crate::author::concepts::element_reads::interface::ElementReads as _;
-use crate::author::concepts::element_reads::service::{ElementReadsService, set_number};
+use crate::author::concepts::element_reads::service as element_reads;
+use crate::author::concepts::element_reads::service::ElementReadsService;
 use crate::author::concepts::element_reads::types::{
     CompletionEngine, ElementCompletion, Elements, KindSum,
 };
 use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-use crate::author::concepts::symbol_table::service::{SymbolTableService, hash_of_symbol};
+use crate::author::concepts::symbol_table::service as symbol_table;
+use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_relations::{cells::types::FileId, terms::types::Symbol};
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{Count, NameText};
-use ryo_tree::tree_read::types::{FieldCode, KindBits};
+use ryo_tree::tree_read::types::{FieldCode, Flags, KindBits};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Mixing constant combining a kind's code and spelling hash into the vocabulary checksum.
 const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -49,7 +53,7 @@ fn intern_decoded_from(
     from: Count,
 ) {
     let count = elements.inner().engine.decoded.len();
-    let token_bit = u16::from(ryo_tree::tree_read::types::Flags::TOKEN);
+    let token_bit = u16::from(Flags::TOKEN);
     for at in usize::from(from)..count {
         let Some(decoded) = elements.inner().engine.decoded.get(at).copied() else {
             break;
@@ -71,7 +75,7 @@ fn intern_decoded_from(
             continue;
         };
         let interned = SymbolTableService.intern_derived(symbols, source, NameText::from(value));
-        set_number(&mut elements.inner_mut().text, decoded.element, interned);
+        element_reads::set_number(&mut elements.inner_mut().text, decoded.element, interned);
     }
 }
 
@@ -84,7 +88,8 @@ pub(super) fn name_kind(
     let at = usize::from(u16::from(kind));
     let engine = completion.engine_mut();
     let symbol = SymbolTableService.vocabulary_symbol(engine.symbols, engine.source, kind, name);
-    let named = hash_of_symbol(engine.symbols.engine(), symbol).map_or(0_u64, u64::from);
+    let named =
+        symbol_table::hash_of_symbol(engine.symbols.engine(), symbol).map_or(0_u64, u64::from);
     let table = &mut engine.elements.inner_mut().engine;
     if table.names.len() <= at {
         table
@@ -124,27 +129,21 @@ pub(super) fn name_field(
 
 /// Record author operations offered to a selecting observer, rejecting ordinary nested spans.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct LeafLog(
-    pub(crate) std::sync::Arc<std::sync::Mutex<Vec<instrumentation::PointName>>>,
-);
+pub(crate) struct LeafLog(pub(crate) Arc<Mutex<Vec<PointName>>>);
 
-impl instrumentation::Instruments for LeafLog {
+impl Instruments for LeafLog {
     type Start = ();
-    fn enter(&self, _point: instrumentation::PointName) {
+    fn enter(&self, _point: PointName) {
         panic!("unexpected unconditional author clock")
     }
-    fn leave(&self, (): Self::Start, _counts: &[instrumentation::MeasurementCount]) {
+    fn leave(&self, (): Self::Start, _counts: &[MeasurementCount]) {
         panic!("unexpected unconditional author completion")
     }
-    fn outcome(&self, _point: instrumentation::PointName, _outcome: instrumentation::OutcomeName) {}
-    fn measure_leaf<T>(
-        &self,
-        point: instrumentation::PointName,
-        operation: impl FnOnce() -> T,
-    ) -> T {
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
         self.0
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .push(point);
         operation()
     }

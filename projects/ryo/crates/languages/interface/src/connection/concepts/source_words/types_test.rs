@@ -1,8 +1,8 @@
 //! Unit tests for `SourceWords` and `IdentifierTest`.
-
 use super::interface::IdentifierTest;
 use super::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{DeclaredColumn, Spelling, WordForm};
+use ryo_relations::catalog::types::NameRef;
 use ryo_table::table::types::NameText;
 
 struct AlphaIdentifier;
@@ -26,8 +26,8 @@ impl IdentifierTest for AlphaIdentifier {
 fn source_words_formats_and_classifies() {
     static TESTER: AlphaIdentifier = AlphaIdentifier;
     static COLUMNS: &[DeclaredColumn] = &[DeclaredColumn {
-        relation: ryo_relations::catalog::types::NameRef::literal("defines"),
-        column: ryo_relations::catalog::types::NameRef::literal("name"),
+        relation: NameRef::literal("defines"),
+        column: NameRef::literal("name"),
         spelling: Spelling::Whole,
     }];
 

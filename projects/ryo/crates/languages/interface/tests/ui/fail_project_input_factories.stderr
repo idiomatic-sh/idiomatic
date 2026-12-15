@@ -1,7 +1,7 @@
 error[E0603]: module `factory` is private
- --> tests/ui/fail_project_input_factories.rs:4:57
+ --> tests/ui/fail_project_input_factories.rs:5:57
   |
-4 |     let _files = ryo_language::author::concepts::files::factory::new(instrumentation::Off);
+5 |     let _files = ryo_language::author::concepts::files::factory::new(Off);
   |                                                         ^^^^^^^  --- function `new` is not publicly re-exported
   |                                                         |
   |                                                         private module
@@ -13,9 +13,9 @@ note: the module `factory` is defined here
   | ^^^^^^^^^^^^^^^^^^^^^^
 
 error[E0603]: module `factory` is private
- --> tests/ui/fail_project_input_factories.rs:6:58
+ --> tests/ui/fail_project_input_factories.rs:7:58
   |
-6 |         ryo_language::author::concepts::project_context::factory::new(instrumentation::Off);
+7 |         ryo_language::author::concepts::project_context::factory::new(Off);
   |                                                          ^^^^^^^  --- function `new` is not publicly re-exported
   |                                                          |
   |                                                          private module
@@ -27,9 +27,9 @@ note: the module `factory` is defined here
   | ^^^^^^^^^^^^^^^^^^^^^^
 
 error[E0603]: module `service` is private
- --> tests/ui/fail_project_input_factories.rs:8:48
+ --> tests/ui/fail_project_input_factories.rs:9:48
   |
-8 |         ryo_language::author::concepts::files::service::FilesService::new(instrumentation::Off);
+9 |         ryo_language::author::concepts::files::service::FilesService::new(Off);
   |                                                ^^^^^^^  ------------ struct `FilesService` is not publicly re-exported
   |                                                |
   |                                                private module
@@ -41,9 +41,9 @@ note: the module `service` is defined here
   | ^^^^^^^^^^^
 
 error[E0624]: associated function `new` is private
- --> tests/ui/fail_project_input_factories.rs:8:71
+ --> tests/ui/fail_project_input_factories.rs:9:71
   |
-8 |         ryo_language::author::concepts::files::service::FilesService::new(instrumentation::Off);
+9 |         ryo_language::author::concepts::files::service::FilesService::new(Off);
   |                                                                       ^^^ private associated function
   |
  ::: src/author/concepts/files/service.rs

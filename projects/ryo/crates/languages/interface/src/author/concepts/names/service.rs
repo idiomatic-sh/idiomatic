@@ -1,11 +1,14 @@
 //! Stateless service implementing `Names` composite name building.
-
 use super::interface::Names;
 use super::types::NameStart;
-use crate::author::concepts::symbol_table::service::{bytes_of, hash_of, insert_name};
+use crate::author::concepts::symbol_table::service as symbol_table;
 use crate::author::concepts::symbol_table::types::{SymbolStorage, Symbols, SymbolsEngine};
 use crate::author::types::{ByteSlice, Bytes};
-use ryo_relations::{cells::types::NamePlace, terms::types::Symbol};
+use instrumentation::{Instruments, PointName};
+use ryo_relations::cells::types::NamePlace;
+#[cfg(test)]
+use ryo_relations::cells::types::{FileId, Name, Origin, PlaceNumber, WorkerNumber};
+use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
 
 impl NameStart {
@@ -28,12 +31,12 @@ pub struct NamesService;
 
 /// Complete a composite name on the worker that requested its spelling.
 #[derive(Debug)]
-pub struct NameCompletionService<'i, I: instrumentation::Instruments> {
+pub struct NameCompletionService<'i, I: Instruments> {
     /// Borrowed from the current writer.
     instruments: &'i I,
 }
 
-impl<'i, I: instrumentation::Instruments> NameCompletionService<'i, I> {
+impl<'i, I: Instruments> NameCompletionService<'i, I> {
     /// Bind composite name completion to this worker.
     #[must_use = "use the bound service to complete the pending name"]
     pub const fn new(instruments: &'i I) -> Self {
@@ -49,7 +52,7 @@ impl<'i, I: instrumentation::Instruments> NameCompletionService<'i, I> {
         from: NameStart,
     ) -> Symbol {
         self.instruments.measure_leaf(
-            instrumentation::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(NameCompletionService.end_name)
@@ -77,13 +80,13 @@ impl Names for NamesService {
                 .get(start_index..)
                 .unwrap_or_default(),
         );
-        let hash = hash_of(text);
+        let hash = symbol_table::hash_of(text);
         let found = {
             let known: &SymbolsEngine = engine;
             known
                 .index
                 .find(u64::from(hash), |symbol| {
-                    bytes_of(known, source, *symbol) == Some(text)
+                    symbol_table::bytes_of(known, source, *symbol) == Some(text)
                 })
                 .copied()
         };
@@ -96,7 +99,7 @@ impl Names for NamesService {
             start: Offset::from(u32::try_from(start_index).unwrap_or(u32::MAX)),
             end: Offset::from(u32::try_from(end_len).unwrap_or(u32::MAX)),
         };
-        insert_name(engine, place, hash, SymbolStorage::Derived)
+        symbol_table::insert_name(engine, place, hash, SymbolStorage::Derived)
     }
 
     fn name_count(&self, symbols: &Symbols) -> Count {
@@ -158,17 +161,14 @@ pub(crate) fn name_of(
     symbols: &Symbols,
     source: ByteSlice<'_>,
     symbol: Symbol,
-    file: ryo_relations::cells::types::FileId,
-    worker: ryo_relations::cells::types::WorkerNumber,
+    file: FileId,
+    worker: WorkerNumber,
     arena: &mut Bytes,
     places: &mut Vec<NamePlace>,
-) -> Option<ryo_relations::cells::types::Name> {
-    use crate::author::concepts::symbol_table::service::hash_of_symbol;
-    use ryo_relations::cells::types::{Name, Origin, PlaceNumber};
-
+) -> Option<Name> {
     let engine = symbols.engine();
-    let bytes = bytes_of(engine, source, symbol)?;
-    let hash = hash_of_symbol(engine, symbol)?;
+    let bytes = symbol_table::bytes_of(engine, source, symbol)?;
+    let hash = symbol_table::hash_of_symbol(engine, symbol)?;
     let Ok(number) = u32::try_from(places.len()) else {
         return None;
     };

@@ -1,6 +1,12 @@
 //! crate_private_file_model: the compiler accepts this.
 
 mod private_language {
+    use ryo_language::{
+        EntryObservation, FileColumns, FileNotes, NamedFills, NoPerFileProject, NoSyntaxRenderer,
+        ObservedEntries, PerFileHandle, ProjectEntrySource, TableFill, TreeRead,
+    };
+    use ryo_table::row_lookup::types::IndexSpare;
+    use ryo_table::table::interface::TableServicePort as _;
     use instrumentation::Off;
     use ryo_language::project::interface::ProjectUseCase;
     use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
@@ -11,7 +17,7 @@ mod private_language {
         ParseConfigurationIdentity, ParsedVisitServicePort, PrimaryFileRole, ProjectError,
         ProjectRequest, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath,
         SourceWords, Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError,
-        WalkRequest, WalkVocabulary, absent,
+        WalkRequest, WalkVocabulary,
     };
 
     macro_rules! no_manifests {
@@ -22,23 +28,23 @@ mod private_language {
         ) => {
             $(
                 fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
-                    absent(AbsenceCause::NoManifests)
+                    ryo_language::absent(AbsenceCause::NoManifests)
                 }
             )*
         };
     }
 
     struct HiddenFileModel<'f> {
-        _tree: &'f ryo_language::FileColumns,
+        _tree: &'f FileColumns,
     }
 
     struct HiddenWalk;
 
     impl Fillers for HiddenWalk {
-        type Instruments = instrumentation::Off;
-        fn instruments(&self) -> &Self::Instruments { &instrumentation::Off }
+        type Instruments = Off;
+        fn instruments(&self) -> &Self::Instruments { &Off }
         type File<'f> = HiddenFileModel<'f>;
-        type Renderer = ryo_language::NoSyntaxRenderer;
+        type Renderer = NoSyntaxRenderer;
 
         ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -57,15 +63,15 @@ mod private_language {
             FillCompleteness::Complete
         }
 
-        fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+        fn named<Sink>() -> NamedFills<Self, Sink>
         where
-            Sink: ryo_language::TableFill + ?Sized,
+            Sink: TableFill + ?Sized,
         {
-            ryo_language::NamedFills::Unsupported
+            NamedFills::Unsupported
         }
 
-        fn notes() -> ryo_language::FileNotes<Self> {
-            ryo_language::FileNotes::Absent
+        fn notes() -> FileNotes<Self> {
+            FileNotes::Absent
         }
 
         fn spells(&self, _: KindBits) -> TextCarriage {
@@ -90,7 +96,7 @@ mod private_language {
     }
 
     impl WalkProviderServicePort for HiddenWalk {
-        type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+        type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
             &'a Self,
             &'a mut Tree,
             &'a mut Self::Scratch,
@@ -138,7 +144,7 @@ mod private_language {
         }
     }
 
-    impl<Tree: ryo_language::TreeRead,V: ParsedVisitServicePort<HiddenWalk>> WalkUseCase
+    impl<Tree: TreeRead,V: ParsedVisitServicePort<HiddenWalk>> WalkUseCase
         for WalkUseCaseImpl<(
             &HiddenWalk,
             &mut Tree,
@@ -156,12 +162,12 @@ mod private_language {
     impl ProjectUseCase for HiddenProject {
         type Derived = ();
 
-        type PerFile = ryo_language::NoPerFileProject;
+        type PerFile = NoPerFileProject;
 
-        fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] { observed.as_slice() }
+        fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] { observed.as_slice() }
 
-        fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
-            ryo_language::PerFileHandle::Unsupported
+        fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+            PerFileHandle::Unsupported
         }
 
         fn manifests(&self) -> &'static [ManifestName] {
@@ -172,8 +178,8 @@ mod private_language {
             PrimaryFileRole::Source
         }
 
-        fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
-            ryo_language::ProjectEntrySource::Absent
+        fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+            ProjectEntrySource::Absent
         }
 
         fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
@@ -184,8 +190,7 @@ mod private_language {
     }
 
     pub fn connection() -> LanguageConnection {
-        use ryo_table::table::interface::TableServicePort as _;
-        let tables = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+        let tables = ryo_table::factory::new(Off, IndexSpare::default());
         let trees = ryo_tree::factory::new(Off, tables.row_lookup());
         ryo_language::link!(
             "private-model",

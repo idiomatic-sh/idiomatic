@@ -1,5 +1,4 @@
 //! Unit tests for `LinkedProject` storage helpers and `Debug`.
-
 use super::types::LinkedProject;
 use crate::author::types::{ManifestName, PrimaryFileRole, SourcePath};
 use crate::connection::concepts::manifest::types::{
@@ -7,8 +6,13 @@ use crate::connection::concepts::manifest::types::{
 };
 use crate::connection::errors::ProjectError;
 use crate::project::interface::{NoPerFileProject, ProjectUseCase};
-use crate::project::service::absent;
-use instrumentation::Off;
+use crate::project::service as project;
+use crate::{EntryObservation, ObservedEntries, PerFileHandle, ProjectEntrySource};
+use instrumentation::{Instruments, Off};
+use ryo_relations::catalog::types::{
+    AnalyzedSource, FilePackage, ManifestDiagnostic, ModuleIdentity, PackageDependency,
+    ProjectNamespaceMembership, SourceDependency, WorkspaceMember,
+};
 use ryo_relations::terms::types::AbsenceCause;
 
 struct EmptyProjectUseCase;
@@ -16,15 +20,12 @@ struct EmptyProjectUseCase;
 impl ProjectUseCase for EmptyProjectUseCase {
     type Derived = ();
     type PerFile = NoPerFileProject;
-    fn receipt<'a>(
-        &'a self,
-        observed: &'a crate::ObservedEntries,
-    ) -> &'a [crate::EntryObservation] {
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
         observed.as_slice()
     }
 
-    fn per_file(&self) -> crate::PerFileHandle<'_, Self::PerFile> {
-        crate::PerFileHandle::Unsupported
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Unsupported
     }
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -32,77 +33,61 @@ impl ProjectUseCase for EmptyProjectUseCase {
     fn primary_role(&self, _: SourcePath<'_>) -> PrimaryFileRole {
         PrimaryFileRole::Source
     }
-    fn entry_source(&self) -> crate::ProjectEntrySource<'_, Self> {
-        crate::ProjectEntrySource::Absent
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Absent
     }
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
         Ok(Resolved::default())
     }
-    fn package_dependency<Worker>(
-        &self,
-    ) -> Support<ManifestReader<ryo_relations::catalog::types::PackageDependency, (), Worker>>
+    fn package_dependency<Worker>(&self) -> Support<ManifestReader<PackageDependency, (), Worker>>
     where
-        Worker: instrumentation::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        project::absent(AbsenceCause::NoManifests)
     }
-    fn workspace_member<Worker>(
-        &self,
-    ) -> Support<ManifestReader<ryo_relations::catalog::types::WorkspaceMember, (), Worker>>
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, (), Worker>>
     where
-        Worker: instrumentation::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        project::absent(AbsenceCause::NoManifests)
     }
-    fn source_dependency<Worker>(
-        &self,
-    ) -> Support<ManifestReader<ryo_relations::catalog::types::SourceDependency, (), Worker>>
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, (), Worker>>
     where
-        Worker: instrumentation::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        project::absent(AbsenceCause::NoManifests)
     }
-    fn analyzed_source<Worker>(
-        &self,
-    ) -> Support<ManifestReader<ryo_relations::catalog::types::AnalyzedSource, (), Worker>>
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, (), Worker>>
     where
-        Worker: instrumentation::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        project::absent(AbsenceCause::NoManifests)
     }
-    fn file_package<Worker>(
-        &self,
-    ) -> Support<ManifestReader<ryo_relations::catalog::types::FilePackage, (), Worker>>
+    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, (), Worker>>
     where
-        Worker: instrumentation::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        project::absent(AbsenceCause::NoManifests)
     }
-    fn module_identity<Worker>(
-        &self,
-    ) -> Support<ManifestReader<ryo_relations::catalog::types::ModuleIdentity, (), Worker>>
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, (), Worker>>
     where
-        Worker: instrumentation::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        project::absent(AbsenceCause::NoManifests)
     }
     fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<
-        ManifestReader<ryo_relations::catalog::types::ProjectNamespaceMembership, (), Worker>,
-    >
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, (), Worker>>
     where
-        Worker: instrumentation::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        project::absent(AbsenceCause::NoManifests)
     }
-    fn manifest_diagnostic<Worker>(
-        &self,
-    ) -> Support<ManifestReader<ryo_relations::catalog::types::ManifestDiagnostic, (), Worker>>
+    fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ManifestDiagnostic, (), Worker>>
     where
-        Worker: instrumentation::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        project::absent(AbsenceCause::NoManifests)
     }
 }
 

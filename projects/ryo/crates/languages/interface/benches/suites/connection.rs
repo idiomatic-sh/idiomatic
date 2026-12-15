@@ -1,34 +1,42 @@
 //! Replay and synthetic growth workloads for `connection`.
-
 use crate::connection_fake::{
     ConnFileState, ConnProject, ConnTokenLinkFill, ConnWalk, MANIFEST_NAMES, NAMED_SCHEMA,
-    STATIC_FIXED_NAMES,
+    Registration, STATIC_FIXED_NAMES, SyntaxErrorCounter,
 };
-use crate::language_capture::{LanguageFixture, check_operation_count, decode_capture};
-use crate::store_table::open_worker;
+use crate::language_capture::LanguageFixture;
+use crate::store_table::{PreparedShape, Store, TestTable};
+use crate::{connection_fake, language_capture, store_table};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::{
-    AbsenceCause, Bytes, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet,
-    Connection as _, ConnectionService, Coverage, Demand, Dictionaries as _, FactAnswer,
-    FactSource as _, FileCompleteness, FileId, FileNote, FilePath, FileRows, Fill,
-    FillCompleteness, Fillers, FixedNames, FixedWord, GivenProjectInventory, KindBits,
-    LanguageNumber, LanguagePort as _, LanguagePortService, LanguageRegistration, Languages,
-    ManifestFile, ManifestReading, ManifestText, NameText, NamedRequest, ObservedEntries,
-    OrdinaryRegistration, Position, ProjectFileRows, ProjectSearchScope, ProjectToRead, Relation,
-    RenderContext, RenderOutcome, RenderRequest, Repository, RootPath, Rows, Symbols,
-    SyntaxCompleteness, TextCarriage, TokenLinkRow, WalkVocabulary, link,
+    AbsenceCause, AnalyzedSourceRow, Bytes, CellKind, CellWord, Cells as _, CellsService,
+    ColumnNumber, ColumnSet, Connection as _, ConnectionService, Coverage, Demand,
+    DiagnosticRows as _, DiagnosticRowsService, Dictionaries, Expansions, FactAnswer,
+    FactSource as _, FileCompleteness, FileDiagnostics, FileId, FileNote, FileNotes, FilePath,
+    FileRows, FileTrees, Fill, FillCompleteness, FillExtent, Fillers, FixedNames, FixedWord,
+    GivenProjectInventory, KeyedFillDispatch, KindBits, LanguageConnection, LanguageNumber,
+    LanguagePort as _, LanguagePortService, LanguageRegistration, Languages, ManifestFile,
+    ManifestReading, ManifestText, NameText, NamedFills, NamedRequest, ObservedEntries,
+    OptionalCapability, OrdinaryRegistration, ParseConfigurationIdentity, Position,
+    PrimaryFileRole, ProjectFileRows, ProjectSearchScope, ProjectToRead, ProjectUse, Recognition,
+    RegistrationServicePort, Relation, RenderContext, RenderOutcome, RenderRequest, Repository,
+    RootPath, Rows, SourcePath, SymbolTableService, Symbols, SyntaxCompleteness, TableFill,
+    TextCarriage, TokenLinkRow, WalkVocabulary, link,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_symbols::{
-    intern::types::Dictionary,
-    lookup::types::{FrozenDictionary, TextBytes},
+use ryo_relations::description::types::KindVocabularies;
+use ryo_replay::{
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
 };
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as _,
-};
-use std::hint::black_box;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::types::RowNumber;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use std::hint;
+
 /// Generates absent filler bodies for every relation except `token_link`.
 macro_rules! conn_no_filler_unless_token_link {
     (token_link $($rest:tt)*) => {};
@@ -44,7 +52,7 @@ macro_rules! conn_no_fillers_except_token_link {
     };
 }
 
-impl<I: Instruments, D: ryo_language::Dictionaries> Fillers for ConnWalk<I, D> {
+impl<I: Instruments, D: Dictionaries> Fillers for ConnWalk<I, D> {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
         &self.0
@@ -61,7 +69,7 @@ impl<I: Instruments, D: ryo_language::Dictionaries> Fillers for ConnWalk<I, D> {
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ryo_language::KeyedFillDispatch::filled_keyed(
+        KeyedFillDispatch::filled_keyed(
             &ConnTokenLinkFill {
                 instruments: &self.0,
             },
@@ -91,11 +99,11 @@ impl<I: Instruments, D: ryo_language::Dictionaries> Fillers for ConnWalk<I, D> {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Provider(|worker, file, request, out| {
+        NamedFills::Provider(|worker, file, request, out| {
             let mut replies = Vec::with_capacity(request.relations.len());
             let file_word = CellWord::from(u64::from(u32::from(file.file)));
             for (schema, sink) in request.relations.iter().zip(out.iter_mut()) {
@@ -126,8 +134,8 @@ impl<I: Instruments, D: ryo_language::Dictionaries> Fillers for ConnWalk<I, D> {
         })
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
     fn spells(&self, _kind: KindBits) -> TextCarriage {
@@ -139,16 +147,12 @@ impl<I: Instruments, D: ryo_language::Dictionaries> Fillers for ConnWalk<I, D> {
     }
 }
 
-use crate::connection_fake::{
-    SyntaxErrorCounter, build_diagnostic_tree, named_shape, token_link_shape,
-};
-
 /// Prepared state for one `ConnectionReplay` iteration.
 pub(crate) struct ConnectionPrepared<I: Instruments, D, T> {
     /// Lookup factory configured by the selected kit.
     trees: T,
     /// Diagnostic operation bound before measurement.
-    diagnostics: ryo_language::DiagnosticRowsService<I, D>,
+    diagnostics: DiagnosticRowsService<I, D>,
     /// Connection worker and its dictionary operations.
     worker: ConnWalk<I, D>,
     /// Decoded corpus fixture.
@@ -183,8 +187,8 @@ pub(crate) struct ConnectionObserved {
 /// Replay `ConnectionService`, `FactSource`, `fills!`, `link!`, and `LanguagePort` across all four corpora.
 pub(crate) struct ConnectionReplay;
 
-impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>, T: ryo_language::FileTrees>
-    ReplayCase<I, (I, D, T)> for ConnectionReplay
+impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees> ReplayCase<I, (I, D, T)>
+    for ConnectionReplay
 {
     const OPERATION: OperationId = OperationId::new("language.connection.fill_and_read");
     type Prepared = ConnectionPrepared<I, D, T>;
@@ -195,8 +199,8 @@ impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>, T: ryo_lang
         capture: &Capture,
         (kit, dictionaries, trees): (I, D, T),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = decode_capture(capture)?;
-        check_operation_count(
+        let fixture = language_capture::decode_capture(capture)?;
+        language_capture::check_operation_count(
             capture,
             <Self as ReplayCase<I, (I, D, T)>>::OPERATION,
             fixture.files.len(),
@@ -209,7 +213,7 @@ impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>, T: ryo_lang
                 .map_err(|error| ReplayError::new(format!("file index overflow {error}")))?;
             Rows::write(
                 &mut project_rows,
-                ryo_language::AnalyzedSourceRow {
+                AnalyzedSourceRow {
                     path: FileId::from(id),
                 },
             );
@@ -230,10 +234,7 @@ impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>, T: ryo_lang
             prepared: ConnectionPrepared {
                 trees,
                 fixture,
-                diagnostics: ryo_language::DiagnosticRowsService::new(
-                    kit.clone(),
-                    dictionaries.clone(),
-                ),
+                diagnostics: DiagnosticRowsService::new(kit.clone(), dictionaries.clone()),
                 worker: ConnWalk(kit.clone(), dictionaries),
                 kit,
             },
@@ -321,17 +322,14 @@ fn check_fixed_names(count: usize) -> u64 {
     fixed_checked
 }
 
-impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>, T: ryo_language::FileTrees>
-    ConnectionPrepared<I, D, T>
-{
+impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees> ConnectionPrepared<I, D, T> {
     /// Runs the full connection workload on a fresh worker thread with local pooled mock tables.
     fn run_connection_batch(&self) -> ConnectionObserved {
-        use ryo_language::DiagnosticRows as _;
         let fixture = &self.fixture;
         let dictionaries = &self.worker.1;
-        let mut store = open_worker(Off);
-        let link_shape = store.prepare(&token_link_shape());
-        let named_prepared = store.prepare(&named_shape());
+        let mut store = store_table::open_worker(Off);
+        let link_shape = store.prepare(&connection_fake::token_link_shape());
+        let named_prepared = store.prepare(&connection_fake::named_shape());
 
         let mut observed = ConnectionObserved {
             fixed_checked: check_fixed_names(fixture.fixed_names.len()),
@@ -347,9 +345,13 @@ impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>, T: ryo_lang
 
         for (idx, file) in fixture.files.iter().enumerate() {
             let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
-            let tree = build_diagnostic_tree(&self.trees, &file.events, fixture.vocab_kinds);
+            let tree = connection_fake::build_diagnostic_tree(
+                &self.trees,
+                &file.events,
+                fixture.vocab_kinds,
+            );
             self.diagnostics.syntax_error_rows(
-                ryo_language::FileDiagnostics::from(tree.as_ref()),
+                FileDiagnostics::from(tree.as_ref()),
                 file_id,
                 &mut words,
                 &mut diag_counter,
@@ -442,11 +444,11 @@ impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>, T: ryo_lang
         let kit = &self.kit;
         let Ok(connection) = link!(
             "bench-lang",
-            walk: crate::connection_fake::ConnFactory(kit.clone(),self.worker.1.clone()),
+            walk: connection_fake::ConnFactory(kit.clone(),self.worker.1.clone()),
             project: ConnProject,
             dictionaries: self.worker.1.clone(),
             instruments: kit.clone(),
-            register: &mut OrdinaryRegistration(ryo_language::SymbolTableService,self.trees.clone()),
+            register: &mut OrdinaryRegistration(SymbolTableService,self.trees.clone()),
         ) else {
             return (0_u64, false);
         };
@@ -542,9 +544,9 @@ impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>, T: ryo_lang
 /// Divan growth workload timing `ConnectionService::file_source` `fill` + `named` over `count` rows
 /// backed by local pooled mock tables.
 pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
-    let mut store = open_worker(Off);
-    let link_shape = store.prepare(&token_link_shape());
-    let named_prepared = store.prepare(&named_shape());
+    let mut store = store_table::open_worker(Off);
+    let link_shape = store.prepare(&connection_fake::token_link_shape());
+    let named_prepared = store.prepare(&connection_fake::named_shape());
     let row_count = usize::try_from(count).unwrap_or(usize::MAX);
     let links: Vec<(u32, u32)> = (0_u32..count)
         .map(|idx| (idx, idx.saturating_add(1_u32)))
@@ -583,14 +585,10 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
             let table = store.bound(&slot);
             usize::from(store.read(&table).rows())
         });
-        let _observed = black_box((filled, named));
+        let _observed = hint::black_box((filled, named));
     });
 }
 
-use ryo_replay::{ComponentKit, RecordingKit};
-
-use crate::store_table::{PreparedShape, Store, TestTable};
-use ryo_table::table::{errors::TableError, types::RowNumber};
 /// Replay one column demand on the second file, whose node IDs have a nonzero file half.
 pub(crate) struct FillReplay;
 /// Prepared file, word storage, demand and worker kit.
@@ -602,7 +600,7 @@ pub(crate) struct FillInput<D>(
     Store<Off>,
     PreparedShape,
 );
-impl<D: ryo_language::Dictionaries> ReplayCase<RecordingKit, (ComponentKit, D)> for FillReplay {
+impl<D: Dictionaries> ReplayCase<RecordingKit, (ComponentKit, D)> for FillReplay {
     const OPERATION: OperationId = OperationId::new("language.fill.token_link");
     type Prepared = FillInput<D>;
     type Expected = Vec<Vec<u64>>;
@@ -631,7 +629,7 @@ impl<D: ryo_language::Dictionaries> ReplayCase<RecordingKit, (ComponentKit, D)> 
     {
         checks.check(
             "fill-extent",
-            (actual.0 == FactAnswer::Answered(ryo_language::FillExtent::Asked))
+            (actual.0 == FactAnswer::Answered(FillExtent::Asked))
                 .then_some(())
                 .ok_or_else(|| ReplayError::new("unexpected token-link fill extent")),
         );
@@ -657,7 +655,7 @@ impl<D: ryo_language::Dictionaries> ReplayCase<RecordingKit, (ComponentKit, D)> 
     }
 }
 
-impl<D: ryo_language::Dictionaries> FillInput<D> {
+impl<D: Dictionaries> FillInput<D> {
     /// Prepare the same file demand with the selected production owner.
     fn prepare(
         operation: OperationId,
@@ -665,8 +663,8 @@ impl<D: ryo_language::Dictionaries> FillInput<D> {
         kit: ComponentKit,
         dictionaries: D,
     ) -> Result<Preparation<Self, Vec<Vec<u64>>>, ReplayError> {
-        check_operation_count(capture, operation, 1)?;
-        let file = decode_capture(capture)?
+        language_capture::check_operation_count(capture, operation, 1)?;
+        let file = language_capture::decode_capture(capture)?
             .files
             .into_iter()
             .nth(1)
@@ -699,8 +697,8 @@ impl<D: ryo_language::Dictionaries> FillInput<D> {
         let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0)])));
 
         let words = dictionaries.layer(&FrozenDictionary::default());
-        let mut store = open_worker(Off);
-        let shape = store.prepare(&token_link_shape());
+        let mut store = store_table::open_worker(Off);
+        let shape = store.prepare(&connection_fake::token_link_shape());
         Ok(Preparation {
             prepared: FillInput(
                 state,
@@ -717,7 +715,7 @@ impl<D: ryo_language::Dictionaries> FillInput<D> {
 
 /// Measure only publication of the written relation columns.
 pub(crate) struct ColumnReplay;
-impl<D: ryo_language::Dictionaries> ReplayCase<RecordingKit, (ComponentKit, D)> for ColumnReplay {
+impl<D: Dictionaries> ReplayCase<RecordingKit, (ComponentKit, D)> for ColumnReplay {
     const OPERATION: OperationId = OperationId::new("language.columns.submit");
     type Prepared = FillInput<D>;
     type Expected = Vec<Vec<u64>>;
@@ -747,24 +745,24 @@ impl<D: ryo_language::Dictionaries> ReplayCase<RecordingKit, (ComponentKit, D)> 
 }
 
 /// Check the linked contract through the public reader and project interfaces.
-fn linked_declarations(connection: &ryo_language::LanguageConnection) -> bool {
+fn linked_declarations(connection: &LanguageConnection) -> bool {
     let walk = connection.walk();
-    let path = ryo_language::SourcePath::from("Cargo.toml");
+    let path = SourcePath::from("Cargo.toml");
     walk.vocabulary() == WalkVocabulary::default()
         && usize::from(walk.kind_count()) == 4
         && walk.spells(KindBits::from(1)) == TextCarriage::Carries
-        && walk.configuration_identity() == ryo_language::ParseConfigurationIdentity::default()
-        && walk.includes_expansions(Relation::TokenLink) == ryo_language::Expansions::Excluded
+        && walk.configuration_identity() == ParseConfigurationIdentity::default()
+        && walk.includes_expansions(Relation::TokenLink) == Expansions::Excluded
         && walk.named_declarations() == std::slice::from_ref(&NAMED_SCHEMA)
-        && walk.recognizes(path) == ryo_language::Recognition::Reads
+        && walk.recognizes(path) == Recognition::Reads
         && walk.skips().is_empty()
         && walk.unknown_reasons().is_empty()
         && matches!(walk.source_words(), ryo_language::SourceWords::Undeclared)
-        && walk.uses_project() == ryo_language::ProjectUse::Ignores
+        && walk.uses_project() == ProjectUse::Ignores
         && walk
             .capabilities()
-            .contains(&ryo_language::OptionalCapability::Identifier)
-        && connection.project().primary_role(path) == ryo_language::PrimaryFileRole::Configuration
+            .contains(&OptionalCapability::Identifier)
+        && connection.project().primary_role(path) == PrimaryFileRole::Configuration
 }
 
 /// Export the linked grammars once for a pinned registration, independent of file contents.
@@ -777,13 +775,13 @@ impl<const SINGLE: bool> ReplayCase<RecordingKit> for LinkedVocabularyReplay<SIN
     });
     type Prepared = LanguagePortService<ComponentKit>;
     type Expected = String;
-    type Output<'a> = ryo_relations::description::types::KindVocabularies;
+    type Output<'a> = KindVocabularies;
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
-        crate::connection_fake::linked_grammars::<SINGLE>(capture, &kit)
+        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
+        connection_fake::linked_grammars::<SINGLE>(capture, &kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         state.kind_vocabularies()
@@ -792,7 +790,7 @@ impl<const SINGLE: bool> ReplayCase<RecordingKit> for LinkedVocabularyReplay<SIN
     where
         Self::Prepared: 'a,
     {
-        let lines = crate::connection_fake::grammar_lines(actual);
+        let lines = connection_fake::grammar_lines(actual);
         checks.check(
             "ordered-grammars",
             lines
@@ -807,33 +805,33 @@ impl<const SINGLE: bool> ReplayCase<RecordingKit> for LinkedVocabularyReplay<SIN
 
 /// Install one numbered walk and its project engine before any file is opened.
 pub(crate) struct RegistrationReplay;
-impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language::FileTrees>
+impl<D: Dictionaries<Instruments = ComponentKit>, T: FileTrees>
     ReplayCase<RecordingKit, (ComponentKit, D, T)> for RegistrationReplay
 {
     const OPERATION: OperationId = OperationId::new("language.connection.register");
-    type Prepared = Option<crate::connection_fake::Registration<D, T>>;
+    type Prepared = Option<Registration<D, T>>;
     type Expected = String;
-    type Output<'a> = Option<ryo_language::LanguageConnection>;
+    type Output<'a> = Option<LanguageConnection>;
     fn prepare(
         capture: &Capture,
         (kit, dictionaries, trees): (ComponentKit, D, T),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(
+        language_capture::check_operation_count(
             capture,
             <Self as ReplayCase<RecordingKit, (ComponentKit, D, T)>>::OPERATION,
             1,
         )?;
-        crate::connection_fake::registration(trees, capture, kit, dictionaries)
+        connection_fake::registration(trees, capture, kit, dictionaries)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (trees, name, build, walk, project) = state.take()?;
-        let mut registrar = OrdinaryRegistration(ryo_language::SymbolTableService, trees);
+        let mut registrar = OrdinaryRegistration(SymbolTableService, trees);
         let inputs = (&mut registrar, name, build, walk, project);
         let pending =
             <OrdinaryRegistration<_, _> as LanguageRegistration<ComponentKit>>::Pending::from(
                 inputs,
             );
-        Some(ryo_language::RegistrationServicePort::register(pending))
+        Some(RegistrationServicePort::register(pending))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -841,15 +839,13 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language:
     {
         checks.check(
             "registration",
-            crate::connection_fake::verify_registration(expected, actual),
+            connection_fake::verify_registration(expected, actual),
         );
     }
 }
 
-impl ryo_replay::Counterexample<ConnectionReplay> for ConnectionObserved {
+impl Counterexample<ConnectionReplay> for ConnectionObserved {
     fn change(&mut self) -> Result<(), ReplayError> {
-        ryo_replay::Counterexample::<ConnectionReplay>::change(&mut self.rendered)
+        Counterexample::<ConnectionReplay>::change(&mut self.rendered)
     }
 }
-
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;

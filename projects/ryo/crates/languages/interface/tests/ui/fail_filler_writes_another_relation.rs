@@ -1,9 +1,9 @@
 //! filler_writes_another_relation: the compiler rejects this.
-
+use instrumentation::Off;
 use ryo_language::{
-    AbsenceCause, ByteSpan, Coverage, FileCompleteness, FileId, FillCompleteness, Fillers,
-    Function, KindBits, NodeId, Offset, Relation, Rows, ScopeRow, SyntaxCompleteness, TextCarriage,
-    WalkVocabulary,
+    AbsenceCause, ByteSpan, Coverage, FileCompleteness, FileId, FileNotes, FillCompleteness,
+    Fillers, Function, KindBits, NamedFills, NoSyntaxRenderer, NodeId, Offset, Relation, Rows,
+    ScopeRow, SyntaxCompleteness, TableFill, TextCarriage, WalkVocabulary,
 };
 
 fn write_row<R>(rows: &mut impl Rows<R>, row: R) {
@@ -13,10 +13,10 @@ fn write_row<R>(rows: &mut impl Rows<R>, row: R) {
 struct WrongWalk;
 
 impl Fillers for WrongWalk {
-    type Instruments = instrumentation::Off;
-    fn instruments(&self) -> &Self::Instruments { &instrumentation::Off }
+    type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments { &Off }
     type File<'f> = ();
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -35,15 +35,15 @@ impl Fillers for WrongWalk {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
     fn spells(&self, _: KindBits) -> TextCarriage {

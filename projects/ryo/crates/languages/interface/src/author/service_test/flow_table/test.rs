@@ -1,6 +1,5 @@
 //! Unit tests for `flow_table` recording, numbering, and per-file clearing.
-
-use super::fixtures::{add_flow_block, add_flow_edge, add_flow_member, add_flow_step, flow_of};
+use super::fixtures;
 use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::BuildersService;
 use crate::author::concepts::element_reads::types::{Elements, TableBuilder};
@@ -25,9 +24,9 @@ const fn block(reachable: Flag, live: Flag, implicit_return: Flag) -> FlowBlockF
 /// Writes three blocks, two edges, two steps, and two members into `builder`.
 fn write_sample_graph(builder: &mut TableBuilder<'_>) -> [BlockNumber; 3] {
     let numbers = [
-        add_flow_block(builder, block(Flag::Raised, Flag::Raised, Flag::Lowered)),
-        add_flow_block(builder, block(Flag::Lowered, Flag::Lowered, Flag::Lowered)),
-        add_flow_block(builder, block(Flag::Raised, Flag::Lowered, Flag::Raised)),
+        fixtures::add_flow_block(builder, block(Flag::Raised, Flag::Raised, Flag::Lowered)),
+        fixtures::add_flow_block(builder, block(Flag::Lowered, Flag::Lowered, Flag::Lowered)),
+        fixtures::add_flow_block(builder, block(Flag::Raised, Flag::Lowered, Flag::Raised)),
     ];
     let edges = [
         FlowEdgeFact {
@@ -68,13 +67,13 @@ fn write_sample_graph(builder: &mut TableBuilder<'_>) -> [BlockNumber; 3] {
         },
     ];
     for edge in edges {
-        add_flow_edge(builder, edge);
+        fixtures::add_flow_edge(builder, edge);
     }
     for step in steps {
-        add_flow_step(builder, step);
+        fixtures::add_flow_step(builder, step);
     }
     for member in members {
-        add_flow_member(builder, member);
+        fixtures::add_flow_member(builder, member);
     }
     numbers
 }
@@ -85,7 +84,7 @@ fn blocks_are_numbered_from_zero_in_the_order_given() {
     let mut builder =
         BuildersService.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"x"[..]));
     let numbers = write_sample_graph(&mut builder);
-    let graph = flow_of(&elements);
+    let graph = fixtures::flow_of(&elements);
     assert_eq!(
         numbers,
         [
@@ -121,11 +120,11 @@ fn the_next_file_sees_none_of_the_last_files_graph() {
     }
     let mut next_builder =
         BuildersService.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"y"[..]));
-    let number = add_flow_block(
+    let number = fixtures::add_flow_block(
         &mut next_builder,
         block(Flag::Lowered, Flag::Raised, Flag::Lowered),
     );
-    let graph = flow_of(&elements);
+    let graph = fixtures::flow_of(&elements);
     assert_eq!(
         number,
         BlockNumber::from(0_u32),

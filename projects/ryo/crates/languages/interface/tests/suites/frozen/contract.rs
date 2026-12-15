@@ -1,7 +1,5 @@
 //! Frozen-sample, digest-diff, named-corpus, and relation-folder contract tests (`tests.tsv:76-78, 102-103`).
-
 use crate::recorder::PointLog;
-use crate::store_table::open_worker;
 use crate::subject::walk::interface::WalkProviderServicePort;
 use crate::subject::{
     ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnRead as _, FactSource,
@@ -9,16 +7,18 @@ use crate::subject::{
     NumberedFile, NumberedWalk, Position, RowNumber, SourcePath, Symbols, TextId, TypedReader as _,
     VisitRequest, WalkRequest, WordRequest,
 };
-use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
+use crate::walk_fixture::FixtureWalk;
+use crate::{store_table, walk_fixture};
 use instrumentation::Off;
-use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _,
-    table_columns::interface::TableColumnsServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use ryo_language::{Element, SymbolTableService};
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use sha2::{Digest as _, Sha256};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// Git tag referenced by frozen digest mismatch reports.
 const FROZEN_TAG: &str = "pre-old-readers-deletion";
@@ -151,7 +151,7 @@ where
     {
         let mut writer = self.store.write_filled(self.shape);
         let req = NamedRequest {
-            relations: &[fixture_tag()],
+            relations: &[walk_fixture::fixture_tag()],
             words: file.named_words,
         };
         assert_eq!(
@@ -166,7 +166,7 @@ where
         for idx in 0..usize::from(view.rows()) {
             let row = RowNumber::from(u32::try_from(idx).expect("row fits u32"));
             let pos = u32::try_from(u64::from(nodes.at(row)) & 0xffff_ffff).expect("pos fits u32");
-            let span = ryo_language::Element::from((file.tree, Position::from(pos))).span;
+            let span = Element::from((file.tree, Position::from(pos))).span;
             let sym = u32::try_from(u64::from(labels.at(row))).expect("sym fits u32");
             let bytes = &file.named_words[TextId::from(sym)];
             let label = std::str::from_utf8(bytes).expect("utf8 label");
@@ -187,14 +187,14 @@ fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
     let walk = NumberedWalk::try_from((
         FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
         ryo_symbols::factory::new(kit.clone()),
-        || ryo_language::SymbolTableService,
+        || SymbolTableService,
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
     ))
     .expect("links");
-    let (mut reader, mut store) = (walk.open_typed(), open_worker(Off));
-    let tag = fixture_tag();
-    let tag_shape = store.prepare(&named_shape(tag));
+    let (mut reader, mut store) = (walk.open_typed(), store_table::open_worker(Off));
+    let tag = walk_fixture::fixture_tag();
+    let tag_shape = store.prepare(&walk_fixture::named_shape(tag));
     let mut symbols = Symbols::default();
     let mut lines = Vec::new();
     for &(path, bytes) in samples {
@@ -288,7 +288,7 @@ fn the_frozen_samples_are_the_routes_samples() {
 
 #[test]
 fn the_tag_a_failure_names_exists() {
-    let output = std::process::Command::new("git")
+    let output = Command::new("git")
         .args([
             "rev-parse",
             "--verify",
@@ -382,5 +382,3 @@ fn declared_relation_folders() {
     let err = resolve_relation_folder("not-a-relation", &walk).expect_err("unknown rejected");
     assert!(err.contains("not-a-relation"), "{err}");
 }
-
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;

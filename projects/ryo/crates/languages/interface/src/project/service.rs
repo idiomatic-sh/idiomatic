@@ -1,5 +1,4 @@
 //! Collect project entries and provide manifest support constructors and the `reads!` macros.
-
 use super::interface::{
     NoPerFileProject, PerFileProject, ProjectEntryServicePort, ProjectEntrySource,
 };
@@ -8,15 +7,15 @@ use crate::author::types::{Bytes, ObservedEntries, ProjectEntries};
 use crate::connection::concepts::manifest::types::{
     ManifestItem, ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
 };
+use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
-use ryo_relations::{
-    catalog::types::CatalogMembership, catalog::types::Relation, cells::types::FileId,
-    row_writer::interface::RowWriter, terms::types::AbsenceCause,
-};
-
-use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
+use ryo_relations::catalog::interface::RelationsItem;
+use ryo_relations::catalog::types::{CatalogMembership, Relation};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::interface::{RowWriter, Rows};
+use ryo_relations::terms::types::AbsenceCause;
 
 /// Collects paths for one selected project before shared sorting and deduplication.
 #[derive(Debug)]
@@ -96,9 +95,7 @@ pub const fn reads_manifests<I, Worker>() -> Support<ManifestReader<I::Relation,
 where
     I: ManifestItem<Worker>,
     CatalogMembership: From<[I::Relation; 0]>,
-    ProjectFileRows: ryo_relations::row_writer::interface::Rows<
-            <I::Relation as ryo_relations::catalog::interface::RelationsItem>::Row,
-        >,
+    ProjectFileRows: Rows<<I::Relation as RelationsItem>::Row>,
 {
     Support::reads(I::READER)
 }

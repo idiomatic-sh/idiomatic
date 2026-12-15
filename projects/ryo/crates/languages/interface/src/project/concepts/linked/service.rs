@@ -1,5 +1,4 @@
 //! `LinkedProject::new` and `ProjectEngine` implementation with manifest dispatch.
-
 use super::interface::{ManifestRoute, ManifestRoutes};
 use super::types::{LinkedProject, ManifestDispatcher, ManifestPlan, RegisteredManifest};
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -19,10 +18,14 @@ use crate::connection::types::Coverage;
 use crate::project::interface::{
     PerFileHandle, PerFileProject as _, ProjectEntryServicePort as _, ProjectUseCase,
 };
+use core::marker::PhantomData;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_relations::{catalog::types::Relation, cells::types::FileId};
+use ryo_relations::catalog::interface::RelationsItem;
+use ryo_relations::catalog::types::{CatalogMembership, Relation};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::interface::Rows;
 
 /// Generates manifest coverage lookup and wanted-relation dispatch across the catalog.
 macro_rules! manifest_readings {
@@ -137,13 +140,13 @@ impl<P: ProjectUseCase> ManifestPlan<P> for RegisteredManifest {
 
 impl<R, D, I> ManifestRoute<RegisteredManifest, R, D, I> for ManifestDispatcher<I>
 where
-    R: ryo_relations::catalog::interface::RelationsItem,
-    ryo_relations::catalog::types::CatalogMembership: From<[R; 0]>,
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
 {
     #[inline]
     fn emit<Out, F>(&self, registered: &ManifestReader<R, D, I, Out>, emit: F)
     where
-        Out: ryo_relations::row_writer::interface::Rows<R::Row>,
+        Out: Rows<R::Row>,
         F: FnOnce(&ManifestReader<R, D, I, Out>),
     {
         emit(registered);
@@ -169,7 +172,7 @@ where
         Self {
             project,
             dispatcher: ManifestDispatcher::new(instruments),
-            plan: core::marker::PhantomData,
+            plan: PhantomData,
         }
     }
 }

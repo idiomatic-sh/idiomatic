@@ -1,5 +1,4 @@
 //! Outbound `LanguagePort` trait consumed by engine project, lint, and validation paths.
-
 use super::errors::LanguageError;
 use super::types::{ManifestReading, ProjectAnswer, ProjectToRead};
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -7,12 +6,13 @@ use crate::author::types::{FilePath, ProjectEntries};
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
+use instrumentation::Instruments;
 use ryo_relations::description::types::KindVocabularies;
 
 /// Outbound contract exposing all linked languages to the engine.
 pub trait LanguagePort: Send + Sync {
     /// Instruments selected for the worker’s tree and dictionary layers.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
     /// Returns every linked language in link order.
     fn connections(&self) -> &[LanguageConnection];
 

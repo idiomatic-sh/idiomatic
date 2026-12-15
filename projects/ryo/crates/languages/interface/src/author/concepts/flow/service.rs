@@ -1,5 +1,4 @@
 //! Services implementing control-flow catalog words and graph clearing.
-
 use super::constants::{
     BACKEDGE, BREAK, BREAK_LABELED, CONDITION, CONTINUE, CONTINUE_LABELED, ERROR_EXPLICIT,
     ERROR_IMPLICIT, FINALIZE, ITERATION_IN, ITERATION_OF, JOIN, JUMP, NEW_FUNCTION, NORMAL, RETURN,
@@ -7,6 +6,7 @@ use super::constants::{
 };
 use super::interface::Flow;
 use super::types::{BlockNumber, EdgeOrdinal, FlowEdgeKind, FlowGraph, FlowStepKind, StepOrdinal};
+use instrumentation::Instruments;
 use ryo_table::table::types::NameText;
 
 /// Four little-endian bytes encoding a 32-bit flow ordinal.
@@ -77,12 +77,12 @@ impl Flow for FlowService {
 
 /// Project flow vocabulary on the kit supplied by the relation writer.
 #[derive(Debug)]
-pub struct FlowWordsService<'i, I: instrumentation::Instruments> {
+pub struct FlowWordsService<'i, I: Instruments> {
     /// Only interested observers pay for an individual word measurement.
     instruments: &'i I,
 }
 
-impl<'i, I: instrumentation::Instruments> FlowWordsService<'i, I> {
+impl<'i, I: Instruments> FlowWordsService<'i, I> {
     /// Borrow the worker kit for a batch of rows.
     #[must_use = "use the bound reader to project flow words"]
     pub const fn new(instruments: &'i I) -> Self {
@@ -90,7 +90,7 @@ impl<'i, I: instrumentation::Instruments> FlowWordsService<'i, I> {
     }
 }
 
-impl<I: instrumentation::Instruments> Flow for FlowWordsService<'_, I> {
+impl<I: Instruments> Flow for FlowWordsService<'_, I> {
     #[inline]
     fn flow_edge_word(&self, kind: FlowEdgeKind) -> NameText<'static> {
         self.instruments.measure_leaf(
