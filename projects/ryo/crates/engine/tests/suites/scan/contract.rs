@@ -241,7 +241,7 @@ fn scan_local_answers_row_keeping_exact_fast_path_and_balanced_points() {
 #[test]
 fn active_prefix_uses_the_scan_recorder_on_the_selected_tree() {
     let log = PointLog::default();
-    let rule = plan::local_planned_rule(
+    let exact = plan::local_planned_rule(
         0_u32,
         vec![
             base(0_u32),
@@ -253,26 +253,52 @@ fn active_prefix_uses_the_scan_recorder_on_the_selected_tree() {
         0_u32,
         &["span"],
     );
+    let residual = plan::local_planned_rule(
+        1_u32,
+        vec![
+            base(0_u32),
+            select_where(
+                0_usize,
+                expr_and(
+                    col_eq_text("kind", "function"),
+                    col_ne_text("text", "helper_fn"),
+                ),
+            ),
+            project_cols(1_usize, &["file", "span", "id"]),
+        ],
+        2_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
     let programs = plan::build_programs(
         &[plan::catalog_plan_relation(Relation::SyntaxTree)],
-        &[rule],
+        &[exact, residual],
         &KIND_NAMES,
     );
     let spec = ScanHarnessSpec {
         programs: &programs,
         supplied_relations: &[Relation::SyntaxTree],
         offered_relations: &[Relation::SyntaxTree],
-        rule_count: 1_usize,
+        rule_count: 2_usize,
         unclaimed_count: 0_usize,
         paths: &[SourcePath::from("src/mixed.ext")],
     };
     scan::with_scan_worker(&file::scan_service(log.clone()), &log, &spec, |session| {
-        let enabled = [scan::enabled_rule(
-            session.places[0],
-            SyntaxGate::AcceptedOnly,
-            RowKeeping::EveryRow,
-            0_u32,
-        )];
+        let enabled = [
+            scan::enabled_rule(
+                session.places[0],
+                SyntaxGate::AcceptedOnly,
+                RowKeeping::EveryRow,
+                0_u32,
+            ),
+            scan::enabled_rule(
+                session.places[1],
+                SyntaxGate::AcceptedOnly,
+                RowKeeping::EveryRow,
+                0_u32,
+            ),
+        ];
         let (scan, answers) = session.scan_claimed(
             0_u32,
             b"target_fn call_skip helper_fn",
@@ -282,10 +308,22 @@ fn active_prefix_uses_the_scan_recorder_on_the_selected_tree() {
             ProjectNotes::Unwanted,
         );
         scan.status.expect("mixed-kind scan");
+        assert_eq!(scan.counters.certified, RuleCount::from(1_u64));
+        assert_eq!(scan.counters.evaluated, RuleCount::from(1_u64));
+        file::assert_rows(
+            &answers.rules[1].answer,
+            1_usize,
+            "residual excludes helper_fn",
+        );
         file::assert_rows(&answers.rules[0].answer, 2_usize, "only function nodes");
     });
     assert_eq!(
         log.pair("ryo_operators::run::concepts::prefix_eval::service::run_active_pass"),
+        (1, 1)
+    );
+    // The runner consumes the matcher's hits through the same worker log.
+    assert_eq!(
+        log.pair("ryo_operators::run::concepts::prefix::service::try_materialize"),
         (1, 1)
     );
     log.assert_all_balanced();

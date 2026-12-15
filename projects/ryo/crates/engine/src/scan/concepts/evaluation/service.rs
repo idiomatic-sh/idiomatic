@@ -435,7 +435,8 @@ pub(super) struct EvaluationService<Pass, Nodes, Prefix, I, D, Tab, Lookup> {
     upfront: UpfrontWords<D, Tab, Lookup>,
     /// Two-pass per-file screening collaborator.
     pass: Pass,
-    /// Selected from the operator runner at scan construction.
+    /// Clone of the runner's selected prefix policy. Per-file matches and epochs
+    /// live in the shared file buffers used for selection and materialization.
     prefix: Prefix,
     /// Per-rule dispatch child service.
     dispatch: RuleDispatchService<Nodes, I>,
@@ -446,7 +447,7 @@ pub(super) struct EvaluationService<Pass, Nodes, Prefix, I, D, Tab, Lookup> {
 impl<
     Pass,
     Nodes,
-    Prefix: PrefixServicePort,
+    Prefix,
     I,
     D: InternServicePort<Instruments = I>,
     Tab: TableServicePort,

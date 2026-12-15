@@ -763,6 +763,7 @@ where
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
 {
+    /// Resolve a crossing key in the worker dictionary.
     fn find_word(&self, words: &Dictionary, key: TextBytes<'_>) -> TextLookup {
         self.catalog_words.relations.dictionaries.find(words, key)
     }

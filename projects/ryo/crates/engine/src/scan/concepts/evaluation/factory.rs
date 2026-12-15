@@ -11,10 +11,10 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 
 /// Retain the caller-selected screening pass and operator evaluator.
-pub(crate) fn new<S, Pass, Nodes, I, D, Tab, Lookup>(
+pub(crate) fn new<S, Pass, Nodes, Prefix, I, D, Tab, Lookup>(
     pass: Pass,
     nodes: Nodes,
-    prefix: impl PrefixServicePort,
+    prefix: Prefix,
     dictionaries: D,
     table: Tab,
     lookup: Lookup,
@@ -23,6 +23,7 @@ pub(crate) fn new<S, Pass, Nodes, I, D, Tab, Lookup>(
 where
     Pass: ScreeningPassServicePort<I>,
     Nodes: RuleEvalServicePort<S, I> + Send + Sync,
+    Prefix: PrefixServicePort,
     S: Tables,
     I: Instruments,
     D: InternServicePort<Instruments = I>,
