@@ -269,11 +269,6 @@ pub enum PredicateOutcome {
 /// A predicate whose constant operand has already been parsed or compiled.
 #[derive(Debug)]
 pub struct BoundComparison(BoundPredicate);
-impl From<TextGlobProgram> for BoundComparison {
-    fn from(program: TextGlobProgram) -> Self {
-        Self(BoundPredicate::Globs(program))
-    }
-}
 impl From<BoundPredicate> for BoundComparison {
     fn from(value: BoundPredicate) -> Self {
         Self(value)

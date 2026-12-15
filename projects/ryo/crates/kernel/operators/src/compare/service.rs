@@ -5,6 +5,7 @@ use super::collections::functions::interface::{
     ScalarFamily,
 };
 use super::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use super::concepts::glob_pattern::types::TextGlobProgram;
 use super::types::FunctionItems;
 
 use super::schema::{DynamicPatternScope, ScalarCell};
@@ -39,6 +40,11 @@ use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 
 use std::sync::Arc;
 
+impl From<TextGlobProgram> for BoundComparison {
+    fn from(program: TextGlobProgram) -> Self {
+        Self::from(BoundPredicate::Globs(program))
+    }
+}
 impl From<String> for AliasName {
     fn from(value: String) -> Self {
         Self::from(AliasSpelling(value.into_boxed_str()))

@@ -2,7 +2,7 @@
 use super::interface::GlobMatchingServicePort;
 use crate::compare::concepts::glob_pattern::interface::GlobPatternServicePort;
 use crate::compare::concepts::glob_pattern::types::{
-    GlobMatch, GlobRegex, GlobText, Subject, TextGlobProgram,
+    GlobMatch, GlobRegex, GlobText, OwnedGlobText, Subject, TextGlobProgram,
 };
 use crate::compare::constants::{OPTIONAL_DIRECTORY, REGEX_GROUP, REGEX_STAR, REGEX_START};
 use crate::compare::types::PredicateOutcome;
@@ -124,6 +124,16 @@ impl<I: Instruments, P: GlobPatternServicePort> GlobMatchingServicePort
         kit.outcome(point, strategy.into());
         kit.leave(start, &[]);
         program
+    }
+}
+
+/// A prepared interpreter pattern can run independently of other alternatives.
+impl From<OwnedGlobText> for TextGlobProgram {
+    fn from(pattern: OwnedGlobText) -> Self {
+        Self {
+            compiled: RegexSet::empty(),
+            interpreted: [pattern].into(),
+        }
     }
 }
 

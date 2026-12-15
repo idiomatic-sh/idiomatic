@@ -1,10 +1,11 @@
 //! Check the compiled selection and interpreter on every historical globbing input.
 use super::interface::GlobMatchingServicePort;
+use crate::compare::concepts::glob_pattern::interface::GlobPatternServicePort as _;
 use crate::compare::concepts::glob_pattern::types::{
-    AuthoredGlob, GlobIndex, GlobMatch, GlobText, OwnedGlobText, Subject,
+    AuthoredGlob, GlobIndex, GlobMatch, GlobText, OwnedGlobText, Subject, TextGlobProgram,
 };
 use crate::compare::service as compare;
-use crate::compare::types::LiteralText;
+use crate::compare::types::{BoundComparison, LiteralText};
 use crate::{
     compare::interface::CompareServicePort as _, compare::types::FunctionItems,
     compare::types::PredicateOutcome,
@@ -296,5 +297,36 @@ fn check(service: &impl GlobMatchingServicePort) {
             .compile_globs(patterns)
             .holds(b"main.go".as_slice().into()),
         rejected
+    );
+}
+
+#[test]
+fn a_prepared_interpreter_pattern_binds_without_recompilation() {
+    let kit = Recorder::default();
+    let patterns = crate::compare::concepts::glob_pattern::factory::new(&kit);
+    let pattern = patterns.prepare_pattern(GlobText("a?c"));
+    let program = TextGlobProgram::from(pattern);
+    assert!(program.compiled.is_empty());
+    assert_eq!(program.interpreted.len(), 1);
+    let bound = BoundComparison::from(program);
+    let worker = crate::compare::factory::new(FunctionItems, kit.clone());
+    assert_eq!(
+        worker.holds(&bound, "aéc".as_bytes().into()),
+        PredicateOutcome::Holds
+    );
+    assert_eq!(
+        worker.holds(&bound, "aééc".as_bytes().into()),
+        PredicateOutcome::Fails
+    );
+    let snapshot = kit.snapshot().expect("pattern compilation completed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::compare::concepts::glob_pattern::service::prepare_pattern"].calls,
+        1
+    );
+    assert!(
+        !points.contains_key(
+            "ryo_operators::compare::concepts::glob_matching::service::compile_globs"
+        )
     );
 }

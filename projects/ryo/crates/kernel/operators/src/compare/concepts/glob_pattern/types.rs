@@ -102,16 +102,6 @@ pub struct TextGlobProgram {
     pub(crate) interpreted: Arc<[OwnedGlobText]>,
 }
 
-/// A prepared interpreter pattern can run independently of other alternatives.
-impl From<OwnedGlobText> for TextGlobProgram {
-    fn from(pattern: OwnedGlobText) -> Self {
-        Self {
-            compiled: RegexSet::empty(),
-            interpreted: Arc::from([pattern]),
-        }
-    }
-}
-
 /// Whether a character belongs to a class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ClassMembership {
