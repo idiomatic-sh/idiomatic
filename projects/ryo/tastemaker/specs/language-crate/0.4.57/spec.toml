@@ -152,7 +152,7 @@ use crate::domain::tokens::types::Token;
 ryo_language::kinds!(pub Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
 
 use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, Cells, ElementForm, FileId, FileTree, Instruments, NodeId, Position, TreeRead as _};
+use ryo_language::{ByteSlice, Cells, FileId, FileColumns, Instruments, NodeId, Position};
 
 /// Reads syntax using the provider's node encoding and kit.
 pub(crate) struct SyntaxService<I, C> {
@@ -175,19 +175,21 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
         )
     }
 
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> &'static str {
+    fn kind(&self, table: &FileColumns, at: Position) -> &'static str {
         self.instruments.measure_leaf(
             concat!(module_path!(), "::SyntaxService.kind").into(),
-            || <&str>::from(kind_name(kind_of(table.kind_of(at)))),
+            || <&str>::from(kind_name(kind_of(ryo_language::Element::from((table, at)).kind))),
         )
     }
 
-    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> &'a [u8] {
+    fn token_text<'a>(&self, table: &FileColumns, source: ByteSlice<'a>, at: Position) -> &'a [u8] {
         self.instruments.measure_leaf(
             concat!(module_path!(), "::SyntaxService.token_text").into(),
             || {
-                if table.form_of(at) == ElementForm::Token {
-                    let span = table.span_of(at);
+                let summary = ryo_language::FileSummary::from(table);
+                let slot = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                if (usize::from(summary.nodes)..usize::from(summary.elements)).contains(&slot) {
+                    let span = ryo_language::Element::from((table, at)).span;
                     &<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)]
                 } else {
                     &[]

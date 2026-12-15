@@ -7,7 +7,7 @@ content = '''
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, FileId, FileTree, NameText, NodeId, Position, WalkVocabulary};
+use ryo_language::{ByteSlice, FileId, FileColumns, NameText, NodeId, Position, WalkVocabulary};
 
 type Input = (FileId, Position);
 type Value = NodeId;
@@ -23,7 +23,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 fn check(service: &impl SyntaxServicePort) {
     let expected: WalkVocabulary = compile_error!("TM: supply the independently ordered kind, field and fixed names");
     assert_eq!(service.vocabulary(), expected);
-    let table: &FileTree<QuietKit> = compile_error!("TM: borrow a fixture tree with a root and a token");
+    let table: &FileColumns = compile_error!("TM: borrow a fixture tree with a root and a token");
     let source: ByteSlice<'_> = compile_error!("TM: supply the fixture source bytes");
     let root: Position = compile_error!("TM: supply the root position");
     let token: Position = compile_error!("TM: supply the token position");

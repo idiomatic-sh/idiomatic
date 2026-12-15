@@ -9,7 +9,7 @@ use crate::outbound::syntax::fixtures::contract::{check, parse};
 use crate::fixtures::contract::QuietKit;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::{FileTreeFactory, FileTrees as _};
+use ryo_language::FileTrees as _;
 use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkRequest};
 
 enum Input {
@@ -48,7 +48,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
         Input::Text(text, dump) => vec![(text.to_owned(), dump.to_owned())],
     };
     assert!(!cases.is_empty(), "the standard must supply cases");
-    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
     let mut scratch = ParserScratch::default();
     let adapter = super::factory::new(QuietKit);
     let mut matches = true;

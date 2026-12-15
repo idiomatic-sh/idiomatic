@@ -22,7 +22,7 @@ compile_error!("TM: define a defaultable ParserScratch struct for the worker's r
 
 {% endif -%}
 compile_error!("TM: Define the reusable traversal scratch owned by one worker, including parser: ParserScratch");
-compile_error!("TM: Define RelationFile<'a, I> with the provider's borrowed file data and traversal scratch");
+compile_error!("TM: Define RelationFile<'a> with the provider's borrowed file data and traversal scratch");
 '''
 
 [params]

@@ -35,28 +35,29 @@ pub(crate) const SHOWN: &str = compile_error!("TM: supply the path used for rela
 {% endif %}
 
 {% if scaffold | default(false) -%}
-/// A selected reader and a separate recorder for file and dictionary storage.
-pub(crate) struct BoundReader<T> {
+/// A selected reader and its separately instrumented file and dictionary owners.
+pub(crate) struct BoundReader<T, Trees, Words> {
     item: T,
-    storage: ryo_replay::RecordingKit,
+    trees: Trees,
+    dictionaries: Words,
 }
 
-impl<T> BoundReader<T>
+impl<T, Trees, Words> BoundReader<T, Trees, Words>
 where
-    for<'a> T: ryo_language::FillItem<Instruments = ryo_replay::RecordingKit, File<'a> = RelationFile<'a, ryo_replay::RecordingKit>>,
+    Trees: ryo_language::FileTrees,
+    Words: ryo_language::Dictionaries<Instruments = ryo_replay::RecordingKit>,
+    for<'a> T: ryo_language::FillItem<Instruments = ryo_replay::RecordingKit, File<'a> = RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
     /// Bind storage once at the test edge.
-    pub(crate) fn new(item: T, storage: ryo_replay::RecordingKit) -> Self {
-        Self { item, storage }
+    pub(crate) fn new(item: T, trees: Trees, dictionaries: Words) -> Self {
+        Self { item, trees, dictionaries }
     }
 
     /// Decode all cells and the complete evidence of any partial answer.
     pub(crate) fn reading(&self, source: &'static str) -> Reading {
         let path = ryo_language::SourcePath::from(SHOWN);
-        let trees = ryo_language::FileTreeFactory::new(self.storage.clone());
-        let dictionaries = ryo_language::testing::dictionaries::factory::new(self.storage.clone());
-        let mut parsed = compile_error!("TM: parse source through the production worker at path with trees and dictionaries");
+        let mut parsed = compile_error!("TM: parse source through the production worker at path with self.trees and self.dictionaries");
         let (mut file, mut words) = compile_error!("TM: borrow the RelationFile and its writable Dictionary from parsed");
         let mut capture = Capture { rows: Vec::new(), reports: Vec::new() };
         self.item.fill(&mut file, &mut words, &mut capture);
@@ -79,7 +80,7 @@ pub(crate) fn reading(rows: Vec<DecodedRow>, causes: Vec<PartialCause>) -> Readi
 /// When the source cannot be read.
 pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
 where
-    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
     crate::fixtures::contract::reading(
@@ -114,7 +115,7 @@ use crate::fixtures::contract::{QuietKit, Reading};
 /// When the source cannot be read.
 pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
 where
-    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
     crate::fixtures::contract::reading(
@@ -146,7 +147,7 @@ use crate::fixtures::contract::{QuietKit, Reading};
 #[must_use = "the reading holds the rows to assert on"]
 pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
 where
-    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
     crate::fixtures::contract::reading(

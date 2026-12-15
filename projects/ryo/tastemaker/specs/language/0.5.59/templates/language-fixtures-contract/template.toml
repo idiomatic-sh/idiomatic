@@ -71,9 +71,11 @@ pub(crate) struct Fixtures {
 }
 
 #[cfg(test)]
-pub(crate) fn check_item<T>(reader: &super::reading::BoundReader<T>)
+pub(crate) fn check_item<T, Trees, Words>(reader: &super::reading::BoundReader<T, Trees, Words>)
 where
-    for<'a> T: ryo_language::FillItem<Instruments = ryo_replay::RecordingKit, File<'a> = crate::domain::syntax::types::RelationFile<'a, ryo_replay::RecordingKit>>,
+    Trees: ryo_language::FileTrees,
+    Words: ryo_language::Dictionaries<Instruments = ryo_replay::RecordingKit>,
+    for<'a> T: ryo_language::FillItem<Instruments = ryo_replay::RecordingKit, File<'a> = crate::domain::syntax::types::RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
     use ryo_language::{Catalog as _, CatalogService, RelationsItem as _};

@@ -40,7 +40,11 @@ fn succeeds() {
         point.worker(),
         compile_error!("TM: supply the direct dependencies for {{ member }}"),
     );
-    let reader = BoundReader::new(item, point.storage());
+    let reader = BoundReader::new(
+        item,
+        ryo_language::testing::trees::factory::new(point.storage()),
+        ryo_language::testing::dictionaries::factory::new(point.storage()),
+    );
     check(&reader);
     // When the item implements KeyedFillItem, use the same reader in each case.
     // check_keys(&source, |key, position| {

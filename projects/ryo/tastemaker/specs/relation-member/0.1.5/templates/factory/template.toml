@@ -9,7 +9,7 @@ pub(crate) fn new<I>(
 ) -> impl for<'a> ryo_language::FillItem<
     Instruments = I,
     Relation = super::item::CatalogRelation,
-    File<'a> = crate::domain::syntax::types::RelationFile<'a, I>,
+    File<'a> = crate::domain::syntax::types::RelationFile<'a>,
 >
 where
     I: ryo_language::Instruments,

@@ -5,7 +5,7 @@ content = '''
 //! Bind the provider vocabulary and its node encoder.
 
 use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, Cells, ElementForm, FileId, FileTree, Instruments, NameText, NodeId, Position, TreeRead as _, WalkVocabulary};
+use ryo_language::{ByteSlice, Cells, FileId, FileColumns, Instruments, NameText, NodeId, Position, WalkVocabulary};
 compile_error!("TM: map node, token and extra kinds to their stable vocabulary codes");
 
 {% else -%}
@@ -36,14 +36,14 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
         )
     }
 
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> NameText<'static> {
+    fn kind(&self, table: &FileColumns, at: Position) -> NameText<'static> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
             || compile_error!("TM: resolve the provider kind at this position"),
         )
     }
 
-    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
+    fn token_text<'a>(&self, table: &FileColumns, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
             || compile_error!("TM: return the checked token span in the original bytes"),
@@ -64,7 +64,7 @@ given.files.'src/domain/syntax/service.rs' = '''
 use super::{kind_name, kind_of};
 
 use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, Cells, ElementForm, FileId, FileTree, Instruments, NodeId, Position, TreeRead as _, WalkVocabulary};
+use ryo_language::{ByteSlice, Cells, FileId, FileColumns, Instruments, NodeId, Position, WalkVocabulary};
 
 /// Reads syntax using the provider's node encoding and kit.
 pub(super) struct SyntaxService<I, C> {
@@ -91,19 +91,21 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
         )
     }
 
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static> {
+    fn kind(&self, table: &FileColumns, at: Position) -> ryo_language::NameText<'static> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
-            || kind_name(kind_of(table.kind_of(at))),
+            || kind_name(kind_of(ryo_language::Element::from((table, at)).kind)),
         )
     }
 
-    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
+    fn token_text<'a>(&self, table: &FileColumns, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
             || {
-                if table.form_of(at) == ElementForm::Token {
-                    let span = table.span_of(at);
+                let summary = ryo_language::FileSummary::from(table);
+                let slot = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                if (usize::from(summary.nodes)..usize::from(summary.elements)).contains(&slot) {
+                    let span = ryo_language::Element::from((table, at)).span;
                     let (Ok(from), Ok(to)) = (usize::try_from(u32::from(span.start)), usize::try_from(u32::from(span.end))) else {
                         return ByteSlice::default();
                     };
@@ -127,7 +129,7 @@ given.files.'src/domain/syntax/service.rs' = '''
 use super::{kind_name, kind_of};
 
 use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, Cells, ElementForm, FileId, FileTree, Instruments, NodeId, Position, TreeRead as _, WalkVocabulary};
+use ryo_language::{ByteSlice, Cells, FileId, FileColumns, Instruments, NodeId, Position, WalkVocabulary};
 
 /// Reads syntax using the provider's node encoding and kit.
 pub(super) struct SyntaxService<I, C> {
@@ -154,19 +156,21 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
         )
     }
 
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static> {
+    fn kind(&self, table: &FileColumns, at: Position) -> ryo_language::NameText<'static> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
-            || kind_name(kind_of(table.kind_of(at))),
+            || kind_name(kind_of(ryo_language::Element::from((table, at)).kind)),
         )
     }
 
-    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
+    fn token_text<'a>(&self, table: &FileColumns, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
             || {
-                if table.form_of(at) == ElementForm::Token {
-                    let span = table.span_of(at);
+                let summary = ryo_language::FileSummary::from(table);
+                let slot = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                if (usize::from(summary.nodes)..usize::from(summary.elements)).contains(&slot) {
+                    let span = ryo_language::Element::from((table, at)).span;
                     let (Ok(from), Ok(to)) = (usize::try_from(u32::from(span.start)), usize::try_from(u32::from(span.end))) else {
                         return ByteSlice::default();
                     };
