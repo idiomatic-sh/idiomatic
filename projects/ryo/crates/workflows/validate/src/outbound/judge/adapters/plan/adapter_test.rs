@@ -1,6 +1,5 @@
 //! Contract and forwarding proofs for the bound adapter.
 
-use crate::factory::ValidationFactory as _;
 use crate::outbound::check::fixtures::fake::NoopInstruments;
 use crate::outbound::judge::fixtures::contract::check as check_contract;
 use crate::outbound::judge::fixtures::fake::{real_lower_service, sample_checked_query};
@@ -65,7 +64,8 @@ impl Lower for MockLower {
 fn passes_contract() {
     let adapter = super::factory::new(real_lower_service(), NoopInstruments);
     check_contract(&adapter);
-    let built = crate::factory::new((real_lower_service(), NoopInstruments)).judge();
+    let built =
+        crate::outbound::judge::adapters::plan::factory::new(real_lower_service(), NoopInstruments);
     check_contract(&built);
 }
 

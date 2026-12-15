@@ -9,10 +9,16 @@ source = "src/vs/editor/common/model/textModel.ts"
 workload = "Validate vscode corpus rules through ValidateUseCase, CheckOutboundPort, and JudgeOutboundPort."
 
 [components]
+"validate.check" = "src/outbound/check/adapters/ryoql/adapter.rs"
+"validate.judge" = "src/outbound/judge/adapters/plan/adapter.rs"
 "validate.declarations" = "src/domain/validation_languages/service.rs"
 "validate.single" = "src/inbound/use_cases/validate/use_case.rs"
 "validate.judge.plan" = "src/outbound/judge/adapters/plan/adapter.rs"
 "validate.check.ryoql" = "src/outbound/check/adapters/ryoql/adapter.rs"
+
+[batch_clocks]
+"validate.check" = "validate.check.ryoql"
+"validate.judge" = "validate.judge.plan"
 
 [operations]
 "validate.declarations" = 1

@@ -33,16 +33,11 @@ use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
 };
-use ryo_ryoql::check::errors::CheckError;
-use ryo_ryoql::check::types::{QueryRequest, QuerySummary};
-use ryo_ryoql::syntax::types::{Attribution, RyoQlQuery};
-use ryo_ryoql::{Check, CheckEnv, CheckService, CheckedQuery, QueryView, SyntaxEnv, SyntaxService};
-use ryo_validate::factory::ValidationFactory as _;
+use ryo_ryoql::syntax::types::RyoQlQuery;
+use ryo_ryoql::{CheckEnv, CheckService, CheckedQuery, QueryView, SyntaxEnv, SyntaxService};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
-use ryo_validate::outbound::check::interface::CheckOutboundPort;
-use ryo_validate::outbound::judge::interface::JudgeOutboundPort;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -403,22 +398,17 @@ fn point_lower() -> LowerService<PointLowerEnv> {
 fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec<RecordedEvent>) {
     let check_svc = point_checker();
     let lower_svc = point_lower();
-    let validator = ryo_validate::factory::new((
-        ryo_validate::factory::new((check_svc, kit.clone())).check(),
-        ryo_validate::factory::new((lower_svc, kit.clone())).judge(),
-        ryo_validate::factory::new((
-            PointLanguage(KindVocabularies(vec![KindVocabulary {
-                language: LanguageName::from(String::from("demo")),
-                kinds: vec![KindWord::from(String::from("function_item"))],
-                fields: Vec::new(),
-                fixed: Vec::new(),
-            }])),
-            kit.clone(),
-        ))
-        .languages(),
+    let validator = ryo_validate::factory::new(
+        check_svc,
+        lower_svc,
+        PointLanguage(KindVocabularies(vec![KindVocabulary {
+            language: LanguageName::from(String::from("demo")),
+            kinds: vec![KindWord::from(String::from("function_item"))],
+            fields: Vec::new(),
+            fixed: Vec::new(),
+        }])),
         kit.clone(),
-    ))
-    .validate();
+    );
 
     let valid_res = validator.validate(request_for(
         "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
@@ -503,14 +493,12 @@ fn record_scripted_traces(
         ]
         .into(),
     ));
-    let validator = ryo_validate::factory::new((
-        ryo_validate::factory::new((check_svc, kit.clone())).check(),
-        ryo_validate::factory::new((scripted_lower, kit.clone())).judge(),
-        ryo_validate::factory::new((PointLanguage(KindVocabularies(Vec::new())), kit.clone()))
-            .languages(),
+    let validator = ryo_validate::factory::new(
+        check_svc,
+        scripted_lower,
+        PointLanguage(KindVocabularies(Vec::new())),
         kit.clone(),
-    ))
-    .validate();
+    );
 
     let unknown_res = validator.validate(request_for(
         "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
@@ -581,128 +569,6 @@ fn record_scripted_traces(
     all.extend(uncompilable_events);
 }
 
-/// Plain custom `CheckOutboundPort` with no instrumentation of its own, isolating validation and its resolver from adapter measurements.
-struct PlainCheck(CheckService<PointCheckEnv>);
-
-impl CheckOutboundPort for PlainCheck {
-    fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError> {
-        Check::check(&self.0, request)
-    }
-
-    fn summary(&self, checked: &CheckedQuery) -> QuerySummary {
-        Check::summary(&self.0, checked)
-    }
-
-    fn locate(&self, checked: &CheckedQuery, word: QueryView<'_>) -> Attribution {
-        Check::locate(&self.0, checked, word)
-    }
-}
-
-/// Plain custom `JudgeOutboundPort` with no instrumentation of its own.
-struct PlainJudge(Mutex<VecDeque<Result<JudgedQuery, PlanError>>>);
-
-impl JudgeOutboundPort for PlainJudge {
-    fn judge(
-        &self,
-        _checked: &CheckedQuery,
-        _kinds: &KindVocabularies,
-    ) -> Result<JudgedQuery, PlanError> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop_front()
-            .expect("plain judge response available")
-    }
-}
-
-/// Proves all 6 `validate.validate*` points fire even when custom uninstrumented ports are injected.
-fn record_custom_port_traces(
-    kit: &TestInstruments,
-    pts: &ExpectedPoints,
-    all: &mut Vec<RecordedEvent>,
-) {
-    let check_svc = point_checker();
-    let validator = ryo_validate::factory::new((
-        PlainCheck(check_svc),
-        PlainJudge(Mutex::new(
-            vec![
-                Ok(JudgedQuery {
-                    steps: StepCount::from(2_u64),
-                    headings: Vec::new(),
-                }),
-                Err(PlanError::UnknownKind(UnknownKind {
-                    word: KindWord::from(String::from("function_item")),
-                    languages: vec![LanguageName::from(String::from("demo"))],
-                })),
-            ]
-            .into(),
-        )),
-        ryo_validate::factory::new((PointLanguage(KindVocabularies(Vec::new())), kit.clone()))
-            .languages(),
-        kit.clone(),
-    ))
-    .validate();
-
-    let ok_res = validator.validate(request_for(
-        "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
-    ));
-    assert!(ok_res.is_ok(), "plain port success must succeed");
-    let ok_events = kit.drain_events();
-    assert_balanced(&ok_events);
-    let expected_ok = [
-        RecordedEvent::Entered(pts.validate),
-        RecordedEvent::Entered(pts.kinds),
-        RecordedEvent::Left(pts.kinds, Vec::new()),
-        RecordedEvent::Entered(pts.declarations),
-        RecordedEvent::Left(pts.declarations, Vec::new()),
-        RecordedEvent::Entered(pts.check),
-        RecordedEvent::Left(pts.check, Vec::new()),
-        RecordedEvent::Entered(pts.judge),
-        RecordedEvent::Left(pts.judge, Vec::new()),
-        RecordedEvent::Entered(pts.summary),
-        RecordedEvent::Left(pts.summary, Vec::new()),
-        RecordedEvent::Answered(pts.validate, pts.valid),
-        RecordedEvent::Left(pts.validate, Vec::new()),
-    ];
-    assert_eq!(
-        ok_events.as_slice(),
-        expected_ok.as_slice(),
-        "custom uninstrumented ports must still emit all success points via the validator"
-    );
-    all.extend(ok_events);
-
-    let unknown_res = validator.validate(request_for(
-        "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
-    ));
-    assert!(
-        matches!(unknown_res, Err(ValidateError::UnknownKind { .. })),
-        "plain port unknown kind must return UnknownKind"
-    );
-    let unknown_events = kit.drain_events();
-    assert_balanced(&unknown_events);
-    let expected_unknown = [
-        RecordedEvent::Entered(pts.validate),
-        RecordedEvent::Entered(pts.kinds),
-        RecordedEvent::Left(pts.kinds, Vec::new()),
-        RecordedEvent::Entered(pts.declarations),
-        RecordedEvent::Left(pts.declarations, Vec::new()),
-        RecordedEvent::Entered(pts.check),
-        RecordedEvent::Left(pts.check, Vec::new()),
-        RecordedEvent::Entered(pts.judge),
-        RecordedEvent::Left(pts.judge, Vec::new()),
-        RecordedEvent::Entered(pts.locate),
-        RecordedEvent::Left(pts.locate, Vec::new()),
-        RecordedEvent::Answered(pts.validate, pts.unknown_kind),
-        RecordedEvent::Left(pts.validate, Vec::new()),
-    ];
-    assert_eq!(
-        unknown_events.as_slice(),
-        expected_unknown.as_slice(),
-        "custom uninstrumented ports must still emit locate via the validator"
-    );
-    all.extend(unknown_events);
-}
-
 #[test]
 fn validate_enters_every_point() {
     let pts = ExpectedPoints {
@@ -724,7 +590,6 @@ fn validate_enters_every_point() {
     let mut all_events = Vec::new();
     record_real_traces(&kit, &pts, &mut all_events);
     record_scripted_traces(&kit, &pts, &mut all_events);
-    record_custom_port_traces(&kit, &pts, &mut all_events);
 
     for point in [
         pts.validate,
@@ -748,53 +613,4 @@ fn validate_enters_every_point() {
         assert!(entered > 0, "point {point:?} was never entered");
         assert_eq!(entered, left, "point {point:?} enter/leave mismatch");
     }
-}
-
-/// Check that the declaration span belongs to the injected resolver, including on refusal.
-#[test]
-fn declaration_span_follows_the_resolver_recorder() {
-    use instrumentation::recording::Recorder;
-
-    let root = Recorder::default();
-    let detached = Recorder::default();
-    let validate = |resolver_kit: Recorder| {
-        let validator = ryo_validate::factory::new((
-            PlainCheck(point_checker()),
-            PlainJudge(Mutex::new(VecDeque::new())),
-            ryo_validate::factory::new((
-                ryo_language::LanguagePortService::new(
-                    ryo_language::Languages::default(),
-                    resolver_kit.clone(),
-                ),
-                resolver_kit,
-            ))
-            .languages(),
-            root.clone(),
-        ))
-        .validate();
-        assert!(matches!(
-            validator.validate(request_for("let = ;")),
-            Err(ValidateError::Refused { .. })
-        ));
-    };
-    let calls = |kit: &Recorder, point: &str| {
-        let snapshot = kit.snapshot().expect("all validation spans are balanced");
-        let worker = snapshot
-            .threads
-            .get(&std::thread::current().id())
-            .expect("current thread recorded");
-        worker.points.get(point).map(|entry| entry.calls)
-    };
-    let request_point = "validate.validate";
-    let declaration_point = "validate.declarations";
-    validate(root.clone());
-    assert_eq!(calls(&root, request_point), Some(1));
-    assert_eq!(calls(&root, declaration_point), Some(1));
-    // Disconnect only the resolver. Validation still runs, but its second declaration
-    // must be absent from the root and attributable to the other recorder.
-    validate(detached.clone());
-    assert_eq!(calls(&root, request_point), Some(2));
-    assert_eq!(calls(&root, declaration_point), Some(1));
-    assert_eq!(calls(&detached, declaration_point), Some(1));
-    assert_eq!(calls(&detached, request_point), None);
 }

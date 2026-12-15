@@ -5,7 +5,7 @@ use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::CheckedQuery;
 
 /// What validate needs from the plan: lowering, the kind check, and the step count.
-pub trait JudgeOutboundPort: Send + Sync {
+pub(crate) trait JudgeOutboundPort: Send + Sync {
     /// Lowers the checked query and checks its kinds against `kinds`; returns step count and headings, or refusal.
     ///
     /// # Errors

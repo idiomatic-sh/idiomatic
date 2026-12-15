@@ -19,7 +19,6 @@ use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::{CheckEnv, CheckService, SyntaxEnv, SyntaxService};
-use ryo_validate::factory::ValidationFactory as _;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use std::sync::Arc;
 
@@ -205,17 +204,12 @@ where
         instruments: kit.clone(),
     })
     .lower();
-    let workflow = ryo_validate::factory::new((
-        ryo_validate::factory::new((check, kit.clone())).check(),
-        ryo_validate::factory::new((lower, kit.clone())).judge(),
-        ryo_validate::factory::new((
-            LanguagePortService::new(Languages(languages.connections), kit.clone()),
-            kit.clone(),
-        ))
-        .languages(),
+    let workflow = ryo_validate::factory::new(
+        check,
+        lower,
+        LanguagePortService::new(Languages(languages.connections), kit.clone()),
         kit.clone(),
-    ))
-    .validate();
+    );
     Validator {
         inner: compose(
             QueryValidateParts {

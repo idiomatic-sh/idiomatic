@@ -30,7 +30,6 @@ use ryo_relations::{
 };
 use ryo_ryoql::syntax::types::RyoQlQuery;
 use ryo_ryoql::{CheckEnv, CheckService, QueryView, SyntaxEnv, SyntaxService};
-use ryo_validate::factory::ValidationFactory as _;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
@@ -337,13 +336,8 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
         fields: Vec::new(),
         fixed: Vec::new(),
     }]);
-    let validator = ryo_validate::factory::new((
-        ryo_validate::factory::new((check_svc, AllocOff)).check(),
-        ryo_validate::factory::new((lower_svc, AllocOff)).judge(),
-        ryo_validate::factory::new((AllocLanguage(vocab), AllocOff)).languages(),
-        AllocOff,
-    ))
-    .validate();
+    let validator =
+        ryo_validate::factory::new(check_svc, lower_svc, AllocLanguage(vocab), AllocOff);
 
     // Warm up one call so any lazy one-time global allocator setup is excluded.
     let warmup = build_batch(1);

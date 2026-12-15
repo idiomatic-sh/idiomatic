@@ -1,6 +1,5 @@
 //! Contract and forwarding proofs for the bound adapter.
 
-use crate::factory::ValidationFactory as _;
 use crate::outbound::check::fixtures::contract::check as check_contract;
 use crate::outbound::check::fixtures::fake::{NoopInstruments, real_check_service};
 use crate::outbound::check::interface::CheckOutboundPort as _;
@@ -100,7 +99,10 @@ fn duplicate_named_declarations() -> Vec<NamedRelationSchema> {
 fn passes_contract() {
     let adapter = super::factory::new(real_check_service(), NoopInstruments);
     check_contract(&adapter);
-    let built = crate::factory::new((real_check_service(), NoopInstruments)).check();
+    let built = crate::outbound::check::adapters::ryoql::factory::new(
+        real_check_service(),
+        NoopInstruments,
+    );
     check_contract(&built);
 }
 

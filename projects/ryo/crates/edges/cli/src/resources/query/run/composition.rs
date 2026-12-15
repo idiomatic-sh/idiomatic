@@ -9,7 +9,6 @@ use ryo_query::inbound::use_cases::rows::types::RowsEnv;
 use ryo_query::inbound::use_cases::rows::types::RowsPorts;
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
-use ryo_validate::factory::ValidationFactory as _;
 use std::sync::Arc;
 
 use instrumentation::Instruments;
@@ -767,13 +766,12 @@ where
         kit.clone(),
     );
     let load = ryo_query::outbound::load::factory::programs(loader, kit.clone());
-    let validator = ryo_validate::factory::new((
-        ryo_validate::factory::new((tools.check.clone(), kit.clone())).check(),
-        ryo_validate::factory::new((tools.lower.clone(), kit.clone())).judge(),
-        ryo_validate::factory::new((language.clone(), kit.clone())).languages(),
+    let validator = ryo_validate::factory::new(
+        tools.check.clone(),
+        tools.lower.clone(),
+        language.clone(),
         kit.clone(),
-    ))
-    .validate();
+    );
     let headings = CliHeadings {
         check: tools.check,
         lower: tools.lower.clone(),
