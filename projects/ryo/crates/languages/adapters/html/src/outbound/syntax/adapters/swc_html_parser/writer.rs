@@ -5,7 +5,7 @@ use super::types::{PropertyValue, RecordedToken};
 use crate::domain::{
     bases::{
         interface::BasesServicePort,
-        types::{Targeting, UrlBuffer, Whose},
+        types::{Targeting, Whose},
     },
     extras::types::Extra,
     nodes::types::Node,
@@ -38,8 +38,6 @@ pub(super) struct Numbered<'a, Tree, I, B> {
     instruments: &'a I,
     /// Resolve document links using the same policy that selected the base.
     resolver: &'a B,
-    /// Reuse one URL buffer throughout the DOM traversal.
-    url_scratch: UrlBuffer,
 }
 
 impl<'a, Tree, I, B> Numbered<'a, Tree, I, B> {
@@ -49,7 +47,6 @@ impl<'a, Tree, I, B> Numbered<'a, Tree, I, B> {
             tree,
             instruments,
             resolver,
-            url_scratch: UrlBuffer::default(),
         }
     }
 }
@@ -178,9 +175,9 @@ impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, B: BasesService
                 at,
                 WrittenTarget(NameText::from(written.trim_matches(HTML_WHITESPACE))),
                 whose,
-                &mut self.url_scratch,
             );
-            self.tree.node_property(TARGET_PROPERTY, target);
+            self.tree
+                .node_property(TARGET_PROPERTY, NameText::from(&target));
         }
         self.leave(end(attribute.span));
     }

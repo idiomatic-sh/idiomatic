@@ -5,7 +5,7 @@ use super::constants::{
     SEPARATOR, SLASH,
 };
 use super::interface::BasesServicePort;
-use super::types::{Base, BasePath, RelativePathShape, Targeting, UrlBuffer, Whose};
+use super::types::{Base, BasePath, LinkTarget, RelativePathShape, Targeting, Whose};
 use ryo_language::{NameText, SourcePath, TargetReach, Targets, WrittenTarget};
 /// Resolve document bases and links with their selected policies.
 #[derive(Debug)]
@@ -35,57 +35,28 @@ impl<I: ryo_language::Instruments, T: Targets, B: Targets> BasesServicePort
         at: &Targeting<'_>,
         written: WrittenTarget<'a>,
         whose: Whose,
-        scratch: &'a mut UrlBuffer,
-    ) -> NameText<'a> {
+    ) -> LinkTarget<'a> {
         let written_str = <&str>::from(written.0);
         if written_str.is_empty() || self.links.reach_of(written) == TargetReach::Outside {
-            return written.0;
+            return LinkTarget::Written(written.0);
         }
         let located = match (&at.base, whose) {
             (Base::Absent, _) | (_, Whose::Base) => <&str>::from(at.file),
             (_, Whose::Other) if written_str.starts_with(FRAGMENT) => <&str>::from(at.file),
-            (Base::Outside, Whose::Other) => return written.0,
+            (Base::Outside, Whose::Other) => return LinkTarget::Written(written.0),
             (Base::Inside(path), Whose::Other) => path.0.as_str(),
         };
         if !located.contains(SEPARATOR)
             && relative_path_shape(written) == RelativePathShape::Normalized
         {
-            return written.0;
+            return LinkTarget::Written(written.0);
         }
         let target = self
             .links
             .resolve_target(SourcePath::from(located), written);
-        scratch.0.clear();
-        scratch.0.push_str(target.as_ref());
-        NameText::from(scratch.0.as_str())
+        LinkTarget::Resolved(target)
     }
-}
 
-/// Classifies whether `written` is a non-empty relative path with no leading `/`, `#`, `.`, `..`,
-/// `\`, or `//` segments, so resolving it against a root-level file returns `written` verbatim.
-fn relative_path_shape(written: WrittenTarget<'_>) -> RelativePathShape {
-    let raw = <&str>::from(written.0);
-    if raw.starts_with(FRAGMENT) || raw.starts_with(SEPARATOR) || raw.contains(BACKSLASH) {
-        return RelativePathShape::NeedsResolve;
-    }
-    let split = raw.find(PATH_DELIMITERS).unwrap_or(raw.len());
-    let path = raw.get(..split).unwrap_or(raw);
-    if path.is_empty() {
-        return RelativePathShape::NeedsResolve;
-    }
-    if path
-        .split(SLASH)
-        .all(|part| !part.is_empty() && part != CURRENT_SEGMENT && part != PARENT_SEGMENT)
-    {
-        RelativePathShape::Normalized
-    } else {
-        RelativePathShape::NeedsResolve
-    }
-}
-
-impl<I: ryo_language::Instruments, T: Targets, B: Targets> super::interface::ReadBase
-    for BasesService<I, T, B>
-{
     fn based<'a>(&self, file: SourcePath<'a>, href: Option<WrittenTarget<'_>>) -> Targeting<'a> {
         let mark = self
             .instruments
@@ -124,5 +95,26 @@ impl<I: ryo_language::Instruments, T: Targets, B: Targets> super::interface::Rea
         let result = Targeting { file, base };
         self.instruments.leave(mark, &[]);
         result
+    }
+}
+/// Classifies whether `written` is a non-empty relative path with no leading `/`, `#`, `.`, `..`,
+/// `\`, or `//` segments, so resolving it against a root-level file returns `written` verbatim.
+fn relative_path_shape(written: WrittenTarget<'_>) -> RelativePathShape {
+    let raw = <&str>::from(written.0);
+    if raw.starts_with(FRAGMENT) || raw.starts_with(SEPARATOR) || raw.contains(BACKSLASH) {
+        return RelativePathShape::NeedsResolve;
+    }
+    let split = raw.find(PATH_DELIMITERS).unwrap_or(raw.len());
+    let path = raw.get(..split).unwrap_or(raw);
+    if path.is_empty() {
+        return RelativePathShape::NeedsResolve;
+    }
+    if path
+        .split(SLASH)
+        .all(|part| !part.is_empty() && part != CURRENT_SEGMENT && part != PARENT_SEGMENT)
+    {
+        RelativePathShape::Normalized
+    } else {
+        RelativePathShape::NeedsResolve
     }
 }

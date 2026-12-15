@@ -18,7 +18,7 @@ sha256 = "2521da6574fecebcb9b4cb171244f897c83a8a44927fda9c6b58613997f03d5e"
 "fill.reference" = "src/domain/relations/collections/relations/reference/item.rs"
 
 [operations]
-"rows.reference" = 1
+"rows.reference" = 8
 "bases.document" = 1
 "fill.reference" = 1
 
@@ -33,8 +33,11 @@ counts = {}
 "bases.document" = ["decoded-rows"]
 "fill.reference" = ["decoded-rows"]
 
-[entry_clocks]
+# 7 yielded rows and one terminal pull.
+[batch_clocks]
 "rows.reference" = "ryo_html::domain::walked_values::service::WalkedValuesService.reference_rows"
+
+[entry_clocks]
 "bases.document" = "ryo_html::domain::bases::service::BaseReader.based"
 
 [[points]]
@@ -46,13 +49,13 @@ counts = {}
 [[points]]
 operation = "rows.reference"
 point = "ryo_html::domain::walked_values::service::WalkedValuesService.reference_rows"
-calls = 1
+calls = 8
 counts = {}
 
 [[points]]
 operation = "fill.reference"
 point = "ryo_html::domain::walked_values::service::WalkedValuesService.reference_rows"
-calls = 1
+calls = 8
 counts = {}
 
 [[points]]

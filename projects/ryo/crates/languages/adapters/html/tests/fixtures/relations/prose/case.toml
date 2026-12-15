@@ -17,7 +17,7 @@ sha256 = "8fd155486b886b342b8f0a8cf3ac4204630a6bfbc606e88251e8fe1f7367afd2"
 "fill.prose" = "src/domain/relations/collections/relations/prose/item.rs"
 
 [operations]
-"rows.prose" = 1
+"rows.prose" = 4
 "fill.prose" = 1
 
 [[points]]
@@ -30,19 +30,20 @@ counts = {}
 "rows.prose" = ["decoded-rows"]
 "fill.prose" = ["decoded-rows"]
 
-[entry_clocks]
+# 3 yielded rows and one terminal pull.
+[batch_clocks]
 "rows.prose" = "ryo_html::domain::walked_values::service::WalkedValuesService.prose_rows"
 
 [[points]]
 operation = "rows.prose"
 point = "ryo_html::domain::walked_values::service::WalkedValuesService.prose_rows"
-calls = 1
+calls = 4
 counts = {}
 
 [[points]]
 operation = "fill.prose"
 point = "ryo_html::domain::walked_values::service::WalkedValuesService.prose_rows"
-calls = 1
+calls = 4
 counts = {}
 
 [[points]]

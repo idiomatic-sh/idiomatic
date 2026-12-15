@@ -1,6 +1,6 @@
 //! The types of the `bases` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use ryo_language::SourcePath;
+use ryo_language::{NameText, ResolvedTarget, SourcePath};
 
 /// What the targets of a document are resolved against: the file's own path, and the `<base href>` the document names, if it names one.
 #[derive(Clone, Debug)]
@@ -35,9 +35,23 @@ pub(crate) enum Whose {
     Other,
 }
 
-/// Reusable scratch buffer holding a resolved target string when normalization allocates.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct UrlBuffer(pub String);
+/// The original spelling or the owned result of resolving a relative link.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LinkTarget<'a> {
+    /// Already normalized or outside this run.
+    Written(NameText<'a>),
+    /// The selected resolver supplied a new target.
+    Resolved(ResolvedTarget),
+}
+
+impl<'a> From<&'a LinkTarget<'_>> for NameText<'a> {
+    fn from(link: &'a LinkTarget<'_>) -> Self {
+        match link {
+            LinkTarget::Written(text) => *text,
+            LinkTarget::Resolved(target) => Self::from(target.as_ref()),
+        }
+    }
+}
 
 /// Whether a written relative URL is already normalized for a root-level document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

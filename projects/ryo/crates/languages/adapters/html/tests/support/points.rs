@@ -280,9 +280,13 @@ fn check_writer_rounds() -> Result<(), String> {
             .collect();
         let ordered: Vec<_> = writers
             .into_iter()
-            .flat_map(|(_, point)| [point, point])
+            .zip(expected)
+            .flat_map(|((_, point), rows)| std::iter::repeat_n(point, 2 * (rows + 1)))
             .collect();
-        assert_eq!(actual, ordered, "one writer per request for {source}");
+        assert_eq!(
+            actual, ordered,
+            "one pull per yield and terminal per traversal for {source}"
+        );
     }
     Ok(())
 }

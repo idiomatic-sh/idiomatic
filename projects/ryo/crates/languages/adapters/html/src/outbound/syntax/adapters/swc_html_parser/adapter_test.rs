@@ -1,12 +1,14 @@
 //! The `swc_html_parser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::bases::types::LinkTarget;
 use crate::domain::syntax::types::{kind_bits, kind_name, kind_of};
 use crate::fixtures::contract::{Cell, OracleRows, QuietKit, RelationRows};
 use crate::fixtures::contracts::{syntax, walk};
 use crate::outbound::syntax::fixtures::contract::read;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of, request};
 use crate::outbound::syntax::fixtures::library;
+use ryo_language::ResolvedTarget;
 use ryo_language::{
     Count, ElementForm, Fillers as _, Integer, Position, Relation, TextCarriage, TokenText,
     TreeRead as _, TreeText as _,
@@ -327,7 +329,7 @@ fn parser_uses_the_selected_source_reader() {
 #[derive(Clone, Copy)]
 struct Outside(Option<&'static str>);
 
-impl crate::domain::bases::interface::ReadBase for Outside {
+impl crate::domain::bases::interface::BasesServicePort for Outside {
     fn based<'a>(
         &self,
         file: ryo_language::SourcePath<'a>,
@@ -339,28 +341,24 @@ impl crate::domain::bases::interface::ReadBase for Outside {
             base: crate::domain::bases::types::Base::Outside,
         }
     }
-}
 
-impl crate::domain::bases::interface::BasesServicePort for Outside {
     fn resolved<'a>(
         &self,
         at: &crate::domain::bases::types::Targeting<'_>,
         written: ryo_language::WrittenTarget<'a>,
         whose: crate::domain::bases::types::Whose,
-        scratch: &'a mut crate::domain::bases::types::UrlBuffer,
-    ) -> ryo_language::NameText<'a> {
+    ) -> LinkTarget<'a> {
         assert_eq!(at.base, crate::domain::bases::types::Base::Outside);
-        scratch.0.clear();
-        scratch.0.push_str(match whose {
+        let mut target = String::from(match whose {
             crate::domain::bases::types::Whose::Base => "base/",
             crate::domain::bases::types::Whose::Other => "outside/",
         });
-        scratch.0.push_str(<&str>::from(written.0));
-        ryo_language::NameText::from(scratch.0.as_str())
+        target.push_str(<&str>::from(written.0));
+        LinkTarget::Resolved(ResolvedTarget::from(target))
     }
 }
 
-/// Check nested targets, then reuse the scratch buffer for a shorter URL in a template.
+/// Check nested targets and a shorter URL in a template.
 fn selected_targets() {
     check_targets(
         None,

@@ -17,7 +17,7 @@ sha256 = "9048d86c2588184ead2ec96bc4c1357ecd608f6a4d32bf8a03694bd078dade4e"
 "fill.scope" = "src/domain/relations/collections/relations/scope/item.rs"
 
 [operations]
-"rows.scope" = 1
+"rows.scope" = 3
 "fill.scope" = 1
 
 [[points]]
@@ -30,19 +30,20 @@ counts = {}
 "rows.scope" = ["decoded-rows"]
 "fill.scope" = ["decoded-rows"]
 
-[entry_clocks]
+# 2 yielded rows and one terminal pull.
+[batch_clocks]
 "rows.scope" = "ryo_html::domain::walked_values::service::WalkedValuesService.scope_rows"
 
 [[points]]
 operation = "rows.scope"
 point = "ryo_html::domain::walked_values::service::WalkedValuesService.scope_rows"
-calls = 1
+calls = 3
 counts = {}
 
 [[points]]
 operation = "fill.scope"
 point = "ryo_html::domain::walked_values::service::WalkedValuesService.scope_rows"
-calls = 1
+calls = 3
 counts = {}
 
 [[points]]

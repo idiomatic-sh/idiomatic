@@ -15,9 +15,9 @@ use crate::domain::syntax::types::{
     kind_name,
 };
 use ryo_language::{DeclarationKind, DefinesRow, NameText, ProseRow, ReferenceRow, ScopeRow};
-use ryo_language::{FileColumns, Position};
+use ryo_language::{Dictionary, FileColumns, PointName, Position};
 
-/// Write HTML relations through the worker's selected file view.
+/// Stream HTML relations through the worker's selected file view.
 #[derive(Clone, Debug)]
 pub(super) struct WalkedValuesService<I, V> {
     /// Recorder selected when linking the provider.
@@ -36,25 +36,23 @@ impl<I: ryo_language::Instruments, V> WalkedValuesService<I, V> {
 impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> WalkedValuesServicePort<I>
     for WalkedValuesService<I, V>
 {
-    fn defines_rows(
-        &self,
-        file: &mut HtmlFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<DefinesRow>,
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(WalkedValuesService.defines_rows)
-            )));
+    fn defines_rows<'a>(
+        &'a self,
+        file: &'a mut HtmlFile<'_>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = DefinesRow> + 'a {
+        let point = PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(WalkedValuesService.defines_rows)
+        ));
         let tree = file.tree;
+        let file_id = file.file;
         let scratch = &mut *file.text_scratch;
-        for at in self.view.elements(tree) {
+        let rows = self.view.elements(tree).filter_map(move |at| {
             let elem_kind = self.view.kind(tree, at);
             if !matches!(elem_kind, Kind::Node(Node::Element | Node::Attribute)) {
-                continue;
+                return None;
             }
             let (declared, name) = match self.defined(tree, at) {
                 Defined::Section(heading) => {
@@ -69,106 +67,102 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> WalkedValuesServic
                     self.view
                         .word(words, self.view.property(tree, at, Property::Value)),
                 ),
-                Defined::Nothing => continue,
+                Defined::Nothing => return None,
             };
             let refinement = self.view.word(words, kind_name(elem_kind));
-            rows.write(DefinesRow {
-                id: self.view.node_cell(file.file, at),
+            Some(DefinesRow {
+                id: self.view.node_cell(file_id, at),
                 kind: declared,
                 refinement,
                 name,
-                owner: self.view.node_cell(file.file, self.owner(tree, at)),
-                file: file.file,
+                owner: self.view.node_cell(file_id, self.owner(tree, at)),
+                file: file_id,
                 span: self.view.span_at(tree, at),
-            });
-        }
-        self.instruments.leave(start, &[]);
+            })
+        });
+        self.instruments.measure_pulls(point, rows)
     }
-    fn prose_rows(
-        &self,
-        file: &mut HtmlFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ProseRow>,
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(WalkedValuesService.prose_rows)
-            )));
+    fn prose_rows<'a>(
+        &'a self,
+        file: &'a mut HtmlFile<'_>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = ProseRow> + 'a {
+        let point = PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(WalkedValuesService.prose_rows)
+        ));
         let tree = file.tree;
+        let file_id = file.file;
         let scratch = &mut *file.text_scratch;
-        for at in self.view.elements(tree) {
-            if self.view.kind(tree, at) == Kind::Node(Node::Element)
-                && self.run_words(tree, at) == Wording::Words
+        let rows = self.view.elements(tree).filter_map(move |at| {
+            if !(self.view.kind(tree, at) == Kind::Node(Node::Element)
+                && self.run_words(tree, at) == Wording::Words)
             {
-                self.run_name_into(tree, at, scratch);
-                rows.write(ProseRow {
-                    id: self.view.node_cell(file.file, at),
-                    owner: self.view.node_cell(file.file, self.run_owner(tree, at)),
-                    text: self.view.word(words, NameText::from(scratch.0.as_str())),
-                    file: file.file,
-                    span: self.view.span_at(tree, at),
-                });
+                return None;
             }
-        }
-        self.instruments.leave(start, &[]);
+            self.run_name_into(tree, at, scratch);
+            Some(ProseRow {
+                id: self.view.node_cell(file_id, at),
+                owner: self.view.node_cell(file_id, self.run_owner(tree, at)),
+                text: self.view.word(words, NameText::from(scratch.0.as_str())),
+                file: file_id,
+                span: self.view.span_at(tree, at),
+            })
+        });
+        self.instruments.measure_pulls(point, rows)
     }
-    fn scope_rows(&self, file: &HtmlFile<'_>, rows: &mut impl ryo_language::Rows<ScopeRow>) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(WalkedValuesService.scope_rows)
-            )));
+    fn scope_rows<'a>(&'a self, file: &'a HtmlFile<'_>) -> impl Iterator<Item = ScopeRow> + 'a {
+        let point = PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(WalkedValuesService.scope_rows)
+        ));
         let tree = file.tree;
-        for at in self.view.elements(tree) {
-            if matches!(
+        let rows = self.view.elements(tree).filter_map(move |at| {
+            if !(matches!(
                 self.view.kind(tree, at),
                 Kind::Node(Node::SourceFile | Node::Element)
             ) && (self.is_root(tree, at) == Rootness::Root
-                || self.section(tree, at) == Section::Section)
+                || self.section(tree, at) == Section::Section))
             {
-                rows.write(ScopeRow {
-                    parent: self.view.node_cell(file.file, self.owner(tree, at)),
-                    child: self.view.node_cell(file.file, at),
-                    file: file.file,
-                    span: self.view.span_at(tree, at),
-                });
+                return None;
             }
-        }
-        self.instruments.leave(start, &[]);
+            Some(ScopeRow {
+                parent: self.view.node_cell(file.file, self.owner(tree, at)),
+                child: self.view.node_cell(file.file, at),
+                file: file.file,
+                span: self.view.span_at(tree, at),
+            })
+        });
+        self.instruments.measure_pulls(point, rows)
     }
-    fn reference_rows(
-        &self,
-        file: &HtmlFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ReferenceRow>,
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(WalkedValuesService.reference_rows)
-            )));
+    fn reference_rows<'a>(
+        &'a self,
+        file: &'a HtmlFile<'_>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = ReferenceRow> + 'a {
+        let point = PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(WalkedValuesService.reference_rows)
+        ));
         let tree = file.tree;
-        for at in self.view.elements(tree) {
-            if self.view.kind(tree, at) == Kind::Node(Node::Attribute)
-                && self.reference(tree, at) == Reference::Url
+        let rows = self.view.elements(tree).filter_map(move |at| {
+            if !(self.view.kind(tree, at) == Kind::Node(Node::Attribute)
+                && self.reference(tree, at) == Reference::Url)
             {
-                rows.write(ReferenceRow {
-                    occurrence: self.view.node_cell(file.file, at),
-                    owner: self.view.node_cell(file.file, self.owner(tree, at)),
-                    target: self.view.word(words, self.view.target(tree, at)),
-                    file: file.file,
-                    span: self.view.span_at(tree, at),
-                });
+                return None;
             }
-        }
-        self.instruments.leave(start, &[]);
+            Some(ReferenceRow {
+                occurrence: self.view.node_cell(file.file, at),
+                owner: self.view.node_cell(file.file, self.owner(tree, at)),
+                target: self.view.word(words, self.view.target(tree, at)),
+                file: file.file,
+                span: self.view.span_at(tree, at),
+            })
+        });
+        self.instruments.measure_pulls(point, rows)
     }
 }
 

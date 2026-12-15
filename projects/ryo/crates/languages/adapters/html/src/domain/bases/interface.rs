@@ -1,22 +1,17 @@
 //! Contract for resolving HTML document URLs against `<base href>` or the file path.
 
-use super::types::{Targeting, UrlBuffer, Whose};
-use ryo_language::{NameText, SourcePath, WrittenTarget};
+use super::types::{LinkTarget, Targeting, Whose};
+use ryo_language::{SourcePath, WrittenTarget};
 
 /// Operations computing a document's effective base and resolving written URLs.
-pub(crate) trait BasesServicePort: ReadBase {
-    /// Resolves `written` against `at` according to `whose`, reusing `scratch` when an owned buffer is needed.
+pub(crate) trait BasesServicePort {
+    /// Resolves `written` against `at` according to `whose`.
     fn resolved<'a>(
         &self,
         at: &Targeting<'_>,
         written: WrittenTarget<'a>,
         whose: Whose,
-        scratch: &'a mut UrlBuffer,
-    ) -> NameText<'a>;
-}
-
-/// Select the address against which the document's relative URLs will resolve.
-pub(crate) trait ReadBase {
+    ) -> LinkTarget<'a>;
     /// Computes the document's effective `Targeting` given `file` and optional first `<base href>`.
     fn based<'a>(&self, file: SourcePath<'a>, href: Option<WrittenTarget<'_>>) -> Targeting<'a>;
 }

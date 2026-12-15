@@ -16,7 +16,10 @@ use ryo_language::{
     ByteSlice, Count, FieldRequest, FileId, FrozenDictionary, Missing, ReportText, Rows,
     SourcePath, Symbol, TextId, WalkRequest,
 };
-use ryo_language::{ByteSpan, Dictionary, FileColumns, Instruments, NameText, NodeId, Position};
+use ryo_language::{
+    ByteSpan, DeclarationKind, DefinesRow, Dictionary, FileColumns, Instruments, NameText, NodeId,
+    Offset, Position, ProseRow, ReferenceRow, ScopeRow,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -80,54 +83,180 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>, probe: &ViewProbe) {
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
-    let mut definitions = Captured(Vec::new());
-    let mut runs = Captured(Vec::new());
-    let mut references = Captured(Vec::new());
-    let mut scopes = Captured(Vec::new());
     let defines_calls = (1, 4, 4);
     assert_ne!(probe.take(), defines_calls);
-    service.defines_rows(&mut file, &mut words, &mut definitions);
+    let definitions = service
+        .defines_rows(&mut file, &mut words)
+        .collect::<Vec<_>>();
     assert_eq!(probe.take(), defines_calls);
     let prose_calls = (1, 4, 2);
     assert_ne!(probe.take(), prose_calls);
-    service.prose_rows(&mut file, &mut words, &mut runs);
+    let runs = service
+        .prose_rows(&mut file, &mut words)
+        .collect::<Vec<_>>();
     assert_eq!(probe.take(), prose_calls);
     let references_calls = (1, 2, 1);
     assert_ne!(probe.take(), references_calls);
-    service.reference_rows(&file, &mut words, &mut references);
+    let references = service
+        .reference_rows(&file, &mut words)
+        .collect::<Vec<_>>();
     assert_eq!(probe.take(), references_calls);
     let scopes_calls = (1, 4, 0);
     assert_ne!(probe.take(), scopes_calls);
-    service.scope_rows(&file, &mut scopes);
+    let scopes = service.scope_rows(&file).collect::<Vec<_>>();
     assert_eq!(probe.take(), scopes_calls);
-    let frozen = &words;
+    check_values(
+        &words,
+        &definitions,
+        &runs,
+        &references,
+        &scopes,
+        request.file,
+    );
+    let expected_definitions = expected_definitions();
+    let expected_prose = expected_prose();
+    let expected_references = expected_references();
+    let expected_scopes = expected_scopes();
+    assert_eq!(
+        service
+            .defines_rows(&mut file, &mut words)
+            .collect::<Vec<_>>(),
+        expected_definitions
+    );
+    assert_eq!(
+        service
+            .prose_rows(&mut file, &mut words)
+            .collect::<Vec<_>>(),
+        expected_prose
+    );
+    assert_eq!(
+        service
+            .reference_rows(&file, &mut words)
+            .collect::<Vec<_>>(),
+        expected_references
+    );
+    assert_eq!(
+        service.scope_rows(&file).collect::<Vec<_>>(),
+        expected_scopes
+    );
+    assert_eq!(probe.take(), (4, 14, 7));
+}
+
+/// Check the first read by spelling before the dictionary is reused.
+fn check_values(
+    frozen: &Dictionary,
+    definitions: &[DefinesRow],
+    runs: &[ProseRow],
+    references: &[ReferenceRow],
+    scopes: &[ScopeRow],
+    file: FileId,
+) {
     let text = |symbol: Symbol| {
         <&[u8]>::from(ryo_language::TextBytes::from(
             &frozen[TextId::from(u32::from(symbol))],
         ))
     };
-    let [section, label] = definitions.0.as_slice() else {
+    let [section, label] = definitions else {
         panic!("expected a section and its id");
     };
     assert_eq!(text(section.name), b"Hello world");
     assert_eq!(text(label.name), b"s");
-    let [heading, paragraph] = runs.0.as_slice() else {
+    let [heading, paragraph] = runs else {
         panic!("expected two prose runs");
     };
     assert_eq!(text(heading.text), b"Hello world");
     assert_eq!(text(paragraph.text), b"Read now.");
     assert_eq!(paragraph.owner, section.id);
-    let [link] = references.0.as_slice() else {
+    let [link] = references else {
         panic!("expected one link");
     };
     assert_eq!(text(link.target), b"a.html");
     assert_eq!(link.owner, section.id);
-    let [root, nested] = scopes.0.as_slice() else {
+    let [root, nested] = scopes else {
         panic!("expected root and section scopes");
     };
     assert_eq!(nested.parent, root.child);
     assert_eq!(nested.child, section.id);
-    assert_eq!(nested.file, request.file);
+    assert_eq!(nested.file, file);
+}
+
+/// File 7 with the element ordinal in the low half of its identity.
+fn node(ordinal: u32) -> NodeId {
+    NodeId::from((7_u64 << 32) | u64::from(ordinal))
+}
+fn span(start: u32, end: u32) -> ByteSpan {
+    ByteSpan {
+        start: Offset::from(start),
+        end: Offset::from(end),
+    }
+}
+fn expected_definitions() -> [DefinesRow; 2] {
+    let file = FileId::from(7_u32);
+    [
+        DefinesRow {
+            id: node(5),
+            kind: DeclarationKind::Section,
+            refinement: Symbol::from(1_u32),
+            name: Symbol::from(0_u32),
+            owner: node(0),
+            file,
+            span: span(0, 112),
+        },
+        DefinesRow {
+            id: node(6),
+            kind: DeclarationKind::Label,
+            refinement: Symbol::from(3_u32),
+            name: Symbol::from(2_u32),
+            owner: node(5),
+            file,
+            span: span(9, 15),
+        },
+    ]
+}
+fn expected_prose() -> [ProseRow; 2] {
+    let file = FileId::from(7_u32);
+    [
+        ProseRow {
+            id: node(7),
+            owner: node(5),
+            text: Symbol::from(0_u32),
+            file,
+            span: span(16, 50),
+        },
+        ProseRow {
+            id: node(11),
+            owner: node(5),
+            text: Symbol::from(4_u32),
+            file,
+            span: span(50, 102),
+        },
+    ]
+}
+fn expected_references() -> [ReferenceRow; 1] {
+    [ReferenceRow {
+        occurrence: node(17),
+        owner: node(5),
+        target: Symbol::from(5_u32),
+        file: FileId::from(7_u32),
+        span: span(76, 89),
+    }]
+}
+fn expected_scopes() -> [ScopeRow; 2] {
+    let file = FileId::from(7_u32);
+    [
+        ScopeRow {
+            parent: node(0),
+            child: node(0),
+            file,
+            span: span(0, 112),
+        },
+        ScopeRow {
+            parent: node(0),
+            child: node(5),
+            file,
+            span: span(0, 112),
+        },
+    ]
 }
 
 fn subject(input: Input) -> Value {
@@ -154,12 +283,12 @@ fn succeeds() {
         &super::factory::new(QuietKit, ObservedView::new(view, &probe)),
         &probe,
     );
+    direct_readers_use_the_injected_view();
     worker_measures_each_writer();
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// The three direct readers must use the selected view for every node and word.
-#[test]
 fn direct_readers_use_the_injected_view() {
     use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort as _;
     use ryo_language::FillItem as _;
@@ -233,7 +362,7 @@ fn worker_measures_each_writer() {
     };
     use ryo_language::RelationsItem as _;
     macro_rules! measured {
-        ($relation:ident, $name:literal, $method:literal) => {{
+        ($relation:ident, $name:literal, $method:literal,$pulls:literal) => {{
             let point = ryo_replay::PointProbe::new(concat!(
                 env!("CARGO_CRATE_NAME"),
                 "::domain::walked_values::service::WalkedValuesService.",
@@ -250,16 +379,18 @@ fn worker_measures_each_writer() {
             );
             let count = check_with(fixture, ryo_language::$relation::kinds(), |path, source| {
                 point
-                    .verify_once(|| reader.read_at::<ryo_language::$relation>(path, source))
-                    .expect("one measured writer on the selected worker")
+                    .verify_calls($pulls, || {
+                        reader.read_at::<ryo_language::$relation>(path, source)
+                    })
+                    .expect("each yielded row and the terminal pull on the worker")
             });
-            assert!(count > 0);
+            assert_eq!(count + 1, $pulls);
         }};
     }
-    measured!(Defines, "defines", "defines_rows");
-    measured!(Prose, "prose", "prose_rows");
-    measured!(Reference, "reference", "reference_rows");
-    measured!(Scope, "scope", "scope_rows");
+    measured!(Defines, "defines", "defines_rows", 4);
+    measured!(Prose, "prose", "prose_rows", 4);
+    measured!(Reference, "reference", "reference_rows", 8);
+    measured!(Scope, "scope", "scope_rows", 3);
 }
 
 /// Per-writer activity recorded by the injected view.

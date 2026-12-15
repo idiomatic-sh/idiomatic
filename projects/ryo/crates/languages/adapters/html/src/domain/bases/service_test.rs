@@ -1,9 +1,9 @@
 //! The `bases` service's cases: a URL of a document is resolved against the base the document names, else against the file.
 
 use super::interface::BasesServicePort;
-use super::types::{UrlBuffer, Whose};
+use super::types::{Base, LinkTarget, Whose};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::{NameText, SourcePath, WrittenTarget};
+use ryo_language::{NameText, ResolvedTarget, SourcePath, WrittenTarget};
 
 /// The `href` of the document's `<base>`, if it has one; the URL written in the document, and whose it is.
 type Input = (Option<&'static str>, &'static str, Whose);
@@ -137,7 +137,6 @@ const CASES: &[Case<(Input, &'static str), Value, Failure>] = &[
 
 /// Resolves one `(base, written, whose)` triple and checks it against `expected`.
 fn subject(((base, written, whose), expected): (Input, &'static str)) -> Value {
-    use super::interface::ReadBase as _;
     let service = crate::domain::bases::factory::new(
         crate::fixtures::contract::QuietKit,
         ryo_language::TargetsService,
@@ -149,32 +148,31 @@ fn subject(((base, written, whose), expected): (Input, &'static str)) -> Value {
         SourcePath::from("docs/a.html"),
         base.map(|href| WrittenTarget(NameText::from(href))),
     );
-    let mut scratch = UrlBuffer::default();
-    let actual = <&str>::from(service.resolved(
-        &at,
-        WrittenTarget(NameText::from(written)),
-        whose,
-        &mut scratch,
-    ));
+    let target = service.resolved(&at, WrittenTarget(NameText::from(written)), whose);
+    let actual = <&str>::from(NameText::from(&target));
     assert_eq!(actual, expected, "resolved target mismatch");
     String::new()
 }
 
 /// A link uses the effective document base, never the original document directory.
 fn check(service: &impl BasesServicePort) {
+    assert_eq!(
+        service
+            .based(SourcePath::from("pages/about.html"), None)
+            .base,
+        Base::Absent
+    );
     let at = service.based(
         SourcePath::from("pages/about.html"),
         Some(WrittenTarget(NameText::from("/theme/"))),
     );
-    let mut scratch = UrlBuffer::default();
     assert_eq!(
         service.resolved(
             &at,
             WrittenTarget(NameText::from("index.css")),
             Whose::Other,
-            &mut scratch
         ),
-        NameText::from("theme/index.css")
+        LinkTarget::Resolved(ResolvedTarget::from(String::from("theme/index.css")))
     );
 }
 

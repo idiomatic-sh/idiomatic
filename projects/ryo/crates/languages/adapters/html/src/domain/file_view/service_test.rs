@@ -25,7 +25,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 /// Verify the parsed tree, source positions, node identities and resolved target.
-fn check(service: &impl FileViewServicePort<QuietKit>) {
+fn check<V>(service: &V)
+where
+    V: FileViewServicePort<QuietKit>,
+{
     // A known tree keeps the ordered traversal contract independent of the parser layout.
     let mut sample =
         ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
@@ -65,7 +68,7 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
     read(&syntax(), writer, &request).expect("HTML syntax");
     let mut scratch = HtmlScratch::default();
     assert_eq!(
-        crate::fixtures::reading::file_reader(service, &mut scratch)
+        V::Reader::from((service, &mut scratch))
             .open(ryo_language::TreeRead::finished(writer).as_ref(), &request)
             .file,
         FileId::from(5_u32)

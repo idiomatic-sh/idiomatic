@@ -39,7 +39,7 @@ where
             _words: &mut Dictionary,
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
-            self.values.scope_rows(file, rows);
+            for row in self.values.scope_rows(file){rows.write(row);}
         }
     }
 }
