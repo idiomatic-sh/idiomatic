@@ -1,7 +1,8 @@
 //! Catalog and execution behavior for the rank operator.
 use crate::compare::types::PlanConstant;
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
-use crate::run::concepts::resources::interface::Resources;
+use crate::run::concepts::resources::interface::Resources as _;
 
 use crate::operator_catalog::types::RankArguments;
 
@@ -21,23 +22,33 @@ fn shape(arguments: &RankArguments, shapes: &[&Shape]) -> Result<Shape, Operator
     Ok(append(source, [field(&arguments.output, CellKind::Number)]))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::RankKernelServicePort for Owner
+impl<'scan, Session> crate::kernels::concepts::rank_kernel::interface::RankKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
 {
     type Arguments = RankArguments;
     /// Publish rows with a known spelling and append their first matching rank.
     fn rank(
-        &self,
+        &mut self,
         arguments: &RankArguments,
         ranks: &Result<RankLayers, OperatorFault>,
-        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        resources: &mut impl Resources,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
+        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+        let owner = self.worker();
+        let UnaryIo {
+            source: input,
+            resources,
+            writer,
+        } = self.active_io();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 use crate::operator_catalog::concepts::columns::service::{
                     all_columns, ordinal, row_numbers,
                 };
@@ -76,7 +87,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                     }
                 }
                 Ok(())
-            })
+            },
+        )
     }
 }
 

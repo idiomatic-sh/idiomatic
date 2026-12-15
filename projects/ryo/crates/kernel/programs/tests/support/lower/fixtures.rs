@@ -108,7 +108,7 @@ pub(crate) fn lower_with(
         ))
         .typing(),
         passes: ryo_plan::passes::service::PassesService::new(Off),
-        partition: ryo_plan::partition::service::PartitionService::new(Off),
+        partition: ryo_plan::factory::new(Off).partition(),
         instruments: Off,
     })
     .lower()

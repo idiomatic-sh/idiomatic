@@ -1,12 +1,35 @@
 //! Evaluate scalar cells against the selected worker's actual symbols and paths.
 use crate::compare::schema::{DynamicPatternScope, DynamicPatternSlot, ScalarCell, WordSpelling};
-use crate::compare::types::{
-    AnswerScope, BoundComparison, Comparator, Function, PredicateOutcome, Scalar,
-};
-use ryo_table::table::types::CellKind;
+use crate::compare::types::{AnswerScope, BoundComparison, Comparator, Function, Scalar};
+use crate::operator_catalog::errors::OperatorFault;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 
 /// Resolve, order and test values without passing the dictionary between operations.
-pub(crate) trait ScalarEvaluationServicePort {
+pub(crate) trait ScalarEvaluationServicePort:
+    crate::scalar_match::interface::ScalarMatchServicePort
+{
+    /// Resolve a row against the worker's current columns and answer cache.
+    fn evaluate_row<Col>(
+        &mut self,
+        term: &Scalar,
+        columns: &[Vec<Col>],
+        rows: &[RowNumber],
+        answers: &mut crate::compare::types::AnswerBank,
+    ) -> Result<ScalarCell, OperatorFault>
+    where
+        Col: ColumnRead;
+    /// Probe the pattern cache or compile the requested dynamic spelling on a miss.
+    fn evaluate_dynamic_pattern(
+        &mut self,
+        function: Function,
+        left: ScalarCell,
+        right: ScalarCell,
+        answers: &mut crate::compare::types::AnswerBank,
+    ) -> Result<ScalarCell, OperatorFault>;
+    /// Evaluate a file-constant term independently of row state.
+    fn evaluate_file(&mut self, term: &Scalar, file: CellWord)
+    -> Result<ScalarCell, OperatorFault>;
     /// Compare two evaluated cells according to the authored comparator and source kinds.
     fn compare_cells(
         &mut self,
@@ -47,10 +70,26 @@ pub(crate) trait ScalarEvaluationServicePort {
         scope: DynamicPatternScope,
         left: ScalarCell,
     ) -> Option<ScalarCell>;
-    /// Apply a fixed predicate after retaining the actual row's cell domain.
-    fn matched(&mut self, value: ScalarCell, test: &BoundComparison) -> PredicateOutcome;
     /// Render the signed cell domain exactly as the native executor does.
-    fn spelling(&mut self, value: ScalarCell) -> WordSpelling<'_>;
+    fn spelling(&self, value: ScalarCell) -> WordSpelling<'_>;
     /// Compare two present words using their signed, textual or positional domains.
-    fn compare(&mut self, left: ScalarCell, right: ScalarCell) -> Option<std::cmp::Ordering>;
+    fn order_cells(&mut self, left: ScalarCell, right: ScalarCell) -> Option<std::cmp::Ordering>;
+    /// Borrow a resolved symbol in this worker's dictionary.
+    fn symbol(
+        &self,
+        id: ryo_symbols::lookup::types::TextId,
+    ) -> ryo_symbols::lookup::types::TextBytes<'_>;
+    /// Produce one spelling and retain it in the same worker's dictionary.
+    fn make_text(
+        &mut self,
+        selected: Function,
+        values: &[ScalarCell],
+    ) -> Result<ScalarCell, OperatorFault>;
+    /// Find the first conjunct that rejects this file without reading rows.
+    fn file_rejection<'a>(
+        &mut self,
+        predicate: &'a Scalar,
+        file: CellWord,
+        file_domain: crate::operands::types::FileDomain,
+    ) -> Option<&'a Scalar>;
 }

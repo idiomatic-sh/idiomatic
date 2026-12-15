@@ -31,7 +31,6 @@ use ryo_operators::{
     prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
 };
 use ryo_plan::lower::types::LowerParts;
-use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
@@ -383,7 +382,7 @@ fn build_test_lower(rec: &Recorder) -> impl ryo_plan::lower::interface::LowerSer
         ))
         .typing(),
         passes: PassesService::new(rec.clone()),
-        partition: PartitionService::new(rec.clone()),
+        partition: ryo_plan::factory::new(rec.clone()).partition(),
         instruments: rec.clone(),
     })
     .lower()

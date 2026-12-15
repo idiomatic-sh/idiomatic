@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the cycles operator.
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::service::{first, named};
 use crate::operator_catalog::errors::OperatorFault;
@@ -23,30 +24,40 @@ fn shape(arguments: &CyclesArguments, shapes: &[&Shape]) -> Result<Shape, Operat
 
 item!(CyclesItem, Cycles, CyclesArguments);
 
-impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + super::super::interface::GraphTraversalServicePort,
-> super::super::interface::CyclesKernelServicePort for Owner
+impl<'scan, Session> crate::kernels::concepts::cycles_kernel::interface::CyclesKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
 {
     type Arguments = CyclesArguments;
     /// Emit the members of cyclic components.
     fn cycles(
-        &self,
+        &mut self,
         arguments: &CyclesArguments,
         scratch: &mut crate::kernels::schema::GraphScratch,
-        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
+        use super::super::interface::GraphTraversalServicePort as _;
+
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+
         use crate::operator_catalog::concepts::columns::schema::ShapedInput;
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        let owner = self.worker();
+        let UnaryIo {
+            source,
+            writer: out,
+            ..
+        } = self.active_io();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 let endpoints = crate::kernels::schema::Endpoints {
                     start: &arguments.source,
                     end: &arguments.destination,
                 };
-                self.cyclic_vertices(
+                owner.cyclic_vertices(
                     scratch,
                     endpoints,
                     ShapedInput {
@@ -55,6 +66,7 @@ impl<
                     },
                     out,
                 )
-            })
+            },
+        )
     }
 }

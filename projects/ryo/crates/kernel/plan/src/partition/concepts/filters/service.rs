@@ -1,5 +1,8 @@
 //! Crossing column projection and literal-key filter extraction across cross-file readers.
 
+use super::interface::FiltersServicePort;
+use super::types::CrossingProjection;
+
 use crate::expansion::service::{calls, emit, shape};
 use crate::expansion::types::Steps;
 use crate::lower::types::RuleEmit;
@@ -48,29 +51,23 @@ struct OrderedKey {
     text: KeyBytes,
 }
 
-/// Data and literal filters shared by the readers of one crossing.
-pub(crate) struct CrossingProjection {
-    /// Columns to retain in the per-file output.
-    pub columns: ColumnSet,
-    /// Literal equalities that can restrict the transferred rows.
-    pub keys: Vec<CrossingKey>,
-}
-
 /// Identify the rows and columns needed after a file boundary.
 #[derive(Debug)]
-pub(crate) struct CrossingFilters<I> {
+pub(super) struct FiltersService<I> {
     /// Inherited from the rule cut owner.
     instruments: I,
 }
 
-impl<I: Instruments> CrossingFilters<I> {
-    /// Bind the measuring adapter once per planner.
-    pub(crate) const fn new(instruments: I) -> Self {
+impl<I: Instruments> FiltersService<I> {
+    /// Bind the supplied recorder and direct collaborators.
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
 
+impl<I: Instruments> FiltersServicePort for FiltersService<I> {
     /// Inspect the same set of cross-file consumers for projection and literal filters.
-    pub(crate) fn project_crossing(
+    fn project_crossing(
         &self,
         steps: &Steps,
         rule: RuleOrdinal,

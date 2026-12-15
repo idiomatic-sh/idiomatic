@@ -16,9 +16,14 @@ sha256 = "e1f763f5f68fe0ba6bb2b1ace18aae210b7d24691aeb03c1458823da64e71b86"
 
 [components]
 compare-prefix = "src/compare/service.rs"
+"compare.match-cell" = "src/compare/concepts/scalar_evaluation/service.rs"
+
+[batch_clocks]
+"compare.match-cell" = "ryo_operators::compare::concepts::scalar_evaluation::service::matched"
 
 [operations]
 compare-prefix = 2
+"compare.match-cell" = 2
 
 [[points]]
 operation = "compare-prefix"
@@ -32,5 +37,12 @@ point = "ryo_operators::compare::collections::functions::starts_with::item::bind
 calls = 2
 counts = {}
 
+[[points]]
+operation = "compare.match-cell"
+point = "ryo_operators::compare::concepts::scalar_evaluation::service::matched"
+calls = 2
+counts = {}
+
 [expected_outputs]
 "compare-prefix" = ["original-answer-count", "a_text_starts_with_its_prefix", "a_text_does_not_start_with_another_text"]
+"compare.match-cell" = ["original-answer-count", "a_text_starts_with_its_prefix", "a_text_does_not_start_with_another_text"]

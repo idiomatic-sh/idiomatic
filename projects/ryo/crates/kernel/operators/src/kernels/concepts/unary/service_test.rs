@@ -1,6 +1,4 @@
 //! Verify unary relational, aggregation, and text kernels execute on worker buffers.
-use super::service::open;
-use crate::kernels::concepts::unary::interface::UnaryServicePort as _;
 use crate::test_operations::workload;
 use crate::test_worker::execute;
 use crate::{NodeTable, OperatorName};
@@ -8,36 +6,6 @@ use instrumentation::Off;
 
 #[test]
 fn runs_unary_kernels_end_to_end() {
-    fn check_types<Words>(_: Words)
-    where
-        Words: ryo_symbols::intern::interface::InternServicePort,
-    {
-        assert_ne!(
-            std::any::type_name_of_val(
-                &|ctx: &mut super::types::UnaryContext<'_, crate::test_worker::Context<Words>>,
-                  scratch: &mut super::types::UnaryScratch<'_>,
-                  op,
-                  recipe,
-                  source: &crate::test_tables::TestReader<'_, false>,
-                  out: &mut crate::test_tables::TestWriter| {
-                    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
-                        .execute_unary::<crate::test_tables::Store, _>(
-                        ctx, scratch, op, recipe, source, out,
-                    )
-                }
-            ),
-            ""
-        );
-        assert_ne!(
-            std::any::type_name_of_val(
-                &|buffers, node, op, source: &crate::test_tables::TestReader<'_, false>| {
-                    open::<crate::test_tables::Store>(buffers, node, op, source)
-                }
-            ),
-            ""
-        );
-    }
-    check_types(ryo_symbols::factory::new(Off));
     for name in [
         OperatorName::Project,
         OperatorName::Extend,
@@ -71,7 +39,7 @@ fn execute_unary_preserves_rows_or_fault_across_service_spans() {
             assert_eq!(u32::from(id), 0);
             assert!(matches!(
                 execute(&mut work),
-                Err(crate::OperatorFault::SourceNotText)
+                Err(OperatorFault::SourceNotText)
             ));
             assert!(matches!(
                 crate::run::service::table(&work.worker, work.node),
@@ -106,4 +74,103 @@ fn execute_unary_preserves_rows_or_fault_across_service_spans() {
             1
         );
     }
+}
+
+use super::interface::UnaryServicePort;
+use super::types::{UnaryContext, UnaryScratch};
+use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
+use crate::test_tables::{TestTable, TestWriter};
+use crate::{OperatorCall, OperatorFault, ProjectArguments};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+
+#[test]
+fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
+    use ryo_symbols::intern::interface::InternServicePort as _;
+    let shape: Shape = vec![ShapeColumn {
+        name: "key".to_owned().into(),
+        kind: CellKind::Number,
+    }]
+    .into();
+    let table = TestTable::from_rows(&shape, &[&[7], &[7], &[4]]);
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let mut file = crate::test_worker::Context {
+        dictionary: dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+        dictionaries: dictionaries.clone(),
+        rendered: std::collections::BTreeMap::new(),
+        bytes: vec![],
+    };
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = crate::test_worker::kernels(dictionaries, kit.clone());
+    let mut writer = TestWriter::new(&shape);
+    check(
+        &mut super::factory::new(&owner, &table.reader(), &mut file, &mut writer),
+        &shape,
+    );
+    assert_eq!(writer.finish().rows_as_words(), vec![vec![7], vec![4]]);
+    let snapshot = kit.snapshot().expect("all spans completed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::operator_catalog::collections::operators::project::item::project"]
+            .calls,
+        1
+    );
+    assert_eq!(
+        points["ryo_operators::kernels::concepts::unary::service::execute_unary"].calls,
+        2
+    );
+}
+
+fn check<'scan>(service: &mut impl UnaryServicePort<'scan, Writer = TestWriter>, shape: &Shape) {
+    use ryo_table::stored_read::interface::StoredReadServicePort as _;
+    let source = service.active_io().source;
+    assert_eq!(usize::from(source.rows()), 3);
+    let ctx = UnaryContext {
+        shape,
+        phase: crate::RunPhase::File(1_u64.into()),
+        file_domain: crate::operands::types::FileDomain::General,
+    };
+    let mut scratch = UnaryScratch {
+        graph: &mut crate::kernels::schema::GraphScratch::default(),
+        projected: &mut crate::run::concepts::row_groups::schema::DistinctRows::default(),
+        numbers: &mut Vec::new(),
+    };
+    let project = OperatorCall::Project(ProjectArguments {
+        from: 0.into(),
+        columns: vec!["key".to_owned().into()],
+    });
+    let missing = StepRecipe {
+        name: OperatorName::Project,
+        data: BoundOperation::Read,
+        scope: RecipeScope::Graph,
+    };
+    let compiled = StepRecipe {
+        name: OperatorName::Project,
+        data: BoundOperation::Columns(vec![0.into()].into()),
+        scope: RecipeScope::Graph,
+    };
+    assert_eq!(
+        service.execute_eager_unary(&project, &compiled, shape),
+        Err(OperatorFault::WrongOperation)
+    );
+    assert_eq!(
+        service.transform(&ctx, &project, &compiled),
+        Err(OperatorFault::WrongOperation)
+    );
+    assert_eq!(
+        service.project_bound(&missing, &mut scratch),
+        Err(OperatorFault::Unbound)
+    );
+    assert_eq!(
+        service.execute_unary(&ctx, &mut scratch, &project, &missing),
+        Err(OperatorFault::Unbound)
+    );
+    assert_eq!(
+        service.execute_unary(&ctx, &mut scratch, &project, &compiled),
+        Ok(())
+    );
+    assert_eq!(scratch.numbers.as_slice(), &[0.into(), 2.into()]);
 }

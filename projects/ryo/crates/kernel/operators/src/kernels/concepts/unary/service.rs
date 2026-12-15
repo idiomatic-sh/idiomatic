@@ -1,22 +1,28 @@
 //! Run single-input operations with the worker’s bound instrumentation.
 use super::types::{UnaryContext, UnaryScratch};
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort as _;
+use crate::kernels::concepts::closure_kernel::interface::ClosureKernelServicePort as _;
+use crate::kernels::concepts::cycles_kernel::interface::CyclesKernelServicePort as _;
+use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort as _;
+use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort as _;
+use crate::kernels::concepts::follow_kernel::interface::FollowKernelServicePort as _;
+use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelServicePort as _;
+use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort as _;
+use crate::kernels::concepts::group_max_kernel::interface::GroupMaxKernelServicePort as _;
+use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelServicePort as _;
+use crate::kernels::concepts::group_ordinal_kernel::interface::GroupOrdinalKernelServicePort as _;
+use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort as _;
+use crate::kernels::concepts::prefixes_kernel::interface::PrefixesKernelServicePort as _;
+use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
+use crate::kernels::concepts::rank_kernel::interface::RankKernelServicePort as _;
 use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
-use crate::kernels::concepts::unary::interface::UnaryServicePort;
-use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::interface::CaptureKernelServicePort as _;
-use crate::operator_catalog::collections::operators::interface::ProjectKernelServicePort as _;
-use crate::operator_catalog::collections::operators::interface::{
-    ClosureKernelServicePort as _, CyclesKernelServicePort as _,
-    FitsRenderedKernelServicePort as _, FollowKernelServicePort as _,
-    GroupCountKernelServicePort as _, GroupDigestKernelServicePort as _,
-    GroupMaxKernelServicePort as _, GroupMinKernelServicePort as _,
-    GroupOrdinalKernelServicePort as _, PrefixesKernelServicePort as _, RankKernelServicePort as _,
-    SourceMatchesKernelServicePort as _, WordsKernelServicePort as _,
-};
-use crate::operator_catalog::collections::operators::interface::{
-    ExtendKernelServicePort as _, OrderKernelServicePort as _, ReplaceKernelServicePort as _,
-    SpanBetweenKernelServicePort as _, SpanBoundsKernelServicePort as _,
-};
+use crate::kernels::concepts::replace_kernel::interface::ReplaceKernelServicePort as _;
+use crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKernelServicePort as _;
+use crate::kernels::concepts::span_between_kernel::interface::SpanBetweenKernelServicePort as _;
+use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelServicePort as _;
+use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -25,12 +31,9 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::writer;
 use crate::run::interface::PlanInputs;
 use crate::run::types::RunPhase;
-use instrumentation::Instruments as _;
-use operators::interface::RenderSyntaxKernelServicePort as _;
-use ryo_table::{
-    table_write::interface::TableWriteServicePort as _,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use instrumentation::Instruments;
+use ryo_table::table_read::interface::TableReadServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Writer allocation mode for a single-input unary operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,65 +190,80 @@ fn pattern(
     Ok(pattern)
 }
 
-impl<
-    Owner: ObservationServicePort
-        + crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
-> UnaryServicePort for Owner
+/// A single execution over an already-opened source and output.
+pub(super) struct UnaryService<'a, I, Worker, Source, File, Writer> {
+    /// Observer selected for unary dispatch.
+    kit: &'a I,
+    /// Configured graph, projection and word operations.
+    owner: &'a Worker,
+    /// The selected source.
+    source: &'a Source,
+    /// Active file dictionary and rendering capabilities.
+    file: &'a mut File,
+    /// Writer tied to this result.
+    writer: &'a mut Writer,
+}
+impl<'a, I: Instruments, Worker, Source, File, Writer>
+    UnaryService<'a, I, Worker, Source, File, Writer>
 {
-    /// Run `RenderSyntax` over an already-opened source reader and publish its finished table.
-    fn run_render<D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-        node: &crate::prepare::types::BoundNode,
-        args: &crate::operator_catalog::types::RenderSyntaxArguments,
-        source: &S::Reader<'_>,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-        R: Resources,
-    {
-        let Some(shape) = node.source_shapes.first() else {
-            return Err(OperatorFault::MissingInput);
-        };
-        let result = {
-            let mut out = open(run.buffers, run.node, &node.call, source)?;
-            self.render_syntax(args, source, shape, run.resources, &mut out)?;
-            out.finish()
-        };
-        crate::run::service::publish(run, result);
-        Ok(())
+    /// Retain the worker's inputs without allocating or extending their lifetime.
+    pub(super) const fn new(
+        kit: &'a I,
+        owner: &'a Worker,
+        source: &'a Source,
+        file: &'a mut File,
+        writer: &'a mut Writer,
+    ) -> Self {
+        Self {
+            kit,
+            owner,
+            source,
+            file,
+            writer,
+        }
     }
+}
 
+impl<'scan, I: Instruments, Worker, Source, File, Writer> UnaryServicePort<'scan>
+    for UnaryService<'scan, I, Worker, Source, File, Writer>
+where
+    Worker: ObservationServicePort + BindingWordsServicePort,
+    Source: TableReadServicePort,
+    File: Resources,
+    Writer: RowWriteServicePort,
+{
+    type Worker = Worker;
+    type Source = Source;
+    type File = File;
+    type Writer = Writer;
+    fn worker(&self) -> &'scan Worker {
+        self.owner
+    }
+    fn active_io(&mut self) -> UnaryIo<'_, Source, File, Writer> {
+        UnaryIo {
+            source: self.source,
+            resources: self.file,
+            writer: self.writer,
+        }
+    }
     /// Write a whole column for each selected unary transform.
-    fn execute_eager_unary<R>(
-        &self,
-        ctx: &mut UnaryContext<'_, R>,
+    fn execute_eager_unary(
+        &mut self,
         operation: &Call,
         step: &StepRecipe,
-        source: &impl ryo_table::table_read::interface::TableReadServicePort,
         shape: &ryo_table::table::schema::Shape,
-        out: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
-        R: Resources,
+        Writer: ryo_table::table_write::interface::TableWriteServicePort,
     {
-        let resources = &mut *ctx.resources;
         match operation {
-            Call::Extend(arguments) => {
-                self.extend(arguments, source.rows(), resources.symbols(), out)
-            }
-            Call::Order(arguments) => self.order(arguments, source, shape, resources, out),
-            Call::SpanBetween(arguments) => self.span_between(
-                arguments,
-                source,
-                shape,
-                <&[u8]>::from(resources.source()).len().into(),
-                out,
-            ),
-            Call::SpanBounds(arguments) => self.span_bounds(arguments, source, shape, out),
+            Call::Extend(arguments) => self.extend(arguments),
+            Call::Order(arguments) => self.order(arguments, shape),
+            Call::SpanBetween(arguments) => self.span_between(arguments, shape),
+            Call::SpanBounds(arguments) => self.span_bounds(arguments, shape),
             Call::Replace(arguments) => {
                 let pattern = pattern(&step.data)?;
-                self.replace(arguments, pattern, source, shape, resources.symbols(), out)
+                self.replace(arguments, pattern, shape)
             }
             Call::Antijoin(_)
             | Call::AsOf(_)
@@ -279,62 +297,37 @@ impl<
         }
     }
     /// Evaluate a row-emitting unary operator against its borrowed input.
-    fn execute_unary<S, R>(
-        &self,
-        ctx: &mut UnaryContext<'_, R>,
+    fn execute_unary(
+        &mut self,
+        ctx: &UnaryContext<'_>,
         scratch: &mut UnaryScratch<'_>,
         operation: &Call,
         step: &StepRecipe,
-        source: &S::Reader<'_>,
-        out: &mut impl RowWriteServicePort,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-        R: Resources,
-    {
-        self.operation_observer().measure_result(
+    ) -> Result<(), OperatorFault> {
+        self.kit.measure_result(
             concat!(module_path!(), stringify!(::execute_unary)).into(),
             || {
                 let shape = ctx.shape;
                 match operation {
-                    Call::Project(_) => self.project_bound(source, step, scratch, out),
-                    Call::Closure(arguments) => {
-                        self.closure(arguments, scratch.graph, source, shape, out)
-                    }
-                    Call::Follow(arguments) => {
-                        self.follow(arguments, scratch.graph, source, shape, out)
-                    }
-                    Call::Cycles(arguments) => {
-                        self.cycles(arguments, scratch.graph, source, shape, out)
-                    }
+                    Call::Project(_) => self.project_bound(step, scratch),
+                    Call::Closure(arguments) => self.closure(arguments, scratch.graph, shape),
+                    Call::Follow(arguments) => self.follow(arguments, scratch.graph, shape),
+                    Call::Cycles(arguments) => self.cycles(arguments, scratch.graph, shape),
                     Call::GroupCount(arguments) => {
-                        self.group_count(source, shape, arguments, ctx.file_domain, out)
+                        self.group_count(shape, arguments, ctx.file_domain)
                     }
-                    Call::GroupMin(arguments) => {
-                        self.group_min(source, shape, arguments, ctx.file_domain, out)
+                    Call::GroupMin(arguments) => self.group_min(shape, arguments, ctx.file_domain),
+                    Call::GroupMax(arguments) => self.group_max(shape, arguments, ctx.file_domain),
+                    Call::GroupOrdinal(arguments) => self.group_ordinal(shape, arguments),
+                    Call::GroupDigest(arguments) => {
+                        self.group_digest(shape, arguments, digest_file(&ctx.phase))
                     }
-                    Call::GroupMax(arguments) => {
-                        self.group_max(source, shape, arguments, ctx.file_domain, out)
-                    }
-                    Call::GroupOrdinal(arguments) => {
-                        self.group_ordinal(source, shape, arguments, out)
-                    }
-                    Call::GroupDigest(arguments) => self.group_digest(
-                        source,
-                        shape,
-                        arguments,
-                        ctx.resources,
-                        digest_file(&ctx.phase),
-                        out,
-                    ),
                     Call::Capture(_)
                     | Call::SourceMatches(_)
                     | Call::Words(_)
                     | Call::Prefixes(_)
                     | Call::Rank(_)
-                    | Call::FitsRendered(_) => {
-                        self.transform(ctx, operation, step, source, shape, out)
-                    }
+                    | Call::FitsRendered(_) => self.transform(ctx, operation, step),
                     Call::Antijoin(_)
                     | Call::AsOf(_)
                     | Call::Axis(_)
@@ -360,58 +353,45 @@ impl<
     }
     /// Use the worker’s project scratch for the bound source columns.
     fn project_bound(
-        &self,
-        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        &mut self,
         step: &StepRecipe,
         scratch: &mut UnaryScratch<'_>,
-        writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         let BoundOperation::Columns(columns) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
-        self.project(source, columns, writer, scratch.projected, scratch.numbers)
+        self.owner.project(
+            self.source,
+            columns,
+            self.writer,
+            scratch.projected,
+            scratch.numbers,
+        )
     }
     /// Evaluate row-emitting unary field and spelling transforms against their borrowed input.
-    fn transform<R>(
-        &self,
-        ctx: &mut UnaryContext<'_, R>,
+    fn transform(
+        &mut self,
+        ctx: &UnaryContext<'_>,
         operation: &Call,
         step: &StepRecipe,
-        source: &impl ryo_table::table_read::interface::TableReadServicePort,
-        shape: &ryo_table::table::schema::Shape,
-        out: &mut impl RowWriteServicePort,
-    ) -> Result<(), OperatorFault>
-    where
-        R: Resources,
-    {
+    ) -> Result<(), OperatorFault> {
+        let shape = ctx.shape;
         let phase = &ctx.phase;
-        let resources = &mut *ctx.resources;
         match operation {
-            Call::Capture(arguments) => {
-                self.capture(arguments, source, shape, phase, resources, out)
-            }
+            Call::Capture(arguments) => self.capture(arguments, shape, phase),
             Call::SourceMatches(arguments) => {
                 let pattern = pattern(&step.data)?;
-                self.source_matches(arguments, pattern, source, shape, resources, out)
+                self.source_matches(arguments, pattern, shape)
             }
-            Call::Words(arguments) => self.words(arguments, source, shape, resources, out),
-            Call::Prefixes(arguments) => {
-                self.prefixes(arguments, source, shape, resources.symbols(), out)
-            }
+            Call::Words(arguments) => self.words(arguments, shape),
+            Call::Prefixes(arguments) => self.prefixes(arguments, shape),
             Call::Rank(arguments) => {
                 let BoundOperation::Ranks(ranks) = &step.data else {
                     return Err(OperatorFault::Unbound);
                 };
-                self.rank(arguments, ranks, source, shape, resources, out)
+                self.rank(arguments, ranks, shape)
             }
-            Call::FitsRendered(arguments) => self.fits_rendered(
-                arguments,
-                source,
-                shape,
-                resources.words(),
-                resources.source(),
-                out,
-            ),
+            Call::FitsRendered(arguments) => self.fits_rendered(arguments, shape),
             Call::Antijoin(_)
             | Call::AsOf(_)
             | Call::Axis(_)

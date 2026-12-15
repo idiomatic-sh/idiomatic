@@ -1,6 +1,6 @@
 //! Catalog and execution behavior for the project operator.
+use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::collections::operators::interface::ProjectKernelServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use instrumentation::Instruments as _;

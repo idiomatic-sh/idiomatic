@@ -9,8 +9,7 @@ use ryo_operators::{
 };
 use ryo_plan::expansion::service::calls;
 use ryo_plan::expansion::types::Steps;
-use ryo_plan::partition::interface::Partition;
-use ryo_plan::partition::service::PartitionService;
+use ryo_plan::partition::interface::PartitionServicePort;
 use ryo_plan::partition::types::PartitionedRule;
 use ryo_plan::passes::interface::Passes;
 use ryo_plan::passes::service::PassesService;
@@ -27,7 +26,7 @@ use std::sync::{Arc, Mutex};
 pub(crate) struct CapturedSteps {
     /// Unmarked pack steps handed to [`Passes::mark`].
     pub pack: Steps,
-    /// Marked per-rule steps handed to [`Partition::cut`] with rule ordinal and name.
+    /// Marked per-rule steps handed to [`PartitionServicePort::cut`] with rule ordinal and name.
     pub rules: Vec<(RuleOrdinal, String, Steps)>,
 }
 
@@ -51,15 +50,15 @@ impl Passes for CapturePasses {
     }
 }
 
-/// Capturing [`Partition`] adapter recording each marked rule's steps before cutting.
-struct CapturePartition {
+/// Capturing [`PartitionServicePort`] adapter recording each marked rule's steps before cutting.
+struct CapturePartition<P> {
     /// Captured `(RuleOrdinal, Steps)` entries in cut order.
     saved: Arc<Mutex<Vec<(RuleOrdinal, Steps)>>>,
     /// Real partition service executed after cloning.
-    inner: PartitionService<Off>,
+    inner: P,
 }
 
-impl Partition for CapturePartition {
+impl<P: PartitionServicePort> PartitionServicePort for CapturePartition<P> {
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
         let mut guard = self
             .saved
@@ -125,7 +124,7 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
         },
         partition: CapturePartition {
             saved: Arc::clone(&saved_rules),
-            inner: PartitionService::new(Off),
+            inner: ryo_plan::factory::new(Off).partition(),
         },
         instruments: Off,
     })

@@ -1,5 +1,7 @@
 //! Local `subtree-class` verification: ensures class values stay within file-local selects and are dropped before emit.
 
+use super::interface::SubtreeServicePort;
+
 use crate::expansion::service::{bases, calls, emit, shape};
 use crate::expansion::types::Steps;
 use crate::lower::types::RuleEmit;
@@ -46,19 +48,21 @@ pub(crate) fn subtree_class_has_node_keys(
 
 /// Determine whether a class identifier is confined to file-local computations.
 #[derive(Debug)]
-pub(crate) struct ClassConfinement<I> {
+pub(super) struct SubtreeService<I> {
     /// Shared with the locality solver.
     instruments: I,
 }
 
-impl<I: Instruments> ClassConfinement<I> {
-    /// Bind the measuring adapter once for the full search.
-    pub(crate) const fn new(instruments: I) -> Self {
+impl<I: Instruments> SubtreeService<I> {
+    /// Bind the supplied recorder and direct collaborators.
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
 
+impl<I: Instruments> SubtreeServicePort for SubtreeService<I> {
     /// Verify a `subtree-class` step's class column is only compared within file-local selects and dropped before emit.
-    pub(crate) fn is_local_class(
+    fn is_local_class(
         &self,
         steps: &Steps,
         rule: RuleOrdinal,

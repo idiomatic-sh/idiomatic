@@ -47,7 +47,6 @@ use ryo_operators::{
 };
 use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::LowerParts;
-use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_programs::bind::interface::BindServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
@@ -269,7 +268,7 @@ where
         ))
         .typing(),
         passes: PassesService::new(kit.clone()),
-        partition: PartitionService::new(kit.clone()),
+        partition: ryo_plan::factory::new(kit.clone()).partition(),
         instruments: kit,
     })
     .lower()

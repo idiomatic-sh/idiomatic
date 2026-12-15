@@ -23,7 +23,6 @@ use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::types::StepCount;
 use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::types::LowerParts;
@@ -188,7 +187,7 @@ fn bdd_lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
         ))
         .typing(),
         passes: PassesService::new(BddInstruments),
-        partition: PartitionService::new(BddInstruments),
+        partition: ryo_plan::factory::new(BddInstruments).partition(),
         instruments: BddInstruments,
     })
     .lower()

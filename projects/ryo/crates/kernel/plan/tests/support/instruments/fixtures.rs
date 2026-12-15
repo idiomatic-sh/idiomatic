@@ -3,7 +3,6 @@
 use crate::recorder::EventLog;
 use instrumentation::{Instruments, Off};
 use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal, StepNumber};
-use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
     lower::types::LowerParts,
@@ -134,7 +133,7 @@ where
         ),
         typing: typing_checker(ryo_plan::factory::new(log.clone()).sessions()),
         passes: PassesService::new(log.clone()),
-        partition: PartitionService::new(log.clone()),
+        partition: ryo_plan::factory::new(log.clone()).partition(),
         instruments: log,
     })
     .lower()

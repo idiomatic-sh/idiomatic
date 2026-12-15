@@ -7,8 +7,8 @@ use crate::lower::interface::LowerServicePort as _;
 use crate::lower_fixture::{lower_service, single_pack};
 
 use crate::lower::types::{LowerRequest, RuleEmit};
-use crate::partition::interface::Partition;
-use crate::partition::service::{PartitionService, bytes, partitioned_rule};
+use crate::partition::interface::PartitionServicePort;
+use crate::partition::service::{bytes, partitioned_rule};
 use crate::partition::types::{BaseUse, CrossingBound, PartitionedRule, RuleCut, RuleSlice};
 use crate::passes::service::PassesService;
 use instrumentation::Off;
@@ -18,10 +18,10 @@ use ryo_relations::description::types::{
 };
 use ryo_tree::tree_read::types::Presence;
 
-/// Test-local [`Partition`] answering `FileLocal` for every rule to prove seam swapping.
+/// Test-local [`PartitionServicePort`] answering `FileLocal` for every rule to prove seam swapping.
 struct AlwaysFileLocal;
 
-impl Partition for AlwaysFileLocal {
+impl PartitionServicePort for AlwaysFileLocal {
     fn cut(&self, steps: &Steps, _rule: RuleOrdinal) -> PartitionedRule {
         let count = calls(steps).len();
         partitioned_rule(
@@ -235,7 +235,7 @@ fn cut_distinguishes_base_scope_and_records_partition_point() {
         Off,
         crate::factory::new(&Off).canonical(),
         PassesService::new(Off),
-        PartitionService::new(log.clone()),
+        crate::factory::new(log.clone()).partition(),
     );
     let proj_q = "\
 let d = select source, target, span from \"source-dependency\";
@@ -287,10 +287,10 @@ emit d subject \"source\" key(\"span\");";
     );
 }
 
-/// Partition wrapper verifying expansion read helpers during `Partition::cut`.
+/// Partitioner wrapper verifying expansion read helpers during `PartitionServicePort::cut`.
 struct ProvenanceCheck;
 
-impl Partition for ProvenanceCheck {
+impl PartitionServicePort for ProvenanceCheck {
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
         let emit_info = emit(steps, rule);
         if let RuleEmit::Written(entry) = emit_info {
@@ -305,7 +305,7 @@ impl Partition for ProvenanceCheck {
                     | BaseUse::Observation(_)
             )));
         }
-        PartitionService::new(Off).cut(steps, rule)
+        crate::factory::new(Off).partition().cut(steps, rule)
     }
 }
 
@@ -341,4 +341,38 @@ emit h subject \"file\" key(\"tag\");";
         kinds: &sample_kinds(),
     });
     assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
+}
+
+#[test]
+fn partition_contract() {
+    check(&super::factory::new(
+        Off,
+        crate::factory::locality(Off),
+        crate::partition::concepts::anchors::factory::new(Off),
+        crate::factory::crossings(Off),
+    ));
+}
+
+fn check(service: &impl PartitionServicePort) {
+    use crate::expansion::interface::{Expand as _, ExpandRequest};
+    let pack = single_pack("file-local", FILE_LOCAL_SYNTAX_QUERY);
+    let expanded = crate::lower_fixture::expansion(
+        ryo_relations::CatalogService,
+        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        Off,
+    )
+    .expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    assert_eq!(
+        service.cut(&expanded.steps, RuleOrdinal::from(0_u32)),
+        partitioned_rule(
+            RuleCut::FileLocal,
+            RuleSlice::Unsliced,
+            vec![StepScope::PerFile; calls(&expanded.steps).len()]
+        )
+    );
 }

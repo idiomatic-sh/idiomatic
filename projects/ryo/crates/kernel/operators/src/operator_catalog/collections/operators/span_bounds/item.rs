@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the span-bounds operator.
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
 
 use crate::operator_catalog::types::SpanBoundsArguments;
@@ -22,21 +23,32 @@ fn shape(arguments: &SpanBoundsArguments, shapes: &[&Shape]) -> Result<Shape, Op
     ))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::SpanBoundsKernelServicePort for Owner
+impl<'scan, Session>
+    crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelServicePort for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
+    Session::Writer: ryo_table::table_write::interface::TableWriteServicePort,
 {
     type Arguments = SpanBoundsArguments;
     /// Append both endpoints; splitting a stored span does not need the original file.
     fn span_bounds(
-        &self,
+        &mut self,
         arguments: &SpanBoundsArguments,
-        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault> {
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        let owner = self.worker();
+        let UnaryIo {
+            source: input,
+            writer,
+            ..
+        } = self.active_io();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 write(
                     input,
                     crate::operator_catalog::concepts::columns::service::ordinal(
@@ -45,7 +57,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                     )?,
                     writer,
                 )
-            })
+            },
+        )
     }
 }
 

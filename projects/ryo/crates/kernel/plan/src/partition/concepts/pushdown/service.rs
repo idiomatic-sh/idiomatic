@@ -1,5 +1,8 @@
 //! Cut-boundary single-source selection pushdown from `Wide` multi-source selects into `Local` filters.
 
+use super::interface::PushdownServicePort;
+use crate::partition::concepts::locality::interface::LocalityServicePort;
+
 use crate::expansion::concepts::state::service::remap_call;
 use crate::expansion::service::{calls, shape};
 use crate::expansion::types::{Steps, StepsInner};
@@ -9,7 +12,6 @@ use crate::partition::concepts::columns::service::{
     flattened_condition, locality_at, resolve_select_column, shape_columns,
 };
 use crate::partition::concepts::columns::types::Locality;
-use crate::partition::concepts::locality::service::RuleLocality;
 use crate::partition::concepts::origin::service::native_child_extent;
 use crate::partition::concepts::pushdown::types::{
     AliasDistinctness, ConjunctScope, CutPushdownTotality, PushdownConfig, PushedFilter,
@@ -29,28 +31,33 @@ use ryo_tree::tree_read::types::Presence;
 
 /// Push predicates across the file boundary before partitioning a rule.
 #[derive(Debug)]
-pub(crate) struct CutFilters<I> {
+pub(super) struct PushdownService<I, Policy> {
     /// Determine which sources are local before rewriting the cut.
-    locality: RuleLocality<I>,
+    locality: Policy,
     /// Shared with the lowering service.
     instruments: I,
 }
 
-impl<I: Instruments> CutFilters<I> {
-    /// Bind the planner's measuring adapter.
-    pub(crate) fn new(instruments: I) -> Self {
+impl<I: Instruments, Policy: LocalityServicePort> PushdownService<I, Policy> {
+    /// Bind the supplied recorder and direct collaborators.
+    pub(super) const fn new(instruments: I, locality: Policy) -> Self {
         Self {
-            locality: RuleLocality::new(instruments.clone()),
+            locality,
             instruments,
         }
     }
+}
+
+impl<I: Instruments, Policy: LocalityServicePort> PushdownServicePort
+    for PushdownService<I, Policy>
+{
     /// Push total single-source conjuncts from `Wide` multi-source selects into `Local` child selects.
     ///
     /// Every pushed select projects all columns of its source so its output width equals its input
     /// width, guaranteeing `Multiplicity::All` unconditionally even if a worker binding overrides a
     /// catalog base with a supplied relation. Cross-file column trimming is still performed downstream
     /// by `crossing_columns`.
-    pub(crate) fn pushdown_cut_filters(
+    fn pushdown_cut_filters(
         &self,
         steps: &mut Steps,
         rule: RuleOrdinal,

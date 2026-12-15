@@ -85,6 +85,34 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for NamedVerdict {
     }
 }
 
+/// Decode the independent answers and raw operands for either phase of the scalar capture.
+fn prefix_inputs(
+    capture: &Capture,
+    operation: OperationId,
+) -> Result<(Vec<[String; 3]>, Vec<NamedVerdict>), ReplayError> {
+    let rows: Vec<[String; 3]> =
+        serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
+    let expected = std::str::from_utf8(capture.file("expected.capture")?)
+        .map_err(err)?
+        .lines()
+        .map(|line| {
+            let (name, result) = line
+                .split_once('\t')
+                .ok_or_else(|| err("bad original scalar answer"))?;
+            Ok(NamedVerdict {
+                name: name.to_owned(),
+                holds: result.parse::<bool>().map_err(err)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ReplayError>>()?;
+    if u64::try_from(rows.len()).map_err(err)? != capture.operation_count(operation)?
+        || expected.len() != rows.len()
+    {
+        return Err(err("original scalar case count differs"));
+    }
+    Ok((rows, expected))
+}
+
 impl<I: Instruments> ReplayCase<I> for CompareReplay {
     const OPERATION: OperationId = OperationId::new("compare-prefix");
     type Prepared = (CompareService<I>, Vec<[String; 3]>);
@@ -98,27 +126,7 @@ impl<I: Instruments> ReplayCase<I> for CompareReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let rows: Vec<[String; 3]> =
-            serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
-        let expected = std::str::from_utf8(capture.file("expected.capture")?)
-            .map_err(err)?
-            .lines()
-            .map(|line| {
-                let (name, result) = line
-                    .split_once('\t')
-                    .ok_or_else(|| err("bad original scalar answer"))?;
-                Ok(NamedVerdict {
-                    name: name.to_owned(),
-                    holds: result.parse::<bool>().map_err(err)?,
-                })
-            })
-            .collect::<Result<Vec<_>, ReplayError>>()?;
-        if u64::try_from(rows.len()).map_err(err)?
-            != capture.operation_count(<Self as ReplayCase<I>>::OPERATION)?
-            || expected.len() != rows.len()
-        {
-            return Err(err("original scalar case count differs"));
-        }
+        let (rows, expected) = prefix_inputs(capture, <Self as ReplayCase<I>>::OPERATION)?;
         Ok(Preparation {
             prepared: (
                 CompareService::new(ryo_operators::FunctionItems::all(), kit),
@@ -428,6 +436,7 @@ macro_rules! scalar_cases {
             const OPERATION: OperationId = OperationId::new(concat!("scalar.", stringify!($directory), ".", stringify!($action)));
         })+
         pub(crate) fn register(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+            suite.run_with::<CellReplay,_>(&Capture::manifest(&root.join("affix")), crate::fixtures::bind_words)?;
             suite.run::<PredicateReplay<InterpretedGlob>>(Capture::manifest(&root.join("glob_any")))?;
             suite.run::<PredicateReplay<GlobCompiler>>(Capture::manifest(&root.join("glob_compiled")))?;
             $(scalar_case!(suite,$case,$variant,Capture::manifest(&root.join(stringify!($directory))))?;)+
@@ -451,3 +460,79 @@ scalar_cases!(
     PredicateReplay(GlobAny, glob_any, bind),
     PredicateReplay(Matches, matches, bind),
 );
+
+/// Match the same two historical symbol cells after the predicate and dictionary are ready.
+struct CellReplay;
+impl<W: ryo_symbols::intern::interface::InternServicePort>
+    ReplayCase<RecordingKit, (RecordingKit, W)> for CellReplay
+{
+    const OPERATION: OperationId = OperationId::new("compare.match-cell");
+    type Prepared = (
+        CompareService<ComponentKit>,
+        builder::Context<W>,
+        Vec<(
+            String,
+            ryo_table::table::types::CellWord,
+            op::BoundComparison,
+        )>,
+    );
+    type Expected = Vec<NamedVerdict>;
+    type Output<'a>
+        = Vec<(String, bool)>
+    where
+        Self::Prepared: 'a;
+    fn prepare(
+        capture: &Capture,
+        (kit, dictionaries): (RecordingKit, W),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (rows, expected) = prefix_inputs(
+            capture,
+            <Self as ReplayCase<RecordingKit, (RecordingKit, W)>>::OPERATION,
+        )?;
+        let mut dictionary =
+            dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+        let kit = kit.at_batch_point(
+            "ryo_operators::compare::concepts::scalar_evaluation::service::matched",
+        );
+        let service = CompareService::new(op::FunctionItems::all(), kit);
+        let mut cells = Vec::with_capacity(rows.len());
+        for [name, left, right] in rows {
+            let id = dictionaries.intern(&mut dictionary, left.as_bytes().into());
+            let bound = service
+                .bind(Function::StartsWith, right.as_bytes().into())
+                .map_err(err)?;
+            cells.push((name, u64::from(u32::from(id)).into(), bound));
+        }
+        let context = builder::Context {
+            dictionaries,
+            dictionary,
+            rendered: std::collections::BTreeMap::new(),
+            bytes: Vec::new(),
+        };
+        Ok(Preparation {
+            prepared: (service, context, cells),
+            expected,
+        })
+    }
+    fn run((service, context, cells): &mut Self::Prepared) -> Self::Output<'_> {
+        use op::{
+            match_binding::interface::MatchBindingServicePort as _,
+            scalar_match::interface::ScalarMatchServicePort as _,
+        };
+        let matcher = service.matcher(context);
+        cells
+            .iter()
+            .map(|(name, word, bound)| {
+                let answer =
+                    matcher.matched(ryo_table::table::types::CellKind::Symbol, *word, bound);
+                (name.clone(), answer == op::PredicateOutcome::Holds)
+            })
+            .collect()
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        <CompareReplay as ReplayCase<Off>>::verify(expected, Ok(actual), checks);
+    }
+}

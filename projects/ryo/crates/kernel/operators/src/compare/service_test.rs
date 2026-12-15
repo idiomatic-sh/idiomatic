@@ -449,8 +449,8 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort>
     ) -> ryo_symbols::lookup::types::TextId {
         self.dictionaries.intern(&mut self.dict, text)
     }
-    fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary {
-        &mut self.dict
+    fn symbols(&self) -> &ryo_symbols::intern::types::Dictionary {
+        &self.dict
     }
     fn path(
         &self,
@@ -737,120 +737,6 @@ fn glob_list_enters_the_selected_member_once_and_scalar_binders_reject_lists() {
 }
 
 #[test]
-fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
-    use ryo_symbols::lookup::types::FrozenDictionary;
-    let dictionaries = ryo_symbols::factory::new(Off);
-    let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
-    let symbol = dictionaries.intern(&mut dictionary, b"src/".as_slice().into());
-    let mut words = DynamicTestWords {
-        dictionaries,
-        dict: dictionary,
-        path: b"src/lib.rs".to_vec(),
-    };
-    let compiled = CompareService::new(crate::FunctionItems::all(), Off)
-        .bind(Function::StartsWith, b"src/".as_slice().into())
-        .expect("valid prefix");
-    check(&mut words, &compiled, symbol);
-}
-
-fn check(
-    service: &mut impl super::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort,
-    predicate: &super::types::BoundComparison,
-    symbol: ryo_symbols::lookup::types::TextId,
-) {
-    use super::schema::{DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell};
-    use super::types::{
-        AnswerBank, AnswerScope, Comparator, DynamicPatternKey, Membership, Scalar,
-    };
-    use ryo_table::table::types::CellKind;
-    use std::cmp::Ordering;
-    let file = ScalarCell(CellKind::File, 1_u64.into());
-    let pattern = ScalarCell(CellKind::Symbol, u64::from(u32::from(symbol)).into());
-    let low = ScalarCell(CellKind::Number, 1_u64.into());
-    let high = ScalarCell(CellKind::Number, 7_u64.into());
-    let yes = ScalarCell(CellKind::Flag, 1_u64.into());
-    let no = ScalarCell(CellKind::Flag, 0_u64.into());
-    assert_eq!(service.spelling(file).0.as_ref(), b"src/lib.rs");
-    assert_eq!(service.spelling(pattern).0.as_ref(), b"src/");
-    assert_eq!(service.matched(file, predicate), PredicateOutcome::Holds);
-    assert_eq!(service.matched(low, predicate), PredicateOutcome::Fails);
-    assert_eq!(
-        service.test_scalar(predicate, file, AnswerScope::Shared, None),
-        yes
-    );
-    assert_eq!(
-        service.test_scalar(predicate, low, AnswerScope::Shared, None),
-        no
-    );
-    assert_eq!(service.compare(low, high), Some(Ordering::Less));
-    assert_eq!(service.compare(high, low), Some(Ordering::Greater));
-    let one = Scalar::Value(low.0, low.1);
-    let seven = Scalar::Value(high.0, high.1);
-    assert_eq!(
-        service.compare_cells(Comparator::Less, &one, &seven, low, high),
-        yes
-    );
-    assert_eq!(
-        service.compare_cells(Comparator::Less, &seven, &one, high, low),
-        no
-    );
-    let set = [1_u64]
-        .into_iter()
-        .map(crate::compare::types::LiteralWord)
-        .collect::<crate::compare::types::SymbolSet>();
-    assert_eq!(
-        service.evaluate_member_set(low, CellKind::Number, &set, Membership::Inside),
-        yes
-    );
-    assert_eq!(
-        service.evaluate_member_set(high, CellKind::Number, &set, Membership::Inside),
-        no
-    );
-    let mut bank = AnswerBank::default();
-    let key = DynamicPatternKey {
-        function: Function::GlobAny,
-        symbol,
-    };
-    let scope = DynamicPatternScope::Local;
-    assert_eq!(
-        service.lookup_dynamic_pattern_slot(Function::GlobAny, low, &mut bank),
-        None
-    );
-    assert_eq!(
-        service.lookup_dynamic_pattern_slot(Function::GlobAny, pattern, &mut bank),
-        Some(DynamicPatternSlot {
-            key,
-            scope,
-            state: DynamicPatternState::Missing
-        })
-    );
-    assert_eq!(
-        service.eval_cached_dynamic_pattern(&mut bank, key, scope, file),
-        None
-    );
-    let compiled = CompareService::new(crate::FunctionItems::all(), Off)
-        .bind(Function::GlobAny, b"src/".as_slice().into())
-        .expect("valid literal glob");
-    super::service::store_dynamic_pattern(&mut bank, key, scope, compiled);
-    assert_eq!(
-        service.lookup_dynamic_pattern_slot(Function::GlobAny, pattern, &mut bank),
-        Some(DynamicPatternSlot {
-            key,
-            scope,
-            state: DynamicPatternState::Cached
-        })
-    );
-    assert_eq!(
-        service.eval_cached_dynamic_pattern(&mut bank, key, scope, file),
-        Some(no)
-    );
-    assert_eq!(
-        service.eval_cached_dynamic_pattern(&mut bank, key, scope, pattern),
-        Some(yes)
-    );
-}
-
-#[test]
 fn sparse_membership_deduplicates_literals_and_excludes_missing_cells() {
     use super::service::{MembershipHit, symbol_set_contains};
     let set = [64, 1000, 0, 63, 64, u64::MAX]
@@ -868,4 +754,46 @@ fn sparse_membership_deduplicates_literals_and_excludes_missing_cells() {
 
     assert_eq!(set.words.len(), 4);
     assert_eq!(set.blocks.len(), 3);
+}
+
+#[test]
+fn a_full_local_pattern_cache_retains_the_new_key_without_rebinding() {
+    use super::schema::ScalarCell;
+    use super::service::{DYNAMIC_PATTERN_CACHE_CAP, verdict};
+    use super::types::AnswerBank;
+    use ryo_table::table::types::CellKind;
+
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let mut words = DynamicTestWords {
+        dict: dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+        dictionaries,
+        path: b"target/file".to_vec(),
+    };
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
+    let mut bank = AnswerBank::default();
+    let file = ScalarCell(CellKind::File, 0_u64.into());
+    for i in 0..DYNAMIC_PATTERN_CACHE_CAP {
+        let prefix = format!("other/{i}");
+        let id = words
+            .dictionaries
+            .intern(&mut words.dict, prefix.as_bytes().into());
+        let cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(id)).into());
+        let found = compare
+            .evaluate_dynamic_pattern(Function::StartsWith, file, cell, &mut bank, &mut words)
+            .expect("prefix");
+        assert_eq!(verdict(found), PredicateOutcome::Fails);
+    }
+    assert_eq!(bank.dynamic_local.len(), DYNAMIC_PATTERN_CACHE_CAP);
+    let id = words
+        .dictionaries
+        .intern(&mut words.dict, b"target/".as_slice().into());
+    let cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(id)).into());
+    for _ in 0..2 {
+        let found = compare
+            .evaluate_dynamic_pattern(Function::StartsWith, file, cell, &mut bank, &mut words)
+            .expect("prefix after eviction");
+        assert_eq!(verdict(found), PredicateOutcome::Holds);
+        assert_eq!(bank.dynamic_local.len(), 1);
+        assert_eq!(bank.dynamic_compilations.0, DYNAMIC_PATTERN_CACHE_CAP + 1);
+    }
 }

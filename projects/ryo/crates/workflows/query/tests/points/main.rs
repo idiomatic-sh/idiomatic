@@ -29,7 +29,6 @@ use ryo_operators::{
 use ryo_operators::{
     prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
 };
-use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
@@ -774,7 +773,7 @@ fn admit_planned_rules(
         ))
         .typing(),
         passes: PassesService::new(InnerOff),
-        partition: PartitionService::new(InnerOff),
+        partition: ryo_plan::factory::new(InnerOff).partition(),
         instruments: InnerOff,
     })
     .lower();

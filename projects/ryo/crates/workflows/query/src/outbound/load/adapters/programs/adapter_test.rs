@@ -28,7 +28,6 @@ use instrumentation::{Off, OutcomeName, PointName};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
 };
-use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
@@ -188,7 +187,7 @@ fn counting_real_load(
         ))
         .typing(),
         passes: PassesService::new(Off),
-        partition: PartitionService::new(Off),
+        partition: ryo_plan::factory::new(Off).partition(),
         instruments: Off,
     })
     .lower();

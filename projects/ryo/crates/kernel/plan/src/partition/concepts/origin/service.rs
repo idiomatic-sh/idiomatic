@@ -1,5 +1,7 @@
 //! Backward node-origin tracing and native child-extent recognition for crossing bounds.
 
+use super::interface::OriginServicePort;
+
 use crate::expansion::service::{bases, calls, shape};
 use crate::expansion::types::Steps;
 use crate::partition::concepts::columns::service::{
@@ -119,19 +121,21 @@ struct OriginTrace<'a> {
 
 /// Start a bounded origin search for one requested column.
 #[derive(Debug)]
-pub(crate) struct NodeOrigins<I> {
+pub(super) struct OriginService<I> {
     /// One clock covers the entire search, including recursive edges.
     instruments: I,
 }
 
-impl<I: Instruments> NodeOrigins<I> {
-    /// Share the enclosing demand analysis adapter.
-    pub(crate) const fn new(instruments: I) -> Self {
+impl<I: Instruments> OriginService<I> {
+    /// Bind the supplied recorder and direct collaborators.
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
 
+impl<I: Instruments> OriginServicePort for OriginService<I> {
     /// Trace the requested column back through joins, projections and axes.
-    pub(crate) fn node_origin(
+    fn node_origin(
         &self,
         steps: &Steps,
         local: &[Locality],

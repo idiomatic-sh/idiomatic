@@ -27,7 +27,6 @@ use ryo_operators::{
 use ryo_operators::{
     prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
 };
-use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
@@ -695,7 +694,7 @@ impl LoadOutboundPort for BddLoad {
             ))
             .typing(),
             passes: PassesService::new(rec.clone()),
-            partition: PartitionService::new(rec.clone()),
+            partition: ryo_plan::factory::new(rec.clone()).partition(),
             instruments: rec.clone(),
         })
         .lower();

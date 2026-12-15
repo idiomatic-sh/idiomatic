@@ -27,8 +27,8 @@ use crate::lower::types::{
     BindingNodes, BindingNumber, JudgedQuery, LowerRequest, PackPrograms, Plan, PlannedRule,
     RuleEmit, RuleRole, StepNodes, UnplannedRule, WorkerRule,
 };
-use crate::partition::concepts::pushdown::service::CutFilters;
-use crate::partition::interface::Partition;
+use crate::partition::concepts::pushdown::interface::PushdownServicePort;
+use crate::partition::interface::PartitionServicePort;
 use crate::partition::types::PartitionedRuleData;
 use crate::passes::interface::Passes;
 use crate::typing::interface::TypingServicePort;
@@ -53,19 +53,22 @@ pub(super) trait LowerEnv: Send + Sync {
     /// Marking passes run over expanded steps.
     type Passes: Passes;
     /// Cut analysis run over each planned rule.
-    type Partition: Partition;
+    type Partition: PartitionServicePort;
+    /// Selected pushdown policy for these cuts.
+    type Pushdown: PushdownServicePort;
     /// Measuring adapter injected from the composition root.
     type Instruments: Instruments;
 }
 
-impl<S, X, K, T, P, R, I> LowerEnv for LowerParts<S, X, K, T, P, R, I>
+impl<S, X, K, T, P, R, I, F> LowerEnv for (LowerParts<S, X, K, T, P, R, I>, F)
 where
     S: MergeSessionsServicePort,
     X: Expand,
     K: KindCheck,
     T: TypingServicePort,
     P: Passes,
-    R: Partition,
+    R: PartitionServicePort,
+    F: PushdownServicePort,
     I: Instruments,
 {
     type Sessions = S;
@@ -74,7 +77,16 @@ where
     type Typing = T;
     type Passes = P;
     type Partition = R;
+    type Pushdown = F;
     type Instruments = I;
+}
+
+/// Cooperating policies for the last two stages of a file cut.
+pub(super) struct CutPolicies<R, F> {
+    /// Determine the partition for the rewritten graph.
+    pub(super) partition: R,
+    /// Move eligible filters to file-local inputs.
+    pub(super) cut_filters: F,
 }
 
 /// The same collaborator bundle projected through the service's environment.
@@ -110,7 +122,7 @@ pub(super) struct LowerService<E: LowerEnv> {
     /// Collaborators and merge sessions bound at the composition root.
     parts: BoundParts<E>,
     /// Push file-local filters before partitioning.
-    cut_filters: CutFilters<E::Instruments>,
+    cut_filters: E::Pushdown,
     /// Count the distinct dependencies of each emitted result.
     reachability: StepReachability<E::Instruments>,
     /// Assemble the declarations, parameters and program of a standalone query.
@@ -120,16 +132,13 @@ pub(super) struct LowerService<E: LowerEnv> {
 impl<E> std::fmt::Debug for LowerService<E>
 where
     E: LowerEnv,
-    BoundParts<E>: std::fmt::Debug,
     E::Instruments: std::fmt::Debug,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct(stringify!(LowerService))
-            .field(stringify!(parts), &self.parts)
-            .field(stringify!(cut_filters), &self.cut_filters)
             .field(stringify!(reachability), &self.reachability)
             .field(stringify!(query_packs), &self.query_packs)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -142,11 +151,15 @@ impl<E: LowerEnv> LowerService<E> {
         kind_check: E::KindCheck,
         typing: E::Typing,
         passes: E::Passes,
-        partition: E::Partition,
+        cuts: CutPolicies<E::Partition, E::Pushdown>,
         instruments: E::Instruments,
     ) -> Self {
+        let CutPolicies {
+            partition,
+            cut_filters,
+        } = cuts;
         Self {
-            cut_filters: CutFilters::new(instruments.clone()),
+            cut_filters,
             reachability: StepReachability::new(instruments.clone()),
             query_packs: QueryPacks::new(instruments.clone()),
             parts: LowerParts {

@@ -33,11 +33,4 @@ pub(crate) trait ScalarDispatchServicePort {
         selected: Function,
         values: &[TextBytes<'_>],
     ) -> Result<crate::compare::types::MadeText, OperatorFault>;
-    /// Make a spelling and retain it in the active worker dictionary.
-    fn make_text(
-        &self,
-        selected: Function,
-        values: &[crate::compare::schema::ScalarCell],
-        res: &mut impl crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort,
-    ) -> Result<crate::compare::schema::ScalarCell, OperatorFault>;
 }

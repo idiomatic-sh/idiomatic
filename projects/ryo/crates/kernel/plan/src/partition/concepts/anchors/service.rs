@@ -1,5 +1,7 @@
 //! File-anchoring rules and base relation scope checks for rule partitioning.
 
+use super::interface::AnchorsServicePort;
+
 use crate::expansion::service::{bases, calls, shape};
 use crate::expansion::types::Steps;
 use crate::partition::concepts::anchors::types::{
@@ -168,18 +170,21 @@ pub(crate) fn shape_has_anchor(step_shape: &Shape, mode: AnchorMode) -> AnchorSt
 
 /// Find project-wide catalog bases that could be anchored to the current file.
 #[derive(Debug)]
-pub(crate) struct ProjectRelations<I> {
+pub(super) struct AnchorsService<I> {
     /// Shared with the partition service.
     instruments: I,
 }
 
-impl<I: Instruments> ProjectRelations<I> {
-    /// Bind the measuring adapter.
-    pub(crate) const fn new(instruments: I) -> Self {
+impl<I: Instruments> AnchorsService<I> {
+    /// Bind the supplied recorder and direct collaborators.
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
+
+impl<I: Instruments> AnchorsServicePort for AnchorsService<I> {
     /// Collect distinct project-scoped catalog relations in step encounter order.
-    pub(crate) fn project_catalog_relations(&self, steps: &Steps) -> Vec<Relation> {
+    fn project_catalog_relations(&self, steps: &Steps) -> Vec<Relation> {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::project_catalog_relations)).into(),
             || {

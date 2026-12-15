@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the words operator.
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
-use crate::run::concepts::resources::interface::Resources;
+use crate::run::concepts::resources::interface::Resources as _;
 
 use crate::operator_catalog::types::WordsArguments;
 
@@ -19,22 +20,28 @@ fn shape(arguments: &WordsArguments, shapes: &[&Shape]) -> Result<Shape, Operato
     Ok(append(source, [field(&arguments.word, CellKind::Symbol)]))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::WordsKernelServicePort for Owner
+impl<'scan, Session> crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
 {
     type Arguments = WordsArguments;
     /// Emit the requested word forms for each text or path in encounter order.
-    fn words(
-        &self,
-        arguments: &WordsArguments,
-        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
-        shape: &Shape,
-        resources: &mut impl Resources,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
-    ) -> Result<(), OperatorFault> {
+    fn words(&mut self, arguments: &WordsArguments, shape: &Shape) -> Result<(), OperatorFault> {
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
+        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+        let owner = self.worker();
+        let UnaryIo {
+            source: input,
+            resources,
+            writer,
+        } = self.active_io();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 use crate::operator_catalog::concepts::columns::service::{
                     all_columns, ordinal, row_numbers,
                 };
@@ -97,7 +104,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                     }
                 }
                 Ok(())
-            })
+            },
+        )
     }
 }
 

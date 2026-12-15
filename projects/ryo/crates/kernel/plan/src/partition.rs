@@ -2,9 +2,10 @@
 
 pub(crate) mod concepts;
 pub(crate) mod constants;
-/// Public [`interface::Partition`] seam.
+pub(crate) mod factory;
+/// Public [`interface::PartitionServicePort`] seam.
 pub mod interface;
-/// Concrete [`service::PartitionService`] and key/cut helpers.
+/// Helpers for cut and key data.
 pub mod service;
 #[cfg(test)]
 mod service_test;

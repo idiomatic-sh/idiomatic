@@ -1,17 +1,20 @@
 //! Fixed-point step locality classification and file-hosted reader binding checks.
 
+use super::interface::LocalityServicePort;
+use super::types::OrdinaryScopes;
+use crate::partition::concepts::classify::interface::ClassifyServicePort;
+use crate::partition::concepts::subtree::interface::SubtreeServicePort;
+
 use crate::expansion::service::{calls, emit, readers, shape};
 use crate::expansion::types::Steps;
 use crate::lower::types::RuleEmit;
 use crate::partition::concepts::anchors::service::{is_file_hosted, is_wide_base};
 use crate::partition::concepts::anchors::types::{AnchorMode, BaseScope, HostedFileColumns};
-use crate::partition::concepts::classify::service::StepClassifier;
 use crate::partition::concepts::classify::types::LocalClassCandidate;
 use crate::partition::concepts::columns::service::{
     equality_columns, find_column_kind, flattened_condition, locality_at,
 };
 use crate::partition::concepts::columns::types::{EqualityPair, Locality};
-use crate::partition::concepts::subtree::service::ClassConfinement;
 use crate::partition::concepts::subtree::types::ClassCheck;
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, RuleOrdinal, SelectArguments, StepNumber, StepScope};
@@ -28,81 +31,26 @@ enum FileBinding {
     Unbound,
 }
 
-/// Per-step locality used for the cut and the corresponding worker scopes.
-pub(crate) struct OrdinaryScopes {
-    /// Ordinary classification before any slicing.
-    pub local: Vec<Locality>,
-    /// Worker scope of each classified step, in ordinal order.
-    pub scopes: Vec<StepScope>,
-}
-
 /// Classify ordinary step locality and convert it to worker scopes.
 #[derive(Debug)]
-pub(crate) struct RuleLocality<I> {
+pub(super) struct LocalityService<I, Classes, Classifier> {
     /// Check the sole candidate for class confinement.
-    classes: ClassConfinement<I>,
+    classes: Classes,
     /// Propagate input locality once for each fixed-point iteration.
-    classifier: StepClassifier<I>,
+    classifier: Classifier,
     /// Shared with the enclosing partition service.
     instruments: I,
 }
 
-impl<I: Instruments> RuleLocality<I> {
-    /// Bind the recorder once for the lifetime of the planner.
-    pub(crate) fn new(instruments: I) -> Self {
+impl<I: Instruments, Classes: SubtreeServicePort, Classifier: ClassifyServicePort>
+    LocalityService<I, Classes, Classifier>
+{
+    /// Bind the supplied recorder and direct collaborators.
+    pub(super) const fn new(instruments: I, classes: Classes, classifier: Classifier) -> Self {
         Self {
-            classes: ClassConfinement::new(instruments.clone()),
-            classifier: StepClassifier::new(instruments.clone()),
+            classes,
+            classifier,
             instruments,
-        }
-    }
-
-    /// Solve the fixed point for ordinary execution before testing file slices.
-    pub(crate) fn classify_scopes(&self, steps: &Steps, rule: RuleOrdinal) -> OrdinaryScopes {
-        self.instruments.measure(
-            concat!(module_path!(), stringify!(::classify_scopes)).into(),
-            || {
-                let local = self.compute_local_steps(steps, rule, AnchorMode::Ordinary, &[]);
-                let scopes: Vec<StepScope> = local
-                    .iter()
-                    .map(|&loc| match loc {
-                        Locality::Local => StepScope::PerFile,
-                        Locality::Wide => StepScope::CrossFile,
-                    })
-                    .collect();
-                OrdinaryScopes { local, scopes }
-            },
-        )
-    }
-
-    /// Fixed-point locality classification rejecting file-hosted tables whose readers do not bind `File`.
-    pub(crate) fn compute_local_steps(
-        &self,
-        steps: &Steps,
-        rule: RuleOrdinal,
-        mode: AnchorMode,
-        sliced_held: &[Relation],
-    ) -> Vec<Locality> {
-        let mut excluded = BTreeSet::new();
-        loop {
-            let local = self.file_steps_by(steps, rule, mode, sliced_held, &excluded);
-            let mut loose = Vec::new();
-            for (place, &loc) in local.iter().enumerate() {
-                let step_num = StepNumber::from(place);
-                if loc == Locality::Local
-                    && matches!(calls(steps).get(place), Some(OperatorCall::Base(_)))
-                    && is_wide_base(steps, step_num, sliced_held) == BaseScope::Wide
-                    && is_file_hosted(steps, step_num) == HostedFileColumns::HasFileColumn
-                    && slice_readers_bind_file(steps, rule, step_num, &local)
-                        == FileBinding::Unbound
-                {
-                    loose.push(step_num);
-                }
-            }
-            if loose.is_empty() {
-                return local;
-            }
-            excluded.extend(loose);
         }
     }
 
@@ -147,6 +95,58 @@ impl<I: Instruments> RuleLocality<I> {
             excluded,
             LocalClassCandidate::Absent,
         )
+    }
+}
+
+impl<I: Instruments, Classes: SubtreeServicePort, Classifier: ClassifyServicePort>
+    LocalityServicePort for LocalityService<I, Classes, Classifier>
+{
+    /// Solve the fixed point for ordinary execution before testing file slices.
+    fn classify_scopes(&self, steps: &Steps, rule: RuleOrdinal) -> OrdinaryScopes {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::classify_scopes)).into(),
+            || {
+                let local = self.compute_local_steps(steps, rule, AnchorMode::Ordinary, &[]);
+                let scopes: Vec<StepScope> = local
+                    .iter()
+                    .map(|&loc| match loc {
+                        Locality::Local => StepScope::PerFile,
+                        Locality::Wide => StepScope::CrossFile,
+                    })
+                    .collect();
+                OrdinaryScopes { local, scopes }
+            },
+        )
+    }
+    /// Fixed-point locality classification rejecting file-hosted tables whose readers do not bind `File`.
+    fn compute_local_steps(
+        &self,
+        steps: &Steps,
+        rule: RuleOrdinal,
+        mode: AnchorMode,
+        sliced_held: &[Relation],
+    ) -> Vec<Locality> {
+        let mut excluded = BTreeSet::new();
+        loop {
+            let local = self.file_steps_by(steps, rule, mode, sliced_held, &excluded);
+            let mut loose = Vec::new();
+            for (place, &loc) in local.iter().enumerate() {
+                let step_num = StepNumber::from(place);
+                if loc == Locality::Local
+                    && matches!(calls(steps).get(place), Some(OperatorCall::Base(_)))
+                    && is_wide_base(steps, step_num, sliced_held) == BaseScope::Wide
+                    && is_file_hosted(steps, step_num) == HostedFileColumns::HasFileColumn
+                    && slice_readers_bind_file(steps, rule, step_num, &local)
+                        == FileBinding::Unbound
+                {
+                    loose.push(step_num);
+                }
+            }
+            if loose.is_empty() {
+                return local;
+            }
+            excluded.extend(loose);
+        }
     }
 }
 

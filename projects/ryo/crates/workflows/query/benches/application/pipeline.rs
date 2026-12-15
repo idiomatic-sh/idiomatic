@@ -29,7 +29,7 @@ use ryo_operators::{
 };
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
-    PartitionService, PassesService, TextOpsService,
+    PassesService, TextOpsService,
     lower::interface::LowerServicePort as _,
     lower::types::LowerParts,
     lower::types::{
@@ -631,7 +631,7 @@ fn admit_replay_rules(
         ))
         .typing(),
         passes: PassesService::new(InnerOff),
-        partition: PartitionService::new(InnerOff),
+        partition: ryo_plan::factory::new(InnerOff).partition(),
         instruments: InnerOff,
     })
     .lower();

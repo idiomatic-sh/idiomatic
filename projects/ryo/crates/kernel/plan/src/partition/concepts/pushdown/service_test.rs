@@ -8,7 +8,7 @@ use crate::expansion::service::calls;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
 use crate::lower_fixture::{lower_service, pack_rule, parse_modules, single_pack};
-use crate::partition::concepts::pushdown::service::CutFilters;
+use crate::partition::concepts::pushdown::interface::PushdownServicePort;
 use crate::partition::types::{RuleCut, RuleSlice};
 use crate::passes::interface::Passes as _;
 use crate::passes::service::PassesService;
@@ -22,6 +22,18 @@ use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn pushdown_cut_filters_is_noop_on_file_local_query() {
+    let log = TestEventLog::default();
+    let point = "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    check(&super::factory::new(
+        log.clone(),
+        crate::factory::locality(log.clone()),
+    ));
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
+}
+
+fn check(service: &impl PushdownServicePort) {
     let pack = single_pack("local-only", ALPHA_ROOT_QUERY);
     let mut expanded = crate::lower_fixture::expansion(
         CatalogService,
@@ -35,15 +47,10 @@ fn pushdown_cut_filters_is_noop_on_file_local_query() {
         bound_observations: &[],
     });
     let mut emit = expanded.rules[0].emit.clone();
-    let log = TestEventLog::default();
-    let owner = CutFilters::new(log.clone());
-    let point = "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters";
-    assert_eq!(count_enters(&log.events(), point), 0);
-    let changed =
-        owner.pushdown_cut_filters(&mut expanded.steps, RuleOrdinal::from(0_u32), &mut emit);
-    assert_eq!(changed, Presence::Absent);
-    assert_eq!(count_enters(&log.events(), point), 1);
-    assert_eq!(count_leaves(&log.events(), point), 1);
+    assert_eq!(
+        service.pushdown_cut_filters(&mut expanded.steps, RuleOrdinal::from(0_u32), &mut emit),
+        Presence::Absent
+    );
 }
 
 #[test]
@@ -289,7 +296,7 @@ emit only_roots subject \"file\" key(\"span\");";
     );
     let mut fp_emit = fp_expanded.rules[0].emit.clone();
     assert_eq!(
-        CutFilters::new(Off).pushdown_cut_filters(
+        crate::factory::pushdown(Off).pushdown_cut_filters(
             &mut fp_expanded.steps,
             RuleOrdinal::from(0_u32),
             &mut fp_emit
