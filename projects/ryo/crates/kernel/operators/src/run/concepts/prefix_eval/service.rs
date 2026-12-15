@@ -20,7 +20,7 @@ use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
 use crate::steps::types::RelationInput;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{CellWord, Count, Position};
-use ryo_tree::tree_read::{interface::TreeReadServicePort as TreeRead, types::Presence};
+use ryo_tree::tree_read::types::Presence;
 
 /// Which matchers participate in a slice pass (`All` on own elements, `WholeOnly` on embedded tail).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,7 +44,9 @@ struct KindSliceCtx<'a, T> {
     /// Syntax prefix program supplying matchers and predicates.
     program: &'a SyntaxPrefixProgram,
     /// Syntax tree being scanned.
-    tree: &'a T,
+    tree: &'a ryo_tree::tree_read::types::FileColumns,
+    /// Bound lookup.
+    reader: &'a T,
     /// Raw UTF-8 source bytes of the open file.
     source: OpenFileBytes<'a>,
     /// Dictionary word for the active kind.
@@ -186,7 +188,7 @@ fn eval_single_matcher<T>(
     hit_positions: &mut Vec<Position>,
     multi_hits: &mut Vec<PrefixHit>,
 ) where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     if slice.is_empty() {
         return;
@@ -211,7 +213,7 @@ fn eval_single_matcher<T>(
     let hit_start = hit_positions.len();
     for &pos in slice {
         let text = if ctx.any_needs_text == Presence::Present {
-            resolve_text(ctx.tree, ctx.source, pos, ctx.carriage)
+            resolve_text(ctx.tree, ctx.reader, ctx.source, pos, ctx.carriage)
         } else {
             Some(TextBytes::from([].as_slice()))
         };
@@ -290,11 +292,11 @@ fn eval_multi_matchers<T>(
     states: &mut [MatcherFileState],
     multi_hits: &mut Vec<PrefixHit>,
 ) where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     for &pos in slice {
         let text = if ctx.any_needs_text == Presence::Present {
-            resolve_text(ctx.tree, ctx.source, pos, ctx.carriage)
+            resolve_text(ctx.tree, ctx.reader, ctx.source, pos, ctx.carriage)
         } else {
             Some(TextBytes::from([].as_slice()))
         };
@@ -549,11 +551,11 @@ fn collect_kind_active(
 /// Evaluate all non-trivial active matchers gathered in `scratch.kind_active` for one kind bucket.
 fn eval_kind_bucket<T>(
     program: &SyntaxPrefixProgram,
-    input: &PrefixPassInput<'_, T>,
+    input: &crate::run::concepts::prefix::service::Scan<'_, T>,
     bucket: &KindBucketSlice<'_>,
     scratch: &mut PrefixScratch,
 ) where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     let mut any_needs_text = Presence::Absent;
     let mut any_needs_span = Presence::Absent;
@@ -587,8 +589,9 @@ fn eval_kind_bucket<T>(
     }
     let ctx = KindSliceCtx {
         program,
-        tree: input.tree,
-        source: input.source,
+        tree: input.file.tree,
+        reader: input.reader,
+        source: input.file.source,
         kind_word: bucket.kind_word,
         carriage: bucket.carriage,
         any_needs_text,
@@ -656,20 +659,20 @@ fn eval_kind_bucket<T>(
 /// Scan all present kind buckets with the active single-node matchers.
 fn scan_kind_buckets<T>(
     program: &SyntaxPrefixProgram,
-    input: &PrefixPassInput<'_, T>,
+    input: &crate::run::concepts::prefix::service::Scan<'_, T>,
     own_end: Position,
     has_embedded: Presence,
     scratch: &mut PrefixScratch,
 ) where
-    T: TreeRead,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     let mut dispatch_cache = std::mem::take(&mut scratch.dispatch_cache);
     {
-        let dispatch = resolve_dispatch(program, input.kind_words, &mut dispatch_cache);
+        let dispatch = resolve_dispatch(program, input.file.kind_words, &mut dispatch_cache);
         let kind_offsets = dispatch.offsets;
         let kind_entries = dispatch.entries;
 
-        for kind in input.tree.kinds() {
+        for kind in input.reader.kinds(input.file.tree) {
             let code = usize::from(u16::from(kind));
             let Some(&[off_start, off_end]) = kind_offsets.get(code..code + 2) else {
                 continue;
@@ -684,7 +687,7 @@ fn scan_kind_buckets<T>(
             let Some(bucket) = kind_entries.get(from..to) else {
                 continue;
             };
-            let ids = input.tree.ids_of_kind(kind);
+            let ids = &input.file.tree[kind];
             if ids.is_empty() {
                 continue;
             }
@@ -698,10 +701,11 @@ fn scan_kind_buckets<T>(
             if scratch.kind_active.is_empty() {
                 continue;
             }
-            let Some(&kind_word) = input.kind_words.get(code) else {
+            let Some(&kind_word) = input.file.kind_words.get(code) else {
                 continue;
             };
             let carriage = input
+                .file
                 .text_kinds
                 .get(code)
                 .copied()
@@ -724,19 +728,20 @@ fn scan_kind_buckets<T>(
     finalize_multi_hits(scratch);
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::ActivePass for Owner
+impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
+    super::interface::ActivePass for crate::run::concepts::prefix::service::PrefixService<I, T>
 {
-    fn run_active_pass<T>(
+    fn run_active_pass(
         &self,
         program: &SyntaxPrefixProgram,
-        input: &PrefixPassInput<'_, T>,
+        input: &PrefixPassInput<'_>,
         resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
         scratch: &mut PrefixScratch,
-    ) where
-        T: TreeRead,
-    {
-        use instrumentation::Instruments as _;
+    ) {
+        let input = &crate::run::concepts::prefix::service::Scan {
+            reader: &self.reader,
+            file: input,
+        };
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::run_active_pass)).into(),
             || {
@@ -746,14 +751,14 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 scratch.multi_hits.clear();
                 if program.matchers.is_empty()
                     || scratch.active_list.is_empty()
-                    || input.kind_words.is_empty()
+                    || input.file.kind_words.is_empty()
                 {
                     return;
                 }
                 if input
-                    .tree
-                    .kinds()
-                    .any(|code| usize::from(u16::from(code)) >= input.kind_words.len())
+                    .reader
+                    .kinds(input.file.tree)
+                    .any(|code| usize::from(u16::from(code)) >= input.file.kind_words.len())
                 {
                     return;
                 }
@@ -766,10 +771,12 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     return;
                 }
 
-                let own_end = input.tree.own_end();
+                let own_end =
+                    ryo_tree::tree_read::types::FileSummary::from(input.file.tree).own_end;
                 let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
-                    < usize::from(input.tree.element_count())
-                {
+                    < usize::from(
+                        ryo_tree::tree_read::types::FileSummary::from(input.file.tree).elements,
+                    ) {
                     Presence::Present
                 } else {
                     Presence::Absent
@@ -778,7 +785,17 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     scan_kind_buckets(program, input, own_end, has_embedded, scratch);
                 }
                 if usize::from(seeded.patterns) > 0 {
-                    self.prescreen_pattern_matchers(program, input, own_end, has_embedded, scratch);
+                    crate::run::concepts::prefix::service::PendingScan::new(
+                        self.operation_observer(),
+                        &self.reader,
+                    )
+                    .prescreen_pattern_matchers(
+                        program,
+                        input.file,
+                        own_end,
+                        has_embedded,
+                        scratch,
+                    );
                 }
                 if usize::from(seeded.unions) > 0 {
                     crate::run::concepts::prefix_union::service::prescreen_union_matchers(
@@ -789,3 +806,5 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         );
     }
 }
+
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;

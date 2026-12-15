@@ -82,7 +82,7 @@ impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort, const COUNTED: b
     PlanInputs<Store<COUNTED>> for Inputs<Tree, COUNTED>
 {
     type Instruments = instrumentation::Off;
-    type Tree = Tree;
+    type TreeReader = Tree::Lookup;
     fn facts(&self, relation: ops::RelationInput) -> ops::FactRows<TestTable> {
         match usize::try_from(u32::from(relation))
             .ok()
@@ -129,8 +129,11 @@ impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort, const COUNTED: b
     fn observation(&self, _: ops::BoundObservationPlace) -> ops::HeldRows<TestTable> {
         ops::HeldRows::Withheld(0.into())
     }
-    fn tree(&self) -> &Self::Tree {
-        &self.tree
+    fn tree_reader(&self) -> &Self::TreeReader {
+        self.tree.lookup()
+    }
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.tree.as_ref()
     }
     fn phase(&self) -> ops::RunPhase<'_> {
         if self.closed {

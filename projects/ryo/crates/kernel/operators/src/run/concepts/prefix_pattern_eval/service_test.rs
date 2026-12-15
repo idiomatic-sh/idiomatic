@@ -128,9 +128,9 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
         TextCarriage::Carries,
     ];
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::StopsService::new(crate::FunctionItems::all(), kit.clone());
+    let owner = crate::run::concepts::prefix::service::PendingScan::new(&kit, tree.lookup());
     let input = PrefixPassInput {
-        tree: &tree,
+        tree: tree.as_ref(),
         source: OpenFileBytes::from(source.as_slice()),
         kind_words: &kind_words,
         field_words: &field_words,

@@ -55,7 +55,7 @@ pub trait PlanInputs<S: ryo_table::worker_tables::interface::WorkerTablesService
     /// Measurements selected for this worker’s symbol dictionary.
     type Instruments: instrumentation::Instruments;
     /// Semantic tree borrowed from the file owner.
-    type Tree: ryo_tree::tree_read::interface::TreeReadServicePort;
+    type TreeReader: ryo_tree::tree_lookup::interface::TreeLookupServicePort;
     /// Borrow the relation rows or return their original failure.
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table>;
     /// Fill the given relation on its first demanded read.
@@ -78,7 +78,9 @@ pub trait PlanInputs<S: ryo_table::worker_tables::interface::WorkerTablesService
     /// Read a rule’s bound observation.
     fn observation(&self, place: BoundObservationPlace) -> HeldRows<S::Table>;
     /// Borrow the open file’s semantic tree.
-    fn tree(&self) -> &Self::Tree;
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns;
+    /// Bound syntax lookup for these columns.
+    fn tree_reader(&self) -> &Self::TreeReader;
     /// Report the current file or cross-file phase.
     fn phase(&self) -> RunPhase<'_>;
     /// Borrow the dictionary words identifying kinds.

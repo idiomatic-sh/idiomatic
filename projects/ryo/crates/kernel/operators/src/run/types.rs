@@ -99,9 +99,9 @@ pub enum TextCarriage {
 
 /// Borrowed per-file inputs supplied to one single-pass syntax prefix execution.
 #[derive(Clone, Copy, Debug)]
-pub struct PrefixPassInput<'a, T> {
+pub struct PrefixPassInput<'a> {
     /// Finished syntax tree for the open file.
-    pub tree: &'a T,
+    pub tree: &'a ryo_tree::tree_read::types::FileColumns,
     /// Raw UTF-8 source bytes of the open file.
     pub source: OpenFileBytes<'a>,
     /// Dictionary words indexed by grammar `KindBits`.
