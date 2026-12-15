@@ -9,6 +9,7 @@ use ops::prepare::service as preparing;
 use ops::prepare::service::PrepareService;
 use ryo_operators as ops;
 use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
     AntijoinArguments, CaptureArguments, CaptureSeparator, Comparator, CountMark, CountedRows,
     ExpressionColumn, FileBuffers, FunctionItems, GroupCountArguments, GroupOrderArguments,
@@ -378,7 +379,7 @@ fn measure_declared_run(
     };
     let cold_mid = HeapStats::get();
     assert_eq!(cold_rows, expected_rows, "cold output row count mismatch");
-    ops::run::service::ended(&mut work.worker);
+    work.worker.ended();
     let cold = ScaleMetrics {
         max_bytes: cold_mid.max_bytes,
         total_bytes: cold_mid.total_bytes - cold_before.total_bytes,
@@ -394,7 +395,7 @@ fn measure_declared_run(
             NodeTable::Absent => panic!("emitted node did not execute on warm round"),
         };
         assert_eq!(warm_rows, expected_rows, "warm output row count mismatch");
-        ops::run::service::ended(&mut work.worker);
+        work.worker.ended();
         let warm_after = HeapStats::get();
         if round == 1 {
             assert_eq!(

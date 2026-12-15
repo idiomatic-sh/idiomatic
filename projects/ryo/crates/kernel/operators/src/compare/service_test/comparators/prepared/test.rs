@@ -5,6 +5,7 @@ use crate::compare::service as compare;
 use crate::compare::service::CompareService;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::run::interface::RunServicePort as _;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
 use crate::{
     AxisArguments, CompareServicePort as _, CountMark, Direction, ExistsMark, ExpressionColumn,
@@ -102,7 +103,7 @@ fn bad_shared_pattern_is_reported_only_by_workers_that_reach_it() {
         let (pattern, reason) = (detail.pattern, detail.reason);
         assert_eq!(pattern.as_ref(), "[");
         assert!(reason.as_ref().contains("unclosed character class"));
-        crate::run::service::ended(&mut work.worker);
+        work.worker.ended();
     }
     crate::cases::check(
         PREPARED,
@@ -174,8 +175,8 @@ fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
     for _file in 0_u8..3 {
         assert_eq!(test::kept(&mut regex), vec![vec![unicode]]);
         assert_eq!(test::kept(&mut glob), vec![vec![path]]);
-        crate::run::service::ended(&mut regex.worker);
-        crate::run::service::ended(&mut glob.worker);
+        regex.worker.ended();
+        glob.worker.ended();
     }
     crate::cases::check(
         PREPARED,
@@ -283,9 +284,7 @@ fn concurrent_literal_users_initialize_one_slot() {
                         &mut work.context,
                     )
                     .expect("worker reads the published pattern");
-                let NodeTable::Materialized(data) =
-                    crate::run::service::table(&work.worker, work.node)
-                else {
+                let NodeTable::Materialized(data) = work.worker.table(work.node) else {
                     panic!("one actual match")
                 };
                 let id = u64::from(u32::from(work.context.intern_word("αα".as_bytes().into())));

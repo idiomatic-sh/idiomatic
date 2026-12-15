@@ -6,6 +6,7 @@ use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prepare::service as plan;
+use ryo_operators::run::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
     Comparator, CountMark, ExpressionColumn, FileBuffers, LogicalNode, NativeExtent, OperatorCall,
     PlanConstant, PlanExpression, PlanInput, PlanInputList, PlanNodeId, PrefixPassInput,
@@ -154,7 +155,7 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
         extent: NativeExtent::Own,
     };
     move || {
-        ops::run::service::clear_file_memo(&mut worker);
+        worker.clear_file_memo();
         prefix.run_prefix_pass(
             &plan,
             &[node],

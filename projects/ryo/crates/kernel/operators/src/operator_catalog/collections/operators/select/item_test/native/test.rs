@@ -2,6 +2,7 @@
 #![cfg(test)]
 
 use crate::run::interface::RunServicePort;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -129,8 +130,7 @@ fn span_join_succeeds() -> Result<(), OperatorFault> {
             &mut input,
             &mut work.context,
         )?;
-        let NodeTable::Materialized(rows) = crate::run::service::table(&work.worker, work.node)
-        else {
+        let NodeTable::Materialized(rows) = work.worker.table(work.node) else {
             return Err(OperatorFault::NotRun);
         };
         assert_eq!(*input.reads.borrow(), [0]);

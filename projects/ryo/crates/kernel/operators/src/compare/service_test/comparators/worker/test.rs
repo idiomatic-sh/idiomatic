@@ -4,6 +4,7 @@ use crate::compare::types::{AnswerScope, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::run::interface::RunServicePort;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
@@ -246,7 +247,7 @@ fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() 
     assert_eq!(kept(&mut work), vec![vec![base_main], vec![local_one]]);
     assert_eq!(measured(&work), 3);
 
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     // File-local pages are cleared at `ended()`, while base pages remain populated.
     let step = work.worker.scratch.steps[0].as_ref().unwrap();
     let BoundOperation::Select(select) = &step.as_ref().as_ref().data else {
@@ -290,7 +291,7 @@ fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() 
         &3_usize,
         &measured(&work),
     );
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     work.input.tables = vec![TestTable::from_rows(&source, &[&[base_main], &[local_two]])];
     assert_eq!(kept(&mut work), vec![vec![base_main]]);
     assert_eq!(
@@ -304,7 +305,7 @@ fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() 
 fn an_unseen_spelling_at_a_previously_accepted_id_is_tested_again() {
     let mut work = worker(&["skip", "main"], "{main,other}");
     assert_eq!(kept(&mut work).len(), 1);
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     let (next, ids) = dictionary(&["other", "stranger"]);
     *work.context.symbols() = next;
     assert_eq!(kept(&mut work), vec![vec![ids[0]]]);
@@ -335,7 +336,7 @@ fn answer_pages_store_compact_2bit_verdicts_without_copying_spellings() {
     assert_eq!(pages.local.tested.len(), 1);
     assert_eq!(pages.local.exceptions.len(), 0);
     assert_eq!(pages.evaluations.0, 2);
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     let cleared = &work.worker.scratch.answers.matchers[slot.0];
     assert_eq!(cleared.local.slots.len(), 0);
     assert_eq!(cleared.local.tested.len(), 0);
@@ -351,7 +352,7 @@ fn negated_regex_keeps_its_raw_verdict_when_file_symbols_are_renumbered() {
     ));
     assert_eq!(kept(&mut work), vec![vec![first_skip]]);
     assert_eq!(measured(&work), 2);
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
 
     let (renumbered, ids) = dictionary(&["skip", "λ"]);
     assert_ne!(ids[0], first_skip);

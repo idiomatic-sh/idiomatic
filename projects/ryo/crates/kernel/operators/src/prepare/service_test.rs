@@ -2,6 +2,7 @@
 use crate::prepare::service;
 use crate::prepare::service::PrepareService;
 use crate::prepare::types::LogicalCapacity;
+use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use crate::{
     BoundObservationPlace, BoundSource, FileBuffers, FrontierPlace, Gate, LogicalNode, NodeTable,
@@ -121,7 +122,7 @@ fn graph_specific_shared_recipes() {
                 };
                 assert_eq!(result.rows_as_words(), [vec![expected]]);
                 assert!(work.worker.scratch.steps.is_empty());
-                crate::run::service::ended(&mut work.worker);
+                work.worker.ended();
             }
         }
         assert_eq!(recorder.snapshot().unwrap().threads[&std::thread::current().id()].points["operators.prepare.project"].calls,1);
