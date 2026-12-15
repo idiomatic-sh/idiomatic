@@ -1,9 +1,10 @@
 //! The notes port, implemented with `postcard`.
 
-pub(crate) mod adapter;
+mod adapter;
 mod constants;
-pub(crate) mod schemas;
-pub(crate) mod types;
+pub(crate) mod factory;
+mod schemas;
+mod types;
 
 #[cfg(test)]
 mod adapter_test;

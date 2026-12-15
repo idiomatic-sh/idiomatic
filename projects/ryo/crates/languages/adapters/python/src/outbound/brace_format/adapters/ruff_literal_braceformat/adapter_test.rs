@@ -1,22 +1,19 @@
 //! Regression cases for ruff literal braceformat bindings.
-use super::service::ParseBraces as _;
-use super::types::BraceGrammar;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::format_syntax::types::FormatInput;
 use crate::domain::raw_format::types::{
     BraceFieldContext, BraceFormatError, BraceFormatResult, BraceSelector,
 };
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::brace_format::factory::ruff_literal_braceformat;
 use crate::outbound::brace_format::fixtures::contract::check;
-use crate::outbound::brace_format::interface::BraceFormatPort as _;
+use crate::outbound::brace_format::interface::BraceFormatOutboundPort as _;
 
 fn preserves_selector_kinds_duplicates_and_nested_order() {
-    let parsed = BraceGrammar {
-        instruments: &QuietKit,
-    }
-    .parse(FormatInput("{{{key!r:{width}} {} {2} {2}"))
-    .expect("valid format");
+    let BraceFormatResult::Parsed(parsed) =
+        super::factory::new(QuietKit).parse(FormatInput("{{{key!r:{width}} {} {2} {2}"))
+    else {
+        panic!("valid format");
+    };
     assert_eq!(parsed.automatic_count.0, 1);
     assert_eq!(parsed.indexed_count.0, 2);
     assert_eq!(parsed.keyword_count.0, 2);
@@ -66,11 +63,11 @@ fn preserves_selector_kinds_duplicates_and_nested_order() {
 }
 
 fn retains_decoded_spec_text_and_explicit_empty_colon() {
-    let parsed = BraceGrammar {
-        instruments: &QuietKit,
-    }
-    .parse(FormatInput("{thing:.{width}q} {plain:} {absent}"))
-    .expect("valid format");
+    let BraceFormatResult::Parsed(parsed) =
+        super::factory::new(QuietKit).parse(FormatInput("{thing:.{width}q} {plain:} {absent}"))
+    else {
+        panic!("valid format");
+    };
     assert_eq!(
         parsed.fields[0]
             .format_spec
@@ -97,10 +94,10 @@ fn retains_decoded_spec_text_and_explicit_empty_colon() {
 
 fn distinguishes_valid_empty_from_malformed_and_digit_keyword() {
     assert!(
-        matches!(ruff_literal_braceformat(QuietKit).parse(FormatInput("{{}}")), BraceFormatResult::Parsed(parsed) if parsed.fields.is_empty())
+        matches!(super::factory::new(QuietKit).parse(FormatInput("{{}}")), BraceFormatResult::Parsed(parsed) if parsed.fields.is_empty())
     );
     assert!(matches!(
-        ruff_literal_braceformat(QuietKit).parse(FormatInput("{key..name}")),
+        super::factory::new(QuietKit).parse(FormatInput("{key..name}")),
         BraceFormatResult::Malformed(BraceFormatError::EmptyAttribute)
     ));
     let huge = format!(
@@ -108,54 +105,45 @@ fn distinguishes_valid_empty_from_malformed_and_digit_keyword() {
         "9".repeat(usize::try_from(usize::BITS).unwrap_or(usize::MAX) / 3 + 2)
     );
     assert!(
-        matches!(ruff_literal_braceformat(QuietKit).parse(FormatInput(&huge)), BraceFormatResult::Parsed(parsed) if matches!(&parsed.fields[0].selector, BraceSelector::Keyword(_)))
+        matches!(super::factory::new(QuietKit).parse(FormatInput(&huge)), BraceFormatResult::Parsed(parsed) if matches!(&parsed.fields[0].selector, BraceSelector::Keyword(_)))
     );
     let above_number = "{9223372036854775808}";
     if usize::BITS >= i64::BITS {
         assert!(matches!(
-            ruff_literal_braceformat(QuietKit).parse(FormatInput(above_number)),
+            super::factory::new(QuietKit).parse(FormatInput(above_number)),
             BraceFormatResult::Parsed(parsed)
                 if matches!(parsed.fields.first().map(|field| &field.selector), Some(BraceSelector::Index { overflow: crate::domain::raw_format::types::SelectorRange::Overflow, text, .. }) if text.0 == "9223372036854775808")
         ));
     } else {
         assert!(matches!(
-            ruff_literal_braceformat(QuietKit).parse(FormatInput(above_number)),
+            super::factory::new(QuietKit).parse(FormatInput(above_number)),
             BraceFormatResult::Parsed(parsed)
                 if matches!(parsed.fields.first().map(|field| &field.selector), Some(BraceSelector::Keyword(_)))
         ));
     }
     assert!(
-        matches!(ruff_literal_braceformat(QuietKit).parse(FormatInput(r"\N{snowman}")), BraceFormatResult::Parsed(parsed) if parsed.fields.is_empty())
+        matches!(super::factory::new(QuietKit).parse(FormatInput(r"\N{snowman}")), BraceFormatResult::Parsed(parsed) if parsed.fields.is_empty())
     );
 }
 
 fn reports_nesting_and_unmatched_braces() {
     assert!(matches!(
-        BraceGrammar {
-            instruments: &QuietKit
-        }
-        .parse(FormatInput("{x:{y:{z}}}")),
-        Err(BraceFormatError::PlaceholderRecursionExceeded)
+        super::factory::new(QuietKit).parse(FormatInput("{x:{y:{z}}}")),
+        BraceFormatResult::Malformed(BraceFormatError::PlaceholderRecursionExceeded)
     ));
     assert!(matches!(
-        BraceGrammar {
-            instruments: &QuietKit
-        }
-        .parse(FormatInput("{x")),
-        Err(BraceFormatError::UnmatchedBracket)
+        super::factory::new(QuietKit).parse(FormatInput("{x")),
+        BraceFormatResult::Malformed(BraceFormatError::UnmatchedBracket)
     ));
     assert!(matches!(
-        BraceGrammar {
-            instruments: &QuietKit
-        }
-        .parse(FormatInput("x}")),
-        Err(BraceFormatError::MissingStartBracket)
+        super::factory::new(QuietKit).parse(FormatInput("x}")),
+        BraceFormatResult::Malformed(BraceFormatError::MissingStartBracket)
     ));
 }
 
 fn full_selector_paths_and_conversions_survive_spec_retention() {
     let BraceFormatResult::Parsed(parsed) =
-        ruff_literal_braceformat(QuietKit).parse(FormatInput("{0.value!s:{width!r:q}}"))
+        super::factory::new(QuietKit).parse(FormatInput("{0.value!s:{width!r:q}}"))
     else {
         panic!("valid brace grammar");
     };
@@ -248,7 +236,7 @@ fn body(given: Body) {
 
 #[test]
 fn succeeds() {
-    check(&ruff_literal_braceformat(QuietKit));
+    check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, |given| {
         body(given);
         Ok(())

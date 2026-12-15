@@ -6,15 +6,14 @@ use super::constants::{
 };
 use crate::domain::module_context::{
     constants as module_constants,
-    interface::{InventoryContext as _, ModuleContext as _},
-    service::ModuleContextService,
+    interface::{InventoryContextServicePort, ModuleContextServicePort},
     types::{
         Markers, ModuleContexts, ModuleDecision, ModuleIdentity, ModuleName, PackageDirectoryName,
         PartialContext,
     },
 };
 use crate::domain::project_namespace::types::EntryPresence;
-use crate::outbound::module_context::interface::ModuleContextPort;
+use crate::outbound::module_context::interface::ModuleContextOutboundPort;
 use ryo_language::{
     ByteSlice, DependencyFingerprint, FileId, FilePath, ProjectDependency, ProjectDependencyState,
     ProjectError, ProjectInventoryCompleteness, ProjectRequest, Repository, ToolMessage,
@@ -41,11 +40,24 @@ fn fingerprint_bytes(bytes: ByteSlice<'_>) -> DependencyFingerprint {
 
 /// Filesystem-backed package context; Given requests use only their inventory.
 #[derive(Debug)]
-pub(crate) struct ModuleContextFilesystemAdapter<I> {
-    /// Resolves a supplied inventory without filesystem probes.
-    pub(crate) inventory: crate::domain::module_context::types::InventoryResolver<I>,
-    /// Kit chosen by the provider composition root.
-    pub(crate) instruments: I,
+pub(super) struct ModuleContextFilesystemAdapter<I, C, V> {
+    /// Resolve disk paths and source basenames.
+    context: C,
+    /// Resolve a supplied inventory without filesystem probes.
+    inventory: V,
+    /// Kit selected by the provider composition root.
+    instruments: I,
+}
+
+impl<I, C, V> ModuleContextFilesystemAdapter<I, C, V> {
+    /// Bind the inputs for the lifetime of this worker.
+    pub(super) const fn new(context: C, inventory: V, instruments: I) -> Self {
+        Self {
+            context,
+            inventory,
+            instruments,
+        }
+    }
 }
 
 /// Preserve a context lookup failure as an owned diagnostic.
@@ -77,64 +89,64 @@ fn absolute(path: &Path) -> Result<PathBuf, ProjectError> {
     Ok(normalized)
 }
 
-/// Resolves one disk file's module decision by probing `__init__.py` markers bounded at `root`.
-fn resolve_disk_file(
-    root: &Path,
-    file_path: &Path,
-    markers: &mut Markers,
-    consulted: &mut Vec<ProjectDependency>,
-) -> Result<ModuleDecision, ProjectError> {
-    let full = absolute(&root.join(file_path))?;
-    loop {
-        match ModuleContextService.disk(root, &full, markers) {
-            ModuleDecision::Need(marker) => {
-                let (present, fingerprint) = match std::fs::metadata(&marker) {
-                    Ok(metadata) if metadata.is_file() => {
-                        let bytes = std::fs::read(&marker).map_err(|error| {
-                            failed(ToolMessage::from(format!(
-                                "cannot read {}: {error}",
+impl<I, C: ModuleContextServicePort, V> ModuleContextFilesystemAdapter<I, C, V> {
+    /// Resolves one disk file's module decision by probing `__init__.py` markers bounded at `root`.
+    fn resolve_disk_file(
+        &self,
+        root: &Path,
+        file_path: &Path,
+        markers: &mut Markers,
+        consulted: &mut Vec<ProjectDependency>,
+    ) -> Result<ModuleDecision, ProjectError> {
+        let full = absolute(&root.join(file_path))?;
+        loop {
+            match self.context.disk(root, &full, markers) {
+                ModuleDecision::Need(marker) => {
+                    let (present, fingerprint) = match std::fs::metadata(&marker) {
+                        Ok(metadata) if metadata.is_file() => {
+                            let bytes = std::fs::read(&marker).map_err(|error| {
+                                failed(ToolMessage::from(format!(
+                                    "cannot read {}: {error}",
+                                    marker.display()
+                                )))
+                            })?;
+                            (
+                                true,
+                                Some(fingerprint_bytes(ByteSlice::from(bytes.as_slice()))),
+                            )
+                        }
+                        Ok(_) => (false, None),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (false, None),
+                        Err(error) => {
+                            return Err(failed(ToolMessage::from(format!(
+                                "cannot inspect {}: {error}",
                                 marker.display()
-                            )))
-                        })?;
-                        (
-                            true,
-                            Some(fingerprint_bytes(ByteSlice::from(bytes.as_slice()))),
-                        )
-                    }
-                    Ok(_) => (false, None),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => (false, None),
-                    Err(error) => {
-                        return Err(failed(ToolMessage::from(format!(
-                            "cannot inspect {}: {error}",
-                            marker.display()
-                        ))));
-                    }
-                };
-                let relative =
-                    ModuleContextService
-                        .relative_to(root, &marker)
-                        .ok_or_else(|| {
-                            failed(ToolMessage::from(
-                                MODULE_MARKER_CANNOT_BE_EXPRESSED_FROM_RUN_ROOT.to_owned(),
-                            ))
-                        })?;
-                let relative_text = relative.to_str().ok_or_else(|| {
-                    failed(ToolMessage::from(
-                        MODULE_MARKER_PATH_IS_NOT_UTF_8.to_owned(),
-                    ))
-                })?;
-                let state = match fingerprint {
-                    Some(digest) => ProjectDependencyState::Present(digest),
-                    None => ProjectDependencyState::Missing,
-                };
-                consulted.push(ProjectDependency {
-                    path: FilePath::from(relative_text.to_owned()),
-                    state,
-                });
-                let _previous = markers.0.insert(marker, present);
-            }
-            complete @ (ModuleDecision::Known(_) | ModuleDecision::Unknown) => {
-                return Ok(complete);
+                            ))));
+                        }
+                    };
+                    let relative = self.context.relative_to(root, &marker).ok_or_else(|| {
+                        failed(ToolMessage::from(
+                            MODULE_MARKER_CANNOT_BE_EXPRESSED_FROM_RUN_ROOT.to_owned(),
+                        ))
+                    })?;
+                    let relative_text = relative.to_str().ok_or_else(|| {
+                        failed(ToolMessage::from(
+                            MODULE_MARKER_PATH_IS_NOT_UTF_8.to_owned(),
+                        ))
+                    })?;
+                    let state = match fingerprint {
+                        Some(digest) => ProjectDependencyState::Present(digest),
+                        None => ProjectDependencyState::Missing,
+                    };
+                    consulted.push(ProjectDependency {
+                        path: FilePath::from(relative_text.to_owned()),
+                        state,
+                    });
+                    let _previous = markers.0.insert(marker, present);
+                }
+                complete @ (ModuleDecision::Known(_) | ModuleDecision::Unknown) => {
+                    return Ok(complete);
+                }
             }
         }
     }
@@ -183,7 +195,12 @@ fn record_given_consulted(
     }
 }
 
-impl<I: ryo_language::Instruments> ModuleContextPort for ModuleContextFilesystemAdapter<I> {
+impl<I, C, V> ModuleContextOutboundPort for ModuleContextFilesystemAdapter<I, C, V>
+where
+    I: ryo_language::Instruments,
+    C: ModuleContextServicePort + Send + Sync,
+    V: InventoryContextServicePort + Send + Sync,
+{
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<ModuleContexts, ProjectError> {
         self.instruments.measure(
             ryo_language::PointName::from(concat!(
@@ -228,7 +245,12 @@ impl<I: ryo_language::Instruments> ModuleContextPort for ModuleContextFilesystem
                             .map_err(|error| failed(ToolMessage::from(error.to_string())))?,
                     );
                     let decision = if let Some(root) = &root {
-                        resolve_disk_file(root, file_path, &mut markers, &mut result.consulted)?
+                        self.resolve_disk_file(
+                            root,
+                            file_path,
+                            &mut markers,
+                            &mut result.consulted,
+                        )?
                     } else {
                         let completeness = request.given_inventory.completeness;
                         record_given_consulted(
@@ -245,12 +267,11 @@ impl<I: ryo_language::Instruments> ModuleContextPort for ModuleContextFilesystem
                                 Some(root) => absolute(&root.join(file_path))?,
                                 None => file_path.to_path_buf(),
                             };
-                            let names =
-                                ModuleContextService.basenames(&source).ok_or_else(|| {
-                                    failed(ToolMessage::from(
-                                        KNOWN_MODULE_LACKS_SOURCE_PACKAGE_BASENAMES.to_owned(),
-                                    ))
-                                })?;
+                            let names = self.context.basenames(&source).ok_or_else(|| {
+                                failed(ToolMessage::from(
+                                    KNOWN_MODULE_LACKS_SOURCE_PACKAGE_BASENAMES.to_owned(),
+                                ))
+                            })?;
                             result.rows.push(ModuleIdentity {
                                 file: file_id,
                                 path: module.path,

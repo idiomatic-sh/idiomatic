@@ -24,14 +24,14 @@ use crate::domain::raw_format::constants::INCOMPLETE;
 use crate::domain::format_syntax::constants::{NO_CHARACTER, PERCENT_STRING};
 use crate::domain::raw_format::types::RawFormatToken;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::format_syntax::interface::FormatSyntaxPort;
+use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::{
     Column, Demand, Dictionary, Fill, FillExtent, Missing, RawFormatFieldRow,
     RawFormatSegmentColumn, RawFormatSegmentRow, ReportText, Rows, SyntaxCompleteness,
 };
 
-/// Fills `raw-format-segment` and `raw-format-field` rows through an injected `FormatSyntaxPort`.
+/// Fills `raw-format-segment` and `raw-format-field` rows through an injected `FormatSyntaxOutboundPort`.
 pub(crate) struct RawFormatReader<'p, F, W, G, T> {
     /// Completeness and row projection for raw tokens.
     pub(crate) writer: &'p W,
@@ -58,7 +58,7 @@ struct SegmentRead<'m> {
 impl<F, W, G: NodeServicePort, T: WriteLiteralFacts> RawFormatReader<'_, F, W, G, T>
 where
     W: RawFormatServicePort<Nodes = G>,
-    F: FormatSyntaxPort,
+    F: FormatSyntaxOutboundPort,
 {
     /// Collects string tokens of `node` and parses each token body with the injected port.
     fn raw_segments(

@@ -8,8 +8,8 @@ use crate::domain::manifests::interface::ManifestsServicePort;
 use crate::domain::merging::interface::MergingServicePort;
 use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::project_namespace::interface::ProjectNamespaceServicePort;
-use crate::outbound::module_context::interface::ModuleContextPort;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::module_context::interface::ModuleContextOutboundPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 
 /// Support grouped and per-file requests with the same injected ports.
@@ -26,8 +26,8 @@ where
     A: PackagesServicePort + Send + Sync,
     D: DependenciesServicePort + Send + Sync,
     R: ReaderFactory,
-    C: ModuleContextPort,
-    N: NotesPort,
+    C: ModuleContextOutboundPort,
+    N: NotesOutboundPort,
     I: ryo_language::Instruments,
 {
     super::use_case::ProjectUseCaseImpl::new(ports)

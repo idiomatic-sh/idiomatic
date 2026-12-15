@@ -3,9 +3,8 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::literal_expression_parsing::types::{
     CarrierInput, LiteralDialect, LiteralParseOutcome,
 };
-use crate::outbound::literal_expression::factory::ruff_string_annotation;
 use crate::outbound::literal_expression::fixtures::contract::check;
-use crate::outbound::literal_expression::interface::LiteralExpressionPort as _;
+use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort as _;
 
 type Input = &'static str;
 type Value = LiteralParseOutcome;
@@ -28,7 +27,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    let adapter = ruff_string_annotation(crate::fixtures::contract::QuietKit);
+    let adapter = super::factory::new(crate::fixtures::contract::QuietKit);
     check(&adapter);
     run(CASES, Word::Succeeds, |source| {
         Ok(adapter.parse(CarrierInput(source), LiteralDialect::PythonStringAnnotation))

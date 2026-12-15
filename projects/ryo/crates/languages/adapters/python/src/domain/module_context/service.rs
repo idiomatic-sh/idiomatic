@@ -1,6 +1,6 @@
 //! Module identity preserves raw package directories and strips only the source extension.
 use super::constants;
-use super::interface::ModuleContext;
+use super::interface::ModuleContextServicePort;
 use super::types::{
     Basenames, Markers, ModuleDecision, ModuleDottedPath, PackageModule, PackageRootName,
 };
@@ -31,7 +31,7 @@ fn module_path(file: &Path, package: Option<&Path>) -> ModuleDecision {
         };
         parts.push(directory);
     }
-    let Some(names) = ModuleContextService.basenames(file) else {
+    let Some(names) = basenames(file) else {
         return ModuleDecision::Unknown;
     };
     parts.push(<&str>::from(names.module));
@@ -45,20 +45,35 @@ fn module_path(file: &Path, package: Option<&Path>) -> ModuleDecision {
 }
 
 /// The `module_context` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModuleContextService;
+#[derive(Debug)]
+pub(super) struct ModuleContextService<I> {
+    /// Worker selected when the project was linked.
+    instruments: I,
+}
 
-impl ModuleContext for ModuleContextService {
+impl<I> ModuleContextService<I> {
+    /// Bind the project kit before resolving any source paths.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+/// Extract the raw filename stem and enclosing directory.
+fn basenames(file: &Path) -> Option<Basenames<'_>> {
+    let name = file.file_name()?.to_str()?;
+    let module = name
+        .strip_suffix(constants::STUB_SUFFIX)
+        .or_else(|| name.strip_suffix(constants::MODULE_SUFFIX))?;
+    let package = file.parent()?.file_name()?.to_str()?;
+    Some(Basenames {
+        module: NameText::from(module),
+        package: NameText::from(package),
+    })
+}
+
+impl<I: ryo_language::Instruments> ModuleContextServicePort for ModuleContextService<I> {
     fn basenames<'a>(&self, file: &'a Path) -> Option<Basenames<'a>> {
-        let name = file.file_name()?.to_str()?;
-        let module = name
-            .strip_suffix(constants::STUB_SUFFIX)
-            .or_else(|| name.strip_suffix(constants::MODULE_SUFFIX))?;
-        let package = file.parent()?.file_name()?.to_str()?;
-        Some(Basenames {
-            module: NameText::from(module),
-            package: NameText::from(package),
-        })
+        basenames(file)
     }
 
     fn disk(&self, root: &Path, file: &Path, markers: &Markers) -> ModuleDecision {
@@ -91,13 +106,12 @@ impl ModuleContext for ModuleContextService {
         }
     }
 
-    type Inventory<I: ryo_language::Instruments> = super::types::InventoryResolver<I>;
+    type Inventory = InventoryResolver<I>;
 
-    fn inventory<I>(&self, instruments: I) -> Self::Inventory<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::InventoryResolver { instruments }
+    fn inventory(&self) -> Self::Inventory {
+        InventoryResolver {
+            instruments: self.instruments.clone(),
+        }
     }
 
     fn relative_to(&self, root: &Path, path: &Path) -> Option<PathBuf> {
@@ -128,8 +142,15 @@ impl ModuleContext for ModuleContextService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::InventoryContext
-    for super::types::InventoryResolver<I>
+/// Ancestry search for sources in a host-supplied inventory.
+#[derive(Debug)]
+pub(super) struct InventoryResolver<I> {
+    /// Kit selected at provider construction.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments> super::interface::InventoryContextServicePort
+    for InventoryResolver<I>
 {
     fn given(
         &self,

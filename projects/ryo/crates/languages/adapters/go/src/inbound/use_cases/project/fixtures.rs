@@ -4,7 +4,7 @@ use crate::domain::links::types::Linked;
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::modules::{interface::Modules as _, service::ModulesService};
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
-use crate::outbound::notes::factory::postcard;
+use crate::outbound::notes::adapters::postcard;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase;
 
@@ -24,6 +24,6 @@ pub(super) fn fake_project()
         LinksService.resolver(crate::fixtures::contract::QuietKit),
         ModulesService.assembler(crate::fixtures::contract::QuietKit),
         ManifestReadingFake,
-        postcard(crate::fixtures::contract::QuietKit),
+        postcard::factory::new(crate::fixtures::contract::QuietKit),
     )
 }

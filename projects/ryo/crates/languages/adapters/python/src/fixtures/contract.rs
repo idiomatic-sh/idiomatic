@@ -1,6 +1,7 @@
 //! Local test-support contract types owned by the Python language provider.
 
 use super::reading::{Cell, Expected, dfs_order_map, reading, remap_nodes};
+use crate::domain::module_context::interface::ModuleContextServicePort as _;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
@@ -339,4 +340,14 @@ impl<I: Instruments, C: Cells> RelationProbe<I, C> {
             .expect("failed to walk");
         result.expect("no visit for")
     }
+}
+
+/// Bind both package resolution paths to the test worker.
+pub(crate) fn module_context()
+-> impl crate::outbound::module_context::interface::ModuleContextOutboundPort {
+    let context = crate::domain::module_context::factory::new(QuietKit);
+    let inventory = context.inventory();
+    crate::outbound::module_context::adapters::filesystem::factory::new(
+        context, inventory, QuietKit,
+    )
 }

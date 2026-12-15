@@ -1,7 +1,7 @@
 //! What every `project` adapter must pass.
 
 use super::super::errors::ManifestReadingError;
-use super::super::interface::ManifestReadingPort;
+use super::super::interface::ManifestReadingOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
 use crate::domain::modules::types::Manifestness;
 use ryo_language::ManifestText;
@@ -62,7 +62,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl ManifestReadingPort) {
+pub(crate) fn check(adapter: &impl ManifestReadingOutboundPort) {
     let subject = |text: Input| -> Result<Value, Failure> {
         let declared =
             adapter.declared(Manifestness::Module, &ManifestText::from(text.to_owned()))?;

@@ -1,10 +1,10 @@
 //! Every brace parser preserves nested fields and distinguishes malformed input.
-use super::super::interface::BraceFormatPort;
+use super::super::interface::BraceFormatOutboundPort;
 use crate::domain::format_syntax::types::FormatInput;
 use crate::domain::raw_format::types::{BraceFormatError, BraceFormatResult};
 
 /// Check nested format fields, escaped text and an unclosed field.
-pub(crate) fn check(adapter: &impl BraceFormatPort) {
+pub(crate) fn check(adapter: &impl BraceFormatOutboundPort) {
     let BraceFormatResult::Parsed(parsed) = adapter.parse(FormatInput("{{}} {x:{width}}")) else {
         panic!("a valid nested field must parse");
     };

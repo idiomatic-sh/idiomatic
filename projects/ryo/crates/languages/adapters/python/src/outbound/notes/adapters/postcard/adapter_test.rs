@@ -6,9 +6,8 @@ use crate::domain::fact_notes::types::{
 };
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::errors::NotesError;
-use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::fixtures::contract::check;
-use crate::outbound::notes::interface::NotesPort as _;
+use crate::outbound::notes::interface::NotesOutboundPort as _;
 use crate::selects;
 use ryo_language::{ByteSlice, Bytes, Offset};
 
@@ -41,14 +40,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    let adapter = postcard(QuietKit);
+    let adapter = super::factory::new(QuietKit);
     let note = adapter.note_in(ByteSlice::from(input))?;
     Ok(note.imports.len())
 }
 
 #[test]
 fn succeeds() {
-    let adapter = postcard(QuietKit);
+    let adapter = super::factory::new(QuietKit);
     check(&adapter);
     let note = Note {
         imports: vec![ImportNote {

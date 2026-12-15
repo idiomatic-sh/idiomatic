@@ -24,8 +24,8 @@ use crate::inbound::use_cases::walk::readers::fills::{
 };
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::manifest_reading::factory::gomod;
-use crate::outbound::notes::factory::postcard;
+use crate::outbound::manifest_reading::adapters::gomod;
+use crate::outbound::notes::adapters::postcard;
 use ryo_language::{Cells as _, Instruments};
 
 /// Bind the parser and the string token reader for each worker.
@@ -118,7 +118,7 @@ where
         fills: fills::factory::new(instruments.clone(), readers),
         notes: WalkNotes {
             facts: crate::domain::fact_notes::factory::new(tokens, instruments.clone()),
-            codec: postcard(instruments.clone()),
+            codec: postcard::factory::new(instruments.clone()),
         },
         instruments,
     })
@@ -293,8 +293,11 @@ where
         crate::domain::manifests::service::ManifestsService::new(instruments.clone()),
         LinksService.resolver(instruments.clone()),
         ModulesService.assembler(instruments.clone()),
-        gomod(instruments.clone()),
-        postcard(instruments),
+        gomod::factory::new(
+            crate::domain::literals::service::LiteralsService,
+            instruments.clone(),
+        ),
+        postcard::factory::new(instruments),
     )
 }
 

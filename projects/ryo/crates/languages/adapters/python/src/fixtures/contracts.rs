@@ -7,10 +7,10 @@ use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_view::interface::ParsedModuleServicePort;
 use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkProviderService};
-use crate::outbound::brace_format::interface::BraceFormatPort;
-use crate::outbound::format_syntax::interface::FormatSyntaxPort;
-use crate::outbound::literal_expression::interface::LiteralExpressionPort;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
+use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
+use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::settings::Settings;
 use crate::types::{PythonSemantics, SemanticProvider};
 use ryo_language::ProjectInputsServicePort as _;
@@ -59,10 +59,10 @@ pub(crate) fn walk_with_nodes(
     nodes: FixtureNodes,
 ) -> FixtureWalk<
     impl ParsedModuleServicePort<QuietKit>,
-    impl NotesPort,
-    impl BraceFormatPort,
-    impl FormatSyntaxPort,
-    impl LiteralExpressionPort,
+    impl NotesOutboundPort,
+    impl BraceFormatOutboundPort,
+    impl FormatSyntaxOutboundPort,
+    impl LiteralExpressionOutboundPort,
     impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     impl crate::domain::fact_notes::interface::FactNotesServicePort,
     impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,

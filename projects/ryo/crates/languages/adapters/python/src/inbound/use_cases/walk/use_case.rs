@@ -42,10 +42,10 @@ use crate::inbound::use_cases::walk::readers::format::composition::FormatReader;
 use crate::inbound::use_cases::walk::readers::format_specification::composition::FormatSpecificationReader;
 use crate::inbound::use_cases::walk::readers::literal_expression::composition::LiteralExpressionReader;
 use crate::inbound::use_cases::walk::readers::raw_format::composition::RawFormatReader;
-use crate::outbound::brace_format::interface::BraceFormatPort;
-use crate::outbound::format_syntax::interface::FormatSyntaxPort;
-use crate::outbound::literal_expression::interface::LiteralExpressionPort;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
+use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
+use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::settings::Settings;
 use crate::types::{IndexedFile, PythonPoint, PythonSemantics, PythonWalk, SemanticProvider};
 use ryo_language::walk::interface::SyntaxReadServicePort as _;
@@ -304,11 +304,11 @@ where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     S: ParsedModuleServicePort<I>,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     I: Instruments,
-    B: BraceFormatPort,
-    F: FormatSyntaxPort,
-    L: LiteralExpressionPort,
+    B: BraceFormatOutboundPort,
+    F: FormatSyntaxOutboundPort,
+    L: LiteralExpressionOutboundPort,
 {
     type Scratch = PythonWalkScratch;
     type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> =
@@ -512,11 +512,11 @@ where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     S: ParsedModuleServicePort<I>,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     I: Instruments,
-    B: BraceFormatPort,
-    F: FormatSyntaxPort,
-    L: LiteralExpressionPort,
+    B: BraceFormatOutboundPort,
+    F: FormatSyntaxOutboundPort,
+    L: LiteralExpressionOutboundPort,
     V: ParsedVisitServicePort<
         WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>,
     >,
@@ -1078,11 +1078,11 @@ where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     S: ParsedModuleServicePort<I>,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     I: Instruments,
-    B: BraceFormatPort,
-    F: FormatSyntaxPort,
-    L: LiteralExpressionPort,
+    B: BraceFormatOutboundPort,
+    F: FormatSyntaxOutboundPort,
+    L: LiteralExpressionOutboundPort,
 {
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
@@ -1134,11 +1134,11 @@ where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     S: ParsedModuleServicePort<I>,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     I: Instruments,
-    B: BraceFormatPort,
-    F: FormatSyntaxPort,
-    L: LiteralExpressionPort,
+    B: BraceFormatOutboundPort,
+    F: FormatSyntaxOutboundPort,
+    L: LiteralExpressionOutboundPort,
 {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {

@@ -9,8 +9,7 @@ use crate::outbound::manifest_reading::adapters::pep621;
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::{Claim, ManifestRead};
-use crate::outbound::module_context::factory::filesystem;
-use crate::outbound::notes::factory::postcard;
+use crate::outbound::notes::adapters::postcard;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 use ryo_language::{FileId, ManifestFile, ManifestName, Missing, ReportText, Rows};
@@ -102,8 +101,8 @@ pub(super) fn project_contract(
         files: ryo_language::factory::new(QuietKit).files(),
         project_context: ryo_language::factory::new(QuietKit).context(),
         readers,
-        module_context: filesystem(QuietKit),
-        notes: postcard(QuietKit),
+        module_context: crate::fixtures::contract::module_context(),
+        notes: postcard::factory::new(QuietKit),
         instruments: QuietKit,
     })
 }

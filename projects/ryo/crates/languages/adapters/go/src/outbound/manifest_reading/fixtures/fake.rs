@@ -1,7 +1,7 @@
 //! The fake of the `manifest_reading` port: what the language's tests stand in for it with.
 
 use super::super::errors::ManifestReadingError;
-use super::super::interface::ManifestReadingPort;
+use super::super::interface::ManifestReadingOutboundPort;
 use super::super::types::ManifestLine;
 use crate::domain::modules::types::{Declared, Manifestness, ModulePath};
 use ryo_language::ManifestText;
@@ -10,7 +10,7 @@ use ryo_language::ManifestText;
 /// closing parenthesis on a line of its own is refused.
 pub(crate) struct ManifestReadingFake;
 
-impl ManifestReadingPort for ManifestReadingFake {
+impl ManifestReadingOutboundPort for ManifestReadingFake {
     fn declared(
         &self,
         kind: Manifestness,

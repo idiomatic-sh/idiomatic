@@ -9,8 +9,8 @@ use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::{Claim, ManifestRead};
-use crate::outbound::module_context::interface::ModuleContextPort;
-use crate::outbound::notes::factory::postcard;
+use crate::outbound::module_context::interface::ModuleContextOutboundPort;
+use crate::outbound::notes::adapters::postcard;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
@@ -61,9 +61,7 @@ impl ReaderFactory for NoProjectionFactory {
 pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_validating() -> String {
     let mut seen: Vec<String> = Vec::new();
     let reads = Arc::new(AtomicUsize::new(0_usize));
-    let (probe, lookups) = ContextProbe::around(
-        crate::outbound::module_context::factory::filesystem(QuietKit),
-    );
+    let (probe, lookups) = ContextProbe::around(crate::fixtures::contract::module_context());
     let contract = project_factory::new(ProjectPorts {
         packages: crate::fixtures::contract::packages(),
         dependencies: crate::fixtures::contract::dependencies(),
@@ -77,7 +75,7 @@ pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_valida
             reads: Arc::clone(&reads),
         },
         module_context: probe,
-        notes: postcard(QuietKit),
+        notes: postcard::factory::new(QuietKit),
         instruments: QuietKit,
     });
     let search_scope = ProjectSearchScope::default();
@@ -177,9 +175,9 @@ impl<M> ContextProbe<M> {
     }
 }
 
-impl<M> ModuleContextPort for ContextProbe<M>
+impl<M> ModuleContextOutboundPort for ContextProbe<M>
 where
-    M: ModuleContextPort,
+    M: ModuleContextOutboundPort,
 {
     fn resolve(
         &self,

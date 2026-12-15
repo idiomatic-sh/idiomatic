@@ -5,7 +5,7 @@ use crate::domain::modules::types::{Declared, Manifestness};
 use ryo_language::ManifestText;
 
 /// What every `project` adapter implements.
-pub(crate) trait ManifestReadingPort: Send + Sync {
+pub(crate) trait ManifestReadingOutboundPort: Send + Sync {
     /// What the manifest of the kind `kind` with the text `text` declares: the module it names, the modules it requires and replaces,
     /// and the directories a workspace uses.
     ///

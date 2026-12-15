@@ -18,9 +18,9 @@ use crate::domain::modules::types::{
     GoModules, Manifest, ManifestPath, ManifestRefusal, Manifestness, ModuleAssembler,
     Reason as Said,
 };
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::notes::errors::NotesError;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::GoManifests;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
@@ -54,8 +54,8 @@ pub(super) struct ProjectUseCaseImpl<D, M, N, I, F, C> {
 impl<D, M, N, I: ryo_language::Instruments, F, C> ProjectUseCaseImpl<D, M, N, I, F, C>
 where
     D: Manifests + Send + Sync,
-    M: ManifestReadingPort,
-    N: NotesPort,
+    M: ManifestReadingOutboundPort,
+    N: NotesOutboundPort,
     F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
@@ -129,8 +129,8 @@ impl<D, M, N, I: ryo_language::Instruments, F, C> ProjectUseCase
     for ProjectUseCaseImpl<D, M, N, I, F, C>
 where
     D: Manifests + Send + Sync,
-    M: ManifestReadingPort,
-    N: NotesPort,
+    M: ManifestReadingOutboundPort,
+    N: NotesOutboundPort,
     F: ryo_language::FilesServicePort + Send + Sync,
     C: ryo_language::ProjectContextServicePort + Send + Sync,
 {

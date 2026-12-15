@@ -10,7 +10,7 @@ use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::relations::types::PythonFile;
 use crate::domain::{nodes::types::Node, syntax::types::Kind};
-use crate::outbound::format_syntax::interface::FormatSyntaxPort;
+use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
 
 /// Fills decoded percent-format rows through an injected grammar and writer.
 pub(crate) struct FormatReader<'p, F, W, G> {
@@ -25,7 +25,7 @@ pub(crate) struct FormatReader<'p, F, W, G> {
 
 impl<'p, P, W: FormatSyntaxServicePort<Nodes = G>, G: NodeServicePort> FormatReader<'p, P, W, G>
 where
-    P: FormatSyntaxPort,
+    P: FormatSyntaxOutboundPort,
 {
     /// Bind the injected grammar and worker for one requested relation.
     pub(crate) fn new(port: &'p P, writer: &'p W, nodes: &'p G) -> Self {

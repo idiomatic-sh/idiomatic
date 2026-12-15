@@ -22,6 +22,7 @@ use crate::domain::model_resolution::service::ModelResolutionService;
 use crate::domain::model_resolution::types::ResolutionBuilder;
 use crate::domain::model_schedule::service::ModelScheduleService;
 use crate::domain::model_view::types::ModelBuilder;
+use crate::domain::module_context::interface::ModuleContextServicePort as _;
 use crate::domain::name_facts::service::CallArgumentWriter;
 use crate::domain::numeric_literals::service::NumericLiteralWriter;
 use crate::domain::raw_format::interface::RawFormatServicePort;
@@ -41,14 +42,14 @@ use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
 use crate::inbound::use_cases::walk::readers::fills;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::brace_format::factory::ruff_literal_braceformat;
-use crate::outbound::format_syntax::factory::ruff_literal_cformat;
-use crate::outbound::literal_expression::factory::ruff_string_annotation;
+use crate::outbound::brace_format::adapters::ruff_literal_braceformat;
+use crate::outbound::format_syntax::adapters::ruff_literal_cformat;
+use crate::outbound::literal_expression::adapters::ruff_string_annotation;
 use crate::outbound::manifest_reading::adapters::{pep621, pip, pipenv, poetry, uv};
 use crate::outbound::manifest_reading::interface::{ManifestReadingOutboundPort, RequirementPorts};
 use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, ManifestRead};
-use crate::outbound::module_context::factory::filesystem;
-use crate::outbound::notes::factory::postcard;
+use crate::outbound::module_context::adapters::filesystem;
+use crate::outbound::notes::adapters::postcard;
 use fills::interface::{FillsServicePort, Readers, RelationReadersServicePort};
 use relations::annotation_evaluation;
 use ryo_language::project::interface::ProjectUseCase;
@@ -423,11 +424,11 @@ pub(crate) fn worker_ports<I, A, G, S>(
     settings: crate::settings::Settings,
 ) -> WalkPorts<
     impl crate::domain::model_view::interface::ParsedModuleServicePort<I>,
-    impl crate::outbound::notes::interface::NotesPort,
+    impl crate::outbound::notes::interface::NotesOutboundPort,
     I,
-    impl crate::outbound::brace_format::interface::BraceFormatPort,
-    impl crate::outbound::format_syntax::interface::FormatSyntaxPort,
-    impl crate::outbound::literal_expression::interface::LiteralExpressionPort,
+    impl crate::outbound::brace_format::interface::BraceFormatOutboundPort,
+    impl crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort,
+    impl crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort,
     A,
     impl crate::domain::fact_notes::interface::FactNotesServicePort,
     impl FillsServicePort<I>,
@@ -490,12 +491,12 @@ where
         builder,
         notes: WalkNotes {
             facts: crate::domain::fact_notes::factory::new(nodes, instruments.clone()),
-            codec: postcard(instruments.clone()),
+            codec: postcard::factory::new(instruments.clone()),
         },
         instruments: instruments.clone(),
-        brace_format: ruff_literal_braceformat(instruments.clone()),
-        format_syntax: ruff_literal_cformat(instruments.clone()),
-        literal_expression: ruff_string_annotation(instruments),
+        brace_format: ruff_literal_braceformat::factory::new(instruments.clone()),
+        format_syntax: ruff_literal_cformat::factory::new(instruments.clone()),
+        literal_expression: ruff_string_annotation::factory::new(instruments),
     }
 }
 
@@ -521,6 +522,8 @@ where
         packages: packages.clone(),
         dependencies: requirements.clone(),
     };
+    let context = crate::domain::module_context::factory::new(instruments.clone());
+    let inventory = context.inventory();
     let pip_instruments = instruments.clone();
     project_factory::new(ProjectPorts {
         packages: packages.clone(),
@@ -540,8 +543,8 @@ where
                 pip::factory::new(reader_ports.clone(), pip_instruments.clone(), available)
             },
         },
-        module_context: filesystem(instruments.clone()),
-        notes: postcard(instruments.clone()),
+        module_context: filesystem::factory::new(context, inventory, instruments.clone()),
+        notes: postcard::factory::new(instruments.clone()),
         instruments,
     })
 }

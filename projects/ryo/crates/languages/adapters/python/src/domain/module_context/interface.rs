@@ -8,7 +8,7 @@ use std::{
 };
 
 /// The `module_context` concept interface.
-pub(crate) trait ModuleContext {
+pub(crate) trait ModuleContextServicePort {
     /// Raw names are separate from dotted qualified identity; no absolute path is exposed.
     fn basenames<'a>(&self, file: &'a Path) -> Option<Basenames<'a>>;
 
@@ -17,19 +17,17 @@ pub(crate) trait ModuleContext {
     fn disk(&self, root: &Path, file: &Path, markers: &Markers) -> ModuleDecision;
 
     /// Resolves source ancestry using a supplied project inventory.
-    type Inventory<I: ryo_language::Instruments>: InventoryContext;
+    type Inventory: InventoryContextServicePort + Send + Sync;
 
-    /// Bind the shared project kit before processing source files.
-    fn inventory<I>(&self, instruments: I) -> Self::Inventory<I>
-    where
-        I: ryo_language::Instruments;
+    /// Return the inventory reader bound to this project.
+    fn inventory(&self) -> Self::Inventory;
 
     /// A normalized absolute path expressed from the normalized absolute run root, as the `/`-separated text a file path is recorded in.
     fn relative_to(&self, root: &Path, path: &Path) -> Option<PathBuf>;
 }
 
 /// Resolve a single source in a supplied inventory without probing the filesystem.
-pub(crate) trait InventoryContext {
+pub(crate) trait InventoryContextServicePort {
     /// Given inventories never name their root directory and never permit external lookup.
     /// When `completeness` is `Partial`, an unlisted marker yields `Unknown` rather than `Absent`.
     fn given(

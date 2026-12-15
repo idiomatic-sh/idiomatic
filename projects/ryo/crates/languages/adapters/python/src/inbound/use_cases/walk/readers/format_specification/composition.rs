@@ -21,7 +21,7 @@ use crate::domain::{
 use crate::inbound::use_cases::walk::readers::brace_format::composition::{
     BraceFormatReader, parent_ordinal,
 };
-use crate::outbound::brace_format::interface::BraceFormatPort;
+use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
 
 use ryo_language::TreeRead as _;
 
@@ -38,7 +38,7 @@ pub(crate) struct FormatSpecificationReader<'p, B, I, G> {
 
 impl<B, I: WriteFString, G: NodeServicePort> FormatSpecificationReader<'_, B, I, G>
 where
-    B: BraceFormatPort,
+    B: BraceFormatOutboundPort,
 {
     /// Writes `format-specification` rows for `file` into `rows`.
     pub(crate) fn fill_spec(

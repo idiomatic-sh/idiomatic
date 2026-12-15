@@ -1,6 +1,7 @@
 //! Adapter module.
 
-pub(crate) mod adapter;
+mod adapter;
+pub(crate) mod factory;
 mod service;
 mod types;
 

@@ -17,7 +17,7 @@ use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::GoPoint;
 use ryo_language::walk::interface::{
     LanguageServicePort, SyntaxOutboundPort, SyntaxReadServicePort as _, WalkProviderServicePort,
@@ -124,7 +124,7 @@ impl<S, N, I, L, F, R, K, B> WalkProviderServicePort
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch: WalkScratch>,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     R: FillsServicePort<I>,
     B: FileViewServicePort<I> + Send + Sync + 'static,
     K: RolesServicePort + Send + Sync + 'static,
@@ -222,7 +222,7 @@ impl<S, N, I, L, F, R, K, B, V> WalkUseCase
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch: WalkScratch>,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     R: FillsServicePort<I>,
     B: FileViewServicePort<I> + Send + Sync + 'static,
     K: RolesServicePort + Send + Sync + 'static,
@@ -452,7 +452,7 @@ impl<S, N, I, L, F, R, K, B> Fillers for WalkProviderService<WalkPorts<S, N, I, 
 where
     L: Send + Sync + 'static,
     S: Send + Sync + 'static,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     R: FillsServicePort<I>,
     B: FileViewServicePort<I> + Send + Sync + 'static,
     K: RolesServicePort + Send + Sync + 'static,

@@ -197,25 +197,25 @@ fn parse_field(
     })
 }
 
-/// Parse decoded percent strings before translating the grammar's failures.
-pub(super) trait ParsePercent {
-    /// Consume exactly the leading flag run of one specification.
-    fn flags(&self, cursor: &mut Cursor<'_>) -> FormatFlags;
+/// Consume exactly the leading flag run of one specification.
+pub(super) fn flags(cursor: &mut Cursor<'_>) -> FormatFlags {
+    std::iter::from_fn(|| {
+        let flag = flag(peek(cursor)?.value)?;
+        let _flag = advance(cursor);
+        Some(flag)
+    })
+    .collect()
+}
 
+/// Parse decoded percent strings before translating the grammar's failures.
+pub(super) trait PercentGrammarServicePort {
     /// Parse all conversions and retain their ordered argument consumption summary.
     fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure>;
 }
 
-impl<I: ryo_language::Instruments> ParsePercent for super::types::PercentGrammar<'_, I> {
-    fn flags(&self, cursor: &mut Cursor<'_>) -> FormatFlags {
-        std::iter::from_fn(|| {
-            let flag = flag(peek(cursor)?.value)?;
-            let _flag = advance(cursor);
-            Some(flag)
-        })
-        .collect()
-    }
-
+impl<I: ryo_language::Instruments> PercentGrammarServicePort
+    for super::adapter::FormatSyntaxRuffLiteralCformatAdapter<I>
+{
     fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure> {
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
@@ -243,7 +243,7 @@ impl<I: ryo_language::Instruments> ParsePercent for super::types::PercentGrammar
                         continue;
                     }
                     let key = mapping_key(&mut cursor)?;
-                    let flags = self.flags(&mut cursor);
+                    let flags = flags(&mut cursor);
                     let parsed =
                         parse_field(&mut cursor, FormatFieldOrdinal(fields.len()), key, flags)?;
                     if matches!(parsed.field.argument, FormatArgument::Mapping(_)) {

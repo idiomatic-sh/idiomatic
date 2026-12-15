@@ -2,14 +2,13 @@
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::format_syntax::types::FlagSpelling;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::format_syntax::factory::ruff_literal_cformat;
 use crate::outbound::format_syntax::fixtures::contract::check;
 
 use crate::domain::format_syntax::types::{
     FormatArgument, FormatDialect, FormatErrorKind, FormatParseError, FormatParseResult,
     FormatQuantityMode, FormatSummary, ParsedFormat,
 };
-use crate::outbound::format_syntax::interface::FormatSyntaxPort as _;
+use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort as _;
 
 /// The characters after a `%`, fed to the flag grammar in order.
 type Input = &'static str;
@@ -47,20 +46,16 @@ const FLAG_CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn flag_run(input: Input) -> Value {
-    use super::service::{ParsePercent as _, cursor, peek};
-    use super::types::PercentGrammar;
+    use super::service::{cursor, flags, peek};
     use crate::domain::format_syntax::types::FormatInput;
     let mut cursor = cursor(FormatInput(input));
-    let flags = PercentGrammar {
-        instruments: &QuietKit,
-    }
-    .flags(&mut cursor);
+    let flags = flags(&mut cursor);
     let next = peek(&mut cursor).expect("each case includes a non-flag");
     (next.index.0, FlagSpelling::from(flags).0)
 }
 
 fn parsed(source: &str) -> ParsedFormat {
-    match ruff_literal_cformat(QuietKit).parse(
+    match super::factory::new(QuietKit).parse(
         crate::domain::format_syntax::types::FormatInput(source),
         FormatDialect::PercentString,
     ) {
@@ -108,7 +103,7 @@ fn repeated_mapping_keys_and_mixed_positional_fields_are_preserved() {
 
 fn malformed_percent_and_unicode_error_indices_use_scalar_offsets() {
     assert_eq!(
-        ruff_literal_cformat(QuietKit).parse(
+        super::factory::new(QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("é%"),
             FormatDialect::PercentString
         ),
@@ -119,7 +114,7 @@ fn malformed_percent_and_unicode_error_indices_use_scalar_offsets() {
         }),
     );
     assert_eq!(
-        ruff_literal_cformat(QuietKit).parse(
+        super::factory::new(QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("é%n"),
             FormatDialect::PercentString
         ),
@@ -133,7 +128,7 @@ fn malformed_percent_and_unicode_error_indices_use_scalar_offsets() {
 
 fn unmatched_mapping_and_overflow_are_diagnostics() {
     assert!(matches!(
-        ruff_literal_cformat(QuietKit).parse(
+        super::factory::new(QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("%(name"),
             FormatDialect::PercentString
         ),
@@ -143,7 +138,7 @@ fn unmatched_mapping_and_overflow_are_diagnostics() {
         })
     ));
     assert!(matches!(
-        ruff_literal_cformat(QuietKit).parse(
+        super::factory::new(QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("%999999999999999999999s"),
             FormatDialect::PercentString
         ),
@@ -153,7 +148,7 @@ fn unmatched_mapping_and_overflow_are_diagnostics() {
         })
     ));
     assert_eq!(
-        ruff_literal_cformat(QuietKit).parse(
+        super::factory::new(QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("%*"),
             FormatDialect::PercentString
         ),
@@ -164,7 +159,7 @@ fn unmatched_mapping_and_overflow_are_diagnostics() {
         }),
     );
     assert!(matches!(
-        ruff_literal_cformat(QuietKit).parse(
+        super::factory::new(QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("%b"),
             FormatDialect::PercentString
         ),
@@ -279,7 +274,7 @@ fn body(given: Body) {
 
 #[test]
 fn succeeds() {
-    check(&ruff_literal_cformat(QuietKit));
+    check(&super::factory::new(QuietKit));
     run(FLAG_CASES, Word::Succeeds, |input| Ok(flag_run(input)));
     run(CASES, Word::Succeeds, |given| {
         body(given);

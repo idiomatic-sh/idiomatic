@@ -219,13 +219,15 @@ fn add_field(
 }
 
 /// Parse replacement fields before translating failures to language outcomes.
-pub(super) trait ParseBraces {
+pub(super) trait BraceGrammarServicePort {
     /// Parse a complete decoded format string with nested field provenance.
-    fn parse(&self, input: FormatInput<'_>) -> Result<ParsedBraceFormat, BraceFormatError>;
+    fn parse_braces(&self, input: FormatInput<'_>) -> Result<ParsedBraceFormat, BraceFormatError>;
 }
 
-impl<I: ryo_language::Instruments> ParseBraces for super::types::BraceGrammar<'_, I> {
-    fn parse(&self, input: FormatInput<'_>) -> Result<ParsedBraceFormat, BraceFormatError> {
+impl<I: ryo_language::Instruments> BraceGrammarServicePort
+    for super::adapter::BraceFormatRuffLiteralBraceformatAdapter<I>
+{
+    fn parse_braces(&self, input: FormatInput<'_>) -> Result<ParsedBraceFormat, BraceFormatError> {
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),

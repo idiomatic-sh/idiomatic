@@ -18,11 +18,11 @@ use crate::domain::nodes::types::Node;
 
 use crate::domain::raw_format::types::RawFormatToken;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::literal_expression::interface::LiteralExpressionPort;
+use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
 use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::Ranged as _;
 
-/// Fills `literal-expression-parse` rows through an injected `LiteralExpressionPort`.
+/// Fills `literal-expression-parse` rows through an injected `LiteralExpressionOutboundPort`.
 pub(crate) struct LiteralExpressionReader<'p, L, W, G, T> {
     /// Selected syntax reader.
     pub(crate) nodes: &'p G,
@@ -43,7 +43,7 @@ impl<
     T: WriteLiteralFacts,
 > LiteralExpressionReader<'p, L, W, G, T>
 where
-    L: LiteralExpressionPort,
+    L: LiteralExpressionOutboundPort,
 {
     /// Bind the injected grammar and worker for one requested relation.
     pub(crate) fn new(port: &'p L, writer: &'p W, nodes: &'p G, literals: &'p T) -> Self {

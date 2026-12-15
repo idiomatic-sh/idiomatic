@@ -9,7 +9,7 @@ use crate::domain::fact_notes::types::{
     DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
 };
 use crate::outbound::notes::errors::NotesError;
-use crate::outbound::notes::interface::NotesPort as _;
+use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::Offset;
 
 /// A scenario: either a valid wire-shape check or a corrupted-bytes refusal check.
@@ -90,8 +90,7 @@ fn subject(asked: Input) -> Result<Value, Failure> {
         Ask::RoundTrip => Ok(Box::leak(note_is_read_as_it_is_written().into_boxed_str())),
         Ask::View => Ok(Box::leak(view_holds_the_note().into_boxed_str())),
         Ask::Corrupted => {
-            let adapter =
-                crate::outbound::notes::factory::postcard(crate::fixtures::contract::QuietKit);
+            let adapter = super::super::factory::new(crate::fixtures::contract::QuietKit);
             let bad = ryo_language::Bytes::from(vec![0xff_u8, 0xfe_u8, 0xfd_u8]);
             let _decoded = adapter.note_in(bad.as_slice())?;
             Ok("decoded")

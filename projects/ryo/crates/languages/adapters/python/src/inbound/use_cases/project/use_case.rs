@@ -23,8 +23,8 @@ use crate::domain::project_namespace::interface::ProjectNamespaceServicePort;
 use crate::domain::project_namespace::types::{
     EntryKind, EntryPresence, EntryShape, MembershipState,
 };
-use crate::outbound::module_context::interface::ModuleContextPort;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::module_context::interface::ModuleContextOutboundPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::PythonPoint;
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 use ryo_language::{
@@ -52,8 +52,8 @@ where
     A: PackagesServicePort + Send + Sync,
     D: DependenciesServicePort + Send + Sync,
     R: ReaderFactory,
-    C: ModuleContextPort,
-    N: NotesPort,
+    C: ModuleContextOutboundPort,
+    N: NotesOutboundPort,
     I: Instruments,
 {
     /// Builds `ProjectUseCaseImpl` from its injected ports.
@@ -189,8 +189,8 @@ where
     A: PackagesServicePort + Send + Sync,
     D: DependenciesServicePort + Send + Sync,
     R: ReaderFactory,
-    C: ModuleContextPort,
-    N: NotesPort,
+    C: ModuleContextOutboundPort,
+    N: NotesOutboundPort,
     I: Instruments,
 {
     const SUPPORT: ryo_language::PerFileSupport = ryo_language::PerFileSupport::Supported;
@@ -315,8 +315,8 @@ where
     A: PackagesServicePort + Send + Sync,
     D: DependenciesServicePort + Send + Sync,
     R: ReaderFactory,
-    C: ModuleContextPort,
-    N: NotesPort,
+    C: ModuleContextOutboundPort,
+    N: NotesOutboundPort,
     I: Instruments,
 {
     type Derived = Linked;

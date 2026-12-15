@@ -4,7 +4,7 @@ use super::readers::fills::interface::FillsServicePort;
 use super::use_case::{GoScratch, WalkPorts, WalkProviderService};
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::roles::interface::RolesServicePort;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use ryo_language::Instruments;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::{LanguageServicePort, WalkProviderServicePort};
@@ -16,7 +16,7 @@ pub(crate) fn new<S, N, I, L, F, R, K, B>(
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch: ryo_language::WalkScratch>,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     R: FillsServicePort<I>,
     B: FileViewServicePort<I> + Send + Sync + 'static,
     K: RolesServicePort + Send + Sync + 'static,

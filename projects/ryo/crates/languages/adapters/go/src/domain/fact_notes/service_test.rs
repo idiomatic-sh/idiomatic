@@ -12,8 +12,8 @@ use crate::domain::syntax::service::kinds;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::notes::factory::postcard;
-use crate::outbound::notes::interface::NotesPort as _;
+use crate::outbound::notes::adapters::postcard;
+use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     ByteSlice, Count, FileId, Instruments, Offset, Position, WalkFactoryServicePort as _, finished,
@@ -99,7 +99,7 @@ where
     W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let bytes = crate::fixtures::projects::notes_with(worker, "item.go", source);
-    let Ok(note) = postcard(QuietKit).note_in(bytes.as_slice()) else {
+    let Ok(note) = postcard::factory::new(QuietKit).note_in(bytes.as_slice()) else {
         panic!("the encoded import note must round-trip")
     };
     note

@@ -1,11 +1,11 @@
 //! Every percent parser distinguishes escapes, argument consumption and malformed input.
-use super::super::interface::FormatSyntaxPort;
+use super::super::interface::FormatSyntaxOutboundPort;
 use crate::domain::format_syntax::types::{
     FormatDialect, FormatErrorKind, FormatInput, FormatParseResult,
 };
 
 /// Check consumption and the scalar offset of an incomplete conversion.
-pub(crate) fn check(adapter: &impl FormatSyntaxPort) {
+pub(crate) fn check(adapter: &impl FormatSyntaxOutboundPort) {
     let dialect = FormatDialect::PercentString;
     let FormatParseResult::Parsed(parsed) = adapter.parse(FormatInput("%% %*.*s"), dialect) else {
         panic!("a valid dynamic conversion must parse");
