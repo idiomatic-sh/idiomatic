@@ -1,17 +1,15 @@
 //! Rule-language spellings of this relation and its columns.
-
 use super::item::Declaration;
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::constants;
 use crate::catalog::interface::RelationsItem;
-use crate::catalog::types::PatternParseColumn;
-use crate::catalog::types::{NameRef, wrap_name_ref};
+use crate::catalog::types::{NameRef, PatternParseColumn, Relation};
+use crate::catalog::{constants, types as catalog_types};
 
 /// Identity paired with this spelling in the catalog.
-pub(crate) const ID: crate::catalog::types::Relation = Declaration::ID;
+pub(crate) const ID: Relation = Declaration::ID;
 
 /// The relation spelling accepted in queries and printed in listings.
-pub(crate) const NAME: NameRef<'static> = wrap_name_ref("pattern-parse");
+pub(crate) const NAME: NameRef<'static> = catalog_types::wrap_name_ref("pattern-parse");
 
 /// The spelling of one typed column.
 pub(crate) const fn column_name(
@@ -21,7 +19,7 @@ pub(crate) const fn column_name(
         PatternParseColumn::Carrier => constants::CARRIER,
         PatternParseColumn::Flags => constants::FLAGS,
         PatternParseColumn::Outcome => constants::OUTCOME,
-        PatternParseColumn::Error => wrap_name_ref("error"),
+        PatternParseColumn::Error => catalog_types::wrap_name_ref("error"),
         PatternParseColumn::File => constants::FILE,
         PatternParseColumn::Span => constants::SPAN,
     }

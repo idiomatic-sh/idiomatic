@@ -1,18 +1,16 @@
 //! Unit tests for `AnswerRowsWriter` and `AnswerRows` allocation adoption and location columns.
-
+use super::interface::AnswerRowsServicePort;
+use super::types::LocatedAnswer;
 use crate::tables::concepts::answer_writer::interface::AnswerWriterServicePort as _;
 use crate::tables::constants::NULL_WORD;
-use crate::tables::types_test::test_shape;
+use crate::tables::types_test;
+use instrumentation::Off;
 use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::AnswerLocation;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::Half;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::{
+    AnswerLocation, CellKind, CellWord, Count, Half, RowCount, RowNumber,
+};
 
 #[test]
 fn answer_rows_read_back_the_located_cells_and_places() {
@@ -21,17 +19,15 @@ fn answer_rows_read_back_the_located_cells_and_places() {
             super::super::answer_writer::factory::new(
                 shape,
                 room,
-                |decl, rows| {
-                    super::super::answer_reader::factory::new(decl, rows, &instrumentation::Off)
-                },
-                &instrumentation::Off,
+                |decl, rows| super::super::answer_reader::factory::new(decl, rows, &Off),
+                &Off,
             )
         },
-        instrumentation::Off,
+        Off,
     ));
 }
-fn check(service: &impl super::interface::AnswerRowsServicePort) {
-    let shape = test_shape(&[("node", CellKind::Node), ("sym", CellKind::Symbol)]);
+fn check(service: &impl AnswerRowsServicePort) {
+    let shape = types_test::test_shape(&[("node", CellKind::Node), ("sym", CellKind::Symbol)]);
 
     assert_eq!(
         service.open(&shape, 0.into()).finish().width(),
@@ -76,7 +72,7 @@ fn check(service: &impl super::interface::AnswerRowsServicePort) {
 
     assert_eq!(answer_writer.pending().as_ptr(), reservation);
     // Opening another batch must leave these pending rows intact.
-    let empty: &[super::types::LocatedAnswer] = &[];
+    let empty: &[LocatedAnswer] = &[];
     assert_eq!(service.open(&shape, 3.into()).pending(), empty);
     let rows = answer_writer.finish();
     assert_eq!(rows.width(), Count::from(4));

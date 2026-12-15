@@ -1,33 +1,33 @@
 //! Register store replays across the four-corpus matrix and Divan growth workloads.
+use builder::{AnswerReader, AnswerRows, AnswerWriter};
+use divan::{Bencher, Divan};
+use instrumentation::Off;
+use ryo_replay::{ReplayError, Suite, benches as paired};
+use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::{CellWord, Count, PackedColumn, RowCount};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use std::io::{Error, Result as IoResult, Write as _};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::{hint, io};
+use suites::tables::{
+    AnswersReplay, AssembleReplay, DistinctReplay, EncoderReplay, FinishReplay, KeptIndexReplay,
+    MatchReplay, MaterializeReplay, OwnedReplay, PackReplay, PackedOpenReplay, PostingsReplay,
+    PrepareReplay, ReceiveReplay, ShortPackReplay, TablesReplay, TranslateReplay, WorkerReplay,
+};
 
 #[path = "../tests/support/tables/builder.rs"]
 mod builder;
 /// Replay cases and growth workloads for `tables`.
 mod suites;
-use builder::file_word_shape;
 
-use ryo_table::pack_tables::interface::PackTablesServicePort as _;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::PackedColumn;
-use ryo_table::table::types::RowCount;
-use ryo_table::table_write::interface::TableWriteServicePort as _;
-
-use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::tables::types::WorkerShare;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-use std::hint::black_box;
-
-use divan::Bencher;
-use ryo_replay::benches as paired;
-use ryo_replay::{ReplayError, Suite};
-use std::io::{self, Write as _};
-use std::process::{Command, Stdio};
-use suites::tables;
 #[path = "../tests/support/columns/fake.rs"]
 mod pool;
-use builder::stores;
+
 /// The measurement operations present in a complete growth run.
 const OPERATIONS: [&str; 2] = ["tables/write_and_release", "tables/read_keep_and_finish"];
 
@@ -36,67 +36,63 @@ const SIZE: u32 = 64;
 
 /// Replay the store service across the standard four-corpus matrix.
 fn replay() -> Result<(), ReplayError> {
-    let subject_dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tables");
+    let subject_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tables");
     let mut suite = Suite::from_env(io::stdout())?;
-    suite.run_corpus_matrix_with::<tables::KeptIndexReplay, _>(&subject_dir, stores)?;
-    suite.run_corpus_matrix_with::<tables::TablesReplay, _>(&subject_dir, stores)?;
-    suite.run_corpus_matrix_with::<tables::PackReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.tables.pack"))
+    suite.run_corpus_matrix_with::<KeptIndexReplay, _>(&subject_dir, builder::stores)?;
+    suite.run_corpus_matrix_with::<TablesReplay, _>(&subject_dir, builder::stores)?;
+    suite.run_corpus_matrix_with::<PackReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.tables.pack"))
     })?;
-    suite.run_corpus_matrix_with::<tables::ShortPackReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.tables.pack"))
+    suite.run_corpus_matrix_with::<ShortPackReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.tables.pack"))
     })?;
-    suite.run_corpus_matrix_with::<tables::WorkerReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.factory.worker"))
+    suite.run_corpus_matrix_with::<WorkerReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.factory.worker"))
     })?;
-    suite.run_corpus_matrix_with::<tables::FinishReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.writer.finish"))
+    suite.run_corpus_matrix_with::<FinishReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.writer.finish"))
     })?;
-    suite.run_corpus_matrix_with::<tables::AssembleReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.tables.population"))
+    suite.run_corpus_matrix_with::<AssembleReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.tables.population"))
     })?;
-    suite.run_corpus_matrix_with::<tables::MaterializeReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.population.full"))
+    suite.run_corpus_matrix_with::<MaterializeReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.population.full"))
     })?;
-    suite.run_corpus_matrix_with::<tables::PostingsReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.population.postings"))
+    suite.run_corpus_matrix_with::<PostingsReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.population.postings"))
     })?;
-    suite.run_corpus_matrix_with::<tables::DistinctReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.tables.distinct"))
+    suite.run_corpus_matrix_with::<DistinctReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.tables.distinct"))
     })?;
-    suite.run_corpus_matrix_with::<tables::TranslateReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.reader.translate"))
+    suite.run_corpus_matrix_with::<TranslateReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.reader.translate"))
     })?;
-    suite.run_corpus_matrix_with::<tables::PrepareReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.tables.prepare"))
+    suite.run_corpus_matrix_with::<PrepareReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.tables.prepare"))
     })?;
-    suite.run_corpus_matrix_with::<tables::AnswersReplay<builder::AnswerRows>, _>(
-        &subject_dir,
-        |kit| stores(kit.at_point("store.tables.answers")),
-    )?;
-    suite.run_corpus_matrix_with::<tables::AnswersReplay<builder::AnswerReader>, _>(
-        &subject_dir,
-        |kit| stores(kit.at_point("store.answer_reader.open")),
-    )?;
-    suite.run_corpus_matrix_with::<tables::AnswersReplay<builder::AnswerWriter>, _>(
-        &subject_dir,
-        |kit| stores(kit.at_point("store.answer_writer.open")),
-    )?;
-    suite.run_corpus_matrix_with::<tables::ReceiveReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.tables.renumber"))
+    suite.run_corpus_matrix_with::<AnswersReplay<AnswerRows>, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.tables.answers"))
     })?;
-    suite.run_corpus_matrix_with::<tables::OwnedReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.table.owned"))
+    suite.run_corpus_matrix_with::<AnswersReplay<AnswerReader>, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.answer_reader.open"))
     })?;
-    suite.run_corpus_matrix_with::<tables::EncoderReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.pack.slice"))
+    suite.run_corpus_matrix_with::<AnswersReplay<AnswerWriter>, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.answer_writer.open"))
     })?;
-    suite.run_corpus_matrix_with::<tables::MatchReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.reader.matching"))
+    suite.run_corpus_matrix_with::<ReceiveReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.tables.renumber"))
     })?;
-    suite.run_corpus_matrix_with::<tables::PackedOpenReplay, _>(&subject_dir, |kit| {
-        stores(kit.at_point("store.packed.open"))
+    suite.run_corpus_matrix_with::<OwnedReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.table.owned"))
+    })?;
+    suite.run_corpus_matrix_with::<EncoderReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.pack.slice"))
+    })?;
+    suite.run_corpus_matrix_with::<MatchReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.reader.matching"))
+    })?;
+    suite.run_corpus_matrix_with::<PackedOpenReplay, _>(&subject_dir, |kit| {
+        builder::stores(kit.at_point("store.packed.open"))
     })?;
     suite.finish()
 }
@@ -110,8 +106,8 @@ const BENCH_FILES: usize = 50;
 /// Retains, packs, assembles, and consumes the joined bucket length inside the timed closure.
 #[divan::bench(name = "tables/read_keep_and_finish", args = [SIZE, 4 * SIZE])]
 fn bench_read_keep_and_finish(bencher: Bencher<'_, '_>, words: u32) {
-    let stores = stores(instrumentation::Off);
-    let shape = file_word_shape();
+    let stores = builder::stores(Off);
+    let shape = builder::file_word_shape();
     let word_count = usize::try_from(words).unwrap_or(usize::MAX);
     bencher.bench_local(|| {
         let mut packed_all = Vec::with_capacity(BENCH_WORKERS * BENCH_FILES);
@@ -161,7 +157,7 @@ fn bench_read_keep_and_finish(bencher: Bencher<'_, '_>, words: u32) {
         let refs: Vec<_> = packed_all.iter().collect();
         if let Ok(population) = coordinator.population(&step, &refs) {
             let joined_rows = coordinator.read(&population).rows();
-            let _observed = black_box(joined_rows);
+            let _observed = hint::black_box(joined_rows);
             coordinator.release(population);
         }
     });
@@ -170,9 +166,9 @@ fn bench_read_keep_and_finish(bencher: Bencher<'_, '_>, words: u32) {
 /// Growth benchmark timing steady pooled `write` + `finish` + `release` at `count` rows.
 #[divan::bench(name = "tables/write_and_release", args = [SIZE, 4 * SIZE])]
 fn bench_write_and_release(bencher: Bencher<'_, '_>, count: u32) {
-    let stores = stores(instrumentation::Off);
+    let stores = builder::stores(Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = file_word_shape();
+    let shape = builder::file_word_shape();
     let step = store.prepare(&shape);
     let rows = usize::try_from(count).unwrap_or(usize::MAX);
     bencher.bench_local(|| {
@@ -182,30 +178,30 @@ fn bench_write_and_release(bencher: Bencher<'_, '_>, count: u32) {
             writer.row(&[CellWord::from(1_u64), word]);
         }
         let table = writer.finish();
-        let _observed = black_box(store.read(&table).rows());
+        let _observed = hint::black_box(store.read(&table).rows());
         store.release(table);
     });
 }
 
 /// Captures the standard Divan report without wrapping a second clock around measured work.
-fn divan_report(program: &std::path::Path, samples: u32) -> io::Result<String> {
+fn divan_report(program: &Path, samples: u32) -> IoResult<String> {
     let child = Command::new(program)
         .arg("--divan-samples")
         .arg(samples.to_string())
         .stderr(Stdio::inherit())
         .output()?;
     if !child.status.success() {
-        return Err(io::Error::other(format!(
+        return Err(Error::other(format!(
             "{} failed: {}",
             program.display(),
             child.status
         )));
     }
-    String::from_utf8(child.stdout).map_err(io::Error::other)
+    String::from_utf8(child.stdout).map_err(Error::other)
 }
 
 /// Print both the Divan table and its per-element scaling costs.
-fn measure(samples: u32) -> io::Result<()> {
+fn measure(samples: u32) -> IoResult<()> {
     let table = divan_report(&std::env::current_exe()?, samples)?;
     let mut output = io::stdout().lock();
     output.write_all(table.as_bytes())?;
@@ -213,15 +209,15 @@ fn measure(samples: u32) -> io::Result<()> {
 }
 
 /// Run the four-corpus replay matrix and paired Divan growth report by default.
-fn main() -> io::Result<()> {
+fn main() -> IoResult<()> {
     let args: Vec<_> = std::env::args()
         .skip(1)
         .filter(|arg| arg != "--bench")
         .collect();
     match args.as_slice() {
         [flag, count] if flag == "--divan-samples" => {
-            let samples = count.parse::<u32>().map_err(io::Error::other)?;
-            divan::Divan::default().sample_count(samples).run_benches();
+            let samples = count.parse::<u32>().map_err(Error::other)?;
+            Divan::default().sample_count(samples).run_benches();
         }
         [flag] if flag == "--stock-worker" => {
             paired::worker::run(
@@ -233,9 +229,9 @@ fn main() -> io::Result<()> {
         }
         [flag, reference] if flag == "--compare-growth" => {
             let program = std::env::current_exe()?.canonicalize()?;
-            let reference = std::path::Path::new(reference).canonicalize()?;
+            let reference = Path::new(reference).canonicalize()?;
             if reference == program {
-                return Err(io::Error::other("choose a separate reference bench"));
+                return Err(Error::other("choose a separate reference bench"));
             }
             writeln!(
                 io::stdout().lock(),
@@ -253,20 +249,20 @@ fn main() -> io::Result<()> {
             paired::comparison::qualify(&OPERATIONS, SIZE, &reference, &program, &receipt)?;
         }
         [flag, ..] if flag == "--compare-growth" || flag.starts_with("--compare-growth=") => {
-            return Err(io::Error::other(
+            return Err(Error::other(
                 "--compare-growth needs one reference bench path",
             ));
         }
         [flag, count] if flag == "--sample-count" => {
-            measure(count.parse::<u32>().map_err(io::Error::other)?)?;
+            measure(count.parse::<u32>().map_err(Error::other)?)?;
         }
         [] => {
-            let cases = replay().map_err(io::Error::other);
+            let cases = replay().map_err(Error::other);
             let measurements = measure(3);
             cases.and(measurements)?;
         }
         _ if ryo_replay::selected_from_args(&args) => {
-            replay().map_err(io::Error::other)?;
+            replay().map_err(Error::other)?;
         }
         _ => divan::main(),
     }

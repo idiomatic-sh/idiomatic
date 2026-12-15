@@ -1,11 +1,13 @@
 //! The `file_package` relation: the package each file of the repository belongs to, the innermost one whose directory holds it; the
 //! language's `project` use case writes it.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::FilePackage;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::FilePackage;
+impl RelationDeclaration for Declaration {
+    type Item = FilePackage;
 }
 
 /// The declaration of `file_package`: its columns, named once, handed to the macro that makes of them what a relation is.

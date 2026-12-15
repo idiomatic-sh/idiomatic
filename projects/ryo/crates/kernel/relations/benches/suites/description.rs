@@ -1,13 +1,16 @@
 //! Project the captured requests through the original catalog descriptors.
-use super::catalog::{check_length, verdict};
-use super::catalog::{lines, relations};
+use super::catalog;
+use divan::Bencher;
 use instrumentation::Instruments;
-use ryo_relations::{
-    DescriptionService,
-    catalog::types::{Class, Relation},
-    description::interface::Description as _,
+use ryo_relations::catalog::interface::{Catalog as _, CatalogServicePort};
+use ryo_relations::catalog::types::{Class, Relation, RelationLookup};
+use ryo_relations::description::interface::{Description as _, DescriptionServicePort};
+use ryo_relations::description::types::ColumnDescription;
+use ryo_relations::{CatalogService, DescriptionService};
+use ryo_replay::{
+    Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 
 /// Replay workload for description.
 pub(crate) struct DescriptionReplay;
@@ -27,8 +30,8 @@ impl<I: Instruments> ReplayCase<I> for DescriptionReplay {
         capture: &Capture,
         _kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = relations(capture)?;
-        let expected: Vec<Class> = lines(capture, "descriptors.capture")?
+        let inputs = catalog::relations(capture)?;
+        let expected: Vec<Class> = catalog::lines(capture, "descriptors.capture")?
             .map(|line| {
                 let (class, _scope) = line
                     .split_once('\t')
@@ -46,7 +49,7 @@ impl<I: Instruments> ReplayCase<I> for DescriptionReplay {
                 }
             })
             .collect::<Result<_, _>>()?;
-        check_length(capture, <Self as ReplayCase<I>>::OPERATION, inputs.len())?;
+        catalog::check_length(capture, <Self as ReplayCase<I>>::OPERATION, inputs.len())?;
         if expected.len() != inputs.len() {
             return Err(ReplayError::new(
                 "reference answer count differs from the input count",
@@ -68,16 +71,14 @@ impl<I: Instruments> ReplayCase<I> for DescriptionReplay {
     where
         Self::Prepared: 'a,
     {
-        verdict(checks, "class-of", actual == expected.as_slice());
+        catalog::verdict(checks, "class-of", actual == expected.as_slice());
     }
 }
 
-use ryo_relations::catalog::interface::Catalog as _;
-
 /// Price one `Description::class_of` per logical input.
-pub(crate) fn description_class_of(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let inputs = ryo_relations::CatalogService.all();
-    let workload = super::catalog::scheduled(inputs, size);
+pub(crate) fn description_class_of(bencher: Bencher<'_, '_>, size: u32) {
+    let inputs = CatalogService.all();
+    let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -86,9 +87,9 @@ pub(crate) fn description_class_of(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Description::folder_of` per logical input.
-pub(crate) fn description_folder_of(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let inputs = ryo_relations::CatalogService.all();
-    let workload = super::catalog::scheduled(inputs, size);
+pub(crate) fn description_folder_of(bencher: Bencher<'_, '_>, size: u32) {
+    let inputs = CatalogService.all();
+    let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -97,9 +98,9 @@ pub(crate) fn description_folder_of(bencher: divan::Bencher<'_, '_>, size: u32) 
     });
 }
 /// Price one `Description::needs_notes` per logical input.
-pub(crate) fn description_needs_notes(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let inputs = ryo_relations::CatalogService.all();
-    let workload = super::catalog::scheduled(inputs, size);
+pub(crate) fn description_needs_notes(bencher: Bencher<'_, '_>, size: u32) {
+    let inputs = CatalogService.all();
+    let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -108,9 +109,9 @@ pub(crate) fn description_needs_notes(bencher: divan::Bencher<'_, '_>, size: u32
     });
 }
 /// Price one `Description::promise_of` per logical input.
-pub(crate) fn description_promise_of(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let inputs = ryo_relations::CatalogService.all();
-    let workload = super::catalog::scheduled(inputs, size);
+pub(crate) fn description_promise_of(bencher: Bencher<'_, '_>, size: u32) {
+    let inputs = CatalogService.all();
+    let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -119,9 +120,9 @@ pub(crate) fn description_promise_of(bencher: divan::Bencher<'_, '_>, size: u32)
     });
 }
 /// Price one `Description::provenance_of` per logical input.
-pub(crate) fn description_provenance_of(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let inputs = ryo_relations::CatalogService.all();
-    let workload = super::catalog::scheduled(inputs, size);
+pub(crate) fn description_provenance_of(bencher: Bencher<'_, '_>, size: u32) {
+    let inputs = CatalogService.all();
+    let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -130,9 +131,9 @@ pub(crate) fn description_provenance_of(bencher: divan::Bencher<'_, '_>, size: u
     });
 }
 /// Price one `Description::vocabulary_of` per logical input.
-pub(crate) fn description_vocabulary_of(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let inputs = super::catalog::all_columns();
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+pub(crate) fn description_vocabulary_of(bencher: Bencher<'_, '_>, size: u32) {
+    let inputs = catalog::all_columns();
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -140,12 +141,6 @@ pub(crate) fn description_vocabulary_of(bencher: divan::Bencher<'_, '_>, size: u
         }
     });
 }
-
-use ryo_relations::catalog::interface::CatalogServicePort;
-use ryo_relations::catalog::types::RelationLookup;
-use ryo_relations::description::interface::DescriptionServicePort;
-use ryo_relations::description::types::ColumnDescription;
-use ryo_replay::RecordingKit;
 
 /// Resolve the declared storage and vocabulary of every requested field.
 pub(crate) struct ColumnsReplay;
@@ -164,18 +159,18 @@ impl<C: CatalogServicePort + 'static, W: DescriptionServicePort + 'static>
         capture: &Capture,
         kit: (C, W),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_length(
+        catalog::check_length(
             capture,
             <Self as ReplayCase<RecordingKit, (C, W)>>::OPERATION,
             1,
         )?;
-        let name = lines(capture, "input.capture")?
+        let name = catalog::lines(capture, "input.capture")?
             .next()
             .ok_or_else(|| ReplayError::new("missing schema source"))?;
         let RelationLookup::Found(relation) = kit.0.relation_named(name.into()) else {
             return Err(ReplayError::new("unknown schema source"));
         };
-        let expected = lines(capture, "columns.capture")?
+        let expected = catalog::lines(capture, "columns.capture")?
             .map(str::to_owned)
             .collect::<Vec<_>>();
         if expected.is_empty() {
@@ -199,7 +194,7 @@ impl<C: CatalogServicePort + 'static, W: DescriptionServicePort + 'static>
     where
         Self::Prepared: 'a,
     {
-        verdict(
+        catalog::verdict(
             checks,
             "ordered-column-descriptions",
             actual
@@ -210,7 +205,7 @@ impl<C: CatalogServicePort + 'static, W: DescriptionServicePort + 'static>
     }
 }
 
-impl ryo_replay::Counterexample<DescriptionReplay> for Class {
+impl Counterexample<DescriptionReplay> for Class {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = if matches!(self, Self::Code) {
             Self::Document

@@ -1,10 +1,12 @@
 //! Canonical numeric payloads retain the original occurrence and source interval.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::NumericLiteral;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::NumericLiteral;
+impl RelationDeclaration for Declaration {
+    type Item = NumericLiteral;
 }
 
 /// Declare parser-decoded numeric literals without constraining integer precision to row words.

@@ -1,11 +1,37 @@
 //! Unit tests for `StorePoint` conversions and shared test shape helper.
-
+use super::concepts;
+use super::concepts::answer_rows::interface::AnswerRowsServicePort;
+use super::concepts::distinct::interface::DistinctServicePort;
+use super::concepts::kept_indexes::interface::KeptIndexesServicePort;
+use super::concepts::packed_table::interface::PackedTableServicePort;
+use super::concepts::packed_table::types::PackedTable;
+use super::concepts::packed_words::interface::PackedWordsServicePort;
+use super::concepts::prepared_shape::interface::PreparedShapeServicePort;
+use super::concepts::prepared_shape::types::PreparedShape;
+use super::concepts::store::interface::{ColumnStorage, Operations};
+use super::concepts::worker_reader::interface::WorkerReaderServicePort;
+use super::concepts::worker_room::types::WorkerRoom;
+use super::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use super::concepts::worker_writer::interface::WorkerWriterServicePort;
+use super::concepts::{kept_indexes, population, worker_column, worker_room, worker_table};
 use super::types::StorePoint;
-use instrumentation::{PointName, point_literal};
+use instrumentation::{
+    Instruments, MeasurementCount, Off, OutcomeName, PointName, count_literal, point_literal,
+};
+use ryo_table::column_pool::interface::ColumnPoolServicePort;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::ShapeColumn;
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use std::cell::RefCell;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::thread::Thread;
 
 /// Constructs a `Shape` from `(name, kind)` pairs for unit tests.
 pub(crate) fn test_shape(columns: &[(&str, CellKind)]) -> Shape {
@@ -37,27 +63,24 @@ fn store_point_converts_to_stable_point_names() {
     );
 }
 
-use super::concepts::{self, kept_indexes, population, worker_column, worker_room, worker_table};
-use instrumentation::Off;
-use std::rc::Rc;
-pub(crate) fn table() -> impl ryo_table::table::interface::TableServicePort {
-    ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default())
+pub(crate) fn table() -> impl TableServicePort {
+    ryo_table::factory::new(Off, IndexSpare::default())
 }
-pub(crate) fn indexes() -> impl kept_indexes::interface::KeptIndexesServicePort {
-    kept_indexes::factory::new(std::cell::RefCell::new(table().row_lookup()), Off)
+pub(crate) fn indexes() -> impl KeptIndexesServicePort {
+    kept_indexes::factory::new(RefCell::new(table().row_lookup()), Off)
 }
 pub(crate) fn context(
-    pool: impl ryo_table::column_pool::interface::ColumnPoolServicePort,
-    room: Rc<worker_room::types::WorkerRoom>,
-) -> Rc<impl worker_table::interface::WorkerTableServicePort<Kit = Off>> {
+    pool: impl ColumnPoolServicePort,
+    room: Rc<WorkerRoom>,
+) -> Rc<impl WorkerTableServicePort<Kit = Off>> {
     context_with_instruments(pool, room, Off)
 }
 /// Supply the same recording kit to the worker and its row lifecycle observer.
 pub(crate) fn context_with_instruments<I>(
-    pool: impl ryo_table::column_pool::interface::ColumnPoolServicePort,
-    room: Rc<worker_room::types::WorkerRoom>,
+    pool: impl ColumnPoolServicePort,
+    room: Rc<WorkerRoom>,
     kit: I,
-) -> Rc<impl worker_table::interface::WorkerTableServicePort<Kit = I>>
+) -> Rc<impl WorkerTableServicePort<Kit = I>>
 where
     I: Instruments,
 {
@@ -74,22 +97,17 @@ where
     ))
 }
 pub(crate) fn stores(
-    pool: impl ryo_table::column_pool::interface::ColumnPoolServicePort,
+    pool: impl ColumnPoolServicePort,
     kit: impl Instruments,
-) -> impl ryo_table::tables::interface::TablesServicePort<
-    Store = impl ryo_table::worker_tables::interface::WorkerTablesServicePort<
-        Packed = concepts::packed_table::types::PackedTable,
-        Prepared = concepts::prepared_shape::types::PreparedShape,
-        Table = worker_table::interface::WorkerTable<
-            impl worker_table::interface::WorkerTableServicePort,
-        >,
+) -> impl TablesServicePort<
+    Store = impl WorkerTablesServicePort<
+        Packed = PackedTable,
+        Prepared = PreparedShape,
+        Table = WorkerTable<impl WorkerTableServicePort>,
     >,
 > + Clone
 + Send {
-    let table = ryo_table::factory::new(
-        kit.clone(),
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
+    let table = ryo_table::factory::new(kit.clone(), IndexSpare::default());
     crate::factory::bind(
         pool,
         table.clone().row_key(),
@@ -99,13 +117,8 @@ pub(crate) fn stores(
     )
 }
 
-use ryo_table::table::interface::TableServicePort as _;
-
 #[path = "../../tests/support/columns/fake.rs"]
 pub(crate) mod pool;
-
-use instrumentation::{Instruments, MeasurementCount, OutcomeName};
-use std::sync::{Arc, Mutex};
 
 /// A named span with its exact observation sequence.
 type RecordedSpan = (PointName, Vec<MeasurementCount>);
@@ -122,8 +135,8 @@ impl PartialEq for SpanProbe {
 }
 impl Eq for SpanProbe {}
 
-impl std::fmt::Debug for SpanProbe {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for SpanProbe {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_tuple("SpanProbe")
             .field(&Arc::as_ptr(&self.0))
             .finish()
@@ -149,7 +162,6 @@ impl Instruments for SpanProbe {
 
 /// Expected row transition in a worker or pool span.
 pub(crate) fn row_span(point: PointName, input: u64, output: u64) -> RecordedSpan {
-    use instrumentation::count_literal;
     (
         point,
         vec![
@@ -173,13 +185,10 @@ pub(crate) trait WorkerLocal<Marker> {
 }
 
 impl<T> WorkerLocal<()> for T {}
-impl<T: Send> WorkerLocal<std::thread::Thread> for T {}
+impl<T: Send> WorkerLocal<Thread> for T {}
 
 #[test]
 fn concrete_worker_and_local_storage_stay_on_the_worker() {
-    use ryo_table::table_write::interface::TableWriteServicePort as _;
-    use ryo_table::tables::{interface::TablesServicePort as _, types::WorkerShare};
-    use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
     // Use the private composition that preserves the concrete worker's auto traits.
     let factory = stores(pool::new(Off), Off);
     let mut worker = factory.worker(WorkerShare(1.into()));
@@ -194,23 +203,17 @@ fn concrete_worker_and_local_storage_stay_on_the_worker() {
 pub(crate) fn worker_operations<C>(
     context: Rc<C>,
     probe: &SpanProbe,
-) -> concepts::store::interface::Operations<
-    impl concepts::distinct::interface::DistinctServicePort<
-        C,
-        Table = worker_table::interface::WorkerTable<C>,
-    >,
-    impl concepts::prepared_shape::interface::PreparedShapeServicePort,
-    impl concepts::worker_reader::interface::WorkerReaderServicePort<
-        C,
-        Table = worker_table::interface::WorkerTable<C>,
-    >,
-    impl concepts::worker_writer::interface::WorkerWriterServicePort<C>,
-    impl concepts::answer_rows::interface::AnswerRowsServicePort,
+) -> Operations<
+    impl DistinctServicePort<C, Table = WorkerTable<C>>,
+    impl PreparedShapeServicePort,
+    impl WorkerReaderServicePort<C, Table = WorkerTable<C>>,
+    impl WorkerWriterServicePort<C>,
+    impl AnswerRowsServicePort,
 >
 where
-    C: worker_table::interface::WorkerTableServicePort<Kit = SpanProbe>,
+    C: WorkerTableServicePort<Kit = SpanProbe>,
 {
-    concepts::store::interface::Operations {
+    Operations {
         distinct: concepts::distinct::factory::new(
             Rc::clone(&context),
             table().row_key(),
@@ -234,17 +237,13 @@ where
 }
 /// Bind the column codec and receiver to this worker's room and share.
 pub(crate) fn column_storage<H>(
-    room: Rc<worker_room::types::WorkerRoom>,
+    room: Rc<WorkerRoom>,
     probe: &SpanProbe,
     share: H,
-) -> concepts::store::interface::ColumnStorage<
-    impl concepts::packed_words::interface::PackedWordsServicePort,
-    impl concepts::packed_table::interface::PackedTableServicePort,
-    impl ryo_table::table::interface::TableServicePort,
-    H,
-> {
+) -> ColumnStorage<impl PackedWordsServicePort, impl PackedTableServicePort, impl TableServicePort, H>
+{
     let rooms = Rc::new(worker_room::factory::new(room, probe.clone()));
-    concepts::store::interface::ColumnStorage {
+    ColumnStorage {
         encoder: concepts::packed_words::factory::new(Off),
         receiver: concepts::packed_table::factory::new(
             rooms,

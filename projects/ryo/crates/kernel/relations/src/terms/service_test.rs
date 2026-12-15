@@ -1,12 +1,16 @@
 //! Terms regression cases.
-use crate::{
-    TermsService,
-    terms::interface::{Terms as _, TermsServicePort},
-    terms::types::{
-        AbsenceCause, DeclarationKind, DependencyKind, MappingKind, ParameterKind, SymbolMeaning,
-        ValueKind, Wordness,
-    },
+use super::types::{ReasonName, Symbol, UnknownReason};
+use crate::TermsService;
+use crate::terms::interface::{Terms as _, TermsServicePort};
+use crate::terms::types::{
+    AbsenceCause, DeclarationKind, DeclaredTerm, DependencyKind, MappingKind, ParameterKind,
+    Symbol as TermsSymbol, SymbolMeaning, UnknownName, ValueKind, WordBlock, Wordness,
 };
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
+use ryo_table::table::types::NameText;
+use std::panic::Location;
+use std::path::Path;
 
 #[test]
 fn a_declaration_word_reads_as_its_text() {
@@ -121,8 +125,6 @@ fn every_reason_has_a_name_of_its_own() {
 
 #[test]
 fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
-    use super::types::{ReasonName, Symbol, UnknownReason};
-    use crate::terms::types::{DeclaredTerm, UnknownName};
     let symbol = Symbol::from(0xffff_0000_u32);
     assert_eq!(
         TermsService.declared_terms().next(),
@@ -146,8 +148,7 @@ fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
 
 #[test]
 fn typing_and_stateless_vocabularies_agree_at_every_wire_ordinal() {
-    use crate::terms::types::WordBlock;
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let reader = super::factory::new(kit.clone());
     let input = include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture");
     let blocks = [
@@ -170,7 +171,7 @@ fn typing_and_stateless_vocabularies_agree_at_every_wire_ordinal() {
     for ((block, words), start) in blocks.into_iter().zip(input.lines()).zip(starts) {
         let expected = words
             .split_ascii_whitespace()
-            .map(ryo_table::table::types::NameText::from)
+            .map(NameText::from)
             .collect::<Vec<_>>();
         assert_eq!(reader.words_of(block), expected);
         for (ordinal, word) in expected.into_iter().enumerate() {
@@ -184,7 +185,7 @@ fn typing_and_stateless_vocabularies_agree_at_every_wire_ordinal() {
     }
     assert_eq!(
         reader.words_of(WordBlock::Unknown),
-        Vec::<ryo_table::table::types::NameText<'static>>::new()
+        Vec::<NameText<'static>>::new()
     );
     let snapshot = kit.snapshot().expect("closed spans");
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -206,38 +207,37 @@ fn typing_and_stateless_vocabularies_agree_at_every_wire_ordinal() {
 struct AttributedWords {
     point: &'static str,
     member: &'static str,
-    recorder: instrumentation::recording::Recorder,
+    recorder: Recorder,
 }
 
-impl instrumentation::Instruments for AttributedWords {
-    type Start = <instrumentation::recording::Recorder as instrumentation::Instruments>::Start;
+impl Instruments for AttributedWords {
+    type Start = <Recorder as Instruments>::Start;
 
     #[track_caller]
-    fn enter(&self, point: instrumentation::PointName) -> Self::Start {
+    fn enter(&self, point: PointName) -> Self::Start {
         let name = <&str>::from(point);
         if name != "relations.terms.words" {
             assert_eq!(name, self.point);
-            let caller = std::path::Path::new(std::panic::Location::caller().file());
+            let caller = Path::new(Location::caller().file());
             assert!(
-                caller.ends_with(std::path::Path::new(self.member).join("item.rs")),
+                caller.ends_with(Path::new(self.member).join("item.rs")),
                 "{caller:?}"
             );
         }
         self.recorder.enter(point)
     }
 
-    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
         self.recorder.leave(start, counts);
     }
 
-    fn outcome(&self, point: instrumentation::PointName, outcome: instrumentation::OutcomeName) {
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
         self.recorder.outcome(point, outcome);
     }
 }
 
 #[test]
 fn each_projection_records_its_own_member_and_point() {
-    use crate::terms::types::WordBlock;
     let expected = include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture");
     for ((block, member, point), words) in [
         (
@@ -270,7 +270,7 @@ fn each_projection_records_its_own_member_and_point() {
     .into_iter()
     .zip(expected.lines())
     {
-        let recorder = instrumentation::recording::Recorder::default();
+        let recorder = Recorder::default();
         let reader = super::factory::new(AttributedWords {
             point,
             member,
@@ -280,7 +280,7 @@ fn each_projection_records_its_own_member_and_point() {
             reader.words_of(block),
             words
                 .split_ascii_whitespace()
-                .map(ryo_table::table::types::NameText::from)
+                .map(NameText::from)
                 .collect::<Vec<_>>()
         );
         let snapshot = recorder.snapshot().expect("closed vocabulary spans");
@@ -293,17 +293,16 @@ fn each_projection_records_its_own_member_and_point() {
 
 #[test]
 fn projected_words_preserve_the_owner_and_the_whole_block() {
-    check(&super::factory::new(instrumentation::Off));
+    check(&super::factory::new(Off));
 }
 fn check(service: &impl TermsServicePort) {
-    use crate::terms::types::WordBlock;
     let input = include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture");
     let expected = input
         .lines()
         .next()
         .expect("declaration words")
         .split_ascii_whitespace()
-        .map(ryo_table::table::types::NameText::from)
+        .map(NameText::from)
         .collect::<Vec<_>>();
     assert_eq!(service.words_of(WordBlock::Declaration), expected);
     assert_eq!(service.owner_of(WordBlock::Declaration), "defines".into());
@@ -311,9 +310,9 @@ fn check(service: &impl TermsServicePort) {
 
 #[test]
 fn individual_symbol_reads_do_not_collect_or_measure_whole_vocabularies() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let reader = super::factory::new(kit.clone());
-    let function = crate::terms::types::Symbol::from(0xffff_0000);
+    let function = TermsSymbol::from(0xffff_0000);
     assert_eq!(reader.is_term(function), Wordness::Term);
     assert_eq!(
         reader.symbol_meaning(function),

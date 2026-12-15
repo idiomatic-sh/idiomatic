@@ -1,26 +1,34 @@
 //! Unit tests for `WorkerReader`, `ColumnReader` `Copy`, namespace parity, reserved words, bind order, and borrow proof.
-
+use super::super::kept_indexes::interface::KeptIndexesServicePort as _;
+use super::super::worker_column::types::ColumnCache;
+use super::super::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use super::super::worker_table::types::FilledInner;
+use super::interface::WorkerReaderServicePort;
+use super::service::WorkerReader;
 use crate::tables::concepts::worker_table::types::TableStorage;
-use crate::tables::types_test::{test_node, test_shape};
+use crate::tables::types_test;
+use crate::tables::types_test::WorkerLocal as _;
 use instrumentation::Off;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
+use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::Half;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
-use ryo_table::table::types::WordRenumbering;
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, DirectSlice, Half, MatchedRows, RowCount, RowNumber, WordBinding,
+    WordRenumbering,
+};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_fill::interface::TableFillServicePort as _;
+use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
+use std::marker::PhantomData;
+use std::rc::Rc;
 
 #[test]
 fn a_reader_and_a_column_are_copy() {
@@ -30,9 +38,9 @@ fn a_reader_and_a_column_are_copy() {
     {
     }
 
-    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
+    let stores = types_test::stores(types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[("n", CellKind::Number)]);
+    let shape = types_test::test_shape(&[("n", CellKind::Number)]);
     let prepared = store.prepare(&shape);
     let table = store.write(&prepared, RowCount::from(0)).finish();
     let reader = store.read(&table);
@@ -45,9 +53,9 @@ fn a_reader_and_a_column_are_copy() {
 
 #[test]
 fn file_columns_match_owned_cells_in_the_executor_namespace() {
-    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
+    let stores = types_test::stores(types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[
+    let shape = types_test::test_shape(&[
         ("node", CellKind::Node),
         ("sym", CellKind::Symbol),
         ("num", CellKind::Number),
@@ -56,7 +64,10 @@ fn file_columns_match_owned_cells_in_the_executor_namespace() {
 
     // Filled table with file-half encoded nodes and file-local symbols.
     let mut filler = store.write_filled(&prepared);
-    filler.column(vec![test_node(9, 4), test_node(9, 11)]);
+    filler.column(vec![
+        types_test::test_node(9, 4),
+        types_test::test_node(9, 11),
+    ]);
     filler.column(vec![CellWord::from(0_u64), CellWord::from(1_u64)]);
     filler.column(vec![CellWord::from(100_u64), CellWord::from(200_u64)]);
     let slot = match filler.filled() {
@@ -65,9 +76,9 @@ fn file_columns_match_owned_cells_in_the_executor_namespace() {
     };
     let map_words = [Half::from(50), Half::from(60)];
     store.bind_words(&slot, {
-        crate::tables::types_test::table().word_map(
+        types_test::table().word_map(
             WordRenumbering(&map_words),
-            crate::tables::types_test::table().reserved_words(CellWord::from(12_u64)),
+            types_test::table().reserved_words(CellWord::from(12_u64)),
         )
     });
     let filled_table = store.bound(&slot);
@@ -105,9 +116,9 @@ fn file_columns_match_owned_cells_in_the_executor_namespace() {
 
 #[test]
 fn reserved_cells_are_not_file_dictionary_offsets() {
-    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
+    let stores = types_test::stores(types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[("sym", CellKind::Symbol)]);
+    let shape = types_test::test_shape(&[("sym", CellKind::Symbol)]);
     let prepared = store.prepare(&shape);
 
     // Build 139 fact_view.rs:181-190:
@@ -122,12 +133,12 @@ fn reserved_cells_are_not_file_dictionary_offsets() {
         Ok(validated) => validated,
         Err(error) => panic!("filled failed: {error:?}"),
     };
-    let mut reserved = crate::tables::types_test::table().reserved_words(CellWord::from(12_u64));
-    crate::tables::types_test::table().reserve(&mut reserved, unknown_23, CellWord::from(214_u64));
+    let mut reserved = types_test::table().reserved_words(CellWord::from(12_u64));
+    types_test::table().reserve(&mut reserved, unknown_23, CellWord::from(214_u64));
     let dict = [Half::from(500)];
     store.bind_words(
         &slot,
-        crate::tables::types_test::table().word_map(WordRenumbering(&dict), reserved),
+        types_test::table().word_map(WordRenumbering(&dict), reserved),
     );
 
     let table = store.bound(&slot);
@@ -151,13 +162,13 @@ fn reserved_cells_are_not_file_dictionary_offsets() {
 
 #[test]
 fn validated_slot_preserves_bind_order() {
-    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
+    let stores = types_test::stores(types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[("sym", CellKind::Symbol), ("node", CellKind::Node)]);
+    let shape = types_test::test_shape(&[("sym", CellKind::Symbol), ("node", CellKind::Node)]);
     let prepared = store.prepare(&shape);
 
-    let node_a = test_node(4, 3);
-    let node_b = test_node(5, 3);
+    let node_a = types_test::test_node(4, 3);
+    let node_b = types_test::test_node(5, 3);
 
     let mut fill_a = store.write_filled(&prepared);
     fill_a.column(vec![CellWord::from(0_u64)]);
@@ -203,12 +214,12 @@ fn validated_slot_preserves_bind_order() {
         );
         let calls = Cell::new(0_usize);
         for _ in 0_usize..2_usize {
-            if store.words_bound(slot) == ryo_table::table::types::WordBinding::Unbound {
+            if store.words_bound(slot) == WordBinding::Unbound {
                 store.bind_words(slot, {
                     calls.set(calls.get() + 1);
-                    crate::tables::types_test::table().word_map(
+                    types_test::table().word_map(
                         WordRenumbering(&[mapped_sym]),
-                        crate::tables::types_test::table().reserved_words(CellWord::from(9_u64)),
+                        types_test::table().reserved_words(CellWord::from(9_u64)),
                     )
                 });
             }
@@ -257,9 +268,9 @@ fn validated_slot_preserves_bind_order() {
 
 #[test]
 fn real_fact_access_borrows_the_submitted_buffer() {
-    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
+    let stores = types_test::stores(types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[("num", CellKind::Number)]);
+    let shape = types_test::test_shape(&[("num", CellKind::Number)]);
     let prepared = store.prepare(&shape);
 
     for count in [16_usize, 64_usize] {
@@ -278,7 +289,7 @@ fn real_fact_access_borrows_the_submitted_buffer() {
         let reader = store.read(&table);
         let col = reader.column(ColumnNumber::from(0));
 
-        let ryo_table::table::types::DirectSlice::Contiguous(slice) = col.direct_slice() else {
+        let DirectSlice::Contiguous(slice) = col.direct_slice() else {
             panic!("expected a direct cursor")
         };
         assert_eq!(slice.as_ptr(), submitted_ptr);
@@ -318,7 +329,7 @@ fn real_fact_access_borrows_the_submitted_buffer() {
             panic!("expected TableStorage::Owned, got {other:?}");
         }
     };
-    let ryo_table::table::types::DirectSlice::Contiguous(slice) = col.direct_slice() else {
+    let DirectSlice::Contiguous(slice) = col.direct_slice() else {
         panic!("expected a direct cursor")
     };
     assert_eq!(slice.as_ptr(), owned_ptr);
@@ -330,60 +341,46 @@ fn real_fact_access_borrows_the_submitted_buffer() {
     assert_eq!(col.at(RowNumber::from(2)), CellWord::from(3_u64));
 }
 
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;
-use ryo_table::table::interface::TableServicePort as _;
-
 #[test]
 fn distinguishes_borrowed_raw_cells_from_their_worker_view() {
-    let context = crate::tables::types_test::context(
-        crate::tables::types_test::pool::new(Off),
-        std::rc::Rc::default(),
-    );
+    let context = types_test::context(types_test::pool::new(Off), Rc::default());
     check_isolation(context.as_ref());
     check(&super::factory::new(Off), &context);
 }
 
 fn check_isolation<C>(_: &C)
 where
-    C: super::super::worker_table::interface::WorkerTableServicePort,
+    C: WorkerTableServicePort,
 {
-    use crate::tables::types_test::WorkerLocal as _;
-    use std::marker::PhantomData;
-    PhantomData::<super::service::WorkerReader<'_, C>>.require_local();
+    PhantomData::<WorkerReader<'_, C>>.require_local();
 }
 
-fn check<C>(
-    service: &impl super::interface::WorkerReaderServicePort<
-        C,
-        Table = super::super::worker_table::interface::WorkerTable<C>,
-    >,
-    context: &std::rc::Rc<C>,
-) where
-    C: super::super::worker_table::interface::WorkerTableServicePort<Kit = Off>,
+fn check<C>(service: &impl WorkerReaderServicePort<C, Table = WorkerTable<C>>, context: &Rc<C>)
+where
+    C: WorkerTableServicePort<Kit = Off>,
 {
-    use super::super::kept_indexes::interface::KeptIndexesServicePort as _;
-    use super::super::worker_column::types::ColumnCache;
-    use super::super::worker_table::types::FilledInner;
-    use ryo_table::table::types::MatchedRows;
-    use ryo_table::table_read::interface::TableReadServicePort as _;
-    let shape = test_shape(&[("node", CellKind::Node)]);
-    let filled = std::rc::Rc::new(FilledInner {
+    let shape = types_test::test_shape(&[("node", CellKind::Node)]);
+    let filled = Rc::new(FilledInner {
         shape,
         rows: 3.into(),
-        columns: vec![vec![test_node(2, 7), test_node(2, 9), test_node(2, 7)]],
-        word_map: std::cell::OnceCell::new(),
+        columns: vec![vec![
+            types_test::test_node(2, 7),
+            types_test::test_node(2, 9),
+            types_test::test_node(2, 7),
+        ]],
+        word_map: OnceCell::new(),
         cache: ColumnCache::from(Count::from(1)),
         indexes: context.indexes().new_kept(1.into()),
     });
-    let table = context.wrap_filled(std::rc::Rc::clone(&filled));
-    let raw_second = test_node(2, 9);
+    let table = context.wrap_filled(Rc::clone(&filled));
+    let raw_second = types_test::test_node(2, 9);
     let own_second = CellWord::from(9_u64);
     assert_eq!(service.raw(&filled).width(), Count::from(1));
     assert_eq!(service.raw(&filled).rows(), RowCount::from(3));
     assert_eq!(service.raw(&filled).kind(0.into()), CellKind::Node);
     assert_eq!(
         service.raw(&filled).cell(0.into(), 0.into()),
-        test_node(2, 7)
+        types_test::test_node(2, 7)
     );
     assert_eq!(
         service.raw(&filled).column(0.into()).at(1.into()),

@@ -1,10 +1,12 @@
 //! Standard formatting syntax observations, independent of a value's custom __format__.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::FormatSpecification;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::FormatSpecification;
+impl RelationDeclaration for Declaration {
+    type Item = FormatSpecification;
 }
 
 /// The format-specification declaration.

@@ -1,11 +1,11 @@
 //! Catalog data and conversions.
-
 use crate::cells::types::{FileId, Flag, Integer, NodeId};
 use crate::terms::types::{
     DeclarationKind, DependencyKind, DependencyOrigin, MappingKind, Optionality, ParameterKind,
     Symbol, ValueKind,
 };
-use ryo_table::table::types::ByteSpan;
+use ryo_table::table::types::{ByteSpan, CellKind};
+use ryo_tree::tree_read::types::NodeColumn;
 
 /// Borrowed spelling at the catalog source boundary.
 pub(super) type NameSpelling<'a> = &'a str;
@@ -290,7 +290,7 @@ pub struct TreeColumn<C> {
     /// The relation's column.
     pub column: C,
     /// The tree's node column it reads.
-    pub node: ryo_tree::tree_read::types::NodeColumn,
+    pub node: NodeColumn,
 }
 each_relation!(catalog_types);
 
@@ -412,7 +412,7 @@ pub struct CatalogField {
     /// Borrowed spelling in the catalog.
     pub name: NameRef<'static>,
     /// Physical type of the cell.
-    pub kind: ryo_table::table::types::CellKind,
+    pub kind: CellKind,
 }
 
 /// Complete lookup of a source name and its static scope and reading.

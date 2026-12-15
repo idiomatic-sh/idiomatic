@@ -1,5 +1,5 @@
 //! The `row_writer` contract.
-
+use super::types::ReportScope;
 use crate::cells::types::FileId;
 use crate::row_writer::types::{Missing, ReportText};
 
@@ -9,7 +9,7 @@ pub trait ReportDelivery {
     fn deliver<R>(
         &self,
         out: &mut impl Rows<R>,
-        scope: super::types::ReportScope,
+        scope: ReportScope,
         report: ReportText<'_>,
         missing: Missing,
     );

@@ -1,7 +1,11 @@
 //! Stable term numbers and names.
-
-use super::interface::TermsServicePort;
-use super::interface::{Term, Terms};
+use super::constants::{
+    BLOCK_SIZE, DECLARATION_OWNER, DEPENDENCY_OWNER, MAPPING_OWNER, NO_MANIFESTS,
+    NO_SUCH_CONSTRUCT, NOT_A_DOCUMENT, NOT_A_KEYED_DOCUMENT, NOT_CODE, NOT_YET_READ, ORIGIN_OWNER,
+    PARAMETER_OWNER, TERM_BASE, UNKNOWN_OWNER, VALUE_OWNER,
+};
+use super::interface::{Term, Terms, TermsServicePort};
+use super::types::{ReasonName, ReasonSpelling};
 use crate::terms::collections::vocabularies::interface::{
     CollectWords, VocabulariesItem, VocabularyPoint, VocabularyProjectionServicePort,
 };
@@ -9,14 +13,10 @@ use crate::terms::types::{
     AbsenceCause, DeclarationKind, DeclaredTerm, DependencyKind, DependencyOrigin, MappingKind,
     ParameterKind, Symbol, SymbolMeaning, UnknownReason, ValueKind, WordBlock, Wordness,
 };
-
-use super::constants::{
-    BLOCK_SIZE, DECLARATION_OWNER, DEPENDENCY_OWNER, MAPPING_OWNER, NO_MANIFESTS,
-    NO_SUCH_CONSTRUCT, NOT_A_DOCUMENT, NOT_A_KEYED_DOCUMENT, NOT_CODE, NOT_YET_READ, ORIGIN_OWNER,
-    PARAMETER_OWNER, TERM_BASE, UNKNOWN_OWNER, VALUE_OWNER,
-};
-
+use instrumentation::{Instruments, PointName};
 use ryo_table::table::types::NameText;
+use strum::IntoEnumIterator as _;
+
 /// Resolves each closed term to its declared text and number.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TermsService;
@@ -86,7 +86,6 @@ where
         }
     }
     fn declared_terms(&self) -> impl Iterator<Item = DeclaredTerm> {
-        use strum::IntoEnumIterator as _;
         fn declared<T>(term: T) -> DeclaredTerm
         where
             T: Term,
@@ -115,7 +114,7 @@ where
         }
     }
 }
-impl From<VocabularyPoint> for instrumentation::PointName {
+impl From<VocabularyPoint> for PointName {
     fn from(value: VocabularyPoint) -> Self {
         Self::from(<&'static str>::from(value))
     }
@@ -128,7 +127,7 @@ pub(super) struct VocabularyReader<I> {
     instruments: I,
 }
 
-impl<I: instrumentation::Instruments> VocabularyReader<I> {
+impl<I: Instruments> VocabularyReader<I> {
     /// Bind the query worker's instruments.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
@@ -144,7 +143,7 @@ impl VocabularyProjectionServicePort for &TermsService {
     }
 }
 
-impl<I: instrumentation::Instruments> VocabularyProjectionServicePort for &VocabularyReader<I> {
+impl<I: Instruments> VocabularyProjectionServicePort for &VocabularyReader<I> {
     #[track_caller]
     fn project<V>(&self, words: impl Iterator<Item = NameText<'static>>) -> Vec<NameText<'static>>
     where
@@ -155,7 +154,7 @@ impl<I: instrumentation::Instruments> VocabularyProjectionServicePort for &Vocab
     }
 }
 
-impl<I: instrumentation::Instruments> TermsServicePort for VocabularyReader<I> {
+impl<I: Instruments> TermsServicePort for VocabularyReader<I> {
     fn owner_of(&self, block: WordBlock) -> NameText<'static> {
         vocabulary_owner(block)
     }
@@ -204,10 +203,10 @@ impl Symbol {
     pub const NO_SYMBOL: Self = super::types::wrap_symbol(u32::MAX);
 }
 
-impl super::types::ReasonName {
+impl ReasonName {
     /// Name a reason in a language declaration.
     #[must_use = "the declared name is returned by value"]
-    pub const fn literal(value: super::types::ReasonSpelling) -> Self {
+    pub const fn literal(value: ReasonSpelling) -> Self {
         super::types::wrap_reason_name(value)
     }
 }

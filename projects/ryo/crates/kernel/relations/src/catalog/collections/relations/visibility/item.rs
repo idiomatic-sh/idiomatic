@@ -1,11 +1,13 @@
 //! The `visibility` relation: the visibility a declaration is written with (`pub`, `pub(crate)`, `export`, `private`), as
 //! written, on the declaration that carries it.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::Visibility;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::Visibility;
+impl RelationDeclaration for Declaration {
+    type Item = Visibility;
 }
 
 /// The declaration of `visibility`: its columns, named once, handed to the macro that makes of them what a relation is.

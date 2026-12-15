@@ -1,4 +1,7 @@
 //! Terms data and conversions.
+pub use super::collections::vocabularies::interface::WordBlock;
+
+use ryo_table::table::types::NameText;
 
 /// What a declaration declares: the closed set of abstractions every language maps its own
 /// declaration kinds onto, keeping its own distinction in the row's refinement.
@@ -268,7 +271,7 @@ pub enum SymbolMeaning {
     /// The reasons a language declares for a value it cannot resolve statically, by their place in its list.
     Unknown(UnknownReason),
     /// Word.
-    Word(ryo_table::table::types::NameText<'static>),
+    Word(NameText<'static>),
 }
 
 /// The words a column of a catalog relation can hold.
@@ -279,8 +282,6 @@ pub enum Vocabulary {
     /// One of a closed set of words, which the block says.
     Closed(WordBlock),
 }
-
-pub use super::collections::vocabularies::interface::WordBlock;
 
 /// Whether a symbol is a word of a closed set, or a name a file wrote.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -346,7 +347,7 @@ pub struct DeclaredTerm {
     /// The symbol that a language writes for this word.
     pub symbol: Symbol,
     /// Public spelling of this entry.
-    pub text: ryo_table::table::types::NameText<'static>,
+    pub text: NameText<'static>,
 }
 
 /// A name, interned once: the same text is the same symbol everywhere.

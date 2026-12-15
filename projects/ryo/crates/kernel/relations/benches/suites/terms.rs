@@ -1,14 +1,18 @@
 //! Classify real ordinary symbol IDs recorded during the same file scan.
-use super::catalog::lines;
-use super::catalog::{check_length, verdict};
-use instrumentation::Instruments;
+use super::catalog;
+use divan::Bencher;
+use instrumentation::{Instruments, Off};
+use ryo_relations::TermsService;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
-use ryo_relations::{
-    TermsService,
-    terms::interface::{Terms as _, TermsServicePort},
-    terms::types::{Symbol, SymbolMeaning},
+use ryo_relations::terms::interface::{Terms as _, TermsServicePort};
+use ryo_relations::terms::types::{
+    AbsenceCause, DeclarationKind, DependencyKind, DependencyOrigin, MappingKind, ParameterKind,
+    Symbol, SymbolMeaning, ValueKind, WordBlock,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+};
+use strum::IntoEnumIterator as _;
 
 /// Replay workload for terms.
 pub(crate) struct TermsReplay;
@@ -28,18 +32,18 @@ impl<I: Instruments> ReplayCase<I> for TermsReplay {
         capture: &Capture,
         _kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = lines(capture, "symbols.capture")?
+        let inputs = catalog::lines(capture, "symbols.capture")?
             .map(|line| {
                 line.parse::<u32>()
                     .map(Symbol::from)
                     .map_err(|error| ReplayError::new(error.to_string()))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        check_length(capture, <Self as ReplayCase<I>>::OPERATION, inputs.len())?;
-        let expected = lines(capture, "symbol-meanings.capture")?
+        catalog::check_length(capture, <Self as ReplayCase<I>>::OPERATION, inputs.len())?;
+        let expected = catalog::lines(capture, "symbol-meanings.capture")?
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        check_length(capture, <Self as ReplayCase<I>>::OPERATION, expected.len())?;
+        catalog::check_length(capture, <Self as ReplayCase<I>>::OPERATION, expected.len())?;
         let answers = Vec::with_capacity(inputs.len());
         Ok(Preparation {
             prepared: Input { inputs, answers },
@@ -56,7 +60,7 @@ impl<I: Instruments> ReplayCase<I> for TermsReplay {
     where
         Self::Prepared: 'a,
     {
-        verdict(
+        catalog::verdict(
             checks,
             "ordinary-symbol-meanings",
             actual
@@ -72,15 +76,9 @@ impl<I: Instruments> ReplayCase<I> for TermsReplay {
     }
 }
 
-use ryo_relations::terms::types::{
-    AbsenceCause, DeclarationKind, DependencyKind, DependencyOrigin, MappingKind, ParameterKind,
-    ValueKind, WordBlock,
-};
-use strum::IntoEnumIterator as _;
-
 /// Price one `TermsServicePort::words_of` per logical input.
-pub(crate) fn terms_words_of(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let reader = ryo_relations::factory::new(instrumentation::Off).terms();
+pub(crate) fn terms_words_of(bencher: Bencher<'_, '_>, size: u32) {
+    let reader = ryo_relations::factory::new(Off).terms();
     let inputs = [
         WordBlock::Declaration,
         WordBlock::Parameter,
@@ -90,7 +88,7 @@ pub(crate) fn terms_words_of(bencher: divan::Bencher<'_, '_>, size: u32) {
         WordBlock::Dependency,
         WordBlock::Unknown,
     ];
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -99,8 +97,8 @@ pub(crate) fn terms_words_of(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `TermsServicePort::owner_of` per logical input.
-pub(crate) fn terms_owner_of(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let reader = ryo_relations::factory::new(instrumentation::Off).terms();
+pub(crate) fn terms_owner_of(bencher: Bencher<'_, '_>, size: u32) {
+    let reader = ryo_relations::factory::new(Off).terms();
     let inputs = [
         WordBlock::Declaration,
         WordBlock::Parameter,
@@ -110,7 +108,7 @@ pub(crate) fn terms_owner_of(bencher: divan::Bencher<'_, '_>, size: u32) {
         WordBlock::Dependency,
         WordBlock::Unknown,
     ];
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -127,9 +125,9 @@ fn meaning_inputs() -> Vec<Symbol> {
         .collect()
 }
 /// Price one `Terms::symbol_meaning` per logical input.
-pub(crate) fn terms_symbol_meaning(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn terms_symbol_meaning(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = meaning_inputs();
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -138,9 +136,9 @@ pub(crate) fn terms_symbol_meaning(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Terms::is_term` per logical input.
-pub(crate) fn terms_is_term(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn terms_is_term(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = meaning_inputs();
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -149,9 +147,9 @@ pub(crate) fn terms_is_term(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Terms::unknown_symbol` per logical input.
-pub(crate) fn terms_unknown_symbol(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn terms_unknown_symbol(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = (u8::MIN..=u8::MAX).map(Into::into).collect::<Vec<_>>();
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -160,7 +158,7 @@ pub(crate) fn terms_unknown_symbol(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Terms::term_symbol` per logical input.
-pub(crate) fn terms_term_symbol(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn terms_term_symbol(bencher: Bencher<'_, '_>, size: u32) {
     #[derive(Clone, Copy)]
     enum ClosedTerm {
         Declaration(DeclarationKind),
@@ -178,7 +176,7 @@ pub(crate) fn terms_term_symbol(bencher: divan::Bencher<'_, '_>, size: u32) {
         .chain(ParameterKind::iter().map(ClosedTerm::Parameter))
         .chain(ValueKind::iter().map(ClosedTerm::Value))
         .collect::<Vec<_>>();
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -195,7 +193,7 @@ pub(crate) fn terms_term_symbol(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Terms::reason_name` per logical input.
-pub(crate) fn terms_reason_name(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn terms_reason_name(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = [
         AbsenceCause::NoSuchConstruct,
         AbsenceCause::NotCode,
@@ -204,7 +202,7 @@ pub(crate) fn terms_reason_name(bencher: divan::Bencher<'_, '_>, size: u32) {
         AbsenceCause::NotYetRead,
         AbsenceCause::NoManifests,
     ];
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -213,9 +211,9 @@ pub(crate) fn terms_reason_name(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Terms::declared_terms` per logical input.
-pub(crate) fn terms_declared_terms(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn terms_declared_terms(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = [()];
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let _input = std::hint::black_box(input);
@@ -229,8 +227,6 @@ pub(crate) fn terms_declared_terms(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 
-use ryo_replay::RecordingKit;
-
 /// Bound worker and the selected block.
 type BlockInput<W> = (W, WordBlock);
 
@@ -240,7 +236,7 @@ fn vocabulary<W>(
     kit: W,
     index: usize,
 ) -> Result<Preparation<BlockInput<W>, Vec<String>>, ReplayError> {
-    let block = match lines(capture, "input.capture")?.nth(index) {
+    let block = match catalog::lines(capture, "input.capture")?.nth(index) {
         Some("declaration") => WordBlock::Declaration,
         Some("parameter") => WordBlock::Parameter,
         Some("value") => WordBlock::Value,
@@ -250,7 +246,7 @@ fn vocabulary<W>(
 
         _ => return Err(ReplayError::new("missing vocabulary block")),
     };
-    let expected = lines(capture, "expected.capture")?
+    let expected = catalog::lines(capture, "expected.capture")?
         .nth(index)
         .ok_or_else(|| ReplayError::new("missing reference words"))?
         .split_ascii_whitespace()
@@ -283,7 +279,11 @@ macro_rules! projection {
                 capture: &Capture,
                 kit: W,
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-                check_length(capture, <Self as ReplayCase<RecordingKit, W>>::OPERATION, 1)?;
+                catalog::check_length(
+                    capture,
+                    <Self as ReplayCase<RecordingKit, W>>::OPERATION,
+                    1,
+                )?;
                 vocabulary(capture, kit, $index)
             }
             fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -296,8 +296,8 @@ macro_rules! projection {
             ) where
                 Self::Prepared: 'a,
             {
-                verdict(checks, "block-size", actual.len() == expected.len());
-                verdict(
+                catalog::verdict(checks, "block-size", actual.len() == expected.len());
+                catalog::verdict(
                     checks,
                     "ordinal-spellings",
                     actual

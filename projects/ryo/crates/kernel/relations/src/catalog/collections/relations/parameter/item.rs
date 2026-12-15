@@ -1,10 +1,12 @@
 //! The `parameter` relation: a parameter of a function, method or closure.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::Parameter;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::Parameter;
+impl RelationDeclaration for Declaration {
+    type Item = Parameter;
 }
 
 /// The declaration of `parameter`: its columns, named once, handed to the macro that makes of them what a relation is.

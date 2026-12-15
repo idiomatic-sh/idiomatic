@@ -1,5 +1,6 @@
 //! External authors cannot grant catalog membership or depend on value representations.
+use trybuild::TestCases;
 #[test]
 fn ui() {
-    trybuild::TestCases::new().compile_fail("tests/ui/fail_*.rs");
+    TestCases::new().compile_fail("tests/ui/fail_*.rs");
 }

@@ -1,10 +1,12 @@
 //! The `resolves` relation: a name occurrence, with the declaration or import that binds it in the file.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::Resolves;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::Resolves;
+impl RelationDeclaration for Declaration {
+    type Item = Resolves;
 }
 
 /// The declaration of `resolves`: its columns, named once, handed to the macro that makes of them what a relation is.

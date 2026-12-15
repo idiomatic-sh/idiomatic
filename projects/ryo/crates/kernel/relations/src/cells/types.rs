@@ -1,4 +1,6 @@
 //! Cells data and conversions.
+use crate::terms::types::Symbol;
+use ryo_table::table::types::{ByteSpan, Offset};
 
 /// Unsigned half of the 64-bit node and span representation.
 type WordHalf = u32;
@@ -33,13 +35,13 @@ pub enum Value {
     /// A node.
     Node(NodeId),
     /// A name, in the file being read.
-    Symbol(crate::terms::types::Symbol),
+    Symbol(Symbol),
     /// A name that left its file.
     Name(Name),
     /// Its rows are read for one file at a time.
     File(FileId),
     /// A stretch of a file.
-    Span(ryo_table::table::types::ByteSpan),
+    Span(ByteSpan),
     /// A whole number.
     Number(Integer),
     /// A yes or no.
@@ -128,9 +130,9 @@ pub struct NamePlace {
     /// File containing the spelling.
     pub file: FileId,
     /// Beginning of the spelling, in bytes.
-    pub start: ryo_table::table::types::Offset,
+    pub start: Offset,
     /// Exclusive byte offset after the spelling.
-    pub end: ryo_table::table::types::Offset,
+    pub end: Offset,
 }
 
 /// The number of a place in the log a table of names keeps; a name the steps after the files made has the symbol that holds it, with

@@ -1,15 +1,11 @@
 //! Compiled external consumers of typed rows, catalog metadata and file-scoped notifications.
 #![cfg(test)]
-
-use ryo_relations::{
-    CatalogService,
-    catalog::interface::Catalog as _,
-    catalog::types::Relation,
-    catalog::types::{SyntaxChild, SyntaxChildRow},
-    cells::types::FileId,
-    row_writer::interface::{RowWriter, Rows},
-    row_writer::types::{Missing, ReportText, RowKind},
-};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::{Catalog as _, RelationsItem as _};
+use ryo_relations::catalog::types::{Relation, SyntaxChild, SyntaxChildRow};
+use ryo_relations::cells::types::{FileId, Integer};
+use ryo_relations::row_writer::interface::{RowWriter, Rows};
+use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
 use ryo_table::table::types::CellWord;
 
 #[derive(Default)]
@@ -40,7 +36,7 @@ fn submit(writer: &mut impl RowWriter, row: SyntaxChildRow, file: FileId, missin
 
 #[test]
 fn a_project_writer_accepts_a_typed_row_and_file_scoped_partial() {
-    const ORDINAL: ryo_relations::cells::types::Integer =
+    const ORDINAL: Integer =
         ryo_relations::cells::service::integer_from_le_bytes(7_i64.to_le_bytes());
     let file = FileId::from(19);
     let row = SyntaxChildRow {
@@ -65,7 +61,6 @@ fn a_project_writer_accepts_a_typed_row_and_file_scoped_partial() {
 
 #[test]
 fn catalog_metadata_and_row_encoding_agree_in_external_column_order() {
-    use ryo_relations::catalog::interface::RelationsItem as _;
     let catalog = CatalogService;
     let relation = Relation::SyntaxChild;
     let columns = catalog.columns(relation);

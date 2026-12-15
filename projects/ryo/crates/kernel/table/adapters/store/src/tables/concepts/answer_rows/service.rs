@@ -1,8 +1,8 @@
 //! Open an answer stream and record its declared capacity.
 use super::interface::AnswerRowsServicePort;
 use crate::tables::concepts::answer_writer::interface::AnswerWriterServicePort;
-use crate::tables::types::StorePoint;
-use instrumentation::Instruments;
+use crate::tables::types::{StoreCount, StorePoint};
+use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowCount;
@@ -33,16 +33,13 @@ where
     type Answers = R;
     type Writer = W;
     fn open(&self, shape: &Shape, room: RowCount) -> Self::Writer {
-        let count = |name: crate::tables::types::StoreCount| instrumentation::MeasurementCount {
+        let count = |name: StoreCount| MeasurementCount {
             name: name.into(),
             value: u64::try_from(usize::from(room)).unwrap_or(u64::MAX).into(),
         };
         self.instruments.measure_with_counts(
             StorePoint::TablesAnswers.into(),
-            &[
-                count(crate::tables::types::StoreCount::RowsIn),
-                count(crate::tables::types::StoreCount::RowsOut),
-            ],
+            &[count(StoreCount::RowsIn), count(StoreCount::RowsOut)],
             || (self.open)(shape.clone(), room),
         )
     }

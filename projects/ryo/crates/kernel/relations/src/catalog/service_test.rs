@@ -1,14 +1,23 @@
 //! Catalog regression cases.
-use crate::{
-    CatalogService, DescriptionService,
-    catalog::interface::Catalog as _,
-    catalog::interface::RelationsItem,
-    catalog::types::{
-        ColumnKeyness, ColumnLookup, FactForm, FilledKey, NodeExtent, Provenance, Relation,
-        RelationLookup, RelationNotes, RelationSize, RowScope, TreeReading,
-    },
-    description::interface::Description as _,
+use super::interface::{CatalogServicePort, ResolveCatalog as _};
+use super::types::{RelationShape, SourceLookup};
+use crate::catalog::collections::relations::interface::ErasedColumns;
+use crate::catalog::interface::{Catalog as _, RelationsItem};
+use crate::catalog::types::{
+    CatalogField, CatalogMembership, Class, Column, ColumnKeyness, ColumnLookup, DefinesColumn,
+    DocumentLinkColumn, FactForm, FilesystemLineColumn, FilledKey, ImplBlockColumn, NameRef,
+    NodeExtent, OptionalCapability, Provenance, Relation, RelationLookup, RelationNotes,
+    RelationPromise, RelationSize, RowScope, TreeReading, TypeBoundColumn,
 };
+use crate::description::interface::{Description as _, DescriptionServicePort as _};
+use crate::description::types::{ColumnDescription, HostKind};
+use crate::terms::interface::TermsServicePort as _;
+use crate::terms::types::{Vocabulary, WordBlock};
+use crate::{CatalogService, DescriptionService};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_table::table::types::{CellKind, ColumnName, NameText};
+
 fn count(predicate: impl Fn(Relation) -> bool) -> usize {
     CatalogService
         .all()
@@ -83,10 +92,7 @@ fn a_column_is_found_by_name_in_its_relation() {
         panic!("missing name column")
     };
     assert_eq!(CatalogService.relation_of(col), Relation::Function);
-    assert_eq!(
-        CatalogService.kind(col),
-        ryo_table::table::types::CellKind::Symbol
-    );
+    assert_eq!(CatalogService.kind(col), CellKind::Symbol);
 }
 
 #[test]
@@ -126,10 +132,7 @@ fn catalog_fake_contract() {
     else {
         panic!("missing file")
     };
-    assert_eq!(
-        CatalogService.kind(column),
-        ryo_table::table::types::CellKind::File
-    );
+    assert_eq!(CatalogService.kind(column), CellKind::File);
     assert_eq!(
         CatalogService.column_named(Relation::Function, "absent".into()),
         ColumnLookup::NotAColumn
@@ -170,11 +173,10 @@ fn node_table_relations() {
 
 #[test]
 fn every_typed_column_has_the_same_dispatch_ordinal() {
-    use crate::catalog::collections::relations::interface::ErasedColumns;
-    fn check<I>(item: &I, tag: fn(I::Column) -> crate::catalog::types::Column)
+    fn check<I>(item: &I, tag: fn(I::Column) -> Column)
     where
         I: ErasedColumns,
-        crate::catalog::types::CatalogMembership: From<[I; 0]>,
+        CatalogMembership: From<[I; 0]>,
     {
         assert_eq!(I::COLUMNS.len(), I::TYPED_COLUMNS.len());
         for &column in I::TYPED_COLUMNS {
@@ -195,7 +197,7 @@ fn every_typed_column_has_the_same_dispatch_ordinal() {
 fn node_table_relations_map_every_column_once() {
     fn check<I>()
     where
-        crate::catalog::types::CatalogMembership: From<[I; 0]>,
+        CatalogMembership: From<[I; 0]>,
         I::Column: Eq,
         I: RelationsItem,
     {
@@ -412,7 +414,6 @@ fn is_key_equals_the_twelve_columns_it_replaces() {
 
 #[test]
 fn catalog_protocol_spellings_match_exported_values() {
-    use crate::catalog::types::NameRef;
     const NUMBER_LITERAL: NameRef<'static> = NameRef::literal("number");
     assert_eq!(<&str>::from(NameRef::NUMBER), "number");
     assert_eq!(NUMBER_LITERAL, NameRef::NUMBER);
@@ -423,11 +424,6 @@ fn catalog_protocol_spellings_match_exported_values() {
 
 #[test]
 fn new_catalog_relations_expose_expected_metadata_and_columns() {
-    use crate::catalog::types::{
-        Class, Column, DocumentLinkColumn, FilesystemLineColumn, ImplBlockColumn,
-        OptionalCapability, RelationPromise, TypeBoundColumn,
-    };
-
     struct ExpectedRelation {
         name: &'static str,
         relation: Relation,
@@ -521,10 +517,7 @@ fn new_catalog_relations_expose_expected_metadata_and_columns() {
 
 #[test]
 fn bound_sources_keep_scope_tree_strategy_and_misses_distinct() {
-    use super::interface::ResolveCatalog as _;
-    use super::types::{RelationShape, SourceLookup};
-    use crate::description::types::HostKind;
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let sources = crate::factory::new(kit.clone());
     assert_eq!(
         sources.resolve("syntax-child".into()),
@@ -546,10 +539,7 @@ fn bound_sources_keep_scope_tree_strategy_and_misses_distinct() {
         sources.resolve("package-dependenc".into()),
         SourceLookup::Missing
     );
-    assert_eq!(
-        sources.host_kind(HostKind::Text),
-        ryo_table::table::types::CellKind::Symbol
-    );
+    assert_eq!(sources.host_kind(HostKind::Text), CellKind::Symbol);
     assert_eq!(
         sources.declared_fields(Relation::PackageDependency).len(),
         16
@@ -562,13 +552,6 @@ fn bound_sources_keep_scope_tree_strategy_and_misses_distinct() {
 
 #[test]
 fn each_bound_reader_uses_the_selected_query_recorder() {
-    use super::interface::{CatalogServicePort as _, ResolveCatalog as _};
-    use super::types::{RelationShape, SourceLookup};
-    use crate::description::interface::DescriptionServicePort as _;
-    use crate::terms::interface::TermsServicePort as _;
-    use crate::terms::types::WordBlock;
-    use instrumentation::recording::Recorder;
-
     let selected = Recorder::default();
     let separate = Recorder::default();
     let readers = crate::factory::new(selected.clone());
@@ -621,7 +604,6 @@ fn each_bound_reader_uses_the_selected_query_recorder() {
 
 #[test]
 fn bound_readers_preserve_the_declared_vocabulary_and_owner() {
-    use instrumentation::Off;
     check(&super::factory::new(
         crate::description::factory::new(Off),
         crate::terms::factory::new(Off),
@@ -629,14 +611,7 @@ fn bound_readers_preserve_the_declared_vocabulary_and_owner() {
     ));
 }
 
-fn check(service: &impl super::interface::CatalogServicePort) {
-    use crate::catalog::types::{CatalogField, Column, DefinesColumn};
-    use crate::description::interface::DescriptionServicePort as _;
-    use crate::description::types::ColumnDescription;
-    use crate::terms::interface::TermsServicePort as _;
-    use crate::terms::types::{Vocabulary, WordBlock};
-    use ryo_table::table::types::{CellKind, ColumnName};
-
+fn check(service: &impl CatalogServicePort) {
     let kind = CatalogField {
         column: Column::Defines(DefinesColumn::Kind),
         name: "kind".into(),
@@ -648,14 +623,14 @@ fn check(service: &impl super::interface::CatalogServicePort) {
         words: Vocabulary::Closed(WordBlock::Declaration),
     }];
     let block = WordBlock::Declaration;
-    let owner = ryo_table::table::types::NameText::from("defines");
+    let owner = NameText::from("defines");
     let declarations =
         include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture")
             .lines()
             .next()
             .expect("declaration words")
             .split_ascii_whitespace()
-            .map(ryo_table::table::types::NameText::from)
+            .map(NameText::from)
             .collect::<Vec<_>>();
     assert_eq!(service.terms().words_of(block), declarations);
     assert_eq!(service.description().describe([kind].into_iter()), expected);

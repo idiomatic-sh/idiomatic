@@ -1,10 +1,12 @@
 //! Proven lexical origins of expressions, independent of lint policy.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::QualifiedName;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::QualifiedName;
+impl RelationDeclaration for Declaration {
+    type Item = QualifiedName;
 }
 
 /// Declare canonical provenance and numeric language-version components.

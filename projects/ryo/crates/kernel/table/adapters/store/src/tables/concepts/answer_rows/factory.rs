@@ -1,5 +1,6 @@
 //! Select a writer when opening the answer stream provider.
 use super::interface::AnswerRowsServicePort;
+use super::service::AnswerRowsService;
 use crate::tables::concepts::answer_writer::interface::AnswerWriterServicePort;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort;
@@ -14,5 +15,5 @@ where
     W: AnswerWriterServicePort<Table = R>,
     R: StoredReadServicePort + Send + Sync + 'static,
 {
-    super::service::AnswerRowsService::new(open, instruments)
+    AnswerRowsService::new(open, instruments)
 }

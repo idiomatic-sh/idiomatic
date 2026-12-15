@@ -1,10 +1,12 @@
 //! Explicit provenance for an embedded expression, independent of macros.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::EmbeddedExpression;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::EmbeddedExpression;
+impl RelationDeclaration for Declaration {
+    type Item = EmbeddedExpression;
 }
 
 /// Declare embedded-expression provenance and source mapping.

@@ -1,11 +1,13 @@
 //! The `source_dependency` relation: a path written in one source file that names what another owns; the
 //! language's `project` use case writes it, because it takes the modules of every file to say it.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::SourceDependency;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::SourceDependency;
+impl RelationDeclaration for Declaration {
+    type Item = SourceDependency;
 }
 
 /// The declaration of `source_dependency`: its columns, named once, handed to the macro that makes of them what a relation is.

@@ -1,10 +1,12 @@
 //! Encode the byte extents of the first captured tree edges.
-use super::catalog::{check_length, verdict};
-use super::catalog::{edges, lines};
+use super::catalog;
+use divan::Bencher;
 use instrumentation::Instruments;
-use ryo_relations::{CellsService, cells::interface::Cells as _, cells::types::Value};
+use ryo_relations::CellsService;
+use ryo_relations::cells::interface::Cells as _;
+use ryo_relations::cells::types::{Flag, Name, Value};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_table::table::types::{ByteSpan, CellWord};
+use ryo_table::table::types::{ByteSpan, CellKind, CellWord};
 
 /// Replay workload for cells.
 pub(crate) struct CellsReplay;
@@ -24,7 +26,7 @@ impl<I: Instruments> ReplayCase<I> for CellsReplay {
         capture: &Capture,
         _kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let edges = edges(capture)?;
+        let edges = catalog::edges(capture)?;
         let inputs: Vec<_> = edges
             .iter()
             .map(|row| ByteSpan {
@@ -32,13 +34,13 @@ impl<I: Instruments> ReplayCase<I> for CellsReplay {
                 end: row[5].into(),
             })
             .collect();
-        let expected = lines(capture, "span-words.capture")?
+        let expected = catalog::lines(capture, "span-words.capture")?
             .map(|line| {
                 line.parse::<u64>()
                     .map_err(|error| ReplayError::new(error.to_string()))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        check_length(capture, <Self as ReplayCase<I>>::OPERATION, inputs.len())?;
+        catalog::check_length(capture, <Self as ReplayCase<I>>::OPERATION, inputs.len())?;
         if expected.len() != inputs.len() {
             return Err(ReplayError::new(
                 "reference answer count differs from the input count",
@@ -62,15 +64,12 @@ impl<I: Instruments> ReplayCase<I> for CellsReplay {
     where
         Self::Prepared: 'a,
     {
-        verdict(checks, "stored-span-words", actual == expected.as_slice());
+        catalog::verdict(checks, "stored-span-words", actual == expected.as_slice());
     }
 }
 
-use ryo_relations::cells::types::{Flag, Name};
-use ryo_table::table::types::CellKind;
-
 /// Price one `Cells::to_bits` per logical input.
-pub(crate) fn cells_to_bits(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn cells_to_bits(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = [
         Value::File(7_u32.into()),
         Value::Flag(Flag::Raised),
@@ -84,7 +83,7 @@ pub(crate) fn cells_to_bits(bencher: divan::Bencher<'_, '_>, size: u32) {
             place: 19_u32.into(),
         }),
     ];
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -93,7 +92,7 @@ pub(crate) fn cells_to_bits(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Cells::decode` per logical input.
-pub(crate) fn cells_from_bits(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn cells_from_bits(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = [
         CellKind::File,
         CellKind::Flag,
@@ -102,7 +101,7 @@ pub(crate) fn cells_from_bits(bencher: divan::Bencher<'_, '_>, size: u32) {
         CellKind::Node,
         CellKind::Symbol,
     ];
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -113,9 +112,9 @@ pub(crate) fn cells_from_bits(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Cells::node_id` per logical input.
-pub(crate) fn cells_node_id(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn cells_node_id(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = [0_u32, 19];
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -124,9 +123,9 @@ pub(crate) fn cells_node_id(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Cells::diagnostic_id` per logical input.
-pub(crate) fn cells_diagnostic_id(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn cells_diagnostic_id(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = [0_u32, 19];
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -136,9 +135,9 @@ pub(crate) fn cells_diagnostic_id(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Cells::node_file` per logical input.
-pub(crate) fn cells_node_file(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn cells_node_file(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = [0_u64.into(), 0x0001_0000_0003_u64.into()];
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -147,9 +146,9 @@ pub(crate) fn cells_node_file(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Cells::node_position` per logical input.
-pub(crate) fn cells_node_position(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn cells_node_position(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = [0_u64.into(), 0x0001_0000_0003_u64.into()];
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -158,7 +157,7 @@ pub(crate) fn cells_node_position(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Cells::location` per logical input.
-pub(crate) fn cells_location(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn cells_location(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = [
         ByteSpan::NO_SPAN,
         ByteSpan {
@@ -166,7 +165,7 @@ pub(crate) fn cells_location(bencher: divan::Bencher<'_, '_>, size: u32) {
             end: 13_u32.into(),
         },
     ];
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);

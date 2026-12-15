@@ -1,4 +1,6 @@
 //! Description data and conversions.
+use crate::terms::types::Vocabulary;
+use ryo_table::table::types::{CellKind, ColumnName};
 
 /// Host kind in the description contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -190,11 +192,11 @@ impl AsRef<str> for RelationName {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ColumnDescription {
     /// Column name.
-    pub name: ryo_table::table::types::ColumnName,
+    pub name: ColumnName,
     /// Storage cell kind.
-    pub kind: ryo_table::table::types::CellKind,
+    pub kind: CellKind,
     /// Whether the declared column admits only a closed block of words.
-    pub words: crate::terms::types::Vocabulary,
+    pub words: Vocabulary,
 }
 
 /// Ordered projection of a schema's complete field descriptions.

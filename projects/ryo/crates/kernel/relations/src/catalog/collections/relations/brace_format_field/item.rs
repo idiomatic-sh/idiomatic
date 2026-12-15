@@ -1,10 +1,12 @@
 //! One parsed brace-format field, preserving order and its format-spec parent.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::BraceFormatField;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::BraceFormatField;
+impl RelationDeclaration for Declaration {
+    type Item = BraceFormatField;
 }
 
 /// The declaration of `brace-format-field`.

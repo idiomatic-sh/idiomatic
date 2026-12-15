@@ -1,15 +1,23 @@
 //! Description regression cases.
-use crate::{
-    CatalogService, DescriptionService,
-    catalog::interface::Catalog as _,
-    catalog::types::{Column, ColumnKeyness, Relation, RelationPromise},
-    description::interface::Description as _,
-    terms::types::{Vocabulary, WordBlock},
+use super::interface::DescriptionServicePort;
+use super::types::ColumnDescription;
+use crate::catalog::interface::{Catalog as _, CatalogServicePort as _, ResolveCatalog as _};
+use crate::catalog::types::{
+    CatalogField, Column, ColumnKeyness, DefinesColumn, FunctionColumn, Relation, RelationPromise,
 };
+use crate::description::interface::Description as _;
+use crate::description::types::{
+    HostKind, HostedColumn, HostedRelation, KindVocabularies, KindVocabulary,
+};
+use crate::terms::types::{Vocabulary, WordBlock};
+use crate::{CatalogService, DescriptionService};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_table::table::types::{CellKind, ColumnName};
+use std::collections::BTreeSet;
 
 #[test]
 fn a_column_has_its_vocabulary_and_its_keyness() {
-    use crate::catalog::types::{DefinesColumn, FunctionColumn};
     assert_eq!(
         DescriptionService.vocabulary_of(Column::Defines(DefinesColumn::Kind)),
         Vocabulary::Closed(WordBlock::Declaration)
@@ -30,7 +38,7 @@ fn a_column_has_its_vocabulary_and_its_keyness() {
 
 #[test]
 fn optional_capability_identities_round_trip_without_weakening_baseline() {
-    let mut capabilities = std::collections::BTreeSet::new();
+    let mut capabilities = BTreeSet::new();
     for &relation in CatalogService.all() {
         if let RelationPromise::Optional(capability) = DescriptionService.promise_of(relation) {
             assert!(capabilities.insert(capability));
@@ -46,9 +54,6 @@ fn optional_capability_identities_round_trip_without_weakening_baseline() {
 
 #[test]
 fn host_columns_and_language_vocabularies_keep_the_declared_spellings() {
-    use crate::description::types::{
-        HostKind, HostedColumn, HostedRelation, KindVocabularies, KindVocabulary,
-    };
     let relation = HostedRelation {
         name: String::from("events").into(),
         columns: vec![HostedColumn {
@@ -58,15 +63,15 @@ fn host_columns_and_language_vocabularies_keep_the_declared_spellings() {
     };
     assert_eq!(
         CatalogService.host_cell_kind(relation.columns[0].kind),
-        ryo_table::table::types::CellKind::Number
+        CellKind::Number
     );
     assert_eq!(
         CatalogService.host_cell_kind(HostKind::Text),
-        ryo_table::table::types::CellKind::Symbol
+        CellKind::Symbol
     );
     assert_eq!(
         CatalogService.host_cell_kind(HostKind::File),
-        ryo_table::table::types::CellKind::File
+        CellKind::File
     );
     assert_eq!(relation.name.as_ref(), "events");
     assert_eq!(relation.columns[0].name.as_ref(), "code");
@@ -85,10 +90,7 @@ fn host_columns_and_language_vocabularies_keep_the_declared_spellings() {
 
 #[test]
 fn bound_description_preserves_order_types_and_both_dependency_blocks() {
-    use super::interface::DescriptionServicePort as _;
-    use crate::catalog::interface::{CatalogServicePort as _, ResolveCatalog as _};
-    use ryo_table::table::types::CellKind;
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let catalog = crate::factory::new(kit.clone());
     let reader = catalog.description();
     let columns = reader.describe(
@@ -148,13 +150,10 @@ fn bound_description_preserves_order_types_and_both_dependency_blocks() {
 
 #[test]
 fn the_projection_distinguishes_closed_and_open_columns() {
-    check(&super::factory::new(instrumentation::Off));
+    check(&super::factory::new(Off));
 }
 
-fn check(service: &impl super::interface::DescriptionServicePort) {
-    use super::types::ColumnDescription;
-    use crate::catalog::types::{CatalogField, DefinesColumn};
-    use ryo_table::table::types::{CellKind, ColumnName};
+fn check(service: &impl DescriptionServicePort) {
     let kind = CatalogField {
         column: Column::Defines(DefinesColumn::Kind),
         name: "kind".into(),

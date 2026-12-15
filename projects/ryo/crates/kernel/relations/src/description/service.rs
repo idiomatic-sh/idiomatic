@@ -1,11 +1,17 @@
 //! Relation descriptions and promises.
-
+use super::interface::DescriptionServicePort;
+use super::types::{ColumnDescription, DescriptionPoint};
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::{
-    Class, Column, Folder, OptionalCapability, Provenance, Relation, RelationNotes, RelationPromise,
+    CatalogField, Class, Column, Folder, OptionalCapability, Provenance, Relation, RelationNotes,
+    RelationPromise,
 };
 use crate::description::interface::Description;
+use crate::description::types::HostRelationName;
 use crate::terms::types::{Vocabulary, WordBlock};
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::{Instruments, PointName};
+use ryo_table::table::types::ColumnName;
 
 /// Describes the catalog's provenance and language obligations.
 #[derive(Clone, Copy, Debug, Default)]
@@ -140,17 +146,13 @@ pub(super) const fn capability_relation(capability: OptionalCapability) -> Relat
     }
 }
 
-impl core::fmt::Display for crate::description::types::HostRelationName {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(self.as_ref(), f)
+impl Display for HostRelationName {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(self.as_ref(), f)
     }
 }
 
-use super::interface::DescriptionServicePort;
-use super::types::{ColumnDescription, DescriptionPoint};
-use crate::catalog::types::CatalogField;
-
-impl From<DescriptionPoint> for instrumentation::PointName {
+impl From<DescriptionPoint> for PointName {
     fn from(point: DescriptionPoint) -> Self {
         Self::from(<&'static str>::from(point))
     }
@@ -163,14 +165,14 @@ pub(super) struct DescriptionReader<I> {
     instruments: I,
 }
 
-impl<I: instrumentation::Instruments> DescriptionReader<I> {
+impl<I: Instruments> DescriptionReader<I> {
     /// Bind the selected worker recorder.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: instrumentation::Instruments> DescriptionServicePort for DescriptionReader<I> {
+impl<I: Instruments> DescriptionServicePort for DescriptionReader<I> {
     fn describe(
         &self,
         fields: impl ExactSizeIterator<Item = CatalogField>,
@@ -179,9 +181,7 @@ impl<I: instrumentation::Instruments> DescriptionServicePort for DescriptionRead
             .measure(DescriptionPoint::Columns.into(), || {
                 fields
                     .map(|field| ColumnDescription {
-                        name: ryo_table::table::types::ColumnName::from(
-                            <&str>::from(field.name).to_owned(),
-                        ),
+                        name: ColumnName::from(<&str>::from(field.name).to_owned()),
                         kind: field.kind,
                         words: self.vocabulary_of(field.column),
                     })

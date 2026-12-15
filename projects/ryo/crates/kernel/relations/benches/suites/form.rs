@@ -1,13 +1,25 @@
 //! Project the captured requests through the original catalog descriptors.
-use super::catalog::{check_length, verdict};
-use super::catalog::{lines, relations};
+use super::catalog;
+use divan::Bencher;
 use instrumentation::Instruments;
-use ryo_relations::{
-    CatalogService,
-    catalog::interface::Catalog as _,
-    catalog::types::{Relation, RowScope},
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::{Catalog as _, RelationsItem as _};
+use ryo_relations::catalog::types::Expansions::{Excluded, Included};
+use ryo_relations::catalog::types::NodeExtent::{Embedded, Own};
+use ryo_relations::catalog::types::{Relation, RowScope, SourceDependency, SourceDependencyRow};
+use ryo_relations::cells::interface::EncodeRow as _;
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::form::interface::{EncodedRows, ProjectRows as _, TypedBatch};
+use ryo_relations::form::service::FormService;
+use ryo_relations::row_writer::interface::{ReportDelivery as _, RowWriter, Rows};
+use ryo_relations::row_writer::service::RowWriterService;
+use ryo_relations::row_writer::types::{Missing, ReportScope, ReportText};
+use ryo_replay::{
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_table::table::types::{ByteSpan, CellWord};
 
 /// Replay workload for form.
 pub(crate) struct FormReplay;
@@ -27,8 +39,8 @@ impl<I: Instruments> ReplayCase<I> for FormReplay {
         capture: &Capture,
         _kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = relations(capture)?;
-        let expected: Vec<RowScope> = lines(capture, "descriptors.capture")?
+        let inputs = catalog::relations(capture)?;
+        let expected: Vec<RowScope> = catalog::lines(capture, "descriptors.capture")?
             .map(|line| {
                 let (_class, scope) = line
                     .split_once('\t')
@@ -40,7 +52,7 @@ impl<I: Instruments> ReplayCase<I> for FormReplay {
                 }
             })
             .collect::<Result<_, _>>()?;
-        check_length(capture, <Self as ReplayCase<I>>::OPERATION, inputs.len())?;
+        catalog::check_length(capture, <Self as ReplayCase<I>>::OPERATION, inputs.len())?;
         if expected.len() != inputs.len() {
             return Err(ReplayError::new(
                 "reference answer count differs from the input count",
@@ -62,19 +74,14 @@ impl<I: Instruments> ReplayCase<I> for FormReplay {
     where
         Self::Prepared: 'a,
     {
-        verdict(checks, "scope-of", actual == expected.as_slice());
+        catalog::verdict(checks, "scope-of", actual == expected.as_slice());
     }
 }
 
-use ryo_relations::{
-    catalog::types::Expansions::{Excluded, Included},
-    catalog::types::NodeExtent::{Embedded, Own},
-};
-
 /// Price one `Catalog::scope_of` per logical input.
-pub(crate) fn form_scope_of(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn form_scope_of(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = CatalogService.all();
-    let workload = super::catalog::scheduled(inputs, size);
+    let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -83,9 +90,9 @@ pub(crate) fn form_scope_of(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Catalog::key_columns` per logical input.
-pub(crate) fn form_key_columns(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn form_key_columns(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = CatalogService.all();
-    let workload = super::catalog::scheduled(inputs, size);
+    let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -94,9 +101,9 @@ pub(crate) fn form_key_columns(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Catalog::fact_form` per logical input.
-pub(crate) fn form_fact_form(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn form_fact_form(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = CatalogService.all();
-    let workload = super::catalog::scheduled(inputs, size);
+    let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -105,9 +112,9 @@ pub(crate) fn form_fact_form(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Catalog::tree_reading` per logical input.
-pub(crate) fn form_tree_reading(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn form_tree_reading(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = CatalogService.all();
-    let workload = super::catalog::scheduled(inputs, size);
+    let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -116,9 +123,9 @@ pub(crate) fn form_tree_reading(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Catalog::is_key` per logical input.
-pub(crate) fn form_is_key(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let inputs = super::catalog::all_columns();
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+pub(crate) fn form_is_key(bencher: Bencher<'_, '_>, size: u32) {
+    let inputs = catalog::all_columns();
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -127,14 +134,14 @@ pub(crate) fn form_is_key(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Catalog::effective_extent` per logical input.
-pub(crate) fn form_effective_extent(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn form_effective_extent(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = [
         (Own, Included),
         (Own, Excluded),
         (Embedded, Included),
         (Embedded, Excluded),
     ];
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -143,13 +150,13 @@ pub(crate) fn form_effective_extent(bencher: divan::Bencher<'_, '_>, size: u32) 
     });
 }
 /// Price one `Catalog::covers_own_tree_for` per logical input.
-pub(crate) fn form_covers_own_tree_for(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn form_covers_own_tree_for(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = CatalogService
         .all()
         .iter()
         .flat_map(|&relation| [(relation, Included), (relation, Excluded)])
         .collect::<Vec<_>>();
-    let workload = super::catalog::scheduled(inputs.as_ref(), size);
+    let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
@@ -159,25 +166,9 @@ pub(crate) fn form_covers_own_tree_for(bencher: divan::Bencher<'_, '_>, size: u3
     });
 }
 
-use ryo_relations::catalog::types::{SourceDependency, SourceDependencyRow};
-use ryo_relations::cells::interface::EncodeRow as _;
-use ryo_relations::cells::service::RowEncoder;
-use ryo_relations::form::interface::{EncodedRows, ProjectRows as _, TypedBatch};
-use ryo_relations::form::service::FormService;
-use ryo_relations::row_writer::interface::ReportDelivery as _;
-use ryo_relations::row_writer::service::RowWriterService;
-use ryo_relations::row_writer::types::ReportScope;
-use ryo_relations::{
-    cells::types::FileId,
-    row_writer::interface::{RowWriter, Rows},
-    row_writer::types::{Missing, ReportText},
-};
-use ryo_replay::{ComponentKit, RecordingKit};
-use ryo_table::table::types::{ByteSpan, CellWord};
-
 /// Parse a typed source dependency from its separate file, span and symbol fields.
 fn dependency(capture: &Capture) -> Result<SourceDependencyRow, ReplayError> {
-    let values = lines(capture, "input.capture")?
+    let values = catalog::lines(capture, "input.capture")?
         .next()
         .ok_or_else(|| ReplayError::new("missing source dependency"))?
         .split_ascii_whitespace()
@@ -222,8 +213,8 @@ impl ReplayCase<RecordingKit> for EncodeReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_length(capture, Self::OPERATION, 1)?;
-        let expected = lines(capture, "expected.capture")?
+        catalog::check_length(capture, Self::OPERATION, 1)?;
+        let expected = catalog::lines(capture, "expected.capture")?
             .next()
             .ok_or_else(|| ReplayError::new("missing encoded row"))?
             .to_owned();
@@ -242,7 +233,7 @@ impl ReplayCase<RecordingKit> for EncodeReplay {
     where
         Self::Prepared: 'a,
     {
-        verdict(
+        catalog::verdict(
             checks,
             "encoded-dependency",
             stored(Relation::SourceDependency, &actual) == *expected,
@@ -354,14 +345,13 @@ impl ReplayCase<RecordingKit> for ProjectReplay {
             }
             _ => false,
         };
-        verdict(checks, "ordered-row-and-partial", matched);
+        catalog::verdict(checks, "ordered-row-and-partial", matched);
     }
 }
 
 /// A typed dependency sink for the direct partial-delivery entry.
 impl Rows<SourceDependencyRow> for Sink {
     fn write(&mut self, row: SourceDependencyRow) {
-        use ryo_relations::catalog::interface::RelationsItem as _;
         self.words(Relation::SourceDependency, &SourceDependency::words(row));
     }
 
@@ -431,8 +421,8 @@ fn project_input(
     capture: &Capture,
     operation: OperationId,
 ) -> Result<(Batch, Vec<String>), ReplayError> {
-    check_length(capture, operation, 1)?;
-    let (file, report) = lines(capture, "input.capture")?
+    catalog::check_length(capture, operation, 1)?;
+    let (file, report) = catalog::lines(capture, "input.capture")?
         .nth(1)
         .and_then(|row| row.split_once(' '))
         .ok_or_else(|| ReplayError::new("missing partial"))?;
@@ -444,7 +434,7 @@ fn project_input(
         file: file.into(),
         report: report.to_owned(),
     };
-    let expected = lines(capture, "expected.capture")?
+    let expected = catalog::lines(capture, "expected.capture")?
         .map(str::to_owned)
         .collect::<Vec<_>>();
     if expected.len() != 2 {
@@ -453,7 +443,7 @@ fn project_input(
     Ok((batch, expected))
 }
 
-impl ryo_replay::Counterexample<FormReplay> for RowScope {
+impl Counterexample<FormReplay> for RowScope {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = match self {
             Self::File => Self::Project,

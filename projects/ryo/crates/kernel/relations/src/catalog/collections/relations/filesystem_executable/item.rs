@@ -1,10 +1,12 @@
 //! The `filesystem_executable` relation: known POSIX executable-bit observations supplied at the input edge.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::FilesystemExecutable;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::FilesystemExecutable;
+impl RelationDeclaration for Declaration {
+    type Item = FilesystemExecutable;
 }
 
 /// The declaration of `filesystem_executable`: its columns, named once, handed to the macro that makes of them what a relation is.

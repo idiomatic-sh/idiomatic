@@ -1,7 +1,8 @@
 //! Private column operations used by the catalog.
-
 use crate::catalog::interface::RelationsItem;
 use crate::catalog::types::{CatalogMembership, Relation};
+use core::num::NonZeroU32;
+use ryo_table::table::schema::ColumnNumber;
 
 /// Bind the catalog identity to the marker that owns the columns and row encoding.
 pub(crate) trait RelationDeclaration
@@ -22,7 +23,7 @@ where
     /// Relation to which the erased columns belong.
     const ID: Relation;
     /// One-based position of the column whose values are unique under the declared form.
-    const UNIQUE_ORDINAL: Option<core::num::NonZeroU32>;
+    const UNIQUE_ORDINAL: Option<NonZeroU32>;
     /// Zero-based index of the typed column in this declaration.
-    fn ordinal(&self, column: Self::Column) -> ryo_table::table::schema::ColumnNumber;
+    fn ordinal(&self, column: Self::Column) -> ColumnNumber;
 }

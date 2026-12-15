@@ -1,56 +1,39 @@
 //! Worker operations over the caller’s table and dictionary services.
+use super::interface::{ColumnStorage, Operations, StoreServicePort};
 use crate::tables::concepts::answer_rows::interface::AnswerRowsServicePort;
-
 use crate::tables::concepts::distinct::interface::DistinctServicePort;
 use crate::tables::concepts::distinct::types::DistinctKeys;
 use crate::tables::concepts::packed_table::interface::PackedTableServicePort;
-use crate::tables::concepts::packed_table::types::HomeFile;
-use crate::tables::concepts::packed_table::types::PackedTable;
-
+use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::interface::PackedWordsServicePort;
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
 use crate::tables::concepts::population::interface::PopulationServicePort as _;
-
 use crate::tables::concepts::prepared_shape::interface::PreparedShapeServicePort;
+use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_column::types::NodeWord;
 use crate::tables::concepts::worker_reader::interface::WorkerReaderServicePort;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
-use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
-use crate::tables::concepts::worker_writer::interface::WorkerWriterServicePort;
-use crate::tables::constants::NULL_WORD;
-use ryo_table::pack_tables::interface::PackTablesServicePort;
-use ryo_table::table::interface::TableServicePort;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::PackedColumn;
-use ryo_table::table::types::WordBinding;
-use std::sync::Arc;
-
-use crate::tables::concepts::prepared_shape::types::PreparedShape;
-
-use crate::tables::concepts::worker_table::interface::WorkerTable;
+use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
 use crate::tables::concepts::worker_table::types::TableStorage;
+use crate::tables::concepts::worker_writer::interface::WorkerWriterServicePort;
 use crate::tables::concepts::worker_writer::types::ValidatedFill;
+use crate::tables::constants::NULL_WORD;
 use crate::tables::types::{StoreOutcome, StorePoint};
 use instrumentation::Instruments;
-
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::errors::TableError;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::FileRenumbering;
-use ryo_table::table::types::KeyReach;
-use ryo_table::table::types::PopulationEquality;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
-use ryo_table::table::types::WordMap;
-use ryo_table::table::types::WordRenumbering;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, FileRenumbering, KeyReach, PackedColumn, PopulationEquality,
+    RowCount, RowNumber, WordBinding, WordMap, WordRenumbering,
+};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::rc::Rc;
-
-use super::interface::{ColumnStorage, Operations, StoreServicePort};
+use std::sync::Arc;
 
 /// Pack selected columns of a worker table.
 pub(super) struct StoreService<C, I, D, W, E, T, B, S, A, R, H>
@@ -545,13 +528,9 @@ where
                 let Ok(row_ord) = u32::try_from(row) else {
                     return PopulationEquality::Different;
                 };
-                if ryo_table::column_read::interface::ColumnReadServicePort::at(
-                    &left_col,
-                    RowNumber::from(row_ord),
-                ) != ryo_table::column_read::interface::ColumnReadServicePort::at(
-                    &right_col,
-                    RowNumber::from(row_ord),
-                ) {
+                if ColumnReadServicePort::at(&left_col, RowNumber::from(row_ord))
+                    != ColumnReadServicePort::at(&right_col, RowNumber::from(row_ord))
+                {
                     return PopulationEquality::Different;
                 }
             }

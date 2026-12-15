@@ -1,10 +1,12 @@
 //! One conversion and its argument consumption in a parsed format string.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::FormatField;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::FormatField;
+impl RelationDeclaration for Declaration {
+    type Item = FormatField;
 }
 
 /// The declaration of `format-field`.

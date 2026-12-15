@@ -1,6 +1,6 @@
 //! Behavioral proof that dropping `KeptIndexes` recycles built index buffers to `WorkerRoom`.
-
 use super::types::KeptIndexes;
+use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
 use ryo_table::row_lookup::types::IndexKey;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::Count;
@@ -26,5 +26,3 @@ fn dropping_kept_indexes_returns_buffers_to_room_spare() {
     });
     assert!(rebuilt.is_some());
 }
-
-use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;

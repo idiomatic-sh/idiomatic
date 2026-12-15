@@ -1,10 +1,12 @@
 //! Diagnostics of manifest syntax and metadata schemas, independent of any lint rule.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::ManifestDiagnostic;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::ManifestDiagnostic;
+impl RelationDeclaration for Declaration {
+    type Item = ManifestDiagnostic;
 }
 
 /// Typed manifest diagnostic declaration.

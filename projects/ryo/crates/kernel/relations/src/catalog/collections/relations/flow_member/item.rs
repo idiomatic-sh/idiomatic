@@ -1,10 +1,12 @@
 //! The basic block each element of a file's functions is evaluated in.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::FlowMember;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::FlowMember;
+impl RelationDeclaration for Declaration {
+    type Item = FlowMember;
 }
 
 /// The declaration of `flow-member`.

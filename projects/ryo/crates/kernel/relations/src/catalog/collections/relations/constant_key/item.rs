@@ -1,10 +1,12 @@
 //! Supported parser-derived constant-expression equivalence classes.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::ConstantKey;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::ConstantKey;
+impl RelationDeclaration for Declaration {
+    type Item = ConstantKey;
 }
 
 /// The declaration of `constant-key`.

@@ -1,16 +1,20 @@
 //! Static catalog access.
-
-use crate::catalog::collections::relations::interface::ErasedColumns as _;
-use crate::catalog::interface::Catalog;
-use crate::catalog::interface::RelationsItem;
-use crate::catalog::types::{
-    Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef, NodeExtent, Relation,
-    RelationLookup, RowScope, TreeCoverage, TreeReading,
-};
-use crate::description::types::HostKind;
-
+use super::interface::{CatalogServicePort, ResolveCatalog};
+use super::types::{CatalogField, LookupPoint, NameSpelling, RelationShape, SourceLookup};
 use crate::catalog::collections::relations;
+use crate::catalog::collections::relations::interface::ErasedColumns as _;
+use crate::catalog::interface::{Catalog, RelationsItem};
+use crate::catalog::types::{
+    Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, Folder, NameRef, NodeExtent,
+    Relation, RelationLookup, RowScope, TreeCoverage, TreeReading,
+};
+use crate::description::interface::DescriptionServicePort;
+use crate::description::types::HostKind;
+use crate::terms::interface::TermsServicePort;
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::{Instruments, PointName};
 use ryo_table::table::types::{CellKind, Count};
+use std::path::Path;
 
 /// Answers catalog lookups from static declarations.
 #[derive(Clone, Copy, Debug, Default)]
@@ -134,28 +138,25 @@ impl Catalog for CatalogService {
 impl<D, T, I> Catalog for CatalogReader<D, T, I> {
     each_relation!(catalog_methods);
 }
-impl core::fmt::Display for crate::catalog::types::Folder {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(<&str>::from(*self), f)
+impl Display for Folder {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(<&str>::from(*self), f)
     }
 }
 
-impl core::fmt::Display for NameRef<'_> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(<&str>::from(*self), f)
+impl Display for NameRef<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(<&str>::from(*self), f)
     }
 }
 
-impl AsRef<std::path::Path> for crate::catalog::types::Folder {
-    fn as_ref(&self) -> &std::path::Path {
-        std::path::Path::new(<&str>::from(*self))
+impl AsRef<Path> for Folder {
+    fn as_ref(&self) -> &Path {
+        Path::new(<&str>::from(*self))
     }
 }
 
-use super::interface::ResolveCatalog;
-use super::types::{CatalogField, LookupPoint, RelationShape, SourceLookup};
-
-impl From<LookupPoint> for instrumentation::PointName {
+impl From<LookupPoint> for PointName {
     fn from(point: LookupPoint) -> Self {
         Self::from(<&'static str>::from(point))
     }
@@ -172,7 +173,7 @@ pub(super) struct CatalogReader<D, T, I> {
     instruments: I,
 }
 
-impl<D, T, I: instrumentation::Instruments> CatalogReader<D, T, I> {
+impl<D, T, I: Instruments> CatalogReader<D, T, I> {
     /// Bind the typed catalog and its worker.
     pub(super) const fn new(description: D, terms: T, instruments: I) -> Self {
         Self {
@@ -183,7 +184,7 @@ impl<D, T, I: instrumentation::Instruments> CatalogReader<D, T, I> {
     }
 }
 
-impl<D, T, I: instrumentation::Instruments> ResolveCatalog for CatalogReader<D, T, I> {
+impl<D, T, I: Instruments> ResolveCatalog for CatalogReader<D, T, I> {
     fn resolve(&self, name: NameRef<'_>) -> SourceLookup {
         self.instruments.measure(LookupPoint::Resolve.into(), || {
             let RelationLookup::Found(relation) = self.relation_named(name) else {
@@ -221,15 +222,11 @@ macro_rules! admissions {
 }
 each_relation!(admissions);
 
-use super::interface::CatalogServicePort;
-use crate::description::interface::DescriptionServicePort;
-use crate::terms::interface::TermsServicePort;
-
 impl<D, T, I> CatalogServicePort for CatalogReader<D, T, I>
 where
     D: DescriptionServicePort + Clone + Send + Sync,
     T: TermsServicePort + Clone + Send + Sync,
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     fn description(&self) -> impl DescriptionServicePort + Send + Sync + use<D, T, I> {
         self.description.clone()
@@ -253,7 +250,7 @@ impl NameRef<'static> {
 impl<'a> NameRef<'a> {
     /// Borrow a spelling without allocating or checking catalog membership.
     #[must_use = "the name is returned by value"]
-    pub const fn literal(value: super::types::NameSpelling<'a>) -> Self {
+    pub const fn literal(value: NameSpelling<'a>) -> Self {
         super::types::wrap_name_ref(value)
     }
 }

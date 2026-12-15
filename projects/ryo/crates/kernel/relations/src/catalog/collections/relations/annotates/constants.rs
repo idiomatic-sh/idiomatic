@@ -1,17 +1,15 @@
 //! Rule-language spellings of this relation and its columns.
-
 use super::item::Declaration;
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::constants;
 use crate::catalog::interface::RelationsItem;
-use crate::catalog::types::AnnotatesColumn;
-use crate::catalog::types::{NameRef, wrap_name_ref};
+use crate::catalog::types::{AnnotatesColumn, NameRef, Relation};
+use crate::catalog::{constants, types as catalog_types};
 
 /// Identity paired with this spelling in the catalog.
-pub(crate) const ID: crate::catalog::types::Relation = Declaration::ID;
+pub(crate) const ID: Relation = Declaration::ID;
 
 /// The relation spelling accepted in queries and printed in listings.
-pub(crate) const NAME: NameRef<'static> = wrap_name_ref("annotates");
+pub(crate) const NAME: NameRef<'static> = catalog_types::wrap_name_ref("annotates");
 
 /// The spelling of one typed column.
 pub(crate) const fn column_name(
@@ -20,7 +18,7 @@ pub(crate) const fn column_name(
     match column {
         AnnotatesColumn::Occurrence => constants::OCCURRENCE,
         AnnotatesColumn::Owner => constants::OWNER,
-        AnnotatesColumn::Annotation => wrap_name_ref("annotation"),
+        AnnotatesColumn::Annotation => catalog_types::wrap_name_ref("annotation"),
         AnnotatesColumn::File => constants::FILE,
         AnnotatesColumn::Span => constants::SPAN,
     }

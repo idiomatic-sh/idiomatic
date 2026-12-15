@@ -1,8 +1,8 @@
 //! Preparing worker-local shape handles sharing `Shape` by reference count.
-
-use crate::tables::types::StorePoint;
-
+use super::interface::PreparedShapeServicePort;
 use super::types::PreparedShape;
+use crate::tables::types::StorePoint;
+use instrumentation::Instruments;
 use ryo_table::table::schema::Shape;
 use std::marker::PhantomData;
 
@@ -15,9 +15,6 @@ impl PreparedShape {
         }
     }
 }
-use instrumentation::Instruments;
-
-use super::interface::PreparedShapeServicePort;
 
 /// Intern table shapes for repeated writes.
 pub(super) struct PreparedShapeService<I>

@@ -1,10 +1,12 @@
 //! The `inherits` relation: a base a type is declared to extend or implement, by the name it gives.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::Inherits;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::Inherits;
+impl RelationDeclaration for Declaration {
+    type Item = Inherits;
 }
 
 /// The declaration of `inherits`: its columns, named once, handed to the macro that makes of them what a relation is.

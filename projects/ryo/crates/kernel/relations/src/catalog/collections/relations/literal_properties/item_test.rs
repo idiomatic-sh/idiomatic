@@ -1,10 +1,10 @@
 //! The row keeps three independent predicates and the original source identity.
-
 use super::item::Declaration;
 use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::LiteralPropertiesRow;
 use crate::cells::types::{FileId, Flag, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
@@ -20,7 +20,7 @@ fn literal_property_flags_stay_independent_of_the_literal_category() {
     ];
     let actual = <Declaration as RelationDeclaration>::Item::words(LiteralPropertiesRow {
         id: NodeId::from(3_u64),
-        kind: crate::terms::types::Symbol::from(17_u32),
+        kind: Symbol::from(17_u32),
         zero: Flag::Raised,
         empty: Flag::Lowered,
         boolean: Flag::Lowered,

@@ -4,6 +4,7 @@ use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::FunctionTerminalRow;
 use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 
 #[test]
@@ -16,7 +17,7 @@ fn terminal_outcome_row_retains_identity() {
     ];
     let actual = <Declaration as RelationDeclaration>::Item::words(FunctionTerminalRow {
         id: NodeId::from(3_u64),
-        outcome: crate::terms::types::Symbol::from(17_u32),
+        outcome: Symbol::from(17_u32),
         file: FileId::from(7_u32),
         span: ByteSpan {
             start: Offset::from(11_u32),

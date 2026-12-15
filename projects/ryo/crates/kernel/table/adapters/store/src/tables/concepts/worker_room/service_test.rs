@@ -1,25 +1,25 @@
 //! Behavioral proofs of `worker_room::service` piece caching, empty pack caching, and postings.
-
-use super::types::WorkerRoom;
+use super::interface::WorkerRoomServicePort;
+use super::types::{RoomId, WorkerRoom};
+use crate::tables::concepts::distinct::types::SharedKeyVec;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
-use crate::tables::concepts::packed_words::types::StoredWords;
-use crate::tables::concepts::packed_words::types::Words;
+use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords, Words};
+use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::constants::NULL_WORD;
-use crate::tables::types_test::test_shape;
-use instrumentation::Off;
-
+use crate::tables::types::StorePoint;
+use crate::tables::types_test;
+use crate::tables::types_test::SpanProbe;
+use instrumentation::{MeasurementCount, Off, PointName, count_literal};
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::PackedColumn;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, MatchedRows, PackedColumn, RowCount, RowNumber,
+};
 use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -28,7 +28,7 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
     let room = Rc::new(WorkerRoom::default());
     let rooms = crate::tables::concepts::worker_room::factory::new(Rc::clone(&room), Off);
     assert_eq!(rooms.share_room().room_id, room.room_id);
-    let decl = test_shape(&[("v", CellKind::Number)]);
+    let decl = types_test::test_shape(&[("v", CellKind::Number)]);
     let e1 = rooms.empty_packed(&decl);
     let e2 = rooms.empty_packed(&decl);
     assert!(Arc::ptr_eq(&e1.columns, &e2.columns));
@@ -51,10 +51,10 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
     let mut scratch = Vec::with_capacity(8);
     scratch.push(CellWord::from(1_u64));
     let ptr = scratch.as_ptr();
-    drop(crate::tables::concepts::distinct::types::SharedKeyVec {
+    drop(SharedKeyVec {
         room: Rc::clone(&room),
         len: Count::from(scratch.len()),
-        words: std::cell::RefCell::new(scratch),
+        words: RefCell::new(scratch),
     });
     let reused = rooms.take_key_scratch();
     assert_eq!(reused.as_ptr(), ptr);
@@ -69,11 +69,8 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
 
 /// Builds a 5-column packed block covering Constant, Sequence, Ordered, Unsorted, and Full encodings.
 fn multi_encoding_packed(
-    store: &mut impl ryo_table::worker_tables::interface::WorkerTablesServicePort<
-        Packed = PackedTable,
-        Prepared = crate::tables::concepts::prepared_shape::types::PreparedShape,
-    >,
-    prepared: &crate::tables::concepts::prepared_shape::types::PreparedShape,
+    store: &mut impl WorkerTablesServicePort<Packed = PackedTable, Prepared = PreparedShape>,
+    prepared: &PreparedShape,
 ) -> (PackedTable, CellWord) {
     let mut writer = store.write(prepared, RowCount::from(4));
     let full_hi = CellWord::from(1_u64 << 44_u32);
@@ -119,9 +116,9 @@ fn multi_encoding_packed(
 
 #[test]
 fn nested_find_on_population_piece_does_not_panic() {
-    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
+    let stores = types_test::stores(types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[
+    let shape = types_test::test_shape(&[
         ("const_col", CellKind::Number),
         ("seq_col", CellKind::Number),
         ("ord_col", CellKind::Number),
@@ -159,9 +156,9 @@ fn nested_find_on_population_piece_does_not_panic() {
 
 #[test]
 fn piece_rows_of_matches_every_encoding() {
-    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
+    let stores = types_test::stores(types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[
+    let shape = types_test::test_shape(&[
         ("const_col", CellKind::Number),
         ("seq_col", CellKind::Number),
         ("ord_col", CellKind::Number),
@@ -231,15 +228,13 @@ fn piece_rows_of_matches_every_encoding() {
     );
 }
 
-use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
-
 #[test]
 fn room_scopes_stamps_and_per_piece_offsets() {
-    let probe = crate::tables::types_test::SpanProbe::default();
+    let probe = SpanProbe::default();
     check(
         &super::factory::new(
             Rc::new(WorkerRoom {
-                room_id: super::types::RoomId(17),
+                room_id: RoomId(17),
                 ..WorkerRoom::default()
             }),
             Clone::clone(&probe),
@@ -247,21 +242,14 @@ fn room_scopes_stamps_and_per_piece_offsets() {
         &probe,
     );
 }
-fn check(
-    service: &impl super::interface::WorkerRoomServicePort<Start = instrumentation::PointName>,
-    probe: &crate::tables::types_test::SpanProbe,
-) {
-    use crate::tables::concepts::packed_words::types::SequenceNumber;
-    use crate::tables::types::StorePoint;
-    use instrumentation::{MeasurementCount, count_literal, point_literal};
-    use ryo_table::table::types::MatchedRows;
+fn check(service: &impl WorkerRoomServicePort<Start = PointName>, probe: &SpanProbe) {
     assert_eq!(
         service.enter(StorePoint::ReaderMatching),
-        point_literal(b"store.reader.matching")
+        instrumentation::point_literal(b"store.reader.matching")
     );
-    let matches = point_literal(b"store.reader.matching");
+    let matches = instrumentation::point_literal(b"store.reader.matching");
     let expected_matches = Some((
-        point_literal(b"store.reader.matching"),
+        instrumentation::point_literal(b"store.reader.matching"),
         vec![MeasurementCount {
             name: count_literal(b"rows_out"),
             value: 3_u64.into(),
@@ -272,7 +260,7 @@ fn check(
     assert_eq!(probe.last(), expected_matches);
     let rows = service.enter(StorePoint::WriterGather);
     let expected_rows = Some((
-        point_literal(b"store.writer.gather"),
+        instrumentation::point_literal(b"store.writer.gather"),
         vec![
             MeasurementCount {
                 name: count_literal(b"rows_in"),
@@ -291,9 +279,9 @@ fn check(
     assert_eq!(service.next_stamp().seq, SequenceNumber(0));
     assert_eq!(service.next_packed_id().seq, SequenceNumber(1));
     assert_eq!(service.next_words_id().seq, SequenceNumber(2));
-    assert_eq!(service.share_room().room_id, super::types::RoomId(17));
+    assert_eq!(service.share_room().room_id, RoomId(17));
     assert_eq!(room.next_id.get(), SequenceNumber(3));
-    let shape = test_shape(&[("v", CellKind::Number)]);
+    let shape = types_test::test_shape(&[("v", CellKind::Number)]);
     assert_eq!(service.intern_shape(&shape), shape);
     assert_eq!(service.empty_packed(&shape).rows, RowCount::from(0));
     assert_eq!(service.take_key_scratch(), Vec::<CellWord>::new());

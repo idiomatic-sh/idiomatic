@@ -1,28 +1,20 @@
 //! Operations on `WorkerRoom` and `PieceBlock` postings via `RoomService`.
-
+use super::interface::WorkerRoomServicePort;
 use super::types::{
     BoundEdge, DistinctScratch, EmptyPackEntry, PieceBlock, PiecePostingBounds, Posting, RoomId,
     RoomStamp, WorkerRoom,
 };
-use crate::tables::concepts::packed_table::types::SchemaHash;
-use crate::tables::concepts::packed_table::types::{HomeFile, PackedId, PackedTable};
-use crate::tables::concepts::packed_words::types::PackedCell;
+use crate::tables::concepts::packed_table::types::{HomeFile, PackedId, PackedTable, SchemaHash};
 use crate::tables::concepts::packed_words::types::{
-    OriginId, SequenceNumber, StoredWords, Words, WordsId,
+    OriginId, PackedCell, SequenceNumber, StoredWords, Words, WordsId,
 };
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
-
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::MatchedRows;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellWord, Count, MatchedRows, RowCount, RowNumber};
 use std::cell::{OnceCell, RefMut};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 /// Threshold above which dead weak `PieceBlock` entries are pruned before growing the cache map.
@@ -33,8 +25,6 @@ impl Default for RoomId {
         Self(OriginId::default().0)
     }
 }
-
-use super::interface::WorkerRoomServicePort;
 
 /// Own the worker’s interned shapes, caches and scratch buffers.
 pub(super) struct WorkerRoomService<I>
@@ -138,7 +128,7 @@ where
     fn piece_block(&self, packed: &PackedTable) -> Rc<PieceBlock> {
         let packed_id = packed.id;
         let mut blocks = self.room.piece_blocks.borrow_mut();
-        if let Some(existing) = blocks.get(&packed_id).and_then(std::rc::Weak::upgrade) {
+        if let Some(existing) = blocks.get(&packed_id).and_then(Weak::upgrade) {
             debug_assert_eq!(
                 &existing.shape, &packed.shape,
                 "cached PieceBlock shape must match PackedTable with identical PackedId"

@@ -1,11 +1,14 @@
 //! The catalog contract.
-
+use super::types::{CatalogField, SourceLookup};
 use crate::catalog::types::{
     CatalogMembership, Class, Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef,
     NodeExtent, Relation, RelationLookup, RelationNotes, RowScope, TreeColumn, TreeCoverage,
     TreeReading,
 };
+use crate::description::interface::DescriptionServicePort;
 use crate::description::types::HostKind;
+use crate::terms::interface::TermsServicePort;
+use ryo_table::table::types::{CellKind, CellWord, Count};
 
 /// What a query and a plan read of each relation: names, columns, kinds, form, scope and keys. Every call is total
 /// and answers from compile-time data on the unit service `CatalogService`; read once per relation per load or binding.
@@ -19,7 +22,7 @@ pub trait Catalog {
     /// The relation a column belongs to.
     fn relation_of(&self, column: Column) -> Relation;
     /// The relation's number, its index in `all()`.
-    fn number_of(&self, relation: Relation) -> ryo_table::table::types::Count;
+    fn number_of(&self, relation: Relation) -> Count;
     /// The relation's columns in row order; a static slice, so no allocation per call.
     fn columns(&self, relation: Relation) -> &'static [Column];
     /// The column's name as rule text writes it.
@@ -27,9 +30,9 @@ pub trait Catalog {
     /// The column of `r` that `text` names, or `NotAColumn`.
     fn column_named(&self, relation: Relation, text: NameRef<'_>) -> ColumnLookup;
     /// The cell kind a column holds.
-    fn kind(&self, column: Column) -> ryo_table::table::types::CellKind;
+    fn kind(&self, column: Column) -> CellKind;
     /// The cell kinds of the relation's columns, in row order.
-    fn kinds(&self, relation: Relation) -> &'static [ryo_table::table::types::CellKind];
+    fn kinds(&self, relation: Relation) -> &'static [CellKind];
     /// How the relation's rows come about: read from the tree with its extent, or filled with its key and size.
     ///
     /// # Examples
@@ -126,19 +129,19 @@ pub trait Catalog {
     /// Static native eligibility for the plan. The file binding selects the provider.
     fn tree_reading(&self, relation: Relation) -> TreeReading;
     /// The table cell kind a host-declared column of kind `k` is stored as.
-    fn host_cell_kind(&self, kind: HostKind) -> ryo_table::table::types::CellKind;
+    fn host_cell_kind(&self, kind: HostKind) -> CellKind;
 }
 
 /// Catalog services used when binding declared and hosted schemas.
 pub trait ResolveCatalog {
     /// Resolve a name to its relation, scope and tree reading.
-    fn resolve(&self, name: NameRef<'_>) -> super::types::SourceLookup;
+    fn resolve(&self, name: NameRef<'_>) -> SourceLookup;
     /// Declared columns in schema order.
     fn declared_fields(&self, relation: Relation) -> &'static [Column];
     /// Resolve a column's spelling and storage kind.
-    fn field(&self, column: Column) -> super::types::CatalogField;
+    fn field(&self, column: Column) -> CatalogField;
     /// Map the public representation of a hosted cell to its storage kind.
-    fn host_kind(&self, kind: HostKind) -> ryo_table::table::types::CellKind;
+    fn host_kind(&self, kind: HostKind) -> CellKind;
 }
 
 /// One relation's declaration, sealed to this crate's items. Languages write rows through
@@ -152,7 +155,7 @@ where
     /// The relation's column enum, one unit variant per column.
     type Column: Copy;
     /// A row's cells as table words (`[CellWord; N]` on the stack).
-    type Words: AsRef<[ryo_table::table::types::CellWord]>;
+    type Words: AsRef<[CellWord]>;
     /// The relation's class.
     const CLASS: Class;
     /// Per file or per project.
@@ -174,17 +177,15 @@ where
     /// The relation this item declares.
     fn relation() -> Relation;
     /// The cell kinds in row order.
-    fn kinds() -> &'static [ryo_table::table::types::CellKind];
+    fn kinds() -> &'static [CellKind];
     /// The cell kind declared by this item for a typed column.
-    fn kind(&self, column: Self::Column) -> ryo_table::table::types::CellKind;
+    fn kind(&self, column: Self::Column) -> CellKind;
 }
 
 /// Select the readers used to bind declared schemas and closed vocabulary.
 pub trait CatalogServicePort: Catalog + ResolveCatalog {
     /// Describe the schema of a resolved source.
-    fn description(
-        &self,
-    ) -> impl crate::description::interface::DescriptionServicePort + Send + Sync + use<Self>;
+    fn description(&self) -> impl DescriptionServicePort + Send + Sync + use<Self>;
     /// Project closed vocabulary blocks for typed columns.
-    fn terms(&self) -> impl crate::terms::interface::TermsServicePort + Send + Sync + use<Self>;
+    fn terms(&self) -> impl TermsServicePort + Send + Sync + use<Self>;
 }

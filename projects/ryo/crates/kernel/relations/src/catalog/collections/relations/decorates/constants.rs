@@ -1,17 +1,15 @@
 //! Rule-language spellings of this relation and its columns.
-
 use super::item::Declaration;
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::constants;
 use crate::catalog::interface::RelationsItem;
-use crate::catalog::types::DecoratesColumn;
-use crate::catalog::types::{NameRef, wrap_name_ref};
+use crate::catalog::types::{DecoratesColumn, NameRef, Relation};
+use crate::catalog::{constants, types as catalog_types};
 
 /// Identity paired with this spelling in the catalog.
-pub(crate) const ID: crate::catalog::types::Relation = Declaration::ID;
+pub(crate) const ID: Relation = Declaration::ID;
 
 /// The relation spelling accepted in queries and printed in listings.
-pub(crate) const NAME: NameRef<'static> = wrap_name_ref("decorates");
+pub(crate) const NAME: NameRef<'static> = catalog_types::wrap_name_ref("decorates");
 
 /// The spelling of one typed column.
 pub(crate) const fn column_name(
@@ -22,7 +20,7 @@ pub(crate) const fn column_name(
         DecoratesColumn::Declaration => constants::DECLARATION,
         DecoratesColumn::Ordinal => constants::ORDINAL,
         DecoratesColumn::Target => constants::TARGET,
-        DecoratesColumn::Arguments => wrap_name_ref("arguments"),
+        DecoratesColumn::Arguments => catalog_types::wrap_name_ref("arguments"),
         DecoratesColumn::File => constants::FILE,
         DecoratesColumn::Span => constants::SPAN,
     }

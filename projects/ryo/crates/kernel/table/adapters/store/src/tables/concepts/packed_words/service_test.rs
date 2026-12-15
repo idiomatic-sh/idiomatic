@@ -1,21 +1,15 @@
 //! Unit tests for `packed_words` compact encodings, payload byte widths, and zero-copy transfer.
-
+use super::interface::PackedWordsServicePort;
 use super::types::Words;
 use crate::tables::concepts::packed_table::types::PackedTable;
-use crate::tables::concepts::packed_words::types::PackedCell;
-use crate::tables::concepts::packed_words::types::PackedPrefix;
+use crate::tables::concepts::packed_words::types::{PackedCell, PackedPrefix};
 use crate::tables::constants::NULL_WORD;
-use crate::tables::types_test::test_shape;
+use crate::tables::types_test;
 use instrumentation::Off;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::PackedColumn;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::{CellKind, CellWord, Count, PackedColumn, RowCount, RowNumber};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
@@ -95,9 +89,9 @@ fn discriminating_columns() -> [Vec<CellWord>; 6] {
 
 #[test]
 fn every_packed_form_reads_back_the_word_written() {
-    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
+    let stores = types_test::stores(types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[
+    let shape = types_test::test_shape(&[
         ("c_const", CellKind::Number),
         ("c_seq", CellKind::Number),
         ("c_byte", CellKind::Number),
@@ -244,7 +238,7 @@ fn out_of_range_reads_agree_with_null_padding() {
 fn compact_encoding_preserves_equal_cells() {
     check(&super::factory::new(Off));
 }
-fn check(service: &impl super::interface::PackedWordsServicePort) {
+fn check(service: &impl PackedWordsServicePort) {
     let key = CellWord::from(19_u64);
     assert_eq!(service.encode(&[key, key]), Words::Constant(key));
 }

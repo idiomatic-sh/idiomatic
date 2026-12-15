@@ -1,9 +1,6 @@
 //! Store measurement point, outcome, and count identifiers.
-
 use super::constants;
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use instrumentation::{self as timing, CountName, OutcomeName, PointName};
 
 /// The store's measuring points; each converts to its stable `store.<area>.<name>` identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,53 +76,83 @@ pub enum StorePoint {
 impl From<StorePoint> for PointName {
     fn from(point: StorePoint) -> Self {
         match point {
-            StorePoint::TableOwned => const { point_literal(constants::POINT_TABLE_OWNED) },
-            StorePoint::PackSlice => const { point_literal(constants::POINT_PACK_SLICE) },
+            StorePoint::TableOwned => const { timing::point_literal(constants::POINT_TABLE_OWNED) },
+            StorePoint::PackSlice => const { timing::point_literal(constants::POINT_PACK_SLICE) },
             StorePoint::AnswerReaderOpen => {
-                const { point_literal(constants::POINT_ANSWER_READER_OPEN) }
+                const { timing::point_literal(constants::POINT_ANSWER_READER_OPEN) }
             }
             StorePoint::AnswerWriterOpen => {
-                const { point_literal(constants::POINT_ANSWER_WRITER_OPEN) }
+                const { timing::point_literal(constants::POINT_ANSWER_WRITER_OPEN) }
             }
-            StorePoint::PackedOpen => const { point_literal(constants::POINT_PACKED_OPEN) },
-            StorePoint::ReaderOpen => const { point_literal(constants::POINT_READER_OPEN) },
-            StorePoint::ReaderMatching => const { point_literal(constants::POINT_READER_MATCHING) },
-            StorePoint::FactoryWorker => const { point_literal(constants::POINT_FACTORY_WORKER) },
-            StorePoint::TablesPrepare => const { point_literal(constants::POINT_TABLES_PREPARE) },
-            StorePoint::TablesWrite => const { point_literal(constants::POINT_TABLES_WRITE) },
+            StorePoint::PackedOpen => const { timing::point_literal(constants::POINT_PACKED_OPEN) },
+            StorePoint::ReaderOpen => const { timing::point_literal(constants::POINT_READER_OPEN) },
+            StorePoint::ReaderMatching => {
+                const { timing::point_literal(constants::POINT_READER_MATCHING) }
+            }
+            StorePoint::FactoryWorker => {
+                const { timing::point_literal(constants::POINT_FACTORY_WORKER) }
+            }
+            StorePoint::TablesPrepare => {
+                const { timing::point_literal(constants::POINT_TABLES_PREPARE) }
+            }
+            StorePoint::TablesWrite => {
+                const { timing::point_literal(constants::POINT_TABLES_WRITE) }
+            }
             StorePoint::TablesWriteRetained => {
-                const { point_literal(constants::POINT_TABLES_WRITE_RETAINED) }
+                const { timing::point_literal(constants::POINT_TABLES_WRITE_RETAINED) }
             }
             StorePoint::TablesWriteFilled => {
-                const { point_literal(constants::POINT_TABLES_WRITE_FILLED) }
+                const { timing::point_literal(constants::POINT_TABLES_WRITE_FILLED) }
             }
-            StorePoint::TablesDistinct => const { point_literal(constants::POINT_TABLES_DISTINCT) },
-            StorePoint::TablesRelease => const { point_literal(constants::POINT_TABLES_RELEASE) },
-            StorePoint::TablesPack => const { point_literal(constants::POINT_TABLES_PACK) },
-            StorePoint::TablesRenumber => const { point_literal(constants::POINT_TABLES_RENUMBER) },
+            StorePoint::TablesDistinct => {
+                const { timing::point_literal(constants::POINT_TABLES_DISTINCT) }
+            }
+            StorePoint::TablesRelease => {
+                const { timing::point_literal(constants::POINT_TABLES_RELEASE) }
+            }
+            StorePoint::TablesPack => const { timing::point_literal(constants::POINT_TABLES_PACK) },
+            StorePoint::TablesRenumber => {
+                const { timing::point_literal(constants::POINT_TABLES_RENUMBER) }
+            }
             StorePoint::TablesPopulation => {
-                const { point_literal(constants::POINT_TABLES_POPULATION) }
+                const { timing::point_literal(constants::POINT_TABLES_POPULATION) }
             }
-            StorePoint::TablesAnswers => const { point_literal(constants::POINT_TABLES_ANSWERS) },
+            StorePoint::TablesAnswers => {
+                const { timing::point_literal(constants::POINT_TABLES_ANSWERS) }
+            }
             StorePoint::ReaderTranslate => {
-                const { point_literal(constants::POINT_READER_TRANSLATE) }
+                const { timing::point_literal(constants::POINT_READER_TRANSLATE) }
             }
-            StorePoint::ReaderIndex => const { point_literal(constants::POINT_READER_INDEX) },
+            StorePoint::ReaderIndex => {
+                const { timing::point_literal(constants::POINT_READER_INDEX) }
+            }
             StorePoint::PopulationPostings => {
-                const { point_literal(constants::POINT_POPULATION_POSTINGS) }
+                const { timing::point_literal(constants::POINT_POPULATION_POSTINGS) }
             }
-            StorePoint::PopulationFull => const { point_literal(constants::POINT_POPULATION_FULL) },
-            StorePoint::WriterColumn => const { point_literal(constants::POINT_WRITER_COLUMN) },
-            StorePoint::WriterGather => const { point_literal(constants::POINT_WRITER_GATHER) },
-            StorePoint::WriterAppend => const { point_literal(constants::POINT_WRITER_APPEND) },
-            StorePoint::WriterFinish => const { point_literal(constants::POINT_WRITER_FINISH) },
-            StorePoint::FillTake => const { point_literal(constants::POINT_FILL_TAKE) },
-            StorePoint::FillColumn => const { point_literal(constants::POINT_FILL_COLUMN) },
-            StorePoint::PoolTake => const { point_literal(constants::POINT_POOL_TAKE) },
-            StorePoint::PoolShare => const { point_literal(constants::POINT_POOL_SHARE) },
-            StorePoint::PoolList => const { point_literal(constants::POINT_POOL_LIST) },
-            StorePoint::PoolGive => const { point_literal(constants::POINT_POOL_GIVE) },
-            StorePoint::TablesFilled => const { point_literal(constants::POINT_TABLES_FILLED) },
+            StorePoint::PopulationFull => {
+                const { timing::point_literal(constants::POINT_POPULATION_FULL) }
+            }
+            StorePoint::WriterColumn => {
+                const { timing::point_literal(constants::POINT_WRITER_COLUMN) }
+            }
+            StorePoint::WriterGather => {
+                const { timing::point_literal(constants::POINT_WRITER_GATHER) }
+            }
+            StorePoint::WriterAppend => {
+                const { timing::point_literal(constants::POINT_WRITER_APPEND) }
+            }
+            StorePoint::WriterFinish => {
+                const { timing::point_literal(constants::POINT_WRITER_FINISH) }
+            }
+            StorePoint::FillTake => const { timing::point_literal(constants::POINT_FILL_TAKE) },
+            StorePoint::FillColumn => const { timing::point_literal(constants::POINT_FILL_COLUMN) },
+            StorePoint::PoolTake => const { timing::point_literal(constants::POINT_POOL_TAKE) },
+            StorePoint::PoolShare => const { timing::point_literal(constants::POINT_POOL_SHARE) },
+            StorePoint::PoolList => const { timing::point_literal(constants::POINT_POOL_LIST) },
+            StorePoint::PoolGive => const { timing::point_literal(constants::POINT_POOL_GIVE) },
+            StorePoint::TablesFilled => {
+                const { timing::point_literal(constants::POINT_TABLES_FILLED) }
+            }
         }
     }
 }
@@ -142,8 +169,8 @@ pub(crate) enum StoreOutcome {
 impl From<StoreOutcome> for OutcomeName {
     fn from(outcome: StoreOutcome) -> Self {
         match outcome {
-            StoreOutcome::Ok => const { outcome_literal(constants::OUTCOME_OK) },
-            StoreOutcome::Refused => const { outcome_literal(constants::OUTCOME_REFUSED) },
+            StoreOutcome::Ok => const { timing::outcome_literal(constants::OUTCOME_OK) },
+            StoreOutcome::Refused => const { timing::outcome_literal(constants::OUTCOME_REFUSED) },
         }
     }
 }
@@ -160,8 +187,8 @@ pub(crate) enum StoreCount {
 impl From<StoreCount> for CountName {
     fn from(count: StoreCount) -> Self {
         match count {
-            StoreCount::RowsIn => const { count_literal(constants::COUNT_ROWS_IN) },
-            StoreCount::RowsOut => const { count_literal(constants::COUNT_ROWS_OUT) },
+            StoreCount::RowsIn => const { timing::count_literal(constants::COUNT_ROWS_IN) },
+            StoreCount::RowsOut => const { timing::count_literal(constants::COUNT_ROWS_OUT) },
         }
     }
 }

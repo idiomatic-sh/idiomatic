@@ -1,10 +1,12 @@
 //! Collision-safe classes of structurally equal parsed expressions.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::ExpressionShape;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::ExpressionShape;
+impl RelationDeclaration for Declaration {
+    type Item = ExpressionShape;
 }
 
 /// Declare structural identity without exposing hashes or parser-library types.

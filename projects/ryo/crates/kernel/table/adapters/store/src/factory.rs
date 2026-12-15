@@ -1,5 +1,10 @@
 //! Compose a worker-local graph for each worker share.
 use crate::tables;
+use crate::tables::concepts::packed_table::types::PackedTable;
+use crate::tables::concepts::prepared_shape::types::PreparedShape;
+use crate::tables::concepts::store::interface::{ColumnStorage, Operations};
+use crate::tables::concepts::worker_room::types::WorkerRoom;
+use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
 use crate::tables::concepts::{
     answer_rows, distinct, kept_indexes, packed_table, packed_words, population, prepared_shape,
     store, worker_column, worker_reader, worker_room, worker_table, worker_writer,
@@ -10,8 +15,11 @@ use ryo_table::row_key::interface::RowKeyServicePort;
 use ryo_table::row_lookup::interface::RowLookupServicePort;
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::tables::interface::TablesServicePort;
+use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::cell::RefCell;
 use std::rc::Rc;
+
 /// Bind the run’s pool, row grouping, index builder, word translator and recording kit.
 ///
 /// # Worker isolation
@@ -181,27 +189,25 @@ pub(crate) fn bind(
     table: impl TableServicePort,
     kit: impl Instruments,
 ) -> impl TablesServicePort<
-    Store = impl ryo_table::worker_tables::interface::WorkerTablesServicePort<
-        Packed = packed_table::types::PackedTable,
-        Prepared = prepared_shape::types::PreparedShape,
-        Table = worker_table::interface::WorkerTable<
-            impl worker_table::interface::WorkerTableServicePort,
-        >,
+    Store = impl WorkerTablesServicePort<
+        Packed = PackedTable,
+        Prepared = PreparedShape,
+        Table = WorkerTable<impl WorkerTableServicePort>,
     >,
 > + Clone
 + Send {
     let instruments = kit.clone();
     let inspect_kit = kit.clone();
-    let inspect = move |block: &packed_table::types::PackedTable| {
+    let inspect = move |block: &PackedTable| {
         tables::concepts::packed_reader::factory::new(block, &inspect_kit)
     };
     let worker_reader = inspect.clone();
     tables::factory::new(
-        move |share: ryo_table::tables::types::WorkerShare| {
+        move |share: WorkerShare| {
             let guard = pool.share(share);
-            let room = Rc::new(worker_room::types::WorkerRoom::default());
+            let room = Rc::new(WorkerRoom::default());
             let rooms = Rc::new(worker_room::factory::new(Rc::clone(&room), kit.clone()));
-            let storage = store::interface::ColumnStorage {
+            let storage = ColumnStorage {
                 encoder: packed_words::factory::new(kit.clone()),
                 receiver: packed_table::factory::new(
                     Rc::clone(&rooms),
@@ -249,7 +255,7 @@ pub(crate) fn bind(
             store::factory::new(
                 context,
                 kit.clone(),
-                store::interface::Operations {
+                Operations {
                     distinct,
                     shapes,
                     readers,

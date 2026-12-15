@@ -1,10 +1,12 @@
 //! The edges between the basic blocks of the control flow graphs of a file's functions.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::FlowEdge;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::FlowEdge;
+impl RelationDeclaration for Declaration {
+    type Item = FlowEdge;
 }
 
 /// The declaration of `flow-edge`.

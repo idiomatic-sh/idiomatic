@@ -1,24 +1,20 @@
 //! `WriterService`, `TableWriteServicePort`, `TableFillServicePort`, and validated-fill construction for `WorkerWriter` and `FillWriter`.
-
+use super::interface::WorkerWriterServicePort;
 use super::types::{FillerParts, RetentionMode, ValidatedFill, WriteState};
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_column::types::ColumnCache;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
-use crate::tables::concepts::worker_table::interface::WorkerTable;
-use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
+use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
 use crate::tables::concepts::worker_table::types::FilledInner;
 use crate::tables::types::{StoreOutcome, StorePoint};
 use instrumentation::Instruments;
 use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
 use ryo_table::column_pool::types::PoolColumns;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
-
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::RowCount;
+use ryo_table::table::types::{CellWord, Count, RowCount};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use std::cell::OnceCell;
@@ -318,8 +314,6 @@ impl<C: WorkerTableServicePort> ValidatedFill<C> {
         Self { inner, context }
     }
 }
-
-use super::interface::WorkerWriterServicePort;
 
 /// Open pooled, retained and provider-owned table writers.
 pub(super) struct WorkerWriterService<C, I>

@@ -1,17 +1,15 @@
 //! Rule-language spellings of this relation and its columns.
-
 use super::item::Declaration;
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::constants;
 use crate::catalog::interface::RelationsItem;
-use crate::catalog::types::TypeBoundColumn;
-use crate::catalog::types::{NameRef, wrap_name_ref};
+use crate::catalog::types::{NameRef, Relation, TypeBoundColumn};
+use crate::catalog::{constants, types as catalog_types};
 
 /// Identity paired with this spelling in the catalog.
-pub(crate) const ID: crate::catalog::types::Relation = Declaration::ID;
+pub(crate) const ID: Relation = Declaration::ID;
 
 /// The relation spelling accepted in queries and printed in listings.
-pub(crate) const NAME: NameRef<'static> = wrap_name_ref("type-bound");
+pub(crate) const NAME: NameRef<'static> = catalog_types::wrap_name_ref("type-bound");
 
 /// The spelling of one typed column.
 pub(crate) const fn column_name(
@@ -20,8 +18,8 @@ pub(crate) const fn column_name(
     match column {
         TypeBoundColumn::Occurrence => constants::OCCURRENCE,
         TypeBoundColumn::Owner => constants::OWNER,
-        TypeBoundColumn::Param => wrap_name_ref("param"),
-        TypeBoundColumn::Bound => wrap_name_ref("bound"),
+        TypeBoundColumn::Param => catalog_types::wrap_name_ref("param"),
+        TypeBoundColumn::Bound => catalog_types::wrap_name_ref("bound"),
         TypeBoundColumn::File => constants::FILE,
         TypeBoundColumn::Span => constants::SPAN,
     }

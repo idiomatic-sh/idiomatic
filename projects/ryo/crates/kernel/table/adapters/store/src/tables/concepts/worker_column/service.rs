@@ -1,27 +1,21 @@
 //! `ColumnReadServicePort` implementation and `ColumnService` lent-column translation.
-
-use super::types::{ColumnCache, ColumnCursor, ReadAsks};
-use crate::tables::concepts::packed_words::types::PackedCell;
-use crate::tables::concepts::packed_words::types::PackedPrefix;
+use super::interface::WorkerColumnServicePort;
+use super::types::{ColumnCache, ColumnCursor, NodeWord, ReadAsks};
+use crate::tables::concepts::packed_words::types::{PackedCell, PackedPrefix};
 use crate::tables::concepts::worker_room::types::PieceBlock;
 use crate::tables::constants::{
     CELL_TRANSLATE_FACTOR, COLUMN_TRANSLATE_FACTOR, NODE_LOW_MASK, NULL, NULL_WORD,
 };
 use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
-
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
-use ryo_table::table::types::WordMap;
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber, WordMap,
+};
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
-use super::types::NodeWord;
 /// A `Copy` column cursor matched once per column for repeated row reads.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ColumnReader<'c>(pub(super) ColumnCursor<'c>);
@@ -120,8 +114,6 @@ fn cursor_at(cursor: ColumnCursor<'_>, row: RowNumber) -> CellWord {
         ColumnCursor::Empty => NULL_WORD,
     }
 }
-
-use super::interface::WorkerColumnServicePort;
 
 /// Read and lazily translate borrowed provider data.
 pub(super) struct WorkerColumnService<I>
@@ -297,16 +289,16 @@ impl ColumnReadServicePort for ColumnReader<'_> {
     }
 
     #[inline]
-    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+    fn direct_slice(&self) -> DirectSlice<'_> {
         match self.0 {
             ColumnCursor::Owned(slice) | ColumnCursor::Numbers(slice) => {
-                ryo_table::table::types::DirectSlice::Contiguous(slice)
+                DirectSlice::Contiguous(slice)
             }
             ColumnCursor::Nodes(_)
             | ColumnCursor::Words(_, _)
             | ColumnCursor::Packed(_, _)
             | ColumnCursor::Population { .. }
-            | ColumnCursor::Empty => ryo_table::table::types::DirectSlice::Translated,
+            | ColumnCursor::Empty => DirectSlice::Translated,
         }
     }
 }

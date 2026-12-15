@@ -1,5 +1,7 @@
 //! Check the schema and the two trailing columns independently.
 use super::super::answer_rows::types::LocatedAnswer;
+use super::interface::AnswerReaderServicePort;
+use instrumentation::Off;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::types::{AnswerLocation, CellKind, CellWord, Count, Half, RowCount};
 
@@ -13,13 +15,9 @@ fn reads_located_answers() {
             column: 13.into(),
         },
     };
-    check(&super::factory::new(
-        shape,
-        Box::new([entry]),
-        &instrumentation::Off,
-    ));
+    check(&super::factory::new(shape, Box::new([entry]), &Off));
 }
-fn check(service: &(impl super::interface::AnswerReaderServicePort + StoredReadServicePort)) {
+fn check(service: &(impl AnswerReaderServicePort + StoredReadServicePort)) {
     assert_eq!(
         service.shape(),
         &crate::tables::types_test::test_shape(&[("key", CellKind::Symbol)])

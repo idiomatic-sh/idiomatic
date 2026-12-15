@@ -1,22 +1,21 @@
 //! Pinned store capture, worker setup and independent row verification.
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayError};
-
+use instrumentation::Instruments;
+use ryo_replay::{Capture, Counterexample, OperationId, OracleChecks, Preparation, ReplayError};
+use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::errors::TableError;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::PackedColumn;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
-use ryo_table::table::types::ShapeColumn;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, PackedColumn, RowCount, RowNumber, ShapeColumn,
+};
+use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort;
 use ryo_table::tables::types::WorkerShare;
-
-use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use std::collections::BTreeMap;
 
 /// Worker created by the caller's selected factory.
 type Worker<F> = <F as TablesServicePort>::Store;
@@ -217,7 +216,7 @@ pub(crate) fn verify_file_rows<R>(
 /// Return ordered row lists for the requested keys, preserving repeated and missing probes.
 pub(crate) fn postings<R>(reader: &R, probes: &[CellWord]) -> Vec<Vec<RowNumber>>
 where
-    R: ryo_table::table_read::interface::TableReadServicePort,
+    R: TableReadServicePort,
 {
     probes
         .iter()
@@ -261,7 +260,7 @@ where
     let (mut store, original) = table;
     store.release(original);
     let step = store.prepare(&file_word_shape());
-    let mut all_keys = std::collections::BTreeMap::<u64, Vec<u32>>::new();
+    let mut all_keys = BTreeMap::<u64, Vec<u32>>::new();
     for (row, &key) in (0_u32..).zip(&source.1) {
         all_keys.entry(key).or_default().push(row);
     }
@@ -280,11 +279,6 @@ where
         expected: (source.1, replies),
     })
 }
-
-use instrumentation::Instruments;
-use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::tables::interface::TablesServicePort;
 
 /// Keep these timings independent of a particular production pooling policy.
 pub(crate) fn stores(kit: impl Instruments) -> impl TablesServicePort + Clone + Send {
@@ -341,7 +335,7 @@ pub(crate) struct IndexPrepared<F: TablesServicePort> {
     pub(crate) probes: Vec<CellWord>,
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for TablesExpected {
+impl<Owner: ?Sized> Counterexample<Owner> for TablesExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
         self.distinct_keys ^= 1;
         Ok(())

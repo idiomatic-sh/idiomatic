@@ -1,16 +1,15 @@
 //! Write real tree edges through a typed caller and report a token-kind partial.
-use super::catalog::{check_length, edges, lines, verdict};
+use super::catalog;
 use instrumentation::Instruments;
-use ryo_relations::{
-    CellsService,
-    catalog::interface::RelationsItem as _,
-    catalog::types::{SyntaxChild, SyntaxChildRow},
-    cells::interface::Cells as _,
-    cells::types::FileId,
-    row_writer::interface::Rows,
-    row_writer::types::{Missing, ReportText},
-};
+use ryo_relations::CellsService;
+use ryo_relations::catalog::interface::RelationsItem as _;
+use ryo_relations::catalog::types::{SyntaxChild, SyntaxChildRow};
+use ryo_relations::cells::interface::Cells as _;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+
 /// Stable row kind used for the independent partial-row check.
 const TOKEN: &str = "token";
 /// A consumer that retains only the emitted records, outside the production crate.
@@ -50,8 +49,8 @@ impl<I: Instruments> ReplayCase<I> for RowWriterReplay {
         capture: &Capture,
         _kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let edges = edges(capture)?;
-        check_length(capture, <Self as ReplayCase<I>>::OPERATION, edges.len())?;
+        let edges = catalog::edges(capture)?;
+        catalog::check_length(capture, <Self as ReplayCase<I>>::OPERATION, edges.len())?;
         let file = FileId::from(13);
         let rows = edges
             .iter()
@@ -63,7 +62,7 @@ impl<I: Instruments> ReplayCase<I> for RowWriterReplay {
                 file,
             })
             .collect();
-        let expected = lines(capture, "row-words.capture")?
+        let expected = catalog::lines(capture, "row-words.capture")?
             .map(|line| {
                 let words = line
                     .split('\t')
@@ -78,7 +77,7 @@ impl<I: Instruments> ReplayCase<I> for RowWriterReplay {
                 })
             })
             .collect::<Result<Vec<[u64; 5]>, _>>()?;
-        check_length(capture, <Self as ReplayCase<I>>::OPERATION, expected.len())?;
+        catalog::check_length(capture, <Self as ReplayCase<I>>::OPERATION, expected.len())?;
         let sink = Sink {
             words: Vec::with_capacity(edges.len()),
             reports: Vec::with_capacity(1),
@@ -101,8 +100,8 @@ impl<I: Instruments> ReplayCase<I> for RowWriterReplay {
     where
         Self::Prepared: 'a,
     {
-        verdict(checks, "ordered-tree-edges", &actual.words == expected);
-        verdict(
+        catalog::verdict(checks, "ordered-tree-edges", &actual.words == expected);
+        catalog::verdict(
             checks,
             "typed-partial-kind",
             actual.reports == [Missing::Kind("token".into())],

@@ -1,10 +1,12 @@
 //! The `syntax_error` relation: a diagnostic of the parser, kept beside the recovered tree.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::SyntaxError;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::SyntaxError;
+impl RelationDeclaration for Declaration {
+    type Item = SyntaxError;
 }
 
 /// The declaration of `syntax_error`: its columns, named once, handed to the macro that makes of them what a relation is.

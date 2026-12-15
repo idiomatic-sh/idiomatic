@@ -1,10 +1,12 @@
 //! Typed source-carrier expression parse outcomes.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::LiteralExpressionParse;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::LiteralExpressionParse;
+impl RelationDeclaration for Declaration {
+    type Item = LiteralExpressionParse;
 }
 
 /// Declare the source carrier, dialect and syntactic outcome columns.

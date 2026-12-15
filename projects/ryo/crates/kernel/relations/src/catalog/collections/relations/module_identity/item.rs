@@ -1,10 +1,12 @@
 //! A source file's language-defined importable module path, established by project context.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::ModuleIdentity;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::ModuleIdentity;
+impl RelationDeclaration for Declaration {
+    type Item = ModuleIdentity;
 }
 
 /// Declare the module identity row and its real source-file key.

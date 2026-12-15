@@ -1,9 +1,8 @@
 //! Project typed rows into encoded batches.
-
 use crate::catalog::types::Relation;
 use crate::row_writer::interface::RowWriter;
-use crate::row_writer::types::ReportScope;
-use crate::row_writer::types::{Missing, ReportText};
+use crate::row_writer::types::{Missing, ReportScope, ReportText};
+use ryo_table::table::types::CellWord;
 
 /// A buffered sequence of admitted rows and partial reports.
 pub trait TypedBatch {
@@ -14,7 +13,7 @@ pub trait TypedBatch {
 /// Destination for encoded relation rows and their partial reports.
 pub trait EncodedRows {
     /// Consume one row's words before the row buffer is reused.
-    fn words(&mut self, relation: Relation, words: &[ryo_table::table::types::CellWord]);
+    fn words(&mut self, relation: Relation, words: &[CellWord]);
     /// Preserve the reported scope and any affected file.
     fn report(
         &mut self,

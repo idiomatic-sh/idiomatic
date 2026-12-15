@@ -1,22 +1,23 @@
 //! The actual sequence of table-schema requests during frozen Django analysis.
-use instrumentation::Instruments;
-use ryo_relations::{
-    CatalogService,
-    catalog::interface::Catalog as _,
-    catalog::types::{Column, Relation, RelationLookup},
+use divan::Bencher;
+use instrumentation::{Instruments, Off};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::{Catalog as _, ResolveCatalog};
+use ryo_relations::catalog::types::{Column, Relation, RelationLookup, SourceLookup};
+use ryo_relations::description::types::HostKind;
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::str::Lines;
 
 /// Directory holding the standard four-corpus catalog fixtures.
 pub(crate) fn subject_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/catalog")
 }
 /// Decode one authenticated payload as newline-delimited records.
-pub(crate) fn lines<'a>(
-    capture: &'a Capture,
-    path: &str,
-) -> Result<std::str::Lines<'a>, ReplayError> {
+pub(crate) fn lines<'a>(capture: &'a Capture, path: &str) -> Result<Lines<'a>, ReplayError> {
     str::from_utf8(capture.file(path)?)
         .map(str::lines)
         .map_err(|error| ReplayError::new(error.to_string()))
@@ -144,7 +145,7 @@ pub(crate) fn all_columns() -> Vec<Column> {
         .collect()
 }
 /// Price one `Catalog::name` per logical input.
-pub(crate) fn catalog_name(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn catalog_name(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = CatalogService.all();
     let workload = scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -155,7 +156,7 @@ pub(crate) fn catalog_name(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Catalog::columns` per logical input.
-pub(crate) fn catalog_columns(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn catalog_columns(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = CatalogService.all();
     let workload = scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -166,7 +167,7 @@ pub(crate) fn catalog_columns(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Catalog::kinds` per logical input.
-pub(crate) fn catalog_kinds(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn catalog_kinds(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = CatalogService.all();
     let workload = scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -177,7 +178,7 @@ pub(crate) fn catalog_kinds(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Catalog::number_of` per logical input.
-pub(crate) fn catalog_number_of(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn catalog_number_of(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = CatalogService.all();
     let workload = scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -188,7 +189,7 @@ pub(crate) fn catalog_number_of(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Catalog::all` per logical input.
-pub(crate) fn catalog_all(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn catalog_all(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = [()];
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -199,7 +200,7 @@ pub(crate) fn catalog_all(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Catalog::column_name` per logical input.
-pub(crate) fn catalog_column_name(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn catalog_column_name(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = all_columns();
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -210,7 +211,7 @@ pub(crate) fn catalog_column_name(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Catalog::relation_of` per logical input.
-pub(crate) fn catalog_relation_of(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn catalog_relation_of(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = all_columns();
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -221,7 +222,7 @@ pub(crate) fn catalog_relation_of(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Catalog::kind` per logical input.
-pub(crate) fn catalog_kind(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn catalog_kind(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = all_columns();
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -232,7 +233,7 @@ pub(crate) fn catalog_kind(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Catalog::relation_named` per logical input.
-pub(crate) fn catalog_relation_named(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn catalog_relation_named(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = CatalogService
         .all()
         .iter()
@@ -248,7 +249,7 @@ pub(crate) fn catalog_relation_named(bencher: divan::Bencher<'_, '_>, size: u32)
     });
 }
 /// Price one `Catalog::column_named` per logical input.
-pub(crate) fn catalog_column_named(bencher: divan::Bencher<'_, '_>, size: u32) {
+pub(crate) fn catalog_column_named(bencher: Bencher<'_, '_>, size: u32) {
     let inputs = CatalogService
         .all()
         .iter()
@@ -269,14 +270,10 @@ pub(crate) fn catalog_column_named(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 /// Price one `Catalog::host_cell_kind` per logical input.
-pub(crate) fn catalog_host_cell_kind(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let inputs = [
-        ryo_relations::description::types::HostKind::File,
-        ryo_relations::description::types::HostKind::Number,
-        ryo_relations::description::types::HostKind::Text,
-    ];
+pub(crate) fn catalog_host_cell_kind(bencher: Bencher<'_, '_>, size: u32) {
+    let inputs = [HostKind::File, HostKind::Number, HostKind::Text];
     // Verify the query-facing view against each hosted kind before timing the catalog.
-    let reader = ryo_relations::factory::new(instrumentation::Off);
+    let reader = ryo_relations::factory::new(Off);
     for kind in inputs {
         assert_eq!(
             reader.host_kind(kind),
@@ -301,7 +298,7 @@ pub(crate) struct Scheduled<T> {
     /// All ordered requests for one native block.
     block: Vec<T>,
     /// Number of complete traversals at the selected size.
-    repetitions: std::ops::Range<u32>,
+    repetitions: Range<u32>,
 }
 impl<T> Scheduled<T> {
     /// Walk one precomputed input sequence without generating inputs in the measured loop.
@@ -330,10 +327,6 @@ where
         repetitions: 0..count / u32::from(BASE_INPUTS),
     }
 }
-
-use ryo_relations::catalog::interface::ResolveCatalog;
-use ryo_relations::catalog::types::SourceLookup;
-use ryo_replay::RecordingKit;
 
 /// Resolve the requested relation, scope and tree reading.
 pub(crate) struct ResolveReplay;

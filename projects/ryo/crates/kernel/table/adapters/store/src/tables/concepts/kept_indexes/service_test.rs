@@ -1,18 +1,19 @@
 //! Unit tests for lazy per-column index caching, `IndexSpare` reuse, and population materialization.
-
+use super::interface::KeptIndexesServicePort;
+use super::types::KeptIndexes;
 use crate::tables::concepts::worker_table::types::TableStorage;
 use crate::tables::types::StorePoint;
-use crate::tables::types_test::{test_node, test_shape};
-use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use crate::tables::types_test;
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
-use ryo_table::row_lookup::types::IndexKey;
+use ryo_table::row_lookup::interface::RowLookupServicePort;
+use ryo_table::row_lookup::types::{ColumnIndex, IndexKey, IndexSpare};
+use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::PackedColumn;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, MatchedRows, PackedColumn, RowCount, RowNumber,
+};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_fill::interface::TableFillServicePort as _;
 use ryo_table::table_read::interface::TableReadServicePort as _;
@@ -20,6 +21,7 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -63,12 +65,9 @@ impl Instruments for PointCounter {
 #[test]
 fn an_index_is_built_once_per_column_and_kept() {
     let kit = PointCounter::default();
-    let stores = crate::tables::types_test::stores(
-        crate::tables::types_test::pool::new(kit.clone()),
-        kit.clone(),
-    );
+    let stores = types_test::stores(types_test::pool::new(kit.clone()), kit.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[("k", CellKind::Number), ("v", CellKind::Number)]);
+    let shape = types_test::test_shape(&[("k", CellKind::Number), ("v", CellKind::Number)]);
     let prepared = store.prepare(&shape);
 
     let mut writer = store.write(&prepared, RowCount::from(4));
@@ -101,7 +100,7 @@ fn an_index_is_built_once_per_column_and_kept() {
     // Dropping both handles returns the index buffers to the worker lookup.
     store.release(cloned);
     store.release(table);
-    let index_service = crate::tables::types_test::indexes();
+    let index_service = types_test::indexes();
     let kept_direct = index_service.new_kept(Count::from(1));
     let direct_index = index_service
         .get_or_build(&kept_direct, ColumnNumber::from(0), {
@@ -116,10 +115,14 @@ fn an_index_is_built_once_per_column_and_kept() {
     );
 
     // Inspect private translation cache on a filled Node table: unprobed empty, installed once at threshold.
-    let node_shape = test_shape(&[("n", CellKind::Node)]);
+    let node_shape = types_test::test_shape(&[("n", CellKind::Node)]);
     let node_prep = store.prepare(&node_shape);
     let mut filler = store.write_filled(&node_prep);
-    filler.column((0_u64..8).map(|row| test_node(2, row)).collect());
+    filler.column(
+        (0_u64..8)
+            .map(|row| types_test::test_node(2, row))
+            .collect(),
+    );
     let validated = match filler.filled() {
         Ok(slot) => slot,
         Err(error) => panic!("filled failed: {error:?}"),
@@ -151,33 +154,23 @@ fn an_index_is_built_once_per_column_and_kept() {
     assert_eq!(kit.enters(StorePoint::PopulationFull), 0);
     let _r1 = store
         .read(&pop)
-        .rows_of(ColumnNumber::from(0), test_node(2, 0));
+        .rows_of(ColumnNumber::from(0), types_test::test_node(2, 0));
     assert_eq!(kit.enters(StorePoint::PopulationFull), 1);
     let _r2 = store
         .read(&pop)
-        .rows_of(ColumnNumber::from(0), test_node(2, 1));
+        .rows_of(ColumnNumber::from(0), types_test::test_node(2, 1));
     assert_eq!(kit.enters(StorePoint::PopulationFull), 1);
 }
 
-use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
-
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;
-
 #[test]
 fn cached_postings_are_released_for_reuse() {
-    use ryo_table::table::interface::TableServicePort as _;
-    let lookup = crate::tables::types_test::table().row_lookup();
-    check(&super::factory::new(
-        std::cell::RefCell::new(lookup),
-        instrumentation::Off,
-    ));
+    let lookup = types_test::table().row_lookup();
+    check(&super::factory::new(RefCell::new(lookup), Off));
 }
 
-fn check(service: &impl super::interface::KeptIndexesServicePort) {
-    use ryo_table::row_lookup::interface::RowLookupServicePort as _;
-    use ryo_table::table::interface::TableServicePort as _;
+fn check(service: &impl KeptIndexesServicePort) {
     let mut kept = service.new_kept(2.into());
-    let recycled = super::types::KeptIndexes {
+    let recycled = KeptIndexes {
         slots: vec![std::cell::OnceCell::new(), std::cell::OnceCell::new()],
     };
     assert_eq!(service.new_kept(2.into()), recycled);
@@ -186,9 +179,7 @@ fn check(service: &impl super::interface::KeptIndexesServicePort) {
         service.get_or_build(&kept, 2.into(), keys.into_iter()),
         None
     );
-    let expected = crate::tables::types_test::table()
-        .row_lookup()
-        .build(keys.into_iter());
+    let expected = types_test::table().row_lookup().build(keys.into_iter());
     assert_eq!(
         service.get_or_build(&kept, 1.into(), keys.into_iter()),
         Some(&expected)
@@ -204,12 +195,6 @@ fn check(service: &impl super::interface::KeptIndexesServicePort) {
     service.recycle(&mut kept);
     assert_eq!(kept, recycled);
 }
-
-use ryo_table::row_lookup::{
-    interface::RowLookupServicePort,
-    types::{ColumnIndex, IndexSpare},
-};
-use ryo_table::table::types::MatchedRows;
 
 /// Run the real worker lookup, observing retained capacity after each release.
 #[derive(Clone)]
@@ -249,23 +234,21 @@ impl<L: RowLookupServicePort> RowLookupServicePort for ObservedLookup<L> {
 
 #[test]
 fn each_storage_owner_returns_its_postings_once_on_final_release() {
-    use instrumentation::Off;
-    use ryo_table::table::interface::TableServicePort as _;
-    let services = crate::tables::types_test::table();
+    let services = types_test::table();
     let returns = Arc::new(Mutex::new(Vec::new()));
     let lookup = ObservedLookup {
         lookup: services.clone().row_lookup(),
         returns: Arc::clone(&returns),
     };
     let factory = crate::factory::new(
-        crate::tables::types_test::pool::new(Off),
+        types_test::pool::new(Off),
         services.clone().row_key(),
         lookup,
         services,
         Off,
     );
     let mut worker = factory.worker(WorkerShare(1.into()));
-    let shape = worker.prepare(&test_shape(&[("k", CellKind::Number)]));
+    let shape = worker.prepare(&types_test::test_shape(&[("k", CellKind::Number)]));
     let keys = [1_u64, 2, 1, 3].map(CellWord::from);
     let expected = [RowNumber::from(0), RowNumber::from(2)];
     let history = || returns.lock().expect("return history").clone();

@@ -1,11 +1,16 @@
 //! Encode and decode the typed table cells.
-
-use super::types::{FileBytes, IntegerBytes};
+use super::interface::EncodeRow;
+use super::types::{EncodingPoint, FileBytes, IntegerBytes, PlaceNumber, WorkerNumber};
+use crate::catalog::interface::RelationsItem;
+use crate::catalog::types::CatalogMembership;
 use crate::cells::interface::Cells;
-use crate::cells::types::{FileId, Flag, Integer, Locatedness, NodeId, Value};
-
+use crate::cells::types::{FileId, Flag, Integer, Locatedness, Name, NodeId, Value};
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use instrumentation::{Instruments, PointName};
 use ryo_table::table::types::{ByteSpan, CellKind, CellWord, Half, Offset, Position};
 use ryo_tree::tree_read::types::ChildOrdinal;
+use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
 
 /// The stateless codec for stored values and source locations.
 #[derive(Clone, Copy, Debug, Default)]
@@ -105,52 +110,51 @@ pub const fn integer_from_le_bytes(bytes: IntegerBytes) -> Integer {
     super::types::wrap_integer(i64::from_le_bytes(bytes))
 }
 
-impl PartialEq for crate::cells::types::Name {
+impl PartialEq for Name {
     fn eq(&self, other: &Self) -> bool {
         let (left, right) = (self.hash, other.hash);
         left == right
     }
 }
 
-impl Eq for crate::cells::types::Name {}
+impl Eq for Name {}
 
-impl PartialOrd for crate::cells::types::Name {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+impl PartialOrd for Name {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl Ord for crate::cells::types::Name {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+impl Ord for Name {
+    fn cmp(&self, other: &Self) -> Ordering {
         let (left, right) = (self.hash, other.hash);
         left.cmp(&right)
     }
 }
 
-impl std::hash::Hash for crate::cells::types::Name {
+impl Hash for Name {
     fn hash<H>(&self, state: &mut H)
     where
-        H: std::hash::Hasher,
+        H: Hasher,
     {
         let hash = self.hash;
         hash.hash(state);
     }
 }
 
-impl core::fmt::Display for Integer {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(&i64::from(*self), f)
+impl Display for Integer {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(&i64::from(*self), f)
     }
 }
 
-impl core::fmt::Display for Flag {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(&matches!(self, Self::Raised), f)
+impl Display for Flag {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(&matches!(self, Self::Raised), f)
     }
 }
 
-use super::types::EncodingPoint;
-impl From<EncodingPoint> for instrumentation::PointName {
+impl From<EncodingPoint> for PointName {
     fn from(point: EncodingPoint) -> Self {
         Self::from(<&'static str>::from(point))
     }
@@ -163,31 +167,31 @@ pub struct RowEncoder<I> {
     instruments: I,
 }
 
-impl<I: instrumentation::Instruments> RowEncoder<I> {
+impl<I: Instruments> RowEncoder<I> {
     /// Bind the worker's instruments once for its rows.
     pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: instrumentation::Instruments> super::interface::EncodeRow for RowEncoder<I> {
+impl<I: Instruments> EncodeRow for RowEncoder<I> {
     #[inline]
     fn encode_row<R>(&self, row: R::Row) -> R::Words
     where
-        R: crate::catalog::interface::RelationsItem,
-        crate::catalog::types::CatalogMembership: From<[R; 0]>,
+        R: RelationsItem,
+        CatalogMembership: From<[R; 0]>,
     {
         self.instruments
             .measure(EncodingPoint::Row.into(), || R::words(row))
     }
 }
 
-impl<C: Cells> super::interface::EncodeRow for C {
+impl<C: Cells> EncodeRow for C {
     #[inline]
     fn encode_row<R>(&self, row: R::Row) -> R::Words
     where
-        R: crate::catalog::interface::RelationsItem,
-        crate::catalog::types::CatalogMembership: From<[R; 0]>,
+        R: RelationsItem,
+        CatalogMembership: From<[R; 0]>,
     {
         R::words(row)
     }
@@ -198,12 +202,12 @@ impl NodeId {
     pub const DIAGNOSTIC_BASE: Position = Position(0x8000_0000_u32);
 }
 
-impl super::types::PlaceNumber {
+impl PlaceNumber {
     /// High bit of the place of a derived name.
     pub const CROSS_PLACE: Self = super::types::wrap_place_number(1 << 31);
 }
 
-impl super::types::WorkerNumber {
+impl WorkerNumber {
     /// Project worker that owns derived names.
     pub const CROSS_FILE: Self = super::types::wrap_worker_number(u32::MAX);
 }

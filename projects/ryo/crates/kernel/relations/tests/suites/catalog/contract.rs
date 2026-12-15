@@ -1,10 +1,19 @@
 //! Compare each public answer with the independent reference response.
-use ryo_relations::{
-    CatalogService, DescriptionService, catalog::interface::Catalog as _,
-    catalog::types::RelationLookup, description::interface::Description as _,
+use instrumentation::Off;
+use ryo_relations::catalog::interface::{Catalog as _, CatalogServicePort as _};
+use ryo_relations::catalog::types::RelationLookup;
+use ryo_relations::description::interface::Description as _;
+use ryo_relations::terms::interface::{Term, Terms as _, TermsServicePort as _};
+use ryo_relations::terms::types::{
+    DeclarationKind, DeclarationKindIter, DeclaredTerm, DependencyKind, DependencyKindIter,
+    DependencyOrigin, DependencyOriginIter, MappingKind, MappingKindIter, ParameterKind,
+    ParameterKindIter, SymbolMeaning, ValueKind, ValueKindIter, Wordness,
 };
+use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{Capture, ReplayError};
+use std::iter::FusedIterator;
 use std::path::Path;
+use strum::IntoEnumIterator;
 
 #[test]
 fn captured_catalog_columns_match() -> Result<(), ReplayError> {
@@ -55,12 +64,6 @@ fn captured_catalog_columns_match() -> Result<(), ReplayError> {
 /// These bounds are part of the public vocabulary used by external language crates.
 #[test]
 fn closed_vocabularies_iterate_both_ways_and_lend_their_static_names() {
-    use ryo_relations::terms::types::{
-        DeclarationKind, DependencyKind, DependencyOrigin, MappingKind, ParameterKind, ValueKind,
-    };
-    use std::iter::FusedIterator;
-    use strum::IntoEnumIterator;
-
     fn vocabulary<T, Iter>()
     where
         T: IntoEnumIterator<Iterator = Iter>,
@@ -75,35 +78,23 @@ fn closed_vocabularies_iterate_both_ways_and_lend_their_static_names() {
         );
         assert!(forward.into_iter().rev().eq(reverse));
     }
-    vocabulary::<DeclarationKind, ryo_relations::terms::types::DeclarationKindIter>();
-    vocabulary::<DependencyKind, ryo_relations::terms::types::DependencyKindIter>();
-    vocabulary::<DependencyOrigin, ryo_relations::terms::types::DependencyOriginIter>();
-    vocabulary::<MappingKind, ryo_relations::terms::types::MappingKindIter>();
-    vocabulary::<ParameterKind, ryo_relations::terms::types::ParameterKindIter>();
-    vocabulary::<ValueKind, ryo_relations::terms::types::ValueKindIter>();
+    vocabulary::<DeclarationKind, DeclarationKindIter>();
+    vocabulary::<DependencyKind, DependencyKindIter>();
+    vocabulary::<DependencyOrigin, DependencyOriginIter>();
+    vocabulary::<MappingKind, MappingKindIter>();
+    vocabulary::<ParameterKind, ParameterKindIter>();
+    vocabulary::<ValueKind, ValueKindIter>();
 }
 
 /// Every declared wire word agrees with the frozen build-139 ID and spelling and its enrolled vocabulary.
 #[test]
 fn all_declared_words_round_trip_through_their_original_blocks() {
-    use ryo_relations::{
-        TermsService,
-        terms::interface::{Term, Terms as _},
-        terms::types::{
-            DeclarationKind, DeclaredTerm, DependencyKind, DependencyOrigin, MappingKind,
-            ParameterKind, SymbolMeaning, ValueKind, Wordness,
-        },
-    };
-    use strum::IntoEnumIterator;
-
     fn check_block<T>(base: u32, declared: &mut impl Iterator<Item = DeclaredTerm>)
     where
         T: Term + IntoEnumIterator,
         &'static str: From<T>,
     {
-        use ryo_relations::catalog::interface::CatalogServicePort as _;
-        use ryo_relations::terms::interface::TermsServicePort as _;
-        let mut spellings = ryo_relations::factory::new(instrumentation::Off)
+        let mut spellings = ryo_relations::factory::new(Off)
             .terms()
             .words_of(T::BLOCK)
             .into_iter();

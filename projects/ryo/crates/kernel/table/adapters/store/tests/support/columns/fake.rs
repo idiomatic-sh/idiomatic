@@ -1,12 +1,14 @@
 //! Single stack of spare buffers for store tests. There are no size classes or worker registry.
-use instrumentation::{Instruments, MeasurementCount, count_literal, point_literal};
-use ryo_table::column_pool::{interface::ColumnPoolServicePort, types::PoolColumns};
+use instrumentation::{Instruments, MeasurementCount};
+use ryo_table::column_pool::interface::ColumnPoolServicePort;
+use ryo_table::column_pool::types::PoolColumns;
 use ryo_table::table::types::{CellWord, Count, RowCount};
 use ryo_table::tables::types::WorkerShare;
-use std::sync::{Arc, Mutex};
+use std::fmt::{Debug, Formatter, Result as FmtResult};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Create a pool whose calls are visible to the store's recorder.
-pub(crate) fn new(kit: impl Instruments) -> impl ColumnPoolServicePort + Eq + std::fmt::Debug {
+pub(crate) fn new(kit: impl Instruments) -> impl ColumnPoolServicePort + Eq + Debug {
     Stack {
         kit,
         spare: Arc::default(),
@@ -30,8 +32,8 @@ impl<I> PartialEq for Stack<I> {
 }
 impl<I> Eq for Stack<I> {}
 
-impl<I> std::fmt::Debug for Stack<I> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<I> Debug for Stack<I> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct("Stack")
             .field("spare", &Arc::as_ptr(&self.spare))
             .finish_non_exhaustive()
@@ -42,11 +44,11 @@ impl<I> std::fmt::Debug for Stack<I> {
 fn counts(input: usize, output: usize) -> [MeasurementCount; 2] {
     [
         MeasurementCount {
-            name: count_literal(b"rows_in"),
+            name: instrumentation::count_literal(b"rows_in"),
             value: u64::try_from(input).unwrap_or(u64::MAX).into(),
         },
         MeasurementCount {
-            name: count_literal(b"rows_out"),
+            name: instrumentation::count_literal(b"rows_out"),
             value: u64::try_from(output).unwrap_or(u64::MAX).into(),
         },
     ]
@@ -55,7 +57,9 @@ fn counts(input: usize, output: usize) -> [MeasurementCount; 2] {
 impl<I: Instruments> ColumnPoolServicePort for Stack<I> {
     type Share = Count;
     fn share(&self, share: WorkerShare) -> Count {
-        let start = self.kit.enter(point_literal(b"store.pool.share"));
+        let start = self
+            .kit
+            .enter(instrumentation::point_literal(b"store.pool.share"));
         let workers = usize::from(share.0).max(1);
         let limit = (1_usize << 22_u32) / workers;
         self.kit.leave(start, &counts(workers, limit));
@@ -65,18 +69,19 @@ impl<I: Instruments> ColumnPoolServicePort for Stack<I> {
         self.clone()
     }
     fn list(&self, columns: Count) -> PoolColumns {
-        let start = self.kit.enter(point_literal(b"store.pool.list"));
+        let start = self
+            .kit
+            .enter(instrumentation::point_literal(b"store.pool.list"));
         let batch = PoolColumns(Vec::with_capacity(usize::from(columns)));
         self.kit
             .leave(start, &counts(usize::from(columns), batch.0.capacity()));
         batch
     }
     fn take(&self, room: RowCount, columns: Count, into: &mut PoolColumns) {
-        let start = self.kit.enter(point_literal(b"store.pool.take"));
-        let mut spare = self
-            .spare
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let start = self
+            .kit
+            .enter(instrumentation::point_literal(b"store.pool.take"));
+        let mut spare = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
         for _ in 0..usize::from(columns) {
             let mut col = spare.pop().unwrap_or_default();
             col.clear();
@@ -87,7 +92,9 @@ impl<I: Instruments> ColumnPoolServicePort for Stack<I> {
             .leave(start, &counts(usize::from(room), usize::from(columns)));
     }
     fn take_retained(&self, room: RowCount, columns: Count, into: &mut PoolColumns) -> Count {
-        let start = self.kit.enter(point_literal(b"store.pool.take"));
+        let start = self
+            .kit
+            .enter(instrumentation::point_literal(b"store.pool.take"));
         let n = usize::from(columns);
         into.0
             .extend(std::iter::repeat_with(|| Vec::with_capacity(usize::from(room))).take(n));
@@ -101,11 +108,13 @@ impl<I: Instruments> ColumnPoolServicePort for Stack<I> {
         if columns.0.is_empty() {
             return;
         }
-        let start = self.kit.enter(point_literal(b"store.pool.give"));
+        let start = self
+            .kit
+            .enter(instrumentation::point_literal(b"store.pool.give"));
         let values = counts(columns.0.len(), columns.0.iter().map(Vec::capacity).sum());
         self.spare
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .extend(columns.0);
         self.kit.leave(start, &values);
     }

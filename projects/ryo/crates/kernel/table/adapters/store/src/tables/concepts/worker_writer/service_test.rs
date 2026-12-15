@@ -1,30 +1,33 @@
 //! Unit tests for `FillWriter` spare reclamation across failed and successful fills.
-
+use super::super::prepared_shape::interface::PreparedShapeServicePort as _;
 use super::super::worker_reader::interface::WorkerReaderServicePort as _;
+use super::super::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use super::super::worker_table::types::TableStorage;
+use super::interface::WorkerWriterServicePort;
+use super::service::{FillWriter, WorkerWriter};
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::types_test::test_shape;
+use crate::tables::types_test;
+use crate::tables::types_test::WorkerLocal as _;
 use instrumentation::Off;
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use std::marker::PhantomData;
 use std::rc::Rc;
 
 #[test]
 fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
-    let pool = crate::tables::types_test::pool::new(Off);
-    let stores = crate::tables::types_test::stores(pool.clone(), Off);
+    let pool = types_test::pool::new(Off);
+    let stores = types_test::stores(pool.clone(), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
+    let shape = types_test::test_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
     let prepared = store.prepare(&shape);
 
     // 1. First successful file fill produces columns whose backing returns to `prepared.spare` on drop.
@@ -48,7 +51,7 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
     // 2. A malformed fill refused by `filled` drops its own submitted columns and automatically
     //    returns its unused available spares back to the bounded column pool.
     let room = Rc::new(WorkerRoom::default());
-    let writers = super::factory::new(crate::tables::types_test::context(pool.clone(), room), Off);
+    let writers = super::factory::new(types_test::context(pool.clone(), room), Off);
     let mut bad_fill = writers.open_filler(&prepared);
     bad_fill.column(vec![CellWord::from(99_u64)]);
     let refused = bad_fill.filled();
@@ -86,10 +89,10 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
 
 #[test]
 fn write_take_column_reuses_pre_acquired_buffer_and_returns_displaced() {
-    let pool = crate::tables::types_test::pool::new(Off);
-    let stores = crate::tables::types_test::stores(pool.clone(), Off);
+    let pool = types_test::pool::new(Off);
+    let stores = types_test::stores(pool.clone(), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
+    let shape = types_test::test_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
     let prepared = store.prepare(&shape);
 
     // Prewarm pool with two 64-word buffers and verify write -> take -> column keeps them intact.
@@ -133,34 +136,25 @@ fn write_take_column_reuses_pre_acquired_buffer_and_returns_displaced() {
     drop(third);
 }
 
-use crate::tables::concepts::worker_writer::interface::WorkerWriterServicePort as _;
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;
-
 #[test]
 fn each_open_mode_preserves_the_supplied_cells() {
-    let context = crate::tables::types_test::context(
-        crate::tables::types_test::pool::new(Off),
-        Rc::default(),
-    );
+    let context = types_test::context(types_test::pool::new(Off), Rc::default());
     check_isolation(context.as_ref());
     check(&super::factory::new(context, Off));
 }
 fn check_isolation<C>(_: &C)
 where
-    C: super::super::worker_table::interface::WorkerTableServicePort,
+    C: WorkerTableServicePort,
 {
-    use crate::tables::types_test::WorkerLocal as _;
-    use std::marker::PhantomData;
-    PhantomData::<super::service::WorkerWriter<C>>.require_local();
-    PhantomData::<super::service::FillWriter<C>>.require_local();
+    PhantomData::<WorkerWriter<C>>.require_local();
+    PhantomData::<FillWriter<C>>.require_local();
 }
 
-fn check<C>(service: &impl super::interface::WorkerWriterServicePort<C>)
+fn check<C>(service: &impl WorkerWriterServicePort<C>)
 where
-    C: super::super::worker_table::interface::WorkerTableServicePort<Kit = Off>,
+    C: WorkerTableServicePort<Kit = Off>,
 {
-    use super::super::prepared_shape::interface::PreparedShapeServicePort as _;
-    let shape = test_shape(&[("key", CellKind::Number)]);
+    let shape = types_test::test_shape(&[("key", CellKind::Number)]);
     let shapes = super::super::prepared_shape::factory::new(Off);
     let prepared = shapes.open(&shape);
     let reader = super::super::worker_reader::factory::new::<C, _>(Off);
@@ -234,7 +228,7 @@ where
     let mut single_fill = service.open_filler(&prepared);
     single_fill.column(submitted);
     assert_eq!(single_fill.filled().map(|table| table.inner.rows), Ok(one));
-    let pair = test_shape(&[("left", CellKind::Number), ("right", CellKind::Number)]);
+    let pair = types_test::test_shape(&[("left", CellKind::Number), ("right", CellKind::Number)]);
     let two_columns = shapes.open(&pair);
     let mut balanced = service.open_filler(&two_columns);
     balanced.column(vec![single_word]);
@@ -259,14 +253,10 @@ where
     );
 }
 
-fn assert_single_column<C>(
-    table: &super::super::worker_table::interface::WorkerTable<C>,
-    word: CellWord,
-    retained: Count,
-) where
-    C: super::super::worker_table::interface::WorkerTableServicePort,
+fn assert_single_column<C>(table: &WorkerTable<C>, word: CellWord, retained: Count)
+where
+    C: WorkerTableServicePort,
 {
-    use super::super::worker_table::types::TableStorage;
     let inner = table.inner.as_ref().expect("published table");
     let TableStorage::Owned(data) = &inner.storage else {
         panic!("expected owned columns")
@@ -277,14 +267,9 @@ fn assert_single_column<C>(
 
 #[test]
 fn mixed_commands_append_to_the_same_batch_in_order() {
-    use super::super::prepared_shape::interface::PreparedShapeServicePort as _;
-    use super::super::worker_table::types::TableStorage;
-    let context = crate::tables::types_test::context(
-        crate::tables::types_test::pool::new(Off),
-        Rc::default(),
-    );
+    let context = types_test::context(types_test::pool::new(Off), Rc::default());
     let service = super::factory::new(context, Off);
-    let shape = test_shape(&[("key", CellKind::Number)]);
+    let shape = types_test::test_shape(&[("key", CellKind::Number)]);
     let prepared = super::super::prepared_shape::factory::new(Off).open(&shape);
     let mut pooled = service.open_pooled(&prepared, 3.into());
     pooled.row(&[1_u64.into()]);
@@ -307,13 +292,9 @@ fn mixed_commands_append_to_the_same_batch_in_order() {
 
 #[test]
 fn provider_recovers_the_abandoned_pooled_buffer() {
-    use super::super::prepared_shape::interface::PreparedShapeServicePort as _;
-    let context = crate::tables::types_test::context(
-        crate::tables::types_test::pool::new(Off),
-        Rc::default(),
-    );
+    let context = types_test::context(types_test::pool::new(Off), Rc::default());
     let service = super::factory::new(context, Off);
-    let shape = test_shape(&[("key", CellKind::Number)]);
+    let shape = types_test::test_shape(&[("key", CellKind::Number)]);
     let prepared = super::super::prepared_shape::factory::new(Off).open(&shape);
     // A fresh provider writer must recover the buffer from an abandoned write.
     drop(service.open_pooled(&prepared, 17.into()));

@@ -1,6 +1,7 @@
 //! Open a reader on published answer rows.
 use super::super::answer_rows::types::LocatedAnswer;
 use super::interface::AnswerReaderServicePort;
+use super::service::AnswerReaderService;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::Shape;
@@ -14,5 +15,5 @@ pub(crate) fn new<I>(
 where
     I: Instruments,
 {
-    super::service::AnswerReaderService::new(shape, rows, kit)
+    AnswerReaderService::new(shape, rows, kit)
 }

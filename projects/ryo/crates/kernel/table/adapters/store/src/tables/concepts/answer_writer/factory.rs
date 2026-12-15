@@ -1,6 +1,7 @@
 //! Bind the publisher when opening the answer writer.
 use super::super::answer_rows::types::LocatedAnswer;
 use super::interface::AnswerWriterServicePort;
+use super::service::AnswerWriterService;
 use instrumentation::Instruments;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowCount;
@@ -18,5 +19,5 @@ where
     F: FnOnce(Shape, Box<[LocatedAnswer]>) -> R,
     R: Send + Sync + 'static,
 {
-    super::service::AnswerWriterService::new(shape, room, publish, kit)
+    AnswerWriterService::new(shape, room, publish, kit)
 }

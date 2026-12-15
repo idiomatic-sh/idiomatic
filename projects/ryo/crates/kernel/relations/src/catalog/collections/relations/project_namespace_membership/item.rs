@@ -1,10 +1,12 @@
 //! Observed project entry kinds for the dotted prefixes of an absolute import.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::ProjectNamespaceMembership;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::ProjectNamespaceMembership;
+impl RelationDeclaration for Declaration {
+    type Item = ProjectNamespaceMembership;
 }
 
 #[macro_export]

@@ -1,9 +1,20 @@
 //! Form regression cases.
-use crate::{
-    CatalogService,
-    catalog::interface::Catalog as _,
-    catalog::types::{Expansions, NodeExtent, Relation, TreeCoverage},
+use super::service::FormService;
+use crate::CatalogService;
+use crate::catalog::interface::Catalog as _;
+use crate::catalog::types::{
+    Expansions, FactForm, FilesystemLineCountRow, NodeExtent, Relation, TreeCoverage,
 };
+use crate::cells::service::RowEncoder;
+use crate::cells::types::FileId;
+use crate::form::interface::{EncodedRows, ProjectRows as _, TypedBatch};
+use crate::row_writer::interface::{ReportDelivery, RowWriter, Rows};
+use crate::row_writer::service::RowWriterService;
+use crate::row_writer::types::{Missing, ReportScope, ReportText};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_table::table::types::CellWord;
+use std::cell::RefCell;
 
 #[test]
 fn embedded_coverage_depends_on_language_expansions() {
@@ -28,11 +39,6 @@ fn embedded_coverage_depends_on_language_expansions() {
 /// Each item's declared form determines its two effective coverage answers.
 #[test]
 fn own_tree_coverage_matches_every_declared_form_and_expansion() {
-    use crate::{
-        CatalogService,
-        catalog::interface::Catalog as _,
-        catalog::types::{Expansions, FactForm, NodeExtent, TreeCoverage},
-    };
     for &relation in CatalogService.all() {
         for expansions in [Expansions::Included, Expansions::Excluded] {
             let expected = match CatalogService.fact_form(relation) {
@@ -53,28 +59,15 @@ fn own_tree_coverage_matches_every_declared_form_and_expansion() {
 
 #[test]
 fn relation_row_checks_reject_reordering_extra_cells_and_short_rows() {
-    let expected = [1_u64, 2].map(ryo_table::table::types::CellWord::from);
+    let expected = [1_u64, 2].map(CellWord::from);
     crate::cases::words(&expected, &expected);
     for invalid in [vec![2_u64, 1], vec![1, 2, 3], vec![1]] {
-        let observed = invalid
-            .into_iter()
-            .map(ryo_table::table::types::CellWord::from)
-            .collect::<Vec<_>>();
+        let observed = invalid.into_iter().map(CellWord::from).collect::<Vec<_>>();
         let _failure = std::panic::catch_unwind(|| crate::cases::words(&observed, &expected))
             .expect_err("must reject a different cell sequence");
     }
 }
 
-use super::service::FormService;
-use crate::catalog::types::FilesystemLineCountRow;
-use crate::cells::service::RowEncoder;
-use crate::form::interface::{EncodedRows, ProjectRows as _, TypedBatch};
-use crate::row_writer::types::ReportScope;
-use crate::{
-    cells::types::FileId,
-    row_writer::interface::{RowWriter, Rows},
-    row_writer::types::{Missing, ReportText},
-};
 struct Batch;
 impl TypedBatch for Batch {
     fn drain(&mut self, out: &mut impl RowWriter) {
@@ -102,7 +95,7 @@ impl TypedBatch for Batch {
 #[derive(Default)]
 struct Sink(Vec<String>);
 impl EncodedRows for Sink {
-    fn words(&mut self, relation: Relation, words: &[ryo_table::table::types::CellWord]) {
+    fn words(&mut self, relation: Relation, words: &[CellWord]) {
         assert_eq!(relation, Relation::FilesystemLineCount);
         self.0.push(format!(
             "{:?}",
@@ -133,10 +126,10 @@ impl EncodedRows for Sink {
 
 #[test]
 fn typed_batches_preserve_partial_scope_and_row_order() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let projector = FormService::new(
         RowEncoder::new(kit.clone()),
-        crate::row_writer::service::RowWriterService::new(kit.clone()),
+        RowWriterService::new(kit.clone()),
         kit.clone(),
     );
     let mut sink = Sink::default();
@@ -154,9 +147,9 @@ fn typed_batches_preserve_partial_scope_and_row_order() {
     assert_eq!(points["relations.form.project"].calls, 1);
 }
 
-struct ObservedDelivery<'a>(&'a std::cell::RefCell<Vec<ReportScope>>);
+struct ObservedDelivery<'a>(&'a RefCell<Vec<ReportScope>>);
 
-impl crate::row_writer::interface::ReportDelivery for ObservedDelivery<'_> {
+impl ReportDelivery for ObservedDelivery<'_> {
     fn deliver<R>(
         &self,
         out: &mut impl Rows<R>,
@@ -174,8 +167,8 @@ impl crate::row_writer::interface::ReportDelivery for ObservedDelivery<'_> {
 
 #[test]
 fn projection_uses_the_selected_delivery_for_both_report_scopes() {
-    let scopes = std::cell::RefCell::default();
-    let kit = instrumentation::Off;
+    let scopes = RefCell::default();
+    let kit = Off;
     let projector = FormService::new(RowEncoder::new(kit), ObservedDelivery(&scopes), kit);
     let mut sink = Sink::default();
     projector.project_rows(&mut Batch, &mut sink);

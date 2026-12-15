@@ -1,4 +1,6 @@
 //! The contract and number blocks shared by the closed term vocabularies.
+use ryo_table::table::types::NameText;
+use ryo_tree::tree_read::types::ChildOrdinal;
 
 /// Where each closed set's words begin among the numbers a name can have: a word is a name that
 /// no file has to write down, so it is found by its number.
@@ -26,9 +28,9 @@ pub trait Term: Copy {
     /// The block of numbers the set's words are in.
     const BLOCK: WordBlock;
     /// The word's number within its set.
-    fn number(self) -> ryo_tree::tree_read::types::ChildOrdinal;
+    fn number(self) -> ChildOrdinal;
     /// The word as text, for where it leaves the engine.
-    fn text(self) -> ryo_table::table::types::NameText<'static>;
+    fn text(self) -> NameText<'static>;
 }
 
 /// Projection of a closed vocabulary requested by a query.
@@ -61,10 +63,7 @@ pub(crate) enum VocabularyPoint {
 pub(crate) trait VocabularyProjectionServicePort {
     /// Collect the lazy iterator at the declaring vocabulary's measurement point.
     #[track_caller]
-    fn project<V>(
-        &self,
-        words: impl Iterator<Item = ryo_table::table::types::NameText<'static>>,
-    ) -> Vec<ryo_table::table::types::NameText<'static>>
+    fn project<V>(&self, words: impl Iterator<Item = NameText<'static>>) -> Vec<NameText<'static>>
     where
         V: VocabulariesItem;
 }
@@ -80,12 +79,9 @@ pub(crate) trait VocabulariesItem {
     /// Measurement identified by this vocabulary’s own wire declaration.
     const POINT: VocabularyPoint;
     /// Look up a single ordinal without collecting the block.
-    fn spelling_at(
-        &self,
-        number: ryo_tree::tree_read::types::ChildOrdinal,
-    ) -> Option<ryo_table::table::types::NameText<'static>>;
+    fn spelling_at(&self, number: ChildOrdinal) -> Option<NameText<'static>>;
     /// Collect every declared spelling in wire order.
-    fn ordered_words(&self) -> Vec<ryo_table::table::types::NameText<'static>>;
+    fn ordered_words(&self) -> Vec<NameText<'static>>;
 }
 
 /// Keep the numeric encoder and static spelling decoder on the same wire ordinals.

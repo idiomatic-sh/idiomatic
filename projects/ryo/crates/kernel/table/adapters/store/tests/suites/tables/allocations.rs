@@ -1,8 +1,7 @@
 //! Store allocations checks.
-use crate::shape_builder::make_shape;
-use crate::{blocks, bytes, live_bytes};
-use instrumentation::Instruments;
-use instrumentation::Off;
+use crate::shape_builder;
+use dhat::Profiler;
+use instrumentation::{Instruments, Off};
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
@@ -10,12 +9,7 @@ use ryo_table::pack_tables::interface::PackTablesServicePort as _;
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::PackedColumn;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::{CellKind, CellWord, Count, PackedColumn, RowCount, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_fill::interface::TableFillServicePort as _;
 use ryo_table::table_read::interface::TableReadServicePort as _;
@@ -55,8 +49,8 @@ fn assert_prefix_append_adopts_tails<S>(store: &mut S)
 where
     S: WorkerTablesServicePort,
 {
-    let one_shape = make_shape(&[("a", CellKind::Number)]);
-    let three_shape = make_shape(&[
+    let one_shape = shape_builder::make_shape(&[("a", CellKind::Number)]);
+    let three_shape = shape_builder::make_shape(&[
         ("a", CellKind::Number),
         ("b", CellKind::Number),
         ("c", CellKind::Number),
@@ -82,13 +76,13 @@ where
         u64::try_from(second_tail.capacity() * size_of::<CellWord>()).expect("bytes");
 
     let reader = store.read(&src);
-    let bytes_before = bytes();
+    let bytes_before = crate::bytes();
     let mut wide_w = store.write_prefix(&prep_three, reader.width(), reader.rows());
     wide_w.append(columns(&reader), reader.rows());
     TableWriteServicePort::column(&mut wide_w, first_tail);
     TableWriteServicePort::column(&mut wide_w, second_tail);
     let wide = wide_w.finish();
-    let allocated_bytes = bytes() - bytes_before;
+    let allocated_bytes = crate::bytes() - bytes_before;
 
     assert!(
         allocated_bytes < first_tail_bytes + second_tail_bytes,
@@ -118,7 +112,7 @@ fn assert_metadata_only_assembly_and_prepare<S>(store: &mut S)
 where
     S: WorkerTablesServicePort,
 {
-    let pop_shape = make_shape(&[("file", CellKind::File), ("n", CellKind::Number)]);
+    let pop_shape = shape_builder::make_shape(&[("file", CellKind::File), ("n", CellKind::Number)]);
     let pop_prep = store.prepare(&pop_shape);
     let build_pair = |worker: &mut S, count: usize| {
         let mut pieces = Vec::new();
@@ -153,13 +147,16 @@ where
     };
     store.release(warm_pop);
 
-    let small_blocks_start = blocks();
-    let small_bytes_start = bytes();
+    let small_blocks_start = crate::blocks();
+    let small_bytes_start = crate::bytes();
     let small_pop = match store.population(&pop_prep, &[&small_pieces[0], &small_pieces[1]]) {
         Ok(pop) => pop,
         Err(error) => panic!("small pop failed: {error:?}"),
     };
-    let small_delta = (blocks() - small_blocks_start, bytes() - small_bytes_start);
+    let small_delta = (
+        crate::blocks() - small_blocks_start,
+        crate::bytes() - small_bytes_start,
+    );
     store.release(small_pop);
 
     let warm_large = match store.population(&pop_prep, &[&large_pieces[0], &large_pieces[1]]) {
@@ -168,13 +165,16 @@ where
     };
     store.release(warm_large);
 
-    let large_blocks_start = blocks();
-    let large_bytes_start = bytes();
+    let large_blocks_start = crate::blocks();
+    let large_bytes_start = crate::bytes();
     let large_pop = match store.population(&pop_prep, &[&large_pieces[0], &large_pieces[1]]) {
         Ok(pop) => pop,
         Err(error) => panic!("large pop failed: {error:?}"),
     };
-    let large_delta = (blocks() - large_blocks_start, bytes() - large_bytes_start);
+    let large_delta = (
+        crate::blocks() - large_blocks_start,
+        crate::bytes() - large_bytes_start,
+    );
     store.release(large_pop);
     assert_eq!(small_delta, large_delta);
 
@@ -185,27 +185,30 @@ where
         .iter()
         .map(|name| (name.as_str(), CellKind::Number))
         .collect::<Vec<_>>();
-    let shape_2 = make_shape(&columns[..2]);
-    let shape_200 = make_shape(&columns);
-    let narrow_blocks = blocks();
-    let narrow_bytes = bytes();
+    let shape_2 = shape_builder::make_shape(&columns[..2]);
+    let shape_200 = shape_builder::make_shape(&columns);
+    let narrow_blocks = crate::blocks();
+    let narrow_bytes = crate::bytes();
     let p2 = store.prepare(&shape_2);
-    let narrow_delta = (blocks() - narrow_blocks, bytes() - narrow_bytes);
+    let narrow_delta = (
+        crate::blocks() - narrow_blocks,
+        crate::bytes() - narrow_bytes,
+    );
 
-    let wide_blocks = blocks();
-    let wide_bytes = bytes();
+    let wide_blocks = crate::blocks();
+    let wide_bytes = crate::bytes();
     let p200 = store.prepare(&shape_200);
-    let wide_delta = (blocks() - wide_blocks, bytes() - wide_bytes);
+    let wide_delta = (crate::blocks() - wide_blocks, crate::bytes() - wide_bytes);
     assert_eq!(narrow_delta, wide_delta);
     drop((p2, p200));
 }
 
 /// Read empty and populated pieces through the selected worker.
 fn assert_populations(workers: usize) {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = Profiler::builder().testing().build();
     let stores = stores(crate::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(workers)));
-    let shape = make_shape(&[("file", CellKind::File), ("val", CellKind::Number)]);
+    let shape = shape_builder::make_shape(&[("file", CellKind::File), ("val", CellKind::Number)]);
     let prepared = store.prepare(&shape);
 
     let empty_pop = match store.population(&prepared, &[]) {
@@ -270,10 +273,10 @@ fn assert_populations(workers: usize) {
 
 /// Reading a population must borrow its source words.
 fn assert_borrowed_words(workers: usize) {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = Profiler::builder().testing().build();
     let stores = stores(crate::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(workers)));
-    let shape = make_shape(&[("file", CellKind::File), ("word", CellKind::Number)]);
+    let shape = shape_builder::make_shape(&[("file", CellKind::File), ("word", CellKind::Number)]);
     let prepared = store.prepare(&shape);
 
     let row_count = 256_usize;
@@ -302,9 +305,9 @@ fn assert_borrowed_words(workers: usize) {
     };
 
     // Reading the stored population through pieces lends its packed words without copying them.
-    let b0 = blocks();
-    let by0 = bytes();
-    let live_before = live_bytes();
+    let b0 = crate::blocks();
+    let by0 = crate::bytes();
+    let live_before = crate::live_bytes();
     let mut checksum = 0_u64;
     for piece in store.pieces(&pop, 0.into(), CellWord::from(1_u64)) {
         let cursor = piece.column(1.into());
@@ -314,9 +317,9 @@ fn assert_borrowed_words(workers: usize) {
         let hit = piece.find(0.into(), CellWord::from(1_u64)).next();
         assert!(hit.is_some());
     }
-    let delta_blocks = blocks() - b0;
-    let delta_bytes = bytes() - by0;
-    let live_after = live_bytes();
+    let delta_blocks = crate::blocks() - b0;
+    let delta_bytes = crate::bytes() - by0;
+    let live_after = crate::live_bytes();
     assert!(checksum > 0);
     assert!(
         delta_blocks <= 2,
@@ -335,13 +338,13 @@ fn assert_borrowed_words(workers: usize) {
         let hit = piece.find(0.into(), CellWord::from(1_u64)).next();
         assert!(hit.is_some());
     }
-    let live_after_repeat = live_bytes();
+    let live_after_repeat = crate::live_bytes();
     assert_eq!(
         live_after_repeat, live_after,
         "repeat population piece reads must retain zero additional heap bytes: first={live_after} repeat={live_after_repeat}"
     );
     store.release(pop);
-    let live_after_release = live_bytes();
+    let live_after_release = crate::live_bytes();
     assert!(
         live_after_release < live_after_repeat,
         "releasing population must free retained heap bytes: before_release={live_after_repeat} after_release={live_after_release}"
@@ -350,16 +353,16 @@ fn assert_borrowed_words(workers: usize) {
 
 /// Compare full write and gather cycles, including retained heap.
 fn assert_linear_cycles(workers: usize) {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = Profiler::builder().testing().build();
     let stores = stores(crate::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(workers)));
-    let shape = make_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
+    let shape = shape_builder::make_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
     let prepared = store.prepare(&shape);
     let row_indices: Vec<RowNumber> = (0_u32..32).map(RowNumber::from).collect();
     let col_indices = [0.into(), 1.into()];
 
     let mut run_cycle = |iterations: usize| -> u64 {
-        let start = blocks();
+        let start = crate::blocks();
         for _ in 0..iterations {
             let mut src_w = store.write(&prepared, RowCount::from(32));
             for idx in 0_u64..32 {
@@ -379,16 +382,16 @@ fn assert_linear_cycles(workers: usize) {
             store.release(src);
             store.release(dst);
         }
-        blocks() - start
+        crate::blocks() - start
     };
 
     let _warm = run_cycle(2);
-    let live_before = live_bytes();
+    let live_before = crate::live_bytes();
     let n_blocks = run_cycle(8);
     let four_n_blocks = run_cycle(32);
     assert_eq!(four_n_blocks, n_blocks * 4);
     assert_eq!(
-        live_bytes(),
+        crate::live_bytes(),
         live_before,
         "released worker tables must not retain extra heap bytes across cycles"
     );
@@ -396,10 +399,10 @@ fn assert_linear_cycles(workers: usize) {
 
 /// Read and clone warmed tables without allocating new storage.
 fn assert_reused_reads(workers: usize) {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = Profiler::builder().testing().build();
     let stores = stores(crate::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(workers)));
-    let shape = make_shape(&[
+    let shape = shape_builder::make_shape(&[
         ("c0", CellKind::Number),
         ("c1", CellKind::Number),
         ("c2", CellKind::Number),
@@ -422,7 +425,7 @@ fn assert_reused_reads(workers: usize) {
     let table = writer.finish();
     let _warm = store.read(&table).rows_of(0.into(), CellWord::from(1_u64));
 
-    let before_reads = blocks();
+    let before_reads = crate::blocks();
     let cloned = table.clone();
     let reader = store.read(&cloned);
     let reader_copy = reader;
@@ -436,7 +439,7 @@ fn assert_reused_reads(workers: usize) {
     let hit = reader.rows_of(0.into(), CellWord::from(1_u64));
     assert_eq!(hit.0.len(), 4);
     assert!(sum > 0);
-    assert_eq!(blocks() - before_reads, 0);
+    assert_eq!(crate::blocks() - before_reads, 0);
     store.release(cloned);
     store.release(table);
 
@@ -445,9 +448,9 @@ fn assert_reused_reads(workers: usize) {
 
 /// Workers with different shares must keep independent storage.
 fn assert_separate_tables(first: usize, second: usize) {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = Profiler::builder().testing().build();
     let stores = stores(crate::pool::new(Off), Off);
-    let shape = make_shape(&[("id", CellKind::Number)]);
+    let shape = shape_builder::make_shape(&[("id", CellKind::Number)]);
 
     let mut worker_a = stores.worker(WorkerShare(Count::from(first)));
     let mut worker_b = stores.worker(WorkerShare(Count::from(second)));

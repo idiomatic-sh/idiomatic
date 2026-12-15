@@ -1,14 +1,18 @@
 //! Packing, decoding, appending, and origin-ID minting for compact column word representations.
+use super::interface::PackedWordsServicePort;
+use super::types::{ByteDelta, IntDelta, OriginId, PackedCell, PackedPrefix, ShortDelta, Words};
+use crate::tables::constants::{NULL, NULL_WORD};
+use crate::tables::types::StorePoint;
+use core::hash::BuildHasher as _;
+use instrumentation::Instruments;
+use ryo_table::table::types::CellWord;
+use std::collections::hash_map::RandomState;
 
-use super::types::{ByteDelta, IntDelta, OriginId, ShortDelta, Words};
 #[cfg(test)]
 use super::types::{SequenceNumber, StoredWords, WordsId};
-use crate::tables::constants::{NULL, NULL_WORD};
-use core::hash::BuildHasher as _;
-use ryo_table::table::types::CellWord;
+
 #[cfg(test)]
 use ryo_table::table::types::Count;
-use std::collections::hash_map::RandomState;
 
 /// Mints a fresh 128-bit random origin tag without process-global state.
 #[must_use = "discarding the random origin id loses the minted scope tag"]
@@ -121,7 +125,6 @@ fn pack_narrow(values: &[CellWord]) -> Option<Words> {
     None
 }
 
-use super::types::{PackedCell, PackedPrefix};
 impl From<PackedCell<'_>> for CellWord {
     /// Decodes the word at `row` from a packed column.
     #[inline]
@@ -219,9 +222,6 @@ impl Words {
         Count::from(bytes)
     }
 }
-use instrumentation::Instruments;
-
-use super::interface::PackedWordsServicePort;
 
 /// Choose a compact encoding for one immutable column.
 pub(super) struct PackedWordsService<I>
@@ -246,8 +246,6 @@ where
 {
     fn encode(&self, values: &[CellWord]) -> Words {
         self.instruments
-            .measure(crate::tables::types::StorePoint::PackSlice.into(), || {
-                Words::from(values)
-            })
+            .measure(StorePoint::PackSlice.into(), || Words::from(values))
     }
 }

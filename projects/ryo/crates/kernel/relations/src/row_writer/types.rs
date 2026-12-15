@@ -1,4 +1,5 @@
 //! `Row_writer` data and conversions.
+use crate::cells::types::FileId;
 
 /// Borrowed spelling supplied by a row writer.
 pub(super) type ReportSpelling<'a> = &'a str;
@@ -52,5 +53,5 @@ pub enum ReportScope {
     /// Applies to the entire project.
     Project,
     /// Applies to one file.
-    File(crate::cells::types::FileId),
+    File(FileId),
 }

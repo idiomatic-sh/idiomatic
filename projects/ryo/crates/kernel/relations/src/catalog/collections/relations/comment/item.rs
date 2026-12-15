@@ -1,10 +1,12 @@
 //! The `comment` relation: content without delimiters and the full source span.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::Comment;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::Comment;
+impl RelationDeclaration for Declaration {
+    type Item = Comment;
 }
 
 /// The declaration of `comment`: its columns, named once, handed to the macro that makes of them what a relation is.

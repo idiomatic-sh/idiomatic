@@ -1,11 +1,13 @@
 //! Measure borrowed columns and lookup operations independently.
-use ryo_relations::{CatalogService, catalog::interface::Catalog as _};
+use dhat::{HeapStats, Profiler};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
 
 /// A transient block or a change in retained storage fails the observed workload.
 fn check_heap(workload: fn()) {
-    let before = dhat::HeapStats::get();
+    let before = HeapStats::get();
     workload();
-    let after = dhat::HeapStats::get();
+    let after = HeapStats::get();
     assert_eq!(before.total_blocks, after.total_blocks);
     assert_eq!(before.total_bytes, after.total_bytes);
     assert_eq!(before.curr_blocks, after.curr_blocks);
@@ -14,7 +16,7 @@ fn check_heap(workload: fn()) {
 
 /// Ensure both cold operations allocate nothing, then calibrate with a live byte.
 fn measure_catalog() {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = Profiler::builder().testing().build();
     let mut observed = 0_usize;
     crate::catalog::catalog_workloads(|workload| {
         check_heap(workload);
@@ -26,11 +28,11 @@ fn measure_catalog() {
         assert!(std::ptr::eq(first, CatalogService.columns(relation)));
     }
 
-    let before = dhat::HeapStats::get();
+    let before = HeapStats::get();
     let control = std::hint::black_box(Box::new(1_u8));
-    let live = dhat::HeapStats::get();
+    let live = HeapStats::get();
     drop(control);
-    let released = dhat::HeapStats::get();
+    let released = HeapStats::get();
     assert_eq!(live.total_blocks - before.total_blocks, 1);
     assert_eq!(live.curr_bytes - before.curr_bytes, 1);
     assert_eq!(released.total_blocks, live.total_blocks);

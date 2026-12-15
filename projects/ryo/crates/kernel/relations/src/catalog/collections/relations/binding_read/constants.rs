@@ -1,17 +1,15 @@
 //! Rule-language spellings of this relation and its columns.
-
 use super::item::Declaration;
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::constants;
 use crate::catalog::interface::RelationsItem;
-use crate::catalog::types::BindingReadColumn;
-use crate::catalog::types::{NameRef, wrap_name_ref};
+use crate::catalog::types::{BindingReadColumn, NameRef, Relation};
+use crate::catalog::{constants, types as catalog_types};
 
 /// Identity paired with this spelling in the catalog.
-pub(crate) const ID: crate::catalog::types::Relation = Declaration::ID;
+pub(crate) const ID: Relation = Declaration::ID;
 
 /// The relation spelling accepted in queries and printed in listings.
-pub(crate) const NAME: NameRef<'static> = wrap_name_ref("binding-read");
+pub(crate) const NAME: NameRef<'static> = catalog_types::wrap_name_ref("binding-read");
 
 /// The spelling of one typed column.
 pub(crate) const fn column_name(
@@ -23,7 +21,7 @@ pub(crate) const fn column_name(
         BindingReadColumn::Scope => constants::SCOPE,
         BindingReadColumn::Phase => constants::PHASE,
         BindingReadColumn::Context => NameRef::CONTEXT,
-        BindingReadColumn::State => wrap_name_ref("state"),
+        BindingReadColumn::State => catalog_types::wrap_name_ref("state"),
         BindingReadColumn::SinceMajor => constants::SINCE_MAJOR,
         BindingReadColumn::SinceMinor => constants::SINCE_MINOR,
         BindingReadColumn::File => constants::FILE,

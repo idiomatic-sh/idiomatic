@@ -1,28 +1,20 @@
 //! `DistinctService` for `WorkerTablesServicePort::distinct`, `WorkerTablesServicePort::each_key`, and `DistinctKeys` iteration.
-
+use super::interface::DistinctServicePort;
 use super::types::{DistinctKeys, DistinctKeysStorage, SharedKeyVec};
-use crate::tables::concepts::packed_words::types::PackedPrefix;
-use crate::tables::concepts::packed_words::types::Words;
+use crate::tables::concepts::packed_words::types::{PackedPrefix, Words};
 use crate::tables::concepts::population::interface::PopulationServicePort as _;
 use crate::tables::concepts::worker_column::types::NodeWord;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
-use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
-use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
-
-use crate::tables::concepts::worker_table::interface::WorkerTable;
+use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
 use crate::tables::concepts::worker_table::types::{FilledInner, TableStorage};
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
+use rustc_hash::FxHashSet;
+use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
 use ryo_table::row_key::interface::RowKeyServicePort;
-
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -57,8 +49,6 @@ impl DistinctKeys {
         self.position = next;
     }
 }
-
-use super::interface::DistinctServicePort;
 
 /// Group rows by their cell values and retain first occurrences.
 pub(super) struct DistinctService<C, G, I>
@@ -147,7 +137,7 @@ where
             scratch.order = Vec::new();
         }
         if scratch.seen.capacity() > MAX_DISTINCT_SCRATCH_CAP {
-            scratch.seen = rustc_hash::FxHashSet::default();
+            scratch.seen = FxHashSet::default();
         }
         output
     }

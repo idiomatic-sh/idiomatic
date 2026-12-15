@@ -1,4 +1,16 @@
 //! Builds each admitted relation schema from its declaration.
+use super::interface::{EncodedRows, ProjectRows, TypedBatch};
+use super::types::ProjectionPoint;
+use crate::catalog::collections::relations::interface::ErasedColumns;
+use crate::catalog::interface::RelationsItem;
+use crate::catalog::types::{Column, Relation};
+use crate::cells::interface::EncodeRow;
+use crate::cells::types::{FileId, Flag};
+use crate::row_writer::interface::{ReportDelivery, Rows};
+use crate::row_writer::types::{Missing, ReportScope, ReportText};
+use crate::terms::service::term_symbol;
+use crate::terms::types::Optionality;
+use instrumentation::{Instruments, PointName};
 
 /// Implement typed row access using the admitted item’s schema.
 macro_rules! relation_row {
@@ -115,14 +127,6 @@ macro_rules! relation_row {
     };
 }
 
-use crate::catalog::types::{Column, Relation};
-
-use crate::catalog::collections::relations::interface::ErasedColumns;
-use crate::catalog::interface::RelationsItem;
-use crate::cells::types::Flag;
-use crate::terms::service::term_symbol;
-use crate::terms::types::Optionality;
-
 /// Convert the declared dependency optionality to its stored flag.
 fn optionality_flag(optionality: Optionality) -> Flag {
     match optionality {
@@ -138,15 +142,8 @@ macro_rules! implement_rows {
     };
 }
 each_relation!(implement_rows);
-use super::interface::{EncodedRows, ProjectRows, TypedBatch};
-use super::types::ProjectionPoint;
-use crate::cells::interface::EncodeRow;
-use crate::cells::types::FileId;
-use crate::row_writer::interface::{ReportDelivery, Rows};
-use crate::row_writer::types::ReportScope;
-use crate::row_writer::types::{Missing, ReportText};
 
-impl From<ProjectionPoint> for instrumentation::PointName {
+impl From<ProjectionPoint> for PointName {
     fn from(point: ProjectionPoint) -> Self {
         Self::from(<&'static str>::from(point))
     }
@@ -162,7 +159,7 @@ pub struct FormService<E, D, I> {
     /// Worker measurement capability.
     instruments: I,
 }
-impl<E: EncodeRow, D: ReportDelivery, I: instrumentation::Instruments> FormService<E, D, I> {
+impl<E: EncodeRow, D: ReportDelivery, I: Instruments> FormService<E, D, I> {
     /// Bind the worker's encoder, report delivery and instruments.
     pub const fn new(encoder: E, reports: D, instruments: I) -> Self {
         Self {
@@ -173,9 +170,7 @@ impl<E: EncodeRow, D: ReportDelivery, I: instrumentation::Instruments> FormServi
     }
 }
 
-impl<E: EncodeRow, D: ReportDelivery, I: instrumentation::Instruments> ProjectRows
-    for FormService<E, D, I>
-{
+impl<E: EncodeRow, D: ReportDelivery, I: Instruments> ProjectRows for FormService<E, D, I> {
     #[inline]
     fn project_rows(&self, batch: &mut impl TypedBatch, out: &mut impl EncodedRows) {
         self.instruments.measure(ProjectionPoint::Batch.into(), || {

@@ -1,10 +1,12 @@
 //! Optional edges over existing physical native lexer-token identities.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::TokenLink;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::TokenLink;
+impl RelationDeclaration for Declaration {
+    type Item = TokenLink;
 }
 
 /// Declare optional token metadata without a second token population.

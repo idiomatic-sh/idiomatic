@@ -1,25 +1,19 @@
 //! `TableService` constructors, indexed row lookups, and metadata accessors for `WorkerTable`.
-
+use super::interface::{WorkerTable, WorkerTableServicePort};
 use super::types::{FilledInner, OwnedInner, TableId, TableStorage, WorkerTableInner};
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
 use crate::tables::concepts::population::interface::PopulationServicePort;
+use crate::tables::concepts::population::types::Population;
 use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
+use crate::tables::constants::MAX_SPARE_COLUMN_CAP;
+use crate::tables::types::StorePoint;
+use instrumentation::Instruments;
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
 use ryo_table::column_pool::types::PoolColumns;
-
-use crate::tables::concepts::population::types::Population;
-
-use crate::tables::constants::MAX_SPARE_COLUMN_CAP;
-use instrumentation::Instruments;
-
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::RowCount;
+use ryo_table::table::types::{CellWord, Count, RowCount};
 use std::rc::Rc;
-
-use super::interface::{WorkerTable, WorkerTableServicePort};
 
 /// Manage table lifetimes and their worker-local resources.
 pub(super) struct WorkerTableService<P, I, R, X, L, A>
@@ -127,23 +121,22 @@ where
         columns: Vec<Vec<CellWord>>,
         retained_cells: Count,
     ) -> WorkerTable<Self> {
-        self.instruments
-            .measure(crate::tables::types::StorePoint::TableOwned.into(), || {
-                let width = Count::from(shape.as_ref().len());
-                let indexes = self.indexes.new_kept(width);
-                let id = TableId(self.rooms.next_stamp());
-                WorkerTable::from_inner(Rc::new(WorkerTableInner {
-                    id,
-                    storage: TableStorage::Owned(OwnedInner {
-                        shape,
-                        rows,
-                        columns,
-                        indexes,
-                        retained_cells,
-                    }),
-                    context: Rc::clone(self),
-                }))
-            })
+        self.instruments.measure(StorePoint::TableOwned.into(), || {
+            let width = Count::from(shape.as_ref().len());
+            let indexes = self.indexes.new_kept(width);
+            let id = TableId(self.rooms.next_stamp());
+            WorkerTable::from_inner(Rc::new(WorkerTableInner {
+                id,
+                storage: TableStorage::Owned(OwnedInner {
+                    shape,
+                    rows,
+                    columns,
+                    indexes,
+                    retained_cells,
+                }),
+                context: Rc::clone(self),
+            }))
+        })
     }
 
     /// Wraps a shared `FilledInner` in a `WorkerTable`.

@@ -1,39 +1,30 @@
 //! `StoredReadServicePort`, `TableColumnsServicePort`, `TableReadServicePort` and `Iterator` implementations for `WorkerReader` and `WorkerPieces`.
-use std::cell::OnceCell;
-
-use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
-use crate::tables::concepts::population::types::Population;
-use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
-use crate::tables::concepts::worker_table::types::{FilledInner, OwnedInner, WorkerTableInner};
-use ryo_table::row_lookup::types::IndexKey;
-
+use super::interface::WorkerReaderServicePort;
 use super::types::{PiecesCursor, ReaderSource, WorkerPieces};
+use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
 use crate::tables::concepts::packed_words::types::PackedCell;
 use crate::tables::concepts::population::interface::PopulationServicePort as _;
+use crate::tables::concepts::population::types::{PieceSelection, Population};
+use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
+use crate::tables::concepts::worker_column::types::{ColumnCursor, NodeWord};
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
-use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
-
-use crate::tables::concepts::population::types::PieceSelection;
-
-use crate::tables::concepts::worker_column::types::ColumnCursor;
-use crate::tables::concepts::worker_column::types::NodeWord;
-use crate::tables::concepts::worker_table::interface::WorkerTable;
-use crate::tables::concepts::worker_table::types::TableStorage;
+use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use crate::tables::concepts::worker_table::types::{
+    FilledInner, OwnedInner, TableStorage, WorkerTableInner,
+};
 use crate::tables::constants::NULL_WORD;
+use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
-
+use ryo_table::row_lookup::types::IndexKey;
 use ryo_table::stored_read::interface::StoredReadServicePort;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::KeyReach;
-use ryo_table::table::types::MatchedRows;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, KeyReach, MatchedRows, RowCount, RowNumber,
+};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
+use std::cell::OnceCell;
 use std::marker::PhantomData;
 
 /// A `Copy` reader over one table or piece (pointers only, no destructor).
@@ -221,7 +212,7 @@ impl<C: WorkerTableServicePort> StoredReadServicePort for WorkerReader<'_, C> {
 
 /// Returns the declared `CellKind` at `column` of `shape`, defaulting to `CellKind::Number`.
 #[inline]
-fn shape_kind(shape: &ryo_table::table::schema::Shape, column: ColumnNumber) -> CellKind {
+fn shape_kind(shape: &Shape, column: ColumnNumber) -> CellKind {
     let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
     shape
         .as_ref()
@@ -255,16 +246,13 @@ impl<C: WorkerTableServicePort> TableReadServicePort for WorkerReader<'_, C> {
         match self.source() {
             ReaderSource::Empty => into.clear(),
             ReaderSource::Piece { block, rooms, .. } => {
-                let start = rooms.enter(crate::tables::types::StorePoint::ReaderMatching);
+                let start = rooms.enter(StorePoint::ReaderMatching);
                 into.clear();
                 into.extend_from_slice(rooms.rows_of_piece(block, column, key).0);
                 rooms.leave_matches(start, RowCount::from(into.len()));
             }
             ReaderSource::Table(inner) => {
-                let start = inner
-                    .context
-                    .rooms()
-                    .enter(crate::tables::types::StorePoint::ReaderMatching);
+                let start = inner.context.rooms().enter(StorePoint::ReaderMatching);
                 match &inner.storage {
                     TableStorage::Population(pop)
                         if inner.context.population().reach(pop, column)
@@ -375,8 +363,6 @@ impl<C: WorkerTableServicePort> TableColumnsServicePort for RawFillReader<'_, C>
     }
 }
 
-use super::interface::WorkerReaderServicePort;
-
 /// Open views over tables and file pieces.
 pub(super) struct WorkerReaderService<I>
 where
@@ -413,7 +399,7 @@ where
         C: 't,
     {
         self.instruments
-            .measure_leaf(crate::tables::types::StorePoint::ReaderOpen.into(), || {
+            .measure_leaf(StorePoint::ReaderOpen.into(), || {
                 Self::Reader::of_table(table)
             })
     }

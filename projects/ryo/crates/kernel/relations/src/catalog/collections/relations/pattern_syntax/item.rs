@@ -1,10 +1,12 @@
 //! One element of a parsed regular-expression pattern.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::PatternSyntax;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::PatternSyntax;
+impl RelationDeclaration for Declaration {
+    type Item = PatternSyntax;
 }
 
 /// The declaration of `pattern-syntax`.

@@ -1,10 +1,12 @@
 //! The basic blocks of the control flow graphs of a file's functions.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::FlowBlock;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::FlowBlock;
+impl RelationDeclaration for Declaration {
+    type Item = FlowBlock;
 }
 
 /// The declaration of `flow-block`.

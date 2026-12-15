@@ -1,10 +1,12 @@
 //! A canonical identifier occurrence retains its original source extent.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::Identifier;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::Identifier;
+impl RelationDeclaration for Declaration {
+    type Item = Identifier;
 }
 
 /// Declare lexical identity separately from source tokens and resolved names.

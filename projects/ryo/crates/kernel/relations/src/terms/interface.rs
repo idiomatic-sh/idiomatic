@@ -1,8 +1,10 @@
 //! The terms contract.
+pub use super::collections::vocabularies::interface::Term;
 
 use crate::terms::types::{
     AbsenceCause, DeclaredTerm, Symbol, SymbolMeaning, UnknownReason, WordBlock, Wordness,
 };
+use ryo_table::table::types::NameText;
 
 /// What a `Symbol` cell stands for and how a language writes the closed words. Per cell, so every call is two
 /// subtractions and a `match` that inline.
@@ -20,15 +22,13 @@ pub trait Terms {
     /// Every declared word with its symbol and text; walked at load seeding by the caller that holds the instruments.
     fn declared_terms(&self) -> impl Iterator<Item = DeclaredTerm>;
     /// The name of an absence cause, as reports write it.
-    fn reason_name(&self, cause: AbsenceCause) -> ryo_table::table::types::NameText<'static>;
+    fn reason_name(&self, cause: AbsenceCause) -> NameText<'static>;
 }
-
-pub use super::collections::vocabularies::interface::Term;
 
 /// Resolve the owner and ordered spellings of a closed vocabulary during schema binding.
 pub trait TermsServicePort: Terms {
     /// The texts of one word block, in order; Judge traverses this block for each eligible comparison.
-    fn words_of(&self, block: WordBlock) -> Vec<ryo_table::table::types::NameText<'static>>;
+    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>>;
     /// The name of the block's owner, as reports write it.
-    fn owner_of(&self, block: WordBlock) -> ryo_table::table::types::NameText<'static>;
+    fn owner_of(&self, block: WordBlock) -> NameText<'static>;
 }

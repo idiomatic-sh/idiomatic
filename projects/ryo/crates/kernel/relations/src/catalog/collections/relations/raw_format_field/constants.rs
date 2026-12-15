@@ -1,17 +1,15 @@
 //! Rule-language spellings of this relation and its columns.
-
 use super::item::Declaration;
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::constants;
 use crate::catalog::interface::RelationsItem;
-use crate::catalog::types::RawFormatFieldColumn;
-use crate::catalog::types::{NameRef, wrap_name_ref};
+use crate::catalog::types::{NameRef, RawFormatFieldColumn, Relation};
+use crate::catalog::{constants, types as catalog_types};
 
 /// Identity paired with this spelling in the catalog.
-pub(crate) const ID: crate::catalog::types::Relation = Declaration::ID;
+pub(crate) const ID: Relation = Declaration::ID;
 
 /// The relation spelling accepted in queries and printed in listings.
-pub(crate) const NAME: NameRef<'static> = wrap_name_ref("raw-format-field");
+pub(crate) const NAME: NameRef<'static> = catalog_types::wrap_name_ref("raw-format-field");
 
 /// The spelling of one typed column.
 pub(crate) const fn column_name(
@@ -22,7 +20,9 @@ pub(crate) const fn column_name(
         RawFormatFieldColumn::Segment => constants::SEGMENT,
         RawFormatFieldColumn::SegmentOrdinal => constants::SEGMENT_ORDINAL,
         RawFormatFieldColumn::Ordinal => constants::ORDINAL,
-        RawFormatFieldColumn::SegmentFieldOrdinal => wrap_name_ref("segment-field-ordinal"),
+        RawFormatFieldColumn::SegmentFieldOrdinal => {
+            catalog_types::wrap_name_ref("segment-field-ordinal")
+        }
         RawFormatFieldColumn::ArgumentKind => constants::ARGUMENT_KIND,
         RawFormatFieldColumn::MappingKey => constants::MAPPING_KEY,
         RawFormatFieldColumn::Conversion => constants::CONVERSION,

@@ -1,16 +1,20 @@
 //! Pack one independently supplied column, then inspect the encoded block.
+use super::super::super::interface::StoreServicePort;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
-use crate::tables::types_test::{self, SpanProbe, test_shape};
+use crate::tables::types_test;
+use crate::tables::types_test::SpanProbe;
 use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
-use ryo_table::table::types::{CellKind, CellWord, Count, PackedColumn::Original, RowCount};
+use ryo_table::table::types::PackedColumn::Original;
+use ryo_table::table::types::{CellKind, CellWord, Count, RowCount};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use std::rc::Rc;
+
 #[test]
 fn checks_the_source_and_encoded_column_against_the_same_fixture() {
     let probe = SpanProbe::default();
@@ -24,7 +28,7 @@ fn checks_the_source_and_encoded_column_against_the_same_fixture() {
     );
     let operations = types_test::worker_operations(Rc::clone(&context), &probe);
     let storage = types_test::column_storage(room, &probe, share);
-    let declaration = test_shape(&[("symbol", CellKind::Symbol)]);
+    let declaration = types_test::test_shape(&[("symbol", CellKind::Symbol)]);
     let table = context.wrap_owned(
         declaration,
         3.into(),
@@ -38,14 +42,13 @@ fn checks_the_source_and_encoded_column_against_the_same_fixture() {
 /// Exercise both a directly wrapped column and the output of the worker writer.
 pub(in super::super) fn check<C>(
     service: &mut (
-             impl super::super::super::interface::StoreServicePort
-             + PackTablesServicePort<Table = WorkerTable<C>, Packed = PackedTable>
+             impl StoreServicePort + PackTablesServicePort<Table = WorkerTable<C>, Packed = PackedTable>
          ),
     table: &WorkerTable<C>,
 ) where
     C: WorkerTableServicePort,
 {
-    let declaration = test_shape(&[("symbol", CellKind::Symbol)]);
+    let declaration = types_test::test_shape(&[("symbol", CellKind::Symbol)]);
     let width = Count::from(1);
     let rows = RowCount::from(3);
     let origin = CellWord::from(1_u64);

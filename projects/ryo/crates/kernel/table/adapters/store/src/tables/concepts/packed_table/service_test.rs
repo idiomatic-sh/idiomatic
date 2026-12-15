@@ -1,47 +1,43 @@
 //! Unit tests for `packed_table` schema interning, population validation, overflow, and `renumber`.
-
-use super::interface::PackedTableServicePort as _;
+use super::interface::PackedTableServicePort;
 use super::types::{HomeFile, PackedTable, SchemaHash};
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
+use crate::tables::concepts::population::interface::PopulationServicePort as _;
+use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::constants::NULL_WORD;
-use crate::tables::types_test::{test_node, test_shape};
+use crate::tables::types_test;
 use instrumentation::Off;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::FileRenumbering;
-use ryo_table::table::types::Half;
-use ryo_table::table::types::PackedColumn;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
-use ryo_table::table::types::WordRenumbering;
+use ryo_table::table::types::{
+    CellKind, CellWord, Count, FileRenumbering, Half, PackedColumn, RowCount, RowNumber,
+    WordRenumbering,
+};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::rc::Rc;
 use std::sync::Arc;
 
 #[test]
 fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
     let rooms = crate::tables::concepts::worker_room::factory::new(Rc::default(), Off);
-    let shape_a1 = test_shape(&[("x", CellKind::Number)]);
-    let shape_a2 = test_shape(&[("x", CellKind::Number)]);
-    let shape_b = test_shape(&[("y", CellKind::Number)]);
-    let step_wrong = test_shape(&[("z", CellKind::Number)]);
+    let shape_a1 = types_test::test_shape(&[("x", CellKind::Number)]);
+    let shape_a2 = types_test::test_shape(&[("x", CellKind::Number)]);
+    let shape_b = types_test::test_shape(&[("y", CellKind::Number)]);
+    let step_wrong = types_test::test_shape(&[("z", CellKind::Number)]);
 
     assert_eq!(SchemaHash::from(&shape_a1), SchemaHash::from(&shape_a2));
     let canon_1 = rooms.intern_shape(&shape_a1);
     let canon_2 = rooms.intern_shape(&shape_a2);
     assert_eq!(canon_1, canon_2);
 
-    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
+    let stores = types_test::stores(types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let prep_a = store.prepare(&shape_a1);
     let prep_b = store.prepare(&shape_b);
@@ -97,7 +93,7 @@ fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
             Rc::clone(&room),
             Off,
         )),
-        Rc::new(crate::tables::types_test::indexes()),
+        Rc::new(types_test::indexes()),
         Off,
     );
     let const_col: Arc<[Arc<StoredWords>]> = Arc::from([Arc::new(StoredWords::standalone(
@@ -143,16 +139,13 @@ fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
 
 /// Builds a packed 7-column block covering File, Node, Symbol (narrow & widen), Span, Number, Flag.
 fn build_renumber_fixture(
-    store: &mut impl ryo_table::worker_tables::interface::WorkerTablesServicePort<
-        Packed = PackedTable,
-        Prepared = crate::tables::concepts::prepared_shape::types::PreparedShape,
-    >,
-    prepared: &crate::tables::concepts::prepared_shape::types::PreparedShape,
+    store: &mut impl WorkerTablesServicePort<Packed = PackedTable, Prepared = PreparedShape>,
+    prepared: &PreparedShape,
 ) -> PackedTable {
     let mut writer = store.write(prepared, RowCount::from(3));
     writer.row(&[
         CellWord::from(1_u64),
-        test_node(1, 10),
+        types_test::test_node(1, 10),
         CellWord::from(0_u64),
         CellWord::from(0_u64),
         CellWord::from(100_u64),
@@ -161,7 +154,7 @@ fn build_renumber_fixture(
     ]);
     writer.row(&[
         CellWord::from(1_u64),
-        test_node(2, 20),
+        types_test::test_node(2, 20),
         CellWord::from(1_u64),
         CellWord::from(1_u64),
         CellWord::from(200_u64),
@@ -202,9 +195,9 @@ fn build_renumber_fixture(
 
 #[test]
 fn renumber_maps_file_and_symbol_cells_and_keeps_the_rest() {
-    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
+    let stores = types_test::stores(types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[
+    let shape = types_test::test_shape(&[
         ("file_const", CellKind::File),
         ("node", CellKind::Node),
         ("sym_narrow", CellKind::Symbol),
@@ -283,13 +276,13 @@ fn renumber_maps_file_and_symbol_cells_and_keeps_the_rest() {
 
 #[test]
 fn renumber_maps_out_of_range_node_file_to_null() {
-    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
+    let stores = types_test::stores(types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[("node", CellKind::Node)]);
+    let shape = types_test::test_shape(&[("node", CellKind::Node)]);
     let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, RowCount::from(2));
-    writer.row(&[test_node(0, 11)]);
-    writer.row(&[test_node(99, 22)]);
+    writer.row(&[types_test::test_node(0, 11)]);
+    writer.row(&[types_test::test_node(99, 22)]);
     let table = writer.finish();
     let packed = match store.pack(&table, CellWord::from(0_u64), [PackedColumn::Original]) {
         Ok(block) => block,
@@ -300,7 +293,7 @@ fn renumber_maps_out_of_range_node_file_to_null() {
     assert_eq!(
         crate::tables::concepts::packed_reader::factory::new(&remapped, &Off)
             .cell(RowNumber::from(0), ColumnNumber::from(0)),
-        test_node(7, 11)
+        types_test::test_node(7, 11)
     );
     assert_eq!(
         crate::tables::concepts::packed_reader::factory::new(&remapped, &Off)
@@ -308,8 +301,6 @@ fn renumber_maps_out_of_range_node_file_to_null() {
         NULL_WORD
     );
 }
-
-use crate::tables::concepts::population::interface::PopulationServicePort as _;
 
 fn check_renumbered_values(remapped: &PackedTable) {
     assert!(
@@ -324,11 +315,11 @@ fn check_renumbered_values(remapped: &PackedTable) {
     );
     assert_eq!(
         reader.cell(RowNumber::from(0), ColumnNumber::from(1)),
-        test_node(40, 10)
+        types_test::test_node(40, 10)
     );
     assert_eq!(
         reader.cell(RowNumber::from(1), ColumnNumber::from(1)),
-        test_node(50, 20)
+        types_test::test_node(50, 20)
     );
     assert_eq!(
         reader.cell(RowNumber::from(2), ColumnNumber::from(1)),
@@ -354,8 +345,8 @@ fn reads_and_remaps_the_home_file() {
     ));
 }
 
-fn check(service: &impl super::interface::PackedTableServicePort) {
-    let shape = test_shape(&[("file", CellKind::File)]);
+fn check(service: &impl PackedTableServicePort) {
+    let shape = types_test::test_shape(&[("file", CellKind::File)]);
     let column = StoredWords::standalone(Words::Constant(1_u64.into()));
     let packed =
         PackedTable::from_parts(shape, 2.into(), HomeFile(1), Arc::from([Arc::new(column)]));

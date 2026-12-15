@@ -1,10 +1,12 @@
 //! For each read or deletion of a name, the namespaces in which the name is looked up, nearest first.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::LookupScope;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::LookupScope;
+impl RelationDeclaration for Declaration {
+    type Item = LookupScope;
 }
 
 /// Declare the reusable static lookup-path fact.

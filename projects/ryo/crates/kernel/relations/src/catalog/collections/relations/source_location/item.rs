@@ -1,10 +1,12 @@
 //! The `source-location` relation: source coordinates shared by all language readers.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::SourceLocation;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::SourceLocation;
+impl RelationDeclaration for Declaration {
+    type Item = SourceLocation;
 }
 
 /// Declares the columns of source locations.

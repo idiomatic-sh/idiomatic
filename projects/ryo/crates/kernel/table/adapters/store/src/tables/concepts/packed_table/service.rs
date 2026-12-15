@@ -1,23 +1,20 @@
 //! `StoredReadServicePort`, schema interning, and coordinator renumbering for `PackedTable`.
+use super::interface::PackedTableServicePort;
+use super::types::{HomeFile, PackedId, PackedTable, SchemaHash, SchemaInterner};
 #[cfg(test)]
 use crate::tables::concepts::packed_words::types::OriginId;
-
-use super::types::{HomeFile, PackedId, PackedTable, SchemaHash, SchemaInterner};
-use crate::tables::concepts::packed_words::types::PackedPrefix;
-use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords, Words, WordsId};
+use crate::tables::concepts::packed_words::types::{
+    PackedPrefix, SequenceNumber, StoredWords, Words, WordsId,
+};
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
 use crate::tables::constants::{NODE_FILE_SHIFT, NODE_LOW_MASK, NULL, NULL_WORD};
 use crate::tables::types::{StoreCount, StorePoint};
 use core::hash::{Hash as _, Hasher as _};
+use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHasher;
-
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::FileRenumbering;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::WordRenumbering;
+use ryo_table::table::types::{CellKind, CellWord, FileRenumbering, RowCount, WordRenumbering};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -209,10 +206,6 @@ fn remap_word(
     }
 }
 
-use instrumentation::Instruments;
-
-use super::interface::PackedTableServicePort;
-
 /// Remap carried tables into a worker’s file and symbol namespaces.
 pub(super) struct PackedTableService<I, R, F>
 where
@@ -259,7 +252,7 @@ where
         let shape = self.room.intern_shape(&packed.shape);
         let room = self.room.share_room();
         let remapped = renumber(packed, files, words, shape, &mut room.schemas.borrow_mut());
-        let count = |name: StoreCount, rows: RowCount| instrumentation::MeasurementCount {
+        let count = |name: StoreCount, rows: RowCount| MeasurementCount {
             name: name.into(),
             value: u64::try_from(usize::from(rows)).unwrap_or(u64::MAX).into(),
         };

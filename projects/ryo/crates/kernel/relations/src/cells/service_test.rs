@@ -1,12 +1,16 @@
 //! Cells regression cases.
-use crate::{
-    CellsService,
-    cells::{
-        interface::Cells as _,
-        types::{Flag, Name, PlaceNumber, Value},
-    },
+use super::interface::EncodeRow as _;
+use super::service;
+use super::service::{RowEncoder, integer_from_le_bytes};
+use crate::CellsService;
+use crate::catalog::types::{SourceDependency, SourceDependencyRow};
+use crate::cells::interface::Cells as _;
+use crate::cells::types::{
+    FileId, Flag, Locatedness, Name, NamePlace, NodeId, Origin, PlaceNumber, Value, WorkerNumber,
 };
+use instrumentation::recording::Recorder;
 use ryo_table::table::types::{ByteSpan, CellKind};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 #[test]
 fn values_survive_their_bits() {
@@ -34,7 +38,6 @@ fn values_survive_their_bits() {
 
 #[test]
 fn a_cross_file_name_is_equal_ordered_and_hashed_by_its_hash() {
-    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
     let name = Name {
         hash: 7_u64.into(),
         place: 17_u32.into(),
@@ -77,9 +80,7 @@ fn a_cross_file_name_is_equal_ordered_and_hashed_by_its_hash() {
 
 #[test]
 fn node_halves_and_reserved_locations_preserve_their_stored_meaning() {
-    use super::service::{file_id_from_le_bytes, integer_from_le_bytes};
-    use crate::cells::types::{FileId, Locatedness, NamePlace, NodeId, Origin, WorkerNumber};
-    let file = file_id_from_le_bytes(42_u32.to_le_bytes());
+    let file = service::file_id_from_le_bytes(42_u32.to_le_bytes());
     let position = 17_u32.into();
     let node = CellsService.node_id(file, position);
     assert_eq!(CellsService.node_file(node), file);
@@ -123,10 +124,7 @@ fn node_halves_and_reserved_locations_preserve_their_stored_meaning() {
 
 #[test]
 fn row_encoding_preserves_both_span_halves_and_the_symbol() {
-    use super::interface::EncodeRow as _;
-    use super::service::RowEncoder;
-    use crate::catalog::types::{SourceDependency, SourceDependencyRow};
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let encoder = RowEncoder::new(kit.clone());
     let dependency = SourceDependencyRow {
         source: 3_u32.into(),

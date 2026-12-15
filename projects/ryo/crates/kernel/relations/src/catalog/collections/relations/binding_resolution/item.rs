@@ -1,10 +1,12 @@
 //! For each read or deletion and each namespace on its lookup path, the event in effect there in schedule order.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::BindingResolution;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::BindingResolution;
+impl RelationDeclaration for Declaration {
+    type Item = BindingResolution;
 }
 
 /// Declare the reusable static resolution fact.

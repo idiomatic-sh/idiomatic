@@ -1,10 +1,12 @@
 //! The `package_dependency` relation: one row for each dependency a package declares.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::PackageDependency;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::PackageDependency;
+impl RelationDeclaration for Declaration {
+    type Item = PackageDependency;
 }
 
 /// The declaration of `package_dependency`: its columns, named once, handed to the macro that makes of them what a relation is.

@@ -1,39 +1,47 @@
 //! Unit tests for `Store` (`PackTablesServicePort` + `WorkerTablesServicePort`) lifecycle, packing, release, and cross-worker reads.
-
-mod packed;
-
+use super::super::packed_table::types::HomeFile;
+use super::interface::StoreServicePort;
+use crate::tables::concepts::packed_table::types::PackedTable;
+use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
-use crate::tables::types_test::test_shape;
 use crate::tables::{concepts, types_test};
-use instrumentation::Off;
+use PackedColumn::Original;
+use instrumentation::recording::Recorder;
+use instrumentation::{self as timing, Off};
+use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
+use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::MatchedRows;
-use ryo_table::table::types::PackedColumn;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
+use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    AnswerLocation, CellKind, CellWord, Count, FileRenumbering, Half, KeyReach, MatchedRows,
+    PackedColumn, PopulationEquality, RowCount, RowNumber, WordBinding, WordRenumbering,
+};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_fill::interface::TableFillServicePort as _;
 use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::rc::Rc;
+use types_test::SpanProbe;
+
+mod packed;
 
 /// Builds a two-column `(id: Number, tag: Number)` shape.
 fn pair_shape() -> Shape {
-    test_shape(&[("id", CellKind::Number), ("tag", CellKind::Number)])
+    types_test::test_shape(&[("id", CellKind::Number), ("tag", CellKind::Number)])
 }
 
 /// Opens a worker store on a fresh `Stores` factory.
-fn open_store() -> impl ryo_table::worker_tables::interface::WorkerTablesServicePort<
-    Packed = concepts::packed_table::types::PackedTable,
-    Prepared = concepts::prepared_shape::types::PreparedShape,
+fn open_store() -> impl WorkerTablesServicePort<
+    Packed = PackedTable,
+    Prepared = PreparedShape,
     Table = WorkerTable<impl WorkerTableServicePort>,
 > {
     let stores = types_test::stores(types_test::pool::new(Off), Off);
@@ -114,11 +122,7 @@ fn words_wait_in_a_bucket_until_the_finish() {
         let table = writer.finish();
         let cols = worker.columns(&table);
         assert_eq!(cols.rows(), RowCount::from(2));
-        match worker.pack(
-            &table,
-            CellWord::from(1_u64),
-            [PackedColumn::Original, PackedColumn::Original],
-        ) {
+        match worker.pack(&table, CellWord::from(1_u64), [Original, Original]) {
             Ok(block) => block,
             Err(error) => panic!("pack failed: {error:?}"),
         }
@@ -159,10 +163,7 @@ fn a_worker_finished_on_its_own_holds_what_it_kept() {
     let packed = match store.pack(
         &table,
         CellWord::from(2_u64),
-        [
-            PackedColumn::Original,
-            PackedColumn::Constant(CellWord::from(7_u64)),
-        ],
+        [Original, PackedColumn::Constant(CellWord::from(7_u64))],
     ) {
         Ok(block) => block,
         Err(error) => panic!("pack failed: {error:?}"),
@@ -193,10 +194,7 @@ fn packed_words_come_back_as_the_words_kept() {
     let packed = match store.pack(
         &table,
         CellWord::from(2_u64),
-        [
-            PackedColumn::Original,
-            PackedColumn::Constant(CellWord::from(7_u64)),
-        ],
+        [Original, PackedColumn::Constant(CellWord::from(7_u64))],
     ) {
         Ok(block) => block,
         Err(error) => panic!("pack failed: {error:?}"),
@@ -238,11 +236,7 @@ fn succeeds_empty_worker_release_and_borrow_finish() {
     let t2 = next_writer.finish();
 
     // the_finish_hands_out_a_stored_population_as_a_borrow_not_a_copy
-    let packed = match store.pack(
-        &t2,
-        CellWord::from(3_u64),
-        [PackedColumn::Original, PackedColumn::Original],
-    ) {
+    let packed = match store.pack(&t2, CellWord::from(3_u64), [Original, Original]) {
         Ok(block) => block,
         Err(error) => panic!("pack failed: {error:?}"),
     };
@@ -267,7 +261,7 @@ fn missing_pack_descriptor_reports_both_widths_without_consuming_the_source() {
     let key = CellWord::from(17_u64);
     writer.row(&[CellWord::from(1_u64), key]);
     let table = writer.finish();
-    let result = store.pack(&table, CellWord::from(1_u64), [PackedColumn::Original]);
+    let result = store.pack(&table, CellWord::from(1_u64), [Original]);
     assert_eq!(
         result.err(),
         Some(TableError::WrongColumnCount {
@@ -279,10 +273,7 @@ fn missing_pack_descriptor_reports_both_widths_without_consuming_the_source() {
         .pack(
             &table,
             CellWord::from(1_u64),
-            [
-                PackedColumn::Constant(CellWord::from(3_u64)),
-                PackedColumn::Original,
-            ],
+            [PackedColumn::Constant(CellWord::from(3_u64)), Original],
         )
         .expect("retry with both descriptors");
     assert_eq!(
@@ -299,13 +290,10 @@ fn missing_pack_descriptor_reports_both_widths_without_consuming_the_source() {
 
 #[test]
 fn packing_a_bound_symbol_column_translates_it_once_in_source_order() {
-    use instrumentation::recording::Recorder;
-    use ryo_table::table::types::Half;
-    use ryo_table::table::types::WordRenumbering;
     let recorder = Recorder::default();
     let factory = types_test::stores(types_test::pool::new(recorder.clone()), recorder.clone());
     let mut store = factory.worker(WorkerShare(Count::from(1)));
-    let step = store.prepare(&test_shape(&[("word", CellKind::Symbol)]));
+    let step = store.prepare(&types_test::test_shape(&[("word", CellKind::Symbol)]));
     let mut fill = store.write_filled(&step);
     fill.column([1_u64, 0, 1, 99].map(CellWord::from).to_vec());
     let slot = fill.filled().expect("valid symbol column");
@@ -317,7 +305,7 @@ fn packing_a_bound_symbol_column_translates_it_once_in_source_order() {
     });
     let table = store.bound(&slot);
     let packed = store
-        .pack(&table, 1.into(), [PackedColumn::Original])
+        .pack(&table, 1.into(), [Original])
         .expect("bound table");
     for (row, expected) in (0_u32..).zip([42_u64, 27, 42, 91]) {
         assert_eq!(
@@ -343,14 +331,8 @@ fn packing_a_bound_symbol_column_translates_it_once_in_source_order() {
     }
 }
 
-use ryo_table::column_read::interface::ColumnReadServicePort as _;
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;
-use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::table_columns::interface::TableColumnsServicePort as _;
-
 #[test]
 fn worker_publishes_and_receives_the_same_ordered_rows() {
-    use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
     let probe = SpanProbe::default();
     let pool = types_test::pool::new(probe.clone());
     let share = pool.share(WorkerShare(1.into()));
@@ -368,32 +350,20 @@ fn worker_publishes_and_receives_the_same_ordered_rows() {
     );
 }
 
-use super::super::packed_table::types::HomeFile;
-use ryo_table::table::errors::TableError;
-use ryo_table::table::types::{
-    AnswerLocation, FileRenumbering, Half, KeyReach, PopulationEquality, WordBinding,
-    WordRenumbering,
-};
-
-use instrumentation::point_literal;
-use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
-use types_test::{SpanProbe, row_span};
-
 fn check<C>(
     service: &mut (
-             impl super::interface::StoreServicePort
-             + ryo_table::worker_tables::interface::WorkerTablesServicePort<
-        Packed = concepts::packed_table::types::PackedTable,
+             impl StoreServicePort
+             + WorkerTablesServicePort<
+        Packed = PackedTable,
         Table = WorkerTable<C>,
-        Prepared = concepts::prepared_shape::types::PreparedShape,
+        Prepared = PreparedShape,
     >
          ),
     probe: &SpanProbe,
 ) where
     C: WorkerTableServicePort,
 {
-    use PackedColumn::Original;
-    let shape = test_shape(&[("symbol", CellKind::Symbol)]);
+    let shape = types_test::test_shape(&[("symbol", CellKind::Symbol)]);
     let width = Count::from(1);
     let rows = RowCount::from(3);
     let origin = CellWord::from(1_u64);
@@ -489,7 +459,8 @@ fn check<C>(
     let mut answers = service.write_answers(&prepared, 1.into());
     answers.answer(Box::new([key]), answer_location());
     check_published_answer(&answers.finish());
-    let released = Some(row_span(point_literal(b"store.tables.release"), 1, 0));
+    let released_point = timing::point_literal(b"store.tables.release");
+    let released = Some(types_test::row_span(released_point, 1, 0));
     assert_ne!(probe.last(), released);
     service.release(retained_table);
     assert_eq!(probe.last(), released);
@@ -498,7 +469,7 @@ fn check<C>(
 fn check_independent_fills(
     translated: PopulationEquality,
     binding: WordBinding,
-    view: &impl ryo_table::stored_read::interface::StoredReadServicePort,
+    view: &impl StoredReadServicePort,
 ) {
     assert_eq!(translated, PopulationEquality::Same);
     assert_eq!(binding, WordBinding::Unbound);
@@ -506,9 +477,7 @@ fn check_independent_fills(
     assert_eq!(view.cell(0.into(), 0.into()), CellWord::from(3_u64));
 }
 
-fn check_published_answer(
-    published: &impl ryo_table::stored_read::interface::StoredReadServicePort,
-) {
+fn check_published_answer(published: &impl StoredReadServicePort) {
     assert_eq!(published.rows(), RowCount::from(1));
     assert_eq!(published.cell(0.into(), 0.into()), CellWord::from(9_u64));
     assert_eq!(published.cell(0.into(), 1.into()), CellWord::from(7_u64));
@@ -525,7 +494,7 @@ fn answer_location() -> AnswerLocation {
 #[test]
 fn release_drops_only_the_supplied_owner_and_returns_the_final_buffer() {
     let mut service = open_store();
-    let shape = test_shape(&[("symbol", CellKind::Symbol)]);
+    let shape = types_test::test_shape(&[("symbol", CellKind::Symbol)]);
     let prepared = service.prepare(&shape);
     let key = CellWord::from(9_u64);
     let mut retained = service.write_retained(&prepared, 1.into());
@@ -548,7 +517,7 @@ fn release_drops_only_the_supplied_owner_and_returns_the_final_buffer() {
 #[test]
 fn distinct_preserves_first_occurrence_order() {
     let mut service = open_store();
-    let shape = test_shape(&[("symbol", CellKind::Symbol)]);
+    let shape = types_test::test_shape(&[("symbol", CellKind::Symbol)]);
     let prepared = service.prepare(&shape);
     let origin = CellWord::from(1_u64);
     let symbol = CellWord::from(2_u64);

@@ -1,15 +1,15 @@
 //! Unit tests for `distinct` row deduplication and `DistinctKeys` iteration.
-
+use super::interface::DistinctServicePort;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::types_test::{test_node, test_shape};
+use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use crate::tables::types_test;
+use crate::tables::types_test::test_node;
 use instrumentation::Off;
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
+use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber};
 use ryo_table::table_fill::interface::TableFillServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
@@ -18,25 +18,20 @@ use std::rc::Rc;
 
 #[test]
 fn distinct_table_and_keys_deduplicate_in_order() {
-    let pool = crate::tables::types_test::pool::new(Off);
+    let pool = types_test::pool::new(Off);
     let room = Rc::new(WorkerRoom::default());
-    let context = crate::tables::types_test::context(pool, room);
+    let context = types_test::context(pool, room);
     let tables = Rc::clone(&context);
     check(
-        &super::factory::new(context, crate::tables::types_test::table().row_key(), Off),
+        &super::factory::new(context, types_test::table().row_key(), Off),
         &tables,
     );
 }
-fn check<C>(
-    distinct: &impl super::interface::DistinctServicePort<
-        C,
-        Table = crate::tables::concepts::worker_table::interface::WorkerTable<C>,
-    >,
-    tables: &Rc<C>,
-) where
-    C: crate::tables::concepts::worker_table::interface::WorkerTableServicePort,
+fn check<C>(distinct: &impl DistinctServicePort<C, Table = WorkerTable<C>>, tables: &Rc<C>)
+where
+    C: WorkerTableServicePort,
 {
-    let shape = test_shape(&[("k", CellKind::Number)]);
+    let shape = types_test::test_shape(&[("k", CellKind::Number)]);
     let table = tables.wrap_owned(
         shape,
         RowCount::from(4),
@@ -63,9 +58,9 @@ fn check<C>(
 
 #[test]
 fn distinct_filled_table_compares_in_place_without_copying_when_already_distinct() {
-    let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
+    let stores = types_test::stores(types_test::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = test_shape(&[("node", CellKind::Node), ("num", CellKind::Number)]);
+    let shape = types_test::test_shape(&[("node", CellKind::Node), ("num", CellKind::Number)]);
     let prepared = store.prepare(&shape);
 
     // Already distinct filled table returns the exact same backing Rc.
@@ -109,6 +104,3 @@ fn distinct_filled_table_compares_in_place_without_copying_when_already_distinct
         CellWord::from(30_u64)
     );
 }
-
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;
-use ryo_table::table::interface::TableServicePort as _;

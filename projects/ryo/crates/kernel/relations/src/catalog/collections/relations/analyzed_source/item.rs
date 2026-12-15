@@ -1,11 +1,13 @@
 //! The `analyzed_source` relation: one row for each source file a language examined in full when it linked the
 //! files to one another; the language's `project` use case writes it.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::AnalyzedSource;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::AnalyzedSource;
+impl RelationDeclaration for Declaration {
+    type Item = AnalyzedSource;
 }
 
 /// The declaration of `analyzed_source`: its columns, named once, handed to the macro that makes of them what a relation is.

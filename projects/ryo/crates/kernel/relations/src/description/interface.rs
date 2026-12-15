@@ -1,7 +1,7 @@
 //! The description contract.
-
+use super::types::ColumnDescription;
 use crate::catalog::types::{
-    Class, Column, Folder, Provenance, Relation, RelationNotes, RelationPromise,
+    CatalogField, Class, Column, Folder, Provenance, Relation, RelationNotes, RelationPromise,
 };
 use crate::terms::types::Vocabulary;
 
@@ -40,8 +40,8 @@ pub trait DescriptionServicePort: Description {
     /// Keep declaration order and resolve the vocabulary of every field.
     fn describe(
         &self,
-        fields: impl ExactSizeIterator<Item = crate::catalog::types::CatalogField>,
-    ) -> Vec<super::types::ColumnDescription>
+        fields: impl ExactSizeIterator<Item = CatalogField>,
+    ) -> Vec<ColumnDescription>
     where
         Self: Sized;
 }

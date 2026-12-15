@@ -1,10 +1,12 @@
 //! The `function` relation: one row for each function declaration of a file.
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::types::Function;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
 
-impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::Function;
+impl RelationDeclaration for Declaration {
+    type Item = Function;
 }
 
 /// The declaration of `function`: its columns, named once, handed to the macro that makes of them what a relation is.
