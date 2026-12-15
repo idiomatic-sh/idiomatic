@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**RyoQL public name change.** Keep each provider's canonical syntax service distinct from the query reader. Import `RyoQlSyntaxService` and `RyoQlSyntaxEnv` in place of `SyntaxService` and `SyntaxEnv`. The public module is now `ryo_ryoql::ryo_ql_syntax`. No compatibility aliases. The caller migration includes the standalone gate, private validation fixtures, replay source paths and the workspace grammar rules. Opus prompted the separate `FixtureSyntaxEnv` name and verification of timing identifiers.
+
+**Local verification.** All 395 definitions passed. The focused check cleared six findings and introduced none. RyoQL passed 129 tests, two behavior scenarios, 4,034 audit checks and 3,873 sample checks. The integrated stack through this rename passed workspace formatting, strict all-target Clippy, 3,218 Rust tests and doctests and eight standalone gate tests. After the fixture naming cleanup all four plan contract tests and strict plan Clippy passed again. [#1045](https://github.com/idiomatic-sh/idiomatic/pull/1045) is the published parent. Public boundary enforcement remains incomplete.
+
 **Provider kind declarations and JSON.** The new language assets require both conversion and vocabulary declarations. The eight legacy implementations cleared all 16 new findings in the scoped check. JSON cleared eight findings in its own focused comparison. Opus verified the code ordering and point identities, and highlighted the difference between generated conversions and authored service logic. The remaining generated service constructor is tracked in the TM ledger. All nine providers declare their constants module.
 
 **Local evidence.** All 395 definitions validated. The eight-provider run passed strict Clippy, 565 tests, 6,435 audit checks and 5,894 measurement checks. JSON passed 210 audit and 191 measurement checks. These are provider-level proofs. A combined workspace scan will supersede the table. [#1044](https://github.com/idiomatic-sh/idiomatic/pull/1044) is the published parent.
