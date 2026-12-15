@@ -1277,45 +1277,6 @@ enum PartnerStep {
     Stop,
 }
 
-/// Scan a tiny contiguous partner column linearly against `key`, invoking `try_partner` on hits.
-fn scan_linear_partner<C>(
-    partner_key: C,
-    partner_len: RowCount,
-    filtered: Option<&[RowNumber]>,
-    key: CellWord,
-    mut try_partner: impl FnMut(RowNumber) -> Result<PartnerStep, OperatorFault>,
-) -> Result<(), OperatorFault>
-where
-    C: ColumnReadServicePort,
-{
-    if let Some(p_slice) = filtered {
-        for &p_row in p_slice {
-            if partner_key.at(p_row) == key && try_partner(p_row)? == PartnerStep::Stop {
-                break;
-            }
-        }
-    } else if let DirectSlice::Contiguous(slice) = partner_key.direct_slice() {
-        let limit = usize::from(partner_len);
-        for (idx, &word) in slice.iter().take(limit).enumerate() {
-            if word == key {
-                let p_row = RowNumber::from(
-                    u32::try_from(idx).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
-                );
-                if try_partner(p_row)? == PartnerStep::Stop {
-                    break;
-                }
-            }
-        }
-    } else {
-        for p_row in columns::row_numbers(partner_len)? {
-            if partner_key.at(p_row) == key && try_partner(p_row)? == PartnerStep::Stop {
-                break;
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Mutable buffers accumulated while streaming `partner` against a small `driver_index`.
 struct ScanPartnerState {
     /// Per-driver-entry match flags used for `StopOnFirst` deduplication and early exit.
@@ -2407,20 +2368,52 @@ where
                     return Ok(());
                 }
                 set_side(&mut state.cur, plan.driver_side, d_row);
-                return scan_linear_partner(
-                    *partner_key,
-                    *partner_len,
-                    filtered.as_deref(),
-                    key,
-                    |p_row| {
-                        self.accept_partner_row(
-                            plan,
-                            &mut state.cur,
-                            p_row,
-                            &mut state.matched_pairs,
-                        )
-                    },
-                );
+                if let Some(p_slice) = filtered {
+                    for &p_row in p_slice.iter() {
+                        if partner_key.at(p_row) == key
+                            && self.accept_partner_row(
+                                plan,
+                                &mut state.cur,
+                                p_row,
+                                &mut state.matched_pairs,
+                            )? == PartnerStep::Stop
+                        {
+                            break;
+                        }
+                    }
+                } else if let DirectSlice::Contiguous(slice) = partner_key.direct_slice() {
+                    let limit = usize::from(*partner_len);
+                    for (idx, &word) in slice.iter().take(limit).enumerate() {
+                        if word == key {
+                            let p_row = RowNumber::from(
+                                u32::try_from(idx).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
+                            );
+                            if self.accept_partner_row(
+                                plan,
+                                &mut state.cur,
+                                p_row,
+                                &mut state.matched_pairs,
+                            )? == PartnerStep::Stop
+                            {
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    for p_row in columns::row_numbers(*partner_len)? {
+                        if partner_key.at(p_row) == key
+                            && self.accept_partner_row(
+                                plan,
+                                &mut state.cur,
+                                p_row,
+                                &mut state.matched_pairs,
+                            )? == PartnerStep::Stop
+                        {
+                            break;
+                        }
+                    }
+                }
+                return Ok(());
             }
             PartnerProbe::TableIndex {
                 partner_col,
