@@ -1,4 +1,5 @@
 //! Unit tests for `LoadServicePort` orchestration, `Programs` sharing, immutability, and points.
+mod substitution;
 
 use super::interface::LoadServicePort;
 use super::service::{
