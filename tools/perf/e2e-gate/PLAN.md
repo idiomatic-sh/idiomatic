@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Optional collection and vocabulary factories.** The parent scaffold now writes executable member factories for domain and adapter crates. The catalog still emits declarations only. Rendering a second time preserved authored factories and added no files. An Opus review prompted checks for duplicate placement. A custom provider concept now has one factory plus separate factories for the walk and project readers. Adding each CSS vocabulary service to a fresh provider wrote only its own missing factory. The five targeted definitions and all 395 active definitions passed. The workspace scan moved from 9,912 to 9,914 findings, exactly two additional missing factories in CSS, with 30 suppressions unchanged. The specialized adapter scaffold defect is tracked separately in the [ledger](TASTEMAKER.md#asset-bugs).
+
+**Hosted checks.** [#993 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49437791975) and [#995 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49439386860) reported component timing failures and public boundary failures with default and full features. The first run flagged CLI row rendering and Rust manifest parsing. The second flagged Django query counters. Both compared 1,596 component captures. Keep the timing evidence open pending controlled reruns. No baselines changed.
+
 **Combined workspace evidence after [#1008](https://github.com/idiomatic-sh/idiomatic/pull/1008), [#1009](https://github.com/idiomatic-sh/idiomatic/pull/1009) and the public error fix.** TM 0.1.7 found 9,912 active findings and 30 suppressions. Compared with [#1004](https://github.com/idiomatic-sh/idiomatic/pull/1004), the full difference is 98 newly detected concrete selections in 34 files, 64 missing syntax declarations in eight providers and one cleared false positive in JSON. No product sources changed. The architecture gate remains red.
 
 | Local view | Result |

@@ -29,6 +29,18 @@ src/
                 └── item_test.rs
 ```
 
+## Scaffold an executable member
+
+For a domain crate registered at `engine`, request the collection and its first member together.
+
+```sh
+tm scaffold domain-crate --at engine --set concept=pricing --set collection=fees --set entry=flat
+```
+
+The parent render creates `fees/interface.rs`, `fees/flat.rs` and the three files under `fees/flat/` shown above. Fill the constructor, implementation and proof together. Run the same command with a different entry for a sibling. Existing files are preserved, so declare the sibling in the existing collection module.
+
+A declaration-only catalog owns its own member template. It supplies data and a proof without constructing a runtime object.
+
 ## Filled example
 
 The fee schedule is an injected function. The item owns it for its lifetime. An individual call carries just the account tier. The associated type bindings on the factory result tell the caller which request it accepts and which fee it returns.
