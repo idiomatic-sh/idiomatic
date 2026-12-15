@@ -86,7 +86,7 @@ impl PopulationCatalog {
 
 impl<K> ClosedPopulations<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     /// Starts an empty retained collection set.
     #[must_use = "Pass ClosedPopulations to CrossFile::cross_file to retain validated closed reads across calls."]
@@ -168,7 +168,7 @@ impl<I: Instruments> VisitContext<I> {
 impl<K, I, Sym, P, D: ryo_symbols::intern::interface::InternServicePort>
     ProjectPopulation<K, I, Sym, P, D>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync,
@@ -931,7 +931,7 @@ where
 impl<K, I, Sym, P, D: ryo_symbols::intern::interface::InternServicePort> ProjectTables<I>
     for ProjectPopulation<K, I, Sym, P, D>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync,

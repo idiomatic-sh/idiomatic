@@ -42,19 +42,19 @@ pub(crate) trait NodeFactoryServicePort<S: Tables, I>: Sized {
         Self: 'a,
         S: 'a,
         I: 'f,
-        F: FactAccess<I> + 'f,
+        F: FactAccess + 'f,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace + 'a,
         'f: 'a;
 }
 
 /// Constructor for the worker selected by the injected factory.
-pub(crate) trait NodeWorkerServicePort<'a, 'f, Factory, S: Tables, F: FactAccess<I>, Loc, I> {
+pub(crate) trait NodeWorkerServicePort<'a, 'f, Factory, S: Tables, F: FactAccess, Loc, I> {
     /// Bind the current node's resources for exactly one execution.
     fn new(
         factory: &'a Factory,
-        ctx: &'a NodeEvalContext<'a, S, I>,
+        ctx: &'a NodeEvalContext<'a, S>,
         worker_group: &'a mut GroupWorkerState<S>,
-        lent: &'a mut Option<LentFile<'f, F, I>>,
+        lent: &'a mut Option<LentFile<'f, F>>,
         locate: &'a mut Loc,
     ) -> Self;
 }

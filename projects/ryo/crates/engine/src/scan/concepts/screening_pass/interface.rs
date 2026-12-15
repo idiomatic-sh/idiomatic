@@ -14,10 +14,10 @@ pub trait ScreeningPass<S: Tables, L: Locate, H, P, I>: Send + Sync {
     fn pass<O, F>(
         &self,
         file: &ScanFile<'_, P, O>,
-        lend: FileLend<'_, '_, F, I>,
+        lend: FileLend<'_, '_, F>,
         scratch: &mut ScanScratch<'_, S, L, H, (), I>,
     ) -> ScreenedFile
     where
         O: FileProject,
-        F: FactAccess<I>;
+        F: FactAccess;
 }

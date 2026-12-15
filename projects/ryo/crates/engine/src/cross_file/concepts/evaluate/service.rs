@@ -160,7 +160,7 @@ where
     L: Locate + Clone,
     B: RuleBudget,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    T: ryo_tree::trees::interface::TreesServicePort<Instruments = I>,
+    T: ryo_tree::trees::interface::TreesServicePort,
     I: Instruments + Clone,
 {
     /// Constructs a shard evaluation service owning its collaborators and sub-services.
@@ -533,7 +533,7 @@ where
         let missed_nodes = self.seed_reusable_nodes(input, framed, reusable, scratch, memos);
 
         let frame_start = self.instruments.enter(CrossFilePoint::EvaluateFrame.into());
-        let empty_tree = self.trees.empty();
+        let empty_tree = ryo_tree::tree_read::types::FileColumns::default();
         let mut admitted_cells = Vec::with_capacity(framed.admitted_files.len());
         for &id in &framed.admitted_files {
             admitted_cells.push(CellWord::from(u64::from(u32::from(id))));
@@ -544,6 +544,7 @@ where
             hosted: &framed.hosted,
             frontiers: &framed.frontiers,
             empty_tree: &empty_tree,
+            reader: self.trees.lookup(),
         };
         let mut phase_resources = PhaseResources {
             dictionaries: &self.dictionaries,

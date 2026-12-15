@@ -119,7 +119,7 @@ fn resolve_emit_keys(
     let mut keys = Vec::with_capacity(emit_info.key.len());
     for column in &emit_info.key {
         let number =
-            ryo_table::table::service::column_number(shape, NameText::from(column.as_ref()))
+            ryo_table::table::schema::ColumnNumber::try_from((shape, NameText::from(column.as_ref())))
                 .map_err(|_missing| RuleRefusal::NoEngineSchema)?;
         keys.push(number);
     }

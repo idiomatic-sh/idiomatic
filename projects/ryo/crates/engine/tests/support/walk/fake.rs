@@ -376,7 +376,7 @@ impl ProjectEngine for NoopProjectEngine {
 }
 
 /// Builds a `LanguageConnection` backed by `DemoWalk`.
-pub(crate) fn demo_connection<I>(name: &str, kit: I) -> LanguageConnection<I>
+pub(crate) fn demo_connection<I>(name: &str, kit: I) -> LanguageConnection
 where
     I: Instruments,
 {

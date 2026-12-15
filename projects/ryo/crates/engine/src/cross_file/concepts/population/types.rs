@@ -105,7 +105,7 @@ pub(crate) struct CollectedPartial {
 /// Packed closed project tables, word snapshot, path numbering, partials, refusals, and proof.
 pub(crate) struct CollectedPopulation<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     /// Packed project tables keyed by catalog [`Relation`].
     pub tables: BTreeMap<Relation, K>,
@@ -125,7 +125,7 @@ where
 
 impl<K> fmt::Debug for CollectedPopulation<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(CollectedPopulation))
@@ -138,7 +138,7 @@ where
 /// One cached closed project population entry keyed by [`ClosedPopulationKey`].
 pub(crate) struct CachedPopulation<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     /// Cache key capturing root, authority, root check, scope, inventory, wanted relations, and input digest.
     pub key: ClosedPopulationKey,
@@ -159,7 +159,7 @@ pub(crate) enum PartSource {
 /// authority, scope, inventory, and wanted relation set.
 pub struct ClosedPopulations<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     /// Retained collection entries matched by [`ClosedPopulationKey`].
     pub(crate) entries: Vec<CachedPopulation<K>>,
@@ -167,7 +167,7 @@ where
 
 impl<K> fmt::Debug for ClosedPopulations<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ClosedPopulations))
@@ -178,7 +178,7 @@ where
 
 impl<K> Default for ClosedPopulations<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     fn default() -> Self {
         Self {
@@ -203,7 +203,7 @@ pub(crate) struct VisitContext<I> {
     /// Distinct in-visit project relations requested during file visits.
     pub wanted: Vec<Relation>,
     /// Cloned linked language connections indexed by [`ryo_language::LanguageNumber`].
-    pub connections: Vec<LanguageConnection<I>>,
+    pub connections: Vec<LanguageConnection>,
 }
 
 /// Per-file in-visit project read parameters passed to [`ProjectPopulation::read_visit_tables`].
@@ -237,7 +237,7 @@ pub(crate) struct PrecollectedProviderOutput {
 /// Mutable build accumulator threaded across relation sets during population construction.
 pub(crate) struct PopulationBuild<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     /// Symbol dictionary collecting spellings from precollected tables.
     pub words: Dictionary,
@@ -266,7 +266,7 @@ pub(crate) struct RelationFileSlice<K> {
 /// One relation part inside [`ProjectPopulation`], either precollected per file or read in-visit.
 pub(crate) struct PopulationPart<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     /// Column cell kinds in declared catalog order.
     pub kinds: &'static [CellKind],
@@ -280,7 +280,7 @@ where
 /// per-file scanning through `ProjectTables`.
 pub struct ProjectPopulation<K, I, Sym, P, D>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync,
@@ -306,7 +306,7 @@ where
 
 impl<K, I, Sym, P, D> fmt::Debug for ProjectPopulation<K, I, Sym, P, D>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync,
@@ -339,7 +339,7 @@ pub(crate) struct VisitDrainTarget<'a> {
 /// Collected closed project population slots, active handles, dependencies, and unread files.
 pub(crate) struct CollectedRequests<K>
 where
-    K: StoredRead + Send + Sync + 'static,
+    K: Send + Sync + 'static,
 {
     /// Run-local handles keeping every population collected in this call alive across evictions.
     pub active_populations: Vec<Arc<CollectedPopulation<K>>>,

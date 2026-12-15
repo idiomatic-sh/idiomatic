@@ -189,7 +189,7 @@ fn verify_rows<const N: usize>(
 pub(crate) struct ScanPrepared<I, D: Words<Instruments = I>, O: Words<Instruments = Off>>(
     ScanSvc<I, D, O>,
     Programs,
-    LanguageConnection<I>,
+    LanguageConnection,
     Vec<(String, Vec<u8>)>,
 )
 where

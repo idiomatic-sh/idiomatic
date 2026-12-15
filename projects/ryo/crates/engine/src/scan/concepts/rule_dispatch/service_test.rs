@@ -388,7 +388,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
         = RefusingWorker<'a>
     where
         Self: 'a,
-        F: FactAccess<Off> + 'f,
+        F: FactAccess + 'f,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace + 'a,
         'f: 'a;
 }
@@ -396,7 +396,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
 impl<
     'a,
     'f,
-    F: FactAccess<Off>,
+    F: FactAccess,
     Loc,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
 > NodeWorkerServicePort<'a, 'f, RefusingNodes<'_, D>, TestStore, F, Loc, Off>
@@ -404,9 +404,9 @@ impl<
 {
     fn new(
         factory: &'a RefusingNodes<'_, D>,
-        ctx: &'a NodeEvalContext<'a, TestStore, Off>,
+        ctx: &'a NodeEvalContext<'a, TestStore>,
         _worker_group: &'a mut GroupWorkerState<TestStore>,
-        lent: &'a mut Option<LentFile<'f, F, Off>>,
+        lent: &'a mut Option<LentFile<'f, F>>,
         _locate: &'a mut Loc,
     ) -> Self {
         assert_eq!(ctx.file, FileId::from(0_u32));
@@ -658,7 +658,7 @@ fn run_turns(
     Vec<super::types::QueuedFrontier>,
 ) {
     let dispatch = RuleDispatchService::new(nodes, Off);
-    let mut lent: Option<LentFile<'_, NoFactSource, Off>> = None;
+    let mut lent: Option<LentFile<'_, NoFactSource>> = None;
     let mut frontiers = Vec::new();
     let mut findings = FileAnswers::default();
     let mut counters = ScanCounters::default();

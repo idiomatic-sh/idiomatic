@@ -80,7 +80,7 @@ impl HostTables for TestHost {
 struct TestLang(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 impl LanguagePort for TestLang {
     type Instruments = Off;
-    fn connections(&self) -> &[LanguageConnection<Off>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -536,7 +536,7 @@ struct CountingLang {
 
 impl LanguagePort for CountingLang {
     type Instruments = Off;
-    fn connections(&self) -> &[LanguageConnection<Off>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {

@@ -35,17 +35,16 @@ use ryo_relations::{
 };
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{table::{types::{ByteSpan, CellKind, Offset, Position, RowNumber}, schema::{ColumnNumber, Shape}}, column_read::interface::ColumnReadServicePort as _, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::{FileTree, locate::types::{Line, LineColumn}, tree_read::{types::Presence, interface::TreeReadServicePort as _}};
+use ryo_tree::{tree_read::types::FileColumns, locate::types::{Line, LineColumn}, tree_read::{types::Presence, interface::TreeReadServicePort as _}};
 use std::cell::RefCell;
 
-impl<'a, F, I> LentFile<'a, F, I>
+impl<'a, F> LentFile<'a, F>
 where
-    I: Instruments,
-    F: FactAccess<I>,
+    F: FactAccess,
 {
     /// Re-borrows this lent file as a [`LentWalk`] for `ScreeningPass::pass`.
     #[must_use = "Pass LentWalk into FileLend::Lent."]
-    pub(crate) fn as_walk(&mut self) -> LentWalk<'_, 'a, F, I> {
+    pub(crate) fn as_walk(&mut self) -> LentWalk<'_, 'a, F> {
         LentWalk {
             tree: self.tree,
             words: self.words,
@@ -98,7 +97,7 @@ pub(crate) fn locate_answer_rows<S, I>(
     buffers: &mut FileBuffers<S>,
     table: &S::Table,
     shape: &Shape,
-    tree: &FileTree<I>,
+    tree: &FileColumns,
     mut place_span: impl FnMut(ByteSpan) -> AnswerPlace,
 ) -> Vec<AnswerPlace>
 where
@@ -117,7 +116,7 @@ where
             column: ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)),
         })
         .collect();
-    let elem_count = usize::from(tree.element_count());
+    let elem_count = usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements);
     let mut places = Vec::with_capacity(row_count);
     for row_idx in 0_usize..row_count {
         let row = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
@@ -142,7 +141,7 @@ where
                 CellKind::Node => {
                     let pos = u32::try_from(raw & u64::from(u32::MAX)).unwrap_or(u32::MAX);
                     (usize::try_from(pos).unwrap_or(usize::MAX) < elem_count)
-                        .then(|| tree.span_of(Position::from(pos)))
+                        .then(|| ryo_tree::tree_read::types::Element::from((tree, Position::from(pos))).span)
                 }
                 CellKind::File | CellKind::Symbol | CellKind::Number | CellKind::Flag => None,
             };
@@ -331,7 +330,7 @@ where
     fn publish_local_emit<S>(
         &self,
         req: LocalEmitRequest<'_>,
-        ctx: &NodeEvalContext<'_, S, I>,
+        ctx: &NodeEvalContext<'_, S>,
         buffers: &mut FileBuffers<S>,
         dictionary: &Dictionary,
         answer_words: &AnswerWords,
@@ -394,15 +393,15 @@ where
 }
 
 /// Short-lived exclusive access to the current node's execution resources.
-pub(crate) struct NodeExecutionService<'a, 'f, Runner, Op, S: Tables, F: FactAccess<I>, Loc, I, D> {
+pub(crate) struct NodeExecutionService<'a, 'f, Runner, Op, S: Tables, F: FactAccess, Loc, I, D> {
     /// Shared execution and profiling services.
     pub(super) eval: &'a RuleEvalService<Runner, Op, I, D>,
     /// Active rule's input views.
-    pub(super) ctx: &'a NodeEvalContext<'a, S, I>,
+    pub(super) ctx: &'a NodeEvalContext<'a, S>,
     /// Worker buffers and dictionary.
     pub(super) worker_group: &'a mut GroupWorkerState<S>,
     /// Provider loan for lazy fills.
-    pub(super) lent: &'a mut Option<LentFile<'f, F, I>>,
+    pub(super) lent: &'a mut Option<LentFile<'f, F>>,
     /// Worker locator for published spans.
     pub(super) locate: &'a mut Loc,
 }
@@ -420,7 +419,7 @@ where
     S: Tables,
     Runner: Run<S>,
     Op: OperatorCatalog,
-    F: FactAccess<I>,
+    F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {
@@ -550,7 +549,7 @@ where
     S: Tables,
     Runner: Run<S>,
     Op: OperatorCatalog,
-    F: FactAccess<I>,
+    F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {
@@ -610,7 +609,7 @@ where
 
 /// The live operator frame owns both views of the same provider loan and
 /// consumes the result before the restricted buffers go out of scope.
-struct NodeFrameService<'a, 'f, Runner, Op, S: Tables, F: FactAccess<I>, Loc, I, Finish, D> {
+struct NodeFrameService<'a, 'f, Runner, Op, S: Tables, F: FactAccess, Loc, I, Finish, D> {
     /// Shared operator and completeness services.
     eval: &'a RuleEvalService<Runner, Op, I, D>,
     /// File-local operator memo and table storage.
@@ -639,7 +638,7 @@ where
     S: Tables,
     Runner: Run<S>,
     Op: OperatorCatalog,
-    F: FactAccess<I>,
+    F: FactAccess,
     I: Instruments,
 {
     /// Retry after a newly demanded partial read. Consume the result exactly once

@@ -62,7 +62,7 @@ pub(crate) struct DemoWorkerLanguage<I>(DemoLanguagePort, PhantomData<I>);
 
 impl<I: Instruments> LanguagePort for DemoWorkerLanguage<I> {
     type Instruments = I;
-    fn connections(&self) -> &[LanguageConnection<I>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {

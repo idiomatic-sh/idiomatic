@@ -166,7 +166,7 @@ struct MockLang {
 
 impl LanguagePort for MockLang {
     type Instruments = Off;
-    fn connections(&self) -> &[LanguageConnection<Off>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
 

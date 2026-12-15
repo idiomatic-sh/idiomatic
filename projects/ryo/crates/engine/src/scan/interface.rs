@@ -48,7 +48,7 @@ pub trait ScanWorkers {
         Self: 's;
 
     /// Binds admitted rules and prepares shared screens once per compatible load and target.
-    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
+    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
     where
         Self::Host: 'p;
 

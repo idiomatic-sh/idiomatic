@@ -14,15 +14,15 @@ use ryo_table::{table::types::ByteSpan, worker_tables::interface::WorkerTablesSe
 /// Reborrow the worker only until the selected node has been consumed.
 pub(crate) fn new<'a, Nodes, S, F, Loc, I>(
     eval: &'a Nodes,
-    ctx: &'a NodeEvalContext<'a, S, I>,
+    ctx: &'a NodeEvalContext<'a, S>,
     worker_group: &'a mut GroupWorkerState<S>,
-    lent: &'a mut Option<LentFile<'_, F, I>>,
+    lent: &'a mut Option<LentFile<'_, F>>,
     locate: &'a mut Loc,
 ) -> impl RuleEvalServicePort<S>
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
-    F: FactAccess<I>,
+    F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {
@@ -51,7 +51,7 @@ where
         Self: 'a,
         S: 'a,
         I: 'f,
-        F: FactAccess<I> + 'f,
+        F: FactAccess + 'f,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace + 'a,
         'f: 'a;
 }
@@ -62,7 +62,7 @@ impl<
     Runner,
     Op,
     S: Tables,
-    F: FactAccess<I>,
+    F: FactAccess,
     Loc,
     I,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
@@ -71,9 +71,9 @@ impl<
 {
     fn new(
         factory: &'a RuleEvalService<Runner, Op, I, D>,
-        ctx: &'a NodeEvalContext<'a, S, I>,
+        ctx: &'a NodeEvalContext<'a, S>,
         worker_group: &'a mut GroupWorkerState<S>,
-        lent: &'a mut Option<LentFile<'f, F, I>>,
+        lent: &'a mut Option<LentFile<'f, F>>,
         locate: &'a mut Loc,
     ) -> Self {
         Self {

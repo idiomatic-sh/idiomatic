@@ -59,7 +59,7 @@ use std::collections::BTreeMap;
 /// Resolves the producing language name for `language` from the frozen scan state.
 fn resolve_active_language_name<S, L, H, I>(
     language: FileLanguage,
-    core: &ScanScratchCore<'_, S, L, H, I>,
+    core: &ScanScratchCore<'_, S, L, H>,
 ) -> LanguageName
 where
     I: Instruments,
@@ -82,7 +82,7 @@ where
 /// Releases already-populated project tables back to their owning group buffers.
 fn release_populated_tables<S, L, H, I>(
     tables: BTreeMap<GroupLayoutKey, Vec<NamedEntry<S::Table>>>,
-    core: &mut ScanScratchCore<'_, S, L, H, I>,
+    core: &mut ScanScratchCore<'_, S, L, H>,
 ) where
     S: Tables,
 {
@@ -99,7 +99,7 @@ fn release_populated_tables<S, L, H, I>(
 /// owning group buffers after `flush_carried_frontiers` has streamed all blocks.
 fn release_carried_tables<S, L, H, I>(
     group_batches: BTreeMap<GroupKey, CarryBatch<S>>,
-    core: &mut ScanScratchCore<'_, S, L, H, I>,
+    core: &mut ScanScratchCore<'_, S, L, H>,
 ) where
     S: Tables,
 {
@@ -113,7 +113,7 @@ fn release_carried_tables<S, L, H, I>(
 /// Releases named relation tables back to their owning group buffers.
 fn release_named_tables<S, L, H, I>(
     group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>>,
-    core: &mut ScanScratchCore<'_, S, L, H, I>,
+    core: &mut ScanScratchCore<'_, S, L, H>,
 ) where
     S: Tables,
 {
@@ -173,7 +173,7 @@ pub(crate) fn populate_project_layouts<S, L, H, P, O, I>(
     verdicts: &[Verdict],
     initial_refusals: &FxHashMap<Count, FileRefusal>,
     notes: &Bytes,
-    core: &mut ScanScratchCore<'_, S, L, H, I>,
+    core: &mut ScanScratchCore<'_, S, L, H>,
 ) -> Result<PopulatedLayouts<S::Table>, FileRefusal>
 where
     I: Instruments,
@@ -277,7 +277,7 @@ pub(crate) fn flush_carried_frontiers<S, L, H, I>(
     language: FileLanguage,
     group_batches: &BTreeMap<GroupKey, CarryBatch<S>>,
     queued_frontiers: &[QueuedFrontier],
-    core: &mut ScanScratchCore<'_, S, L, H, I>,
+    core: &mut ScanScratchCore<'_, S, L, H>,
     sink: &mut impl CrossFileSink<S, I>,
 ) where
     I: Instruments,
@@ -330,7 +330,7 @@ pub(crate) fn apply_scoped_lazy_failures<S, H, I>(
     file_language: FileLanguage,
     rules: &[EnabledRule],
     certified_rules: &FxHashSet<Count>,
-    shared: &FrozenScan<'_, H, I>,
+    shared: &FrozenScan<'_, H>,
     findings: &mut FileAnswers<S>,
     first_finding_idx: Count,
 ) where
@@ -391,12 +391,12 @@ pub(crate) fn apply_scoped_lazy_failures<S, H, I>(
 fn emit_requested_notes<S, P, O, F, I>(
     file: &ScanFile<'_, P, O>,
     source_bytes: FileBytes<'_>,
-    lent: Option<&LentFile<'_, F, I>>,
+    lent: Option<&LentFile<'_, F>>,
     sink: &mut impl CrossFileSink<S, I>,
 ) where
     S: Tables,
     I: Instruments,
-    F: FactAccess<I>,
+    F: FactAccess,
 {
     let ProjectNotes::Wanted { manifest } = file.project else {
         return;
@@ -455,13 +455,13 @@ where
         demand: &FileDemand,
         source_bytes: FileBytes<'_>,
         language_name: &LanguageName,
-        lent: &mut Option<LentFile<'_, F, I>>,
-        core: &mut ScanScratchCore<'_, S, L, H, I>,
+        lent: &mut Option<LentFile<'_, F>>,
+        core: &mut ScanScratchCore<'_, S, L, H>,
     ) -> BTreeMap<GroupKey, NamedReadResult<S::Table>>
     where
         S: Tables,
         O: FileProject,
-        F: FactAccess<I>,
+        F: FactAccess,
     {
         let mut group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>> = BTreeMap::new();
         if demand.named.is_empty() && demand.absent_named.is_empty() {
@@ -479,7 +479,7 @@ where
             let raw_bytes: &[u8] = source_bytes.into();
             let bounds = ExtentBounds {
                 home: file.file,
-                elements: Count::from(usize::from(lent_file.tree.element_count())),
+                elements: Count::from(usize::from(ryo_tree::tree_read::types::FileSummary::from(lent_file.tree).elements)),
                 bytes: Count::from(raw_bytes.len()),
             };
             let named_ctx = NamedReadContext {
@@ -548,7 +548,7 @@ where
         first_key: GroupKey,
         peer_keys: &[GroupKey],
         schemas: &[&ryo_language::FileRelation],
-        core: &mut ScanScratchCore<'_, S, L, H, I>,
+        core: &mut ScanScratchCore<'_, S, L, H>,
         group_named: &mut BTreeMap<GroupKey, NamedReadResult<S::Table>>,
     ) where
         S: Tables,
@@ -631,7 +631,7 @@ where
     /// accumulates remaining step/node counters. Returns any hard lazy fill failures per group.
     fn reset_group_file_state<S, H>(
         &self,
-        core: &mut ScanScratchCore<'_, S, L, H, I>,
+        core: &mut ScanScratchCore<'_, S, L, H>,
         counters: &mut ScanCounters,
     ) -> FxHashMap<GroupKey, Vec<Relation>>
     where
@@ -704,11 +704,11 @@ where
     fn run_group_prefix_passes<S, H, P, O, F>(
         &self,
         loop_ctx: &RuleLoopContext<'_, S, P, O>,
-        lent: Option<&LentFile<'_, F, I>>,
-        state: &mut RuleDispatchState<'_, '_, S, H, I>,
+        lent: Option<&LentFile<'_, F>>,
+        state: &mut RuleDispatchState<'_, '_, S, H>,
     ) where
         S: Tables,
-        F: FactAccess<I>,
+        F: FactAccess,
     {
         if loop_ctx.syntax_rejected == Presence::Present {
             return;
@@ -776,7 +776,7 @@ where
         &self,
         file: &ScanFile<'_, P, O>,
         demand: &FileDemand,
-        mut lent: Option<LentFile<'_, F, I>>,
+        mut lent: Option<LentFile<'_, F>>,
         scratch: &mut ScanScratch<'_, S, L, H, (), I>,
         findings: &mut FileAnswers<S>,
         sink: &mut impl CrossFileSink<S, I>,
@@ -787,7 +787,7 @@ where
         O: FileProject,
         Pass: ScreeningPass<S, L, H, P, I>,
         Nodes: NodeFactoryServicePort<S, I>,
-        F: FactAccess<I>,
+        F: FactAccess,
     {
         let mut counters = ScanCounters::default();
         if lent.is_some() {
@@ -833,8 +833,8 @@ where
     fn run_evaluation_phase<S, H, P, O, F>(
         &self,
         view: &EvalFileView<'_, P, O>,
-        lent: &mut Option<LentFile<'_, F, I>>,
-        core: &mut ScanScratchCore<'_, S, L, H, I>,
+        lent: &mut Option<LentFile<'_, F>>,
+        core: &mut ScanScratchCore<'_, S, L, H>,
         findings: &mut FileAnswers<S>,
         sink: &mut impl CrossFileSink<S, I>,
         counters: &mut ScanCounters,
@@ -844,7 +844,7 @@ where
         P: ProjectTables<I>,
         O: FileProject,
         Nodes: NodeFactoryServicePort<S, I>,
-        F: FactAccess<I>,
+        F: FactAccess,
     {
         let syntax_rejected = if lent
             .as_ref()
@@ -937,15 +937,15 @@ where
     fn dispatch_enabled_rules<S, H, P, O, F>(
         &self,
         loop_ctx: &RuleLoopContext<'_, S, P, O>,
-        lent: &mut Option<LentFile<'_, F, I>>,
-        core: &mut ScanScratchCore<'_, S, L, H, I>,
+        lent: &mut Option<LentFile<'_, F>>,
+        core: &mut ScanScratchCore<'_, S, L, H>,
         findings: &mut FileAnswers<S>,
         counters: &mut ScanCounters,
     ) -> DispatchedRules<S>
     where
         S: Tables,
         Nodes: NodeFactoryServicePort<S, I>,
-        F: FactAccess<I>,
+        F: FactAccess,
     {
         let (mut group_batches, mut queued_frontiers, mut certified_rules) =
             (BTreeMap::new(), Vec::new(), FxHashSet::default());
@@ -1057,7 +1057,7 @@ enum ReleasePhase {
 /// Configures the active frame slot coloring on every prepared group matching `language`.
 fn apply_group_coloring<S, H, I>(
     groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
-    shared: &FrozenScan<'_, H, I>,
+    shared: &FrozenScan<'_, H>,
     language: FileLanguage,
     canonical_order: BindingOrder,
 ) where
@@ -1081,7 +1081,7 @@ fn apply_group_coloring<S, H, I>(
 
 /// Releases expired frame slots for `binding`'s prepared group at `phase`.
 fn advance_group_release<S, H, I>(
-    shared: &FrozenScan<'_, H, I>,
+    shared: &FrozenScan<'_, H>,
     groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
     language: FileLanguage,
     binding: BindingPlace,
@@ -1146,7 +1146,7 @@ struct GroupTurnCursor {
 fn is_canonical_binding_order<H, I>(
     rules: &[EnabledRule],
     language: FileLanguage,
-    shared: &FrozenScan<'_, H, I>,
+    shared: &FrozenScan<'_, H>,
 ) -> BindingOrder
 where
     I: Instruments,
@@ -1287,7 +1287,7 @@ where
 /// Activates syntax prefix roots for every non-skipped, partial-free rule on the open file.
 fn activate_surviving_prefix_roots<S, H, P, O, I>(
     loop_ctx: &RuleLoopContext<'_, S, P, O>,
-    state: &mut RuleDispatchState<'_, '_, S, H, I>,
+    state: &mut RuleDispatchState<'_, '_, S, H>,
 ) where
     I: Instruments,
     S: Tables,

@@ -506,14 +506,14 @@ fn with_checks_view_for_test<S, F, R, D>(
     view_inputs: &GroupViewInputs<'_, S>,
     language_name: &LanguageName,
     empty_tree: &FileTree<Off>,
-    lend: &mut FileLend<'_, '_, F, Off>,
+    lend: &mut FileLend<'_, '_, F>,
     worker_group: &mut GroupWorkerState<S>,
     visit: impl FnOnce(&FileInputs<'_, '_, S, F, Off, D>, &mut ScreenScratch) -> R,
 ) -> R
 where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
-    F: FactAccess<Off>,
+    F: FactAccess,
 {
     use ryo_tree::tree_read::interface::TreeReadServicePort as _;
     use std::cell::RefCell;

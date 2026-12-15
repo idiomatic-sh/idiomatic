@@ -72,10 +72,9 @@ where
     I: Instruments,
     X: CrossFileSink<S, I>,
 {
-    type Instruments = I;
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, I, F>, symbols: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = I> + ?Sized + 'file,
+        F: FactSource + ?Sized + 'file,
     {
         self.delivered = Count::from(usize::from(self.delivered).saturating_add(1_usize));
         if usize::from(self.delivered) == 1_usize {
@@ -199,7 +198,7 @@ where
         O: FileProject,
         Pass: ScreeningPass<S, L, H, P, I>,
         Nodes: NodeFactoryServicePort<S, I>,
-        R: TypedReader<Instruments = I>,
+        R: TypedReader,
     {
         let read_start = self.instruments.enter(ScanPoint::ScanReadParse.into());
         let WorkerFile {
@@ -228,13 +227,12 @@ where
             fields: field_request(demand.needs_fields),
         };
         let mut loan = VisitBuffers {
-            tree: core.visit_tree.take(),
             symbols: None,
             table: &self.symbols,
             source_len: Count::from(source_bytes.len()),
             scratch,
         };
-        let (Some(tree), Some(active)) = (loan.tree.as_mut(), loan.scratch.core_mut()) else {
+        let Some(active) = loan.scratch.core_mut() else {
             self.instruments.leave(read_start, &[]);
             return ScanResult {
                 counters: ScanCounters::default(),
@@ -264,7 +262,6 @@ where
                 notes,
                 words: word_request(demand.needs_words),
             },
-            tree,
             symbols,
             &mut consumer,
         );
@@ -304,9 +301,7 @@ fn field_request(needs_fields: Presence) -> FieldRequest {
 
 /// Returns the reader's reusable buffers on every exit, including unwinding.
 struct VisitBuffers<'a, 's, S: Tables, L, H, I, Sym: SymbolTable> {
-    /// Tree borrowed by the reader until the visit ends.
-    tree: Option<ryo_tree::FileTree<I>>,
-    /// Taken only after confirming that this worker has a tree to lend.
+    /// Per-visit symbol storage lent to the reader.
     symbols: Option<Symbols>,
     /// The worker's symbol table operations.
     table: &'a Sym,
@@ -318,10 +313,6 @@ struct VisitBuffers<'a, 's, S: Tables, L, H, I, Sym: SymbolTable> {
 impl<S: Tables, L, H, I, Sym: SymbolTable> Drop for VisitBuffers<'_, '_, S, L, H, I, Sym> {
     fn drop(&mut self) {
         if let Some(core) = self.scratch.core_mut() {
-            core.visit_tree = self.tree.take();
-            if let Some(tree) = &mut core.visit_tree {
-                ryo_tree::tree_write::service::clear(tree);
-            }
             if let Some(mut symbols) = self.symbols.take() {
                 self.table.clear_symbols(&mut symbols);
                 if usize::from(self.source_len)

@@ -32,7 +32,7 @@ use ryo_symbols::{
     lookup::types::{TextBytes, TextId},
 };
 use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, Half, RowCount, ShapeColumn}, schema::Shape, errors::TableError}, stored_read::interface::StoredReadServicePort as _, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::FileTree;
+use ryo_tree::tree_read::types::FileColumns;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, PoisonError};
@@ -277,7 +277,7 @@ where
     }
 }
 
-impl<'a, S, I: Instruments> PhaseInputs<'a, S, I>
+impl<'a, S, T> PhaseInputs<'a, S, T>
 where
     S: Tables,
 {
@@ -293,12 +293,13 @@ where
     }
 }
 
-impl<S, I: Instruments> PlanInputs<S> for PhaseInputs<'_, S, I>
+impl<S, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort> PlanInputs<S> for PhaseInputs<'_, S, T>
 where
     S: Tables,
 {
-    type Instruments = I;
-    type Tree = FileTree<I>;
+    type TreeReader = T;
+
+    fn tree_reader(&self) -> &Self::TreeReader { self.reader }
 
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table> {
         match self.facts.get(&relation) {
@@ -347,7 +348,7 @@ where
         HeldRows::Withheld(0_u32.into())
     }
 
-    fn tree(&self) -> &Self::Tree {
+    fn tree(&self) -> &FileColumns {
         self.empty_tree
     }
 

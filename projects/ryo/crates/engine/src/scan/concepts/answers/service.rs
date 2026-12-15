@@ -20,7 +20,7 @@ use ryo_operators::{FileBuffers, NodeTable};
 use ryo_relations::cells::types::{FileId, Flag, Integer};
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::{table::{types::{AnswerLocation, ByteSpan, CellKind, CellWord, ColumnName, Half, Offset, Position, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, answer_write::interface::AnswerWriteServicePort as _, column_read::interface::ColumnReadServicePort as _, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::{FileTree, locate::types::{Line, LineColumn}, tree_read::interface::TreeReadServicePort as _};
+use ryo_tree::{tree_read::types::FileColumns, locate::types::{Line, LineColumn}, tree_read::interface::TreeReadServicePort as _};
 use std::collections::BTreeMap;
 use std::sync::PoisonError;
 
@@ -411,7 +411,7 @@ where
 }
 
 /// Context for direct publication of screen-certified [`LocatedNodes`].
-pub(crate) struct CertifiedLocationContext<'a, I> {
+pub(crate) struct CertifiedLocationContext<'a> {
     /// Proved tree positions and emitted location columns.
     pub located: LocatedNodes<'a>,
     /// Subject column ordinal in the emitted location shape.
@@ -425,7 +425,7 @@ pub(crate) struct CertifiedLocationContext<'a, I> {
     /// Run-wide repository paths.
     pub paths: &'a [SourcePath<'a>],
     /// Lent file syntax tree.
-    pub tree: &'a FileTree<I>,
+    pub tree: &'a FileColumns,
 }
 
 impl<S> AnswerTable<S>
@@ -562,7 +562,7 @@ where
         &self,
         words: &AnswerWords,
         buffers: &mut FileBuffers<S>,
-        ctx: &CertifiedLocationContext<'_, I>,
+        ctx: &CertifiedLocationContext<'_>,
         locate_span: impl FnMut(ByteSpan) -> AnswerPlace,
     ) -> Result<S::Answers, FileRefusal>
     where
@@ -588,7 +588,7 @@ where
 fn publish_locations<S, I>(
     words: &AnswerWords,
     buffers: &mut FileBuffers<S>,
-    ctx: &CertifiedLocationContext<'_, I>,
+    ctx: &CertifiedLocationContext<'_>,
     mut locate_span: impl FnMut(ByteSpan) -> AnswerPlace,
 ) -> Result<S::Answers, FileRefusal>
 where
@@ -608,7 +608,7 @@ where
         let mut typed_rows = Vec::new();
         let mut row_spans = Vec::new();
         for pos in ctx.located.nodes.iter() {
-            let span = ctx.tree.span_of(pos);
+            let span = ryo_tree::tree_read::types::Element::from((ctx.tree, pos)).span;
             let mut values = Vec::with_capacity(ctx.located.columns.len());
             for col in ctx.located.columns {
                 let raw = match col {

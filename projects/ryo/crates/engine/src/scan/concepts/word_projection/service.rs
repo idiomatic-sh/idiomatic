@@ -26,9 +26,9 @@ use std::collections::BTreeMap;
 
 /// Computes [`LendState`] from a borrowed [`FileLend`].
 #[must_use = "Use LendState to control contents screening, up-front filling, and checks."]
-pub(crate) fn lend_completeness<F, I>(lend: &FileLend<'_, '_, F, I>) -> LendState
+pub(crate) fn lend_completeness<F, I>(lend: &FileLend<'_, '_, F>) -> LendState
 where
-    F: FactAccess<I>,
+    F: FactAccess,
 {
     match lend {
         FileLend::Lent(file) => {
@@ -69,7 +69,7 @@ where
 /// Groups active non-refused enabled bindings of `file` by `(load, language)`.
 #[must_use = "Iterate the grouped bindings to screen each target group."]
 pub(crate) fn group_entries_for_file<H, P, O, I>(
-    shared: &FrozenScan<'_, H, I>,
+    shared: &FrozenScan<'_, H>,
     file: &ScanFile<'_, P, O>,
 ) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>>
 where
@@ -216,7 +216,7 @@ where
     /// Group admitted file entries by load and language before screening.
     pub(crate) fn group<H, P, O>(
         &self,
-        shared: &FrozenScan<'_, H, I>,
+        shared: &FrozenScan<'_, H>,
         file: &ScanFile<'_, P, O>,
     ) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>> {
         self.instruments.measure(
@@ -240,13 +240,13 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> FieldWords<D> {
     /// Interns per-file grammar field words when the language does not have a fixed field vocabulary.
     pub(crate) fn refresh_file_fields<F, I>(
         &self,
-        lend: &FileLend<'_, '_, F, I>,
+        lend: &FileLend<'_, '_, F>,
         vocab: FieldVocabulary,
         dict: &mut Dictionary,
         buf: &mut WordSlice,
     ) where
         I: instrumentation::Instruments,
-        F: FactAccess<I>,
+        F: FactAccess,
     {
         if vocab == FieldVocabulary::Fixed {
             return;
