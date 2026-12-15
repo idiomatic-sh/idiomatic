@@ -5,12 +5,12 @@ use crate::SnapshotServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use instrumentation::Instruments;
 
-/// Bind both constructors to the worker recorder.
+/// Retain the caller’s lazy constructors and worker recorder.
 pub(crate) fn new<I, C, P, S, F>(kit: I, codec: C, prefix: P) -> impl WorkerServicePort
 where
     I: Instruments,
-    C: FnOnce(I) -> S,
-    P: FnOnce(I) -> F,
+    C: FnOnce() -> S,
+    P: FnOnce() -> F,
     S: SnapshotServicePort + Clone + Send + Sync,
     F: PrefixServicePort,
 {

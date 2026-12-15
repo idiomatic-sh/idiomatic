@@ -1,6 +1,7 @@
 pub(crate) mod column_access;
 pub(crate) mod columns;
-pub(crate) mod observation;
+/// Recorder ownership for measured operations.
+pub mod observation;
 pub(crate) mod ordered_match_groups;
 pub(crate) mod ordered_match_keys;
 pub(crate) mod row_output;

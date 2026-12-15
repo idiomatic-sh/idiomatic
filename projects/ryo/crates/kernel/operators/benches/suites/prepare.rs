@@ -68,7 +68,7 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
 /// Install a preparation replacement for projection.
 pub(crate) fn kernels_with(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let worker = ops::factory::new(Off, crate::builder::empty_tree().lookup().clone());
+    let worker = crate::builder::worker(Off, crate::builder::empty_tree().lookup().clone());
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
             worker.replace::<Store, _, _>(
@@ -82,7 +82,7 @@ pub(crate) fn kernels_with(bencher: Bencher<'_, '_>, size: u32) {
 /// Install union preparation after an existing replacement.
 pub(crate) fn swapped_with(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let worker = ops::factory::new(Off, crate::builder::empty_tree().lookup().clone());
+    let worker = crate::builder::worker(Off, crate::builder::empty_tree().lookup().clone());
     let swapped =
         worker.replace::<Store, _, _>(kernels.clone(), OperatorName::Project, kernels.clone());
     bencher.bench_local(|| {

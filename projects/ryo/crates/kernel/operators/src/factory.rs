@@ -1,4 +1,4 @@
-//! Assemble the worker's syntax lookup and plan codec.
+//! Forward the caller-selected components to the worker.
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
@@ -39,17 +39,14 @@ use crate::operator_catalog::concepts::columns::interface::{
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
+use crate::prepare::concepts::snapshot::interface::SnapshotServicePort;
 use crate::prepare::concepts::{
     prefix_compilation, prefix_expand, prefix_joins, prefix_probes, prefix_semijoins,
 };
-use crate::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, snapshot, step_snapshot};
 use crate::prepare::service::PrepareService;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::concepts::{
-    prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
-    prefix_union,
-};
 use crate::run::interface::{PlanInputs, Resources};
 use crate::scalar_match::interface::ScalarMatchServicePort;
 use crate::worker::interface::WorkerServicePort;
@@ -59,7 +56,6 @@ use ryo_table::table::types::RowNumber;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 
 /// Bind all dependencies before the worker can create a plan codec or a syntax scan.
 ///
@@ -67,27 +63,14 @@ use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 /// let _ = ryo_operators::factory::new(instrumentation::Off);
 /// ```
 #[must_use = "select the worker operation"]
-pub fn new<I, L>(recorder: I, lookup: L) -> impl WorkerServicePort
+pub fn new<I, C, P, S, F>(recorder: I, codec: C, prefix: P) -> impl WorkerServicePort
 where
     I: Instruments,
-    L: TreeLookupServicePort,
+    C: FnOnce() -> S,
+    P: FnOnce() -> F,
+    S: SnapshotServicePort + Clone + Send + Sync,
+    F: PrefixServicePort,
 {
-    let codec = move |instruments: I| {
-        let steps = step_snapshot::factory::new(instruments.clone());
-        let patterns = prefix_pattern_snapshot::factory::new(instruments.clone());
-        let prefixes = prefix_snapshot::factory::new(steps.clone(), patterns, instruments.clone());
-        snapshot::factory::new(steps, prefixes, instruments)
-    };
-
-    let prefix = move |kit: I| {
-        let pass = prefix_match::factory::new(kit.clone(), lookup);
-        let walk = prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
-        let patterns = prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
-        let scan = prefix_eval::factory::new(kit.clone(), pass.clone(), patterns.clone());
-        let tables = prefix_materialize::factory::new(kit.clone(), pass, patterns.clone());
-        let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables.clone());
-        crate::prefix::factory::new(kit, scan, patterns, tables, unions)
-    };
     crate::worker::factory::new(recorder, codec, prefix)
 }
 

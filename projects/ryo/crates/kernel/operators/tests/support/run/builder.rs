@@ -2,15 +2,20 @@
 use crate::tables::{Store, TestTable};
 use instrumentation::{Instruments, Off};
 use ops::kernel_prepare::interface::KernelPrepareServicePort;
+use ops::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, snapshot, step_snapshot};
 use ops::prepare::service as preparing;
 use ops::prepare::service::PrepareService;
+use ops::run::concepts::{
+    prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
+    prefix_union,
+};
 use ops::run::interface::RunServicePort;
 use ryo_operators as ops;
 use ryo_operators::compare::service::CompareService;
 use ryo_operators::kernels::service::KernelsService;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::stops::service::StopsService;
-use ryo_operators::worker::interface::WorkerServicePort as _;
+use ryo_operators::worker::interface::WorkerServicePort;
 use ryo_operators::{
     AdmittedSubjects, BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords,
     FileBuffers, FrontierPlace, FunctionItems, HeldRows, HostedNumber, InputNumber, LogicalNode,
@@ -28,6 +33,7 @@ use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::trees::interface::TreesServicePort as _;
@@ -549,7 +555,7 @@ where
     I: Instruments,
     Tree: TreeReadServicePort,
 {
-    ops::factory::new(kit, tree.lookup().clone()).prefix()
+    worker(kit, tree.lookup().clone()).prefix()
 }
 
 /// Assemble the real readers selected for the worker fixtures and operator replays.
@@ -571,4 +577,31 @@ pub(crate) fn relation_catalog(
     let form =
         ryo_relations::form::factory::new(cells.clone(), writer.clone(), instruments.clone());
     ryo_relations::factory::new(description, terms, cells, writer, form, instruments)
+}
+
+/// Choose the snapshot and scan policies at the executable test and replay boundary.
+pub(crate) fn worker<I, L>(recorder: I, lookup: L) -> impl WorkerServicePort
+where
+    I: Instruments,
+    L: TreeLookupServicePort,
+{
+    let instruments = recorder.clone();
+    let codec = move || {
+        let steps = step_snapshot::factory::new(instruments.clone());
+        let patterns = prefix_pattern_snapshot::factory::new(instruments.clone());
+        let prefixes = prefix_snapshot::factory::new(steps.clone(), patterns, instruments.clone());
+        snapshot::factory::new(steps, prefixes, instruments)
+    };
+
+    let kit = recorder.clone();
+    let prefix = move || {
+        let pass = prefix_match::factory::new(kit.clone(), lookup);
+        let walk = prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
+        let patterns = prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
+        let scan = prefix_eval::factory::new(kit.clone(), pass.clone(), patterns.clone());
+        let tables = prefix_materialize::factory::new(kit.clone(), pass, patterns.clone());
+        let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables.clone());
+        ops::prefix::factory::new(kit, scan, patterns, tables, unions)
+    };
+    ops::factory::new(recorder, codec, prefix)
 }

@@ -340,7 +340,7 @@ pub(crate) enum Membership {
 
 /// One deduplicated constant word encoded from a literal scalar item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct LiteralWord(pub u64);
+pub struct LiteralWord(pub(crate) u64);
 
 /// High 58-bit block identifier (`word / 64`) in a sparse [`SymbolSet`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

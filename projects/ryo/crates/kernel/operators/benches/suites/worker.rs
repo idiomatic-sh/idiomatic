@@ -3,7 +3,6 @@ use super::operator_catalog::PrefixInput;
 use super::prefix;
 use crate::fixtures::Oracle;
 use crate::tables::TestTable;
-use ryo_operators as ops;
 use ryo_operators::worker::interface::WorkerServicePort;
 use ryo_operators::{NodeTable, OperatorFault, PreparedRestoreFault, SnapshotServicePort as _};
 use ryo_replay::{
@@ -21,7 +20,7 @@ pub(crate) fn bind<Tree>(kit: ComponentKit, tree: &Tree) -> impl WorkerServicePo
 where
     Tree: TreeReadServicePort,
 {
-    ops::factory::new(kit, tree.lookup().clone())
+    crate::builder::worker(kit, tree.lookup().clone())
 }
 
 impl<

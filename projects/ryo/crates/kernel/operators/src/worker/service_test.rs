@@ -11,19 +11,19 @@ use std::cell::Cell;
 fn each_selection_builds_only_the_requested_graph() {
     let tree = crate::builder::empty_tree();
     let calls = Cell::new((0_usize, 0_usize));
-    let codec = |kit| {
+    let codec = || {
         let (codecs, prefixes) = calls.get();
         calls.set((codecs + 1, prefixes));
-        crate::factory::new(kit, tree.lookup().clone()).snapshots()
+        crate::builder::worker(Off, tree.lookup().clone()).snapshots()
     };
-    let prefix = |kit| {
+    let prefix = || {
         let (codecs, prefixes) = calls.get();
         calls.set((codecs, prefixes + 1));
-        crate::factory::new(kit, tree.lookup().clone()).prefix()
+        crate::builder::worker(Off, tree.lookup().clone()).prefix()
     };
     check(
-        super::factory::new(Off, codec, prefix),
-        super::factory::new(Off, codec, prefix),
+        crate::factory::new(Off, codec, prefix),
+        crate::factory::new(Off, codec, prefix),
     );
     assert_eq!(calls.get(), (1, 1));
 }

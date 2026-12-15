@@ -28,21 +28,21 @@ where
 impl<I, C, P, S, F> WorkerServicePort for WorkerService<I, C, P>
 where
     I: Instruments,
-    C: FnOnce(I) -> S,
-    P: FnOnce(I) -> F,
+    C: FnOnce() -> S,
+    P: FnOnce() -> F,
     S: SnapshotServicePort + Clone + Send + Sync,
     F: PrefixServicePort,
 {
     fn snapshots(self) -> impl SnapshotServicePort + Clone + Send + Sync {
-        self.kit.clone().measure(
+        self.kit.measure(
             concat!(module_path!(), stringify!(::), stringify!(snapshots)).into(),
-            || (self.codec)(self.kit),
+            self.codec,
         )
     }
     fn prefix(self) -> impl PrefixServicePort {
-        self.kit.clone().measure(
+        self.kit.measure(
             concat!(module_path!(), stringify!(::), stringify!(prefix)).into(),
-            || (self.prefix)(self.kit),
+            self.prefix,
         )
     }
     fn replace<Store, K, X>(

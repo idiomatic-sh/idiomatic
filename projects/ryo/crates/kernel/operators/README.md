@@ -45,6 +45,8 @@ assert_eq!(
 );
 
 use ryo_operators::{worker::interface::WorkerServicePort as _, prefix::interface::PrefixServicePort as _};
+use ryo_operators::prepare::concepts::{step_snapshot, prefix_pattern_snapshot, prefix_snapshot, snapshot};
+use ryo_operators::run::concepts::{prefix_match, prefix_pattern_walk, prefix_pattern_eval, prefix_eval, prefix_materialize, prefix_union};
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use ryo_tree::tree_read::types::Presence;
@@ -52,7 +54,24 @@ use ryo_tree::tree_read::types::Presence;
 let kit = instrumentation::Off;
 let tables = ryo_table::factory::new(kit, ryo_table::row_lookup::types::IndexSpare::default());
 let trees = ryo_tree::factory::new(kit, tables.row_lookup());
-let prefix = ryo_operators::factory::new(kit, trees.lookup().clone()).prefix();
+let lookup = trees.lookup().clone();
+let codec = move || {
+    let steps = step_snapshot::factory::new(kit);
+    let patterns = prefix_pattern_snapshot::factory::new(kit);
+    let prefixes = prefix_snapshot::factory::new(steps.clone(), patterns, kit);
+    snapshot::factory::new(steps, prefixes, kit)
+};
+
+let prefix = move || {
+    let pass = prefix_match::factory::new(kit, lookup);
+    let walk = prefix_pattern_walk::factory::new(kit, pass.clone());
+    let patterns = prefix_pattern_eval::factory::new(kit, pass.clone(), walk);
+    let scan = prefix_eval::factory::new(kit, pass.clone(), patterns.clone());
+    let tables = prefix_materialize::factory::new(kit, pass, patterns.clone());
+    let unions = prefix_union::factory::new(kit, patterns.clone(), tables.clone());
+    ryo_operators::prefix::factory::new(kit, scan, patterns, tables, unions)
+};
+let worker = ryo_operators::factory::new(kit, codec, prefix);
 let empty = ryo_operators::PreparedProgram::default();
-assert_eq!(prefix.has_matchers(&empty), Presence::Absent);
+assert_eq!(worker.prefix().has_matchers(&empty), Presence::Absent);
 ```

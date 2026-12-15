@@ -21,10 +21,10 @@ fn selecting_either_graph_allocates_no_blocks() {
     let (_, _, plan, _) = crate::syntax::kind_filter();
     let before = HeapStats::get();
     let codec = hint::black_box(
-        ryo_operators::factory::new(Off, hint::black_box(tree.lookup().clone())).snapshots(),
+        crate::builder::worker(Off, hint::black_box(tree.lookup().clone())).snapshots(),
     );
     let prefix = hint::black_box(
-        ryo_operators::factory::new(Off, hint::black_box(tree.lookup().clone())).prefix(),
+        crate::builder::worker(Off, hint::black_box(tree.lookup().clone())).prefix(),
     );
     let after = HeapStats::get();
     assert_eq!(after.total_blocks, before.total_blocks);

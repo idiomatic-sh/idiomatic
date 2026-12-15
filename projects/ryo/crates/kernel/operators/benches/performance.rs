@@ -91,8 +91,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<CompareReplay>(&scalar_manifest)?;
     suite.run_corpus_matrix::<CatalogReplay>(&run_dir)?;
     suite.run_corpus_matrix_with::<ReplacementReplay, _>(&run_dir, |kit| {
-        let worker =
-            ryo_operators::factory::new(kit.clone(), builder::empty_tree().lookup().clone());
+        let worker = builder::worker(kit.clone(), builder::empty_tree().lookup().clone());
         let (kit, words) = fixtures::bind_words(kit);
         let kernels = builder::kernels(words, kit);
         worker.replace::<Store, _, _>(
@@ -519,5 +518,5 @@ fn edge_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> 
 fn plan_snapshots(kit: impl Instruments) -> impl SnapshotServicePort + Clone + Send + Sync {
     let tables = ryo_table::factory::new(kit.clone(), IndexSpare::default());
     let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
-    ryo_operators::factory::new(kit, trees.lookup().clone()).snapshots()
+    builder::worker(kit, trees.lookup().clone()).snapshots()
 }

@@ -9,8 +9,8 @@ pub mod service;
 mod service_test;
 pub mod types;
 
-/// Internal scalar comparison sub-concepts.
-pub(crate) mod concepts;
+/// scalar comparison sub-concepts.
+pub mod concepts;
 #[cfg(test)]
 mod schema_test;
 #[cfg(test)]

@@ -11,8 +11,8 @@ fn restored_kind_selection_is_visible_to_the_other_worker_branch() {
     let kit = Recorder::default();
     let tree = crate::builder::empty_tree();
     let (_, _, plan, _) = crate::syntax::kind_filter();
-    let codec = ryo_operators::factory::new(kit.clone(), tree.lookup().clone()).snapshots();
-    let prefix = ryo_operators::factory::new(kit.clone(), tree.lookup().clone()).prefix();
+    let codec = crate::builder::worker(kit.clone(), tree.lookup().clone()).snapshots();
+    let prefix = crate::builder::worker(kit.clone(), tree.lookup().clone()).prefix();
     let saved = codec.snapshot_prepared(&plan);
     assert_eq!(saved.nodes.len(), 2);
     assert_eq!(saved.prefix.matchers.len(), 1);

@@ -4,7 +4,8 @@ pub(crate) mod evaluation_binding;
 pub(crate) mod expression_binding;
 pub(crate) mod glob_compiler;
 pub(crate) mod glob_matching;
-pub(crate) mod glob_pattern;
+/// Pattern data for prepared comparisons.
+pub mod glob_pattern;
 pub(crate) mod kernel_binding;
 pub(crate) mod scalar_bindings;
 pub(crate) mod scalar_dispatch;

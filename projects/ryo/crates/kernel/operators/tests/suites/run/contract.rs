@@ -461,7 +461,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
     );
     let lookup = builder::empty_tree();
-    let swapped = ops::factory::new(Off, lookup.lookup().clone()).replace::<Store, _, _>(
+    let swapped = builder::worker(Off, lookup.lookup().clone()).replace::<Store, _, _>(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         OperatorName::Rows,
         kernels.clone(),

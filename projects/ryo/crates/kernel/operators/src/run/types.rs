@@ -238,8 +238,8 @@ pub(crate) enum Materialization {
 }
 
 /// Temporary copy when source bytes and dictionary need overlapping access to one resource.
-#[derive(Default)]
-pub(crate) struct SourceSpelling(pub Vec<u8>);
+#[derive(Debug, Default)]
+pub struct SourceSpelling(pub(crate) Vec<u8>);
 
 /// Output and input projections may have different names, kinds and column counts.
 #[derive(Clone, Copy)]

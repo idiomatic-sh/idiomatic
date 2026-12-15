@@ -95,11 +95,11 @@ pub(crate) enum GlobMatch {
 
 /// A set of patterns made ready for repeated text comparisons.
 #[derive(Clone, Debug)]
-pub(crate) struct TextGlobProgram {
+pub struct TextGlobProgram {
     /// Alternatives representable by one regex set.
-    pub compiled: RegexSet,
+    pub(crate) compiled: RegexSet,
     /// Remaining patterns evaluated by the glob interpreter.
-    pub interpreted: Arc<[OwnedGlobText]>,
+    pub(crate) interpreted: Arc<[OwnedGlobText]>,
 }
 
 /// Whether a character belongs to a class.

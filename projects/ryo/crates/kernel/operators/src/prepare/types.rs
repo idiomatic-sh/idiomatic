@@ -621,39 +621,39 @@ pub(crate) struct InternedShapes {
 
 /// Metadata for one numbered operator with resolved producer references.
 #[derive(Debug)]
-pub(crate) struct BoundNode {
+pub struct BoundNode {
     /// Immutable argument values for this operator.
-    pub call: OperatorCall,
+    pub(crate) call: OperatorCall,
     /// Shared output schema.
-    pub shape: Shape,
+    pub(crate) shape: Shape,
     /// Referenced upstream node IDs.
-    pub inputs: Vec<PlanNodeId>,
+    pub(crate) inputs: Vec<PlanNodeId>,
     /// Input sources in the order seen by this node or logical plan.
-    pub sources: Vec<BoundSource>,
+    pub(crate) sources: Vec<BoundSource>,
     /// Subject scope bound for this node.
-    pub scope: SubjectScope,
+    pub(crate) scope: SubjectScope,
     /// Row-free presence, failure and column-origin information.
-    pub summary: StepSummary,
+    pub(crate) summary: StepSummary,
     /// Whether exactly one reader can safely request a narrowed result.
-    pub consumers: Consumers,
+    pub(crate) consumers: Consumers,
     /// Exact count of downstream consumers (operator inputs plus rule emissions) reading this node.
-    pub consumer_count: Count,
+    pub(crate) consumer_count: Count,
     /// All sources in authored input order.
-    pub producers: Vec<Producer>,
+    pub(crate) producers: Vec<Producer>,
     /// Resolved schemas in producer order.
-    pub source_shapes: Vec<Shape>,
+    pub(crate) source_shapes: Vec<Shape>,
     /// Shared prepared recipe when binding succeeds without actual rows.
-    pub binding: Option<Arc<PreparedStep>>,
+    pub(crate) binding: Option<Arc<PreparedStep>>,
     /// First schema or dependency error discovered while binding.
-    pub fault: Option<OperatorFault>,
+    pub(crate) fault: Option<OperatorFault>,
     /// Worker phase in which this node may be evaluated.
-    pub lifetime: StepScope,
+    pub(crate) lifetime: StepScope,
     /// Static cost/selectivity/fault profile for short-circuit input ordering.
-    pub profile: NodeProfile,
+    pub(crate) profile: NodeProfile,
     /// Static bitmask of `StopsService` checks applicable to this node.
-    pub stop_flags: StopFlags,
+    pub(crate) stop_flags: StopFlags,
     /// Precomputed upstream producer dependency rule for O(1) `StopsService` checks.
-    pub stop_deps: StopDeps,
+    pub(crate) stop_deps: StopDeps,
 }
 
 /// Graph requests and emitted findings may each retain a prepared node.
