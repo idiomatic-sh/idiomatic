@@ -9,7 +9,7 @@ use crate::prepare::types::BoundNode;
 use crate::test_tables::{Store, TestTable};
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorName, test_operations, test_worker,
+    operator_catalog::types::OperatorName, test_operations,
 };
 use instrumentation::Off;
 use ryo_table::table::types::RowHit;
@@ -18,7 +18,7 @@ use std::cell::OnceCell;
 #[test]
 fn valid_inputs_can_follow_refused_inputs() {
     let mut work = test_operations::workload(OperatorName::Union, 4, Off).unwrap();
-    let worker = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let tables = work.input.tables.clone();
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::prepared_frame(&mut work, &slots);

@@ -35,7 +35,7 @@ where
 impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>, X: KernelsServicePort<S>, I: Instruments>
     ActiveKernelFactory<S> for KernelPrepareService<K, X, I>
 {
-    fn new<'a, D, P, R>(
+    fn bind<'a, D, P, R>(
         kernels: &'a Self,
         driver: &'a D,
         inputs: &'a mut P,

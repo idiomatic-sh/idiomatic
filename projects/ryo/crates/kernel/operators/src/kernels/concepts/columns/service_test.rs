@@ -37,7 +37,7 @@ fn exposes_single_row_cells_and_column_cursors() {
 #[test]
 fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
     let kit = Recorder::default();
-    let owner = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let name: ColumnName = "value".to_owned().into();
     let shape = Shape::from(vec![ShapeColumn {
         name: name.clone(),

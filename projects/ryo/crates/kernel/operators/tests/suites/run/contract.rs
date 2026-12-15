@@ -381,7 +381,7 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
     let prepare = |substitute| {
         let catalog = OperatorCatalogService::new(ReplacementOperators(Some(substitute)), Off);
         let compare = CompareService::new(FunctionItems::all(), Off);
-        ryo_operators::kernels::factory::new(
+        ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _>(
             &catalog,
             compare,
             ryo_symbols::factory::new(Off),
@@ -752,7 +752,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let items = WrongKind(FunctionItems::all());
     let mut work = scalar_work(column(), literal("Z"), items.clone());
     let compare = CompareService::new(items.clone(), Off);
-    let kernels = ryo_operators::kernels::factory::new(
+    let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _>(
         &OperatorCatalogService::new(OperatorItems::all(), Off),
         compare,
         ryo_symbols::factory::new(Off),

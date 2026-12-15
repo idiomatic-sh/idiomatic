@@ -69,7 +69,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         panic!("expected select");
     };
     let shapes = node.source_shapes.iter().collect::<Vec<_>>();
-    let kernels = crate::kernels::factory::new(
+    let kernels = crate::kernels::factory::new::<Store, _, _, _, _, _, _, _, _>(
         &OperatorCatalogService::new(OperatorItems::all(), Off),
         CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),

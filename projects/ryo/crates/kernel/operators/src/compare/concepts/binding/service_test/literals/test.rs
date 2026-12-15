@@ -26,7 +26,7 @@ fn binding_resolves_qualified_names_and_preserves_literal_ids() {
     let mut base = dictionaries.layer(&FrozenDictionary::default());
     let known = dictionaries.intern(&mut base, b"shared".as_slice().into());
     let mut words = dictionaries.layer(&dictionaries.freeze(base));
-    let kernels = crate::test_worker::kernels(dictionaries, Off);
+    let kernels = crate::test_kernels::worker(dictionaries, Off);
     let args = SelectArguments {
         sources: vec![],
         columns: SelectedColumns::All,

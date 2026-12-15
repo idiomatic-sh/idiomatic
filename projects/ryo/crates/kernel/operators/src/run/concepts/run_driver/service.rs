@@ -1,5 +1,6 @@
 //! Evaluate demanded producers in dependency order.
 use super::interface::RunDriverServicePort;
+use crate::kernels::concepts::active_kernel;
 use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
@@ -295,7 +296,8 @@ macro_rules! evaluate_demanded {
                 rows_in: 0_u64.into(),
                 output: NodeTable::Absent,
             };
-            let result = K::new(&$self.kernels, $self, $inputs, $resources).kernel(&step, run);
+            let result = active_kernel::factory::new(&$self.kernels, $self, $inputs, $resources)
+                .kernel(&step, run);
             let rows_out = $buffers.store.output_rows(&result.output);
             $self.instruments.leave(
                 kernel_start,

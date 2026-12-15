@@ -87,7 +87,7 @@ fn execute(
         &edge_shape,
         &lattice_shape,
     ])?);
-    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
         .paired(
             &TestTable::from_rows(&root_shape, roots).reader(),
             &TestTable::from_rows(&edge_shape, edges).reader(),

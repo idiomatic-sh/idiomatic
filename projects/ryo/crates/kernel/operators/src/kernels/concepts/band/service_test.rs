@@ -563,7 +563,7 @@ fn run_no_rows_of_join(
         panic!("exact single-column equijoin requires no residual eval")
     };
     let mut pairs = Vec::new();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     assert_eq!(
         kernels
             .band(Some([lhs, rhs]), ctx, eval, |pair, _| {
@@ -660,7 +660,7 @@ fn cross_file_asymmetric_everypiece_equijoin_scans_large_partner_without_rows_of
 #[test]
 fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
     let kit = Recorder::default();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let shape = schema(&[("n", CellKind::Number)]);
     let table = TestTable::from_rows(&shape, &[&[3]]);
     let readers = [table.reader(), table.reader()];
@@ -743,7 +743,7 @@ fn check(worker: &mut impl BandServicePort) {
 #[test]
 fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced() {
     let kit = Recorder::default();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let shape = schema(&[("n", CellKind::Number)]);
     let left = TestTable::from_rows(&shape, &[&[8]]);
     let right = TestTable::from_rows(&shape, &[&[9], &[10]]);

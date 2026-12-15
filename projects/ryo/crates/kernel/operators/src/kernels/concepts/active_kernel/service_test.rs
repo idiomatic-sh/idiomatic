@@ -1,5 +1,6 @@
 //! Verify refused requests leave no output and complete both recorder spans.
-use super::interface::{ActiveKernelFactory, ActiveKernelServicePort};
+use super::interface::ActiveKernelServicePort;
+use crate::kernels::concepts::active_kernel;
 use crate::kernels::service_test;
 use crate::run::interface::FrameAccess as _;
 use crate::test_tables::{Store, TestTable};
@@ -59,7 +60,7 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
             output: NodeTable::Absent,
         };
         check(
-            ActiveKernelFactory::new(&kernels, driver, &mut work.input, &mut work.context),
+            active_kernel::factory::new(&kernels, driver, &mut work.input, &mut work.context),
             step,
             run,
             expected,

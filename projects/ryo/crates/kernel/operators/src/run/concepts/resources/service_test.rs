@@ -63,7 +63,7 @@ fn single_column_distinct_bijection_distinguishes_upper_32_bits() {
     assert!(first(&mut keys, &[col], RowNumber::from(2)) == Occurrence::Repeated);
     let mut out = Vec::new();
     let kit = Recorder::default();
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     kernels.first_rows(
         &mut keys,
         &[col],

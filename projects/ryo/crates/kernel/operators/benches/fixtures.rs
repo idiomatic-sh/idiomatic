@@ -8,6 +8,7 @@ use op::prepare::service as plan;
 use op::prepare::types::PlanInput::Node;
 use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::kernels::concepts::active_kernel;
 use ryo_operators::kernels::concepts::active_kernel::interface::{
     ActiveKernelFactory, ActiveKernelServicePort,
 };
@@ -859,7 +860,7 @@ impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>> KernelsServicePort<S>
 impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>> ActiveKernelFactory<S>
     for DirectKernel<K>
 {
-    fn new<'a, D, P, R>(
+    fn bind<'a, D, P, R>(
         kernels: &'a Self,
         driver: &'a D,
         inputs: &'a mut P,
@@ -871,7 +872,7 @@ impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>> ActiveKernelFactory<S
         P: PlanInputs<S>,
         R: Resources,
     {
-        K::new(&kernels.0, driver, inputs, resources)
+        active_kernel::factory::new(&kernels.0, driver, inputs, resources)
     }
 }
 

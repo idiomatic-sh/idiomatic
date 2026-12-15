@@ -35,7 +35,7 @@ fn literal_width_before_intern() {
     let arguments = literals(&["one", "two"], &[&["old", "again"], &["wrong"]]);
     let mut symbols = fixture_words.layer(&FrozenDictionary::default());
     let result = OperatorRecipeServicePort::bind_item(
-        &test_worker::kernels(fixture_words.clone(), Off),
+        &crate::test_kernels::worker(fixture_words.clone(), Off),
         &OperatorCall::Rows(arguments),
         &[],
         &mut symbols,

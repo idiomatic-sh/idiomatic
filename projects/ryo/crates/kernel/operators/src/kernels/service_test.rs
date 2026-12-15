@@ -1,4 +1,7 @@
 //! Run the real dispatch boundary with one swapped operation.
+use super::service::KernelsService;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::compare::interface::CompareServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::active_kernel::interface::{
     ActiveKernelFactory, ActiveKernelServicePort,
@@ -7,6 +10,8 @@ use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServ
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
+use crate::kernels::concepts::select::interface::SelectServicePort;
+use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::{Evaluation, KernelOutcome};
@@ -18,6 +23,7 @@ use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::test_tables::{Store, TestTable};
+use crate::{CompareService, OperatorCatalogService, OperatorItems};
 use crate::{
     FunctionItems, PrepareService, StopsService,
     compare::collections::functions::interface::ScalarFamily, kernels::types::KernelRun,
@@ -30,12 +36,38 @@ use crate::{
     prepare::types::PreparedProgram, prepare::types::StepScope, run::interface::PlanInputs,
     run::interface::Resources, run::types::NodeTable, steps::types::PlanNodeId, test_worker,
 };
-use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use std::cell::OnceCell;
+
+/// Assemble a worker for unit checks of its private execution and binding operations.
+pub(crate) fn worker<I, Words>(
+    dictionaries: Words,
+    kit: I,
+) -> KernelsService<
+    impl CompareServicePort + ScalarBindingsServicePort<Selection = FunctionItems> + Clone + Send + Sync,
+    I,
+    Words,
+    impl SelectServicePort,
+    impl SelectUniquenessServicePort,
+>
+where
+    I: Instruments,
+    Words: InternServicePort,
+{
+    KernelsService::new(
+        &OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
+        CompareService::new(FunctionItems::all(), kit.clone()),
+        dictionaries,
+        kit.clone(),
+        crate::kernels::concepts::select::factory::new(kit.clone()),
+        crate::kernels::concepts::select_uniqueness::factory::new(kit),
+    )
+}
 
 pub(super) fn unary() -> (Shape, OperatorCall, OperatorCall) {
     let shape = Shape::from(vec![ShapeColumn {
@@ -64,7 +96,7 @@ impl OperatorShape<OperatorCall> for ProjectOverride {
         if inputs.is_empty() {
             return Err(OperatorFault::WrongBinding);
         }
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off).shape_of(call, inputs)
+        worker(ryo_symbols::factory::new(Off), Off).shape_of(call, inputs)
     }
 }
 impl ScalarFamily for ProjectOverride {
@@ -79,13 +111,13 @@ impl KernelPrepareServicePort for ProjectOverride {
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+        worker(ryo_symbols::factory::new(Off), Off)
             .prepare(program, node, inputs, kind_words, symbols)
     }
 }
 impl KernelsServicePort<Store> for ProjectOverride {}
 impl ActiveKernelFactory<Store> for ProjectOverride {
-    fn new<'a, D, P, R>(
+    fn bind<'a, D, P, R>(
         kernels: &'a Self,
         _driver: &'a D,
         _inputs: &'a mut P,
@@ -117,7 +149,7 @@ impl<'a> ActiveKernelServicePort<'a, Store> for ProjectOverride {
 #[test]
 fn swapped_shape_routes_only_the_selected_operator() {
     let (_, project, union) = unary();
-    let primary = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let primary = worker(ryo_symbols::factory::new(Off), Off);
     assert!(!matches!(
         primary.shape_of(&project, &[]),
         Err(OperatorFault::WrongBinding)
@@ -167,7 +199,7 @@ fn swapped_kernel_answers_its_operator() {
         )
     });
     let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        worker(ryo_symbols::factory::new(Off), Off),
         OperatorName::Project,
         ProjectOverride::Refuse,
         Off,
@@ -175,7 +207,7 @@ fn swapped_kernel_answers_its_operator() {
     let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
         swapped,
         OperatorName::Rows,
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        worker(ryo_symbols::factory::new(Off), Off),
         Off,
     );
     let plan = PrepareService::new(
@@ -229,7 +261,7 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
     )
     .unwrap();
     let selected = crate::kernel_prepare::factory::new::<Store, _, _>(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        worker(ryo_symbols::factory::new(Off), Off),
         OperatorName::Project,
         ProjectOverride::Publish,
         Off,
@@ -277,7 +309,7 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
     ] {
         for count in [0, 1, 2] {
             let kit = Recorder::default();
-            let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+            let kernels = worker(ryo_symbols::factory::new(Off), kit.clone());
             let mut work = crate::test_operations::workload(kind, 4, Off).unwrap();
             let bound = work.plan.as_mut().nodes.last_mut().unwrap();
             assert_eq!(bound.source_shapes.len(), 2);
@@ -373,7 +405,7 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
         output: NodeTable::Absent,
     };
     let kit = Recorder::default();
-    let worker = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let worker = worker(ryo_symbols::factory::new(Off), kit.clone());
     check(
         worker.execution(&mut frame),
         step,

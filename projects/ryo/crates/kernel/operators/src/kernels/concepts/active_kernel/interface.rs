@@ -7,7 +7,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Select the active execution for a particular kernel worker.
 pub trait ActiveKernelFactory<S: Tables> {
     /// Inject the recursive producer driver, providers and file-local resources.
-    fn new<'a, D, P, R>(
+    fn bind<'a, D, P, R>(
         kernels: &'a Self,
         driver: &'a D,
         inputs: &'a mut P,

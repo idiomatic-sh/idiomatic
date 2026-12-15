@@ -99,7 +99,7 @@ use crate::run::types::{NodeRows, NodeTable, RunPhase, TableHandle, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::Instruments;
 use operators::base::types::BaseTable;
-use operators::interface::{OperatorBindings, OperatorRecipeServicePort};
+use operators::interface::{OperatorBindings, OperatorRecipeServicePort, OperatorSelection};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextBytes;
@@ -111,8 +111,15 @@ use std::cell::OnceCell;
 
 /// Concrete kernel set shared by all nodes of one graph.
 #[derive(Clone, Debug)]
-pub struct KernelsService<C, I, Words, Select, Uniqueness, Ops = OperatorItems, Fns = FunctionItems>
-{
+pub(crate) struct KernelsService<
+    C,
+    I,
+    Words,
+    Select,
+    Uniqueness,
+    Ops = OperatorItems,
+    Fns = FunctionItems,
+> {
     /// Candidate access path selected by the caller.
     pub(super) select: Select,
     /// Duplicate handling selected by the caller.
@@ -128,6 +135,36 @@ pub struct KernelsService<C, I, Words, Select, Uniqueness, Ops = OperatorItems, 
     /// Scalar selection supplied by the caller for this worker.
     pub(super) items: Fns,
 }
+impl<C, I, Words, Select, Uniqueness, Ops, Fns>
+    KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+where
+    Ops: Clone,
+    Fns: Clone,
+    C: ScalarBindingsServicePort<Selection = Fns>,
+    I: Instruments,
+{
+    /// Retain the selected bindings for preparation and execution in the same worker.
+    pub(crate) fn new(
+        catalog: &impl OperatorSelection<Items = Ops>,
+        compare: C,
+        dictionaries: Words,
+        instruments: I,
+        select: Select,
+        uniqueness: Uniqueness,
+    ) -> Self {
+        let items = compare.selected_functions().clone();
+        Self {
+            compare,
+            dictionaries,
+            operators: catalog.selected_operators().clone(),
+            select,
+            uniqueness,
+            items,
+            instruments,
+        }
+    }
+}
+
 impl<Select, Uniqueness, C, I, Words: InternServicePort, Ops: OperatorBindings<OperatorCall>, Fns>
     OperatorShape<OperatorCall> for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {

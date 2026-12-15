@@ -11,8 +11,9 @@ use ops::run::concepts::{
 };
 use ops::run::interface::RunServicePort;
 use ryo_operators as ops;
+use ryo_operators::compare::collections::functions::interface::ScalarFamily;
 use ryo_operators::compare::service::CompareService;
-use ryo_operators::kernels::service::KernelsService;
+use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::stops::service::StopsService;
 use ryo_operators::worker::interface::WorkerServicePort;
@@ -51,13 +52,7 @@ use std::path::Path;
 pub(crate) fn kernels<I, Words>(
     dictionaries: Words,
     kit: I,
-) -> KernelsService<
-    CompareService<I>,
-    I,
-    Words,
-    impl ops::kernels::concepts::select::interface::SelectServicePort,
-    impl ops::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort,
->
+) -> impl KernelsServicePort<Store> + ScalarFamily<Selection = FunctionItems>
 where
     I: Instruments,
     Words: InternServicePort,

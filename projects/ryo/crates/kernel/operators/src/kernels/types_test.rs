@@ -1,8 +1,7 @@
 //! A kernel invocation publishes through the result slot of the same borrowed worker.
 use super::types::{KernelOutcome, KernelRun};
-use crate::kernels::concepts::active_kernel::interface::{
-    ActiveKernelFactory, ActiveKernelServicePort as _,
-};
+use crate::kernels::concepts::active_kernel;
+use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::run::interface::FrameAccess as _;
 use crate::{operator_catalog::errors::OperatorFault, test_worker};
 use crate::{run::types::NodeTable, test_probes, test_streams};
@@ -20,7 +19,7 @@ fn kernel_run_roundtrip_preserves_driver_and_selected_result() {
     let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let original = std::ptr::from_ref(driver).cast::<()>();
-    let service = ActiveKernelFactory::new(&kernels, driver, &mut work.input, &mut work.context);
+    let service = active_kernel::factory::new(&kernels, driver, &mut work.input, &mut work.context);
     let mut run = KernelRun {
         program: &work.plan,
         node: u32::MAX.into(),

@@ -8,12 +8,29 @@ use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::interface::{PlanInputs, Resources};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
+/// Open a single execution with the selected kernel's binding policy.
+pub fn new<'a, S, K, D, P, R>(
+    kernels: &'a K,
+    driver: &'a D,
+    inputs: &'a mut P,
+    resources: &'a mut R,
+) -> impl ActiveKernelServicePort<'a, S> + 'a
+where
+    S: Tables + 'a,
+    K: ActiveKernelFactory<S>,
+    D: RunDriverServicePort<S>,
+    P: PlanInputs<S>,
+    R: Resources,
+{
+    K::bind(kernels, driver, inputs, resources)
+}
+
 impl<S: Tables, C, I, Words, Select, Uniqueness, Ops, Fns> ActiveKernelFactory<S>
     for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 where
     Self: ExecutionBindingServicePort + ObservationServicePort,
 {
-    fn new<'a, D, P, R>(
+    fn bind<'a, D, P, R>(
         kernels: &'a Self,
         driver: &'a D,
         inputs: &'a mut P,

@@ -218,7 +218,7 @@ fn compiled_checks_cover_orderings_constants_and_projections() {
         Scalar::Value(CellKind::Number, 42.into()),
     ];
     let kit = Recorder::default();
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let projs = kernels.compile_projections(&proj_exprs, &columns);
     assert!(matches!(projs[0], FlatProj::Column { .. }));
     assert!(matches!(projs[1], FlatProj::Value(_)));

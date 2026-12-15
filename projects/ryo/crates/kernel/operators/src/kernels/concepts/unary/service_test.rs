@@ -107,7 +107,7 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
         bytes: vec![],
     };
     let kit = Recorder::default();
-    let owner = test_worker::kernels(dictionaries, kit.clone());
+    let owner = crate::test_kernels::worker(dictionaries, kit.clone());
     let mut writer = TestWriter::new(&shape);
     check(
         &mut super::factory::new(&owner, &table.reader(), &mut file, &mut writer),

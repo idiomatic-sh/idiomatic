@@ -18,7 +18,7 @@ use crate::prepare::service as prepare;
 use crate::run::interface::FrameAccess as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName};
-use crate::{test_dispatch, test_operations, test_worker};
+use crate::{test_dispatch, test_operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table_fill::interface::TableFillServicePort;
@@ -54,7 +54,7 @@ fn projects_the_bound_source_in_encounter_order() {
         reaches: [KeyReach::EveryPiece; 2],
     };
     let kit = Recorder::default();
-    let worker = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let state = &mut work.worker.frame_mut().scratch;
     let scratch = SelectScratch {
         seen: &mut state.projected,
@@ -157,7 +157,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
     let [mut output, mut skipped] = [(); 2].map(|()| TestWriter::new(&shape));
     let mut refused = TestWriter::new(&test_dispatch::numeric_shape(2));
     let kit = Recorder::default();
-    let worker = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let good_state = &mut good.worker.frame_mut().scratch;
     let bad_state = &mut bad.worker.frame_mut().scratch;
     let vacant_state = &mut vacant.worker.frame_mut().scratch;

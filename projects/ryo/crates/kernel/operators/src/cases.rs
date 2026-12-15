@@ -199,7 +199,7 @@ pub(crate) fn check_operator<'a, T>(
     assert_eq!(catalog.shape(call, &shapes), Ok(output));
     let dictionaries = ryo_symbols::factory::new(kit.clone());
     let mut symbols = dictionaries.layer(&FrozenDictionary::default());
-    let binder = crate::test_worker::kernels(dictionaries, kit.clone());
+    let binder = crate::test_kernels::worker(dictionaries, kit.clone());
     let selection = subject.prepare(&shapes).expect("selected operator");
     let bound = binder
         .bind_selected(selection, &mut symbols)

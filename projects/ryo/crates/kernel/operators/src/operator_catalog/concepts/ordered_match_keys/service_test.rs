@@ -82,7 +82,7 @@ fn orders_symbols_lexically_and_numbers_signed() {
 #[test]
 fn merge_keys_rejects_duplicate_orders_before_emitting_from_either_input() {
     let kit = Recorder::default();
-    let owner = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let entry = |row: u32, order| OrderedKey {
         key: 7_i64,
         point: (order, row.into()),

@@ -96,7 +96,7 @@ fn source_not_text_before_rows() {
     let mut writer = TestWriter::new(&shape);
     let dictionaries = ryo_symbols::factory::new(Off);
     let symbols = dictionaries.layer(&FrozenDictionary::default());
-    let worker = crate::test_worker::kernels(dictionaries, Off);
+    let worker = crate::test_kernels::worker(dictionaries, Off);
     let mut file = Context {
         dictionaries: ryo_symbols::factory::new(Off),
         dictionary: symbols,

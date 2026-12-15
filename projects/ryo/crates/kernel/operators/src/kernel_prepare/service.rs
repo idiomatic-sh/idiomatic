@@ -1,6 +1,7 @@
 //! Route each operation to its selected binder and executor.
 use super::interface::KernelPrepareServicePort;
 use crate::compare::collections::functions::interface::ScalarFamily;
+use crate::kernels::concepts::active_kernel;
 use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::{KernelOutcome, KernelRun, PreparedStep};
@@ -130,7 +131,7 @@ where
         let kit = &self.kernels.kit;
         kit.measure(point, || {
             let result = if step.as_ref().name == self.kernels.name {
-                X::new(
+                active_kernel::factory::new(
                     &self.kernels.replacement,
                     self.driver,
                     self.inputs,
@@ -138,7 +139,7 @@ where
                 )
                 .kernel(step, run)
             } else {
-                K::new(
+                active_kernel::factory::new(
                     &self.kernels.primary,
                     self.driver,
                     self.inputs,

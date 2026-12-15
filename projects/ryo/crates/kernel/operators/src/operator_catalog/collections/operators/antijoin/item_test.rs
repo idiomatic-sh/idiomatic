@@ -234,7 +234,7 @@ fn mismatched_cell_kind_key_pair_is_not_dropped_under_single_file_clean()
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&left_shape);
     let mut writer = store.write(&prepared, 1.into());
-    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
         .paired(&left.reader(), &right.reader(), [], &mut writer)
         .antijoin(
             &args,
@@ -371,7 +371,7 @@ fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n() -> Resul
         let mut store = Store::<false>::default();
         let prepared = store.prepare(&schema);
         let mut writer = store.write(&prepared, count.into());
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+        crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
             .paired(&left.reader(), &counted_right, [], &mut writer)
             .antijoin(
                 &args,
@@ -491,7 +491,7 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, 3.into());
-    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
         .paired(&left, &right, [], &mut writer)
         .antijoin(
             &args,
@@ -625,7 +625,7 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, 6.into());
-    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
         .paired(&left, &right, [], &mut writer)
         .antijoin(
             &args,
@@ -656,7 +656,7 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
         rows: right_all.len(),
     };
     let mut early_writer = store.write(&prepared, 6.into());
-    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
         .paired(&left, &right_early, [], &mut early_writer)
         .antijoin(
             &args,
@@ -714,7 +714,7 @@ fn cross_file_translated_scan_skips_postings_on_both_sides_of_the_tiny_buffer_li
     };
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&shape);
-    let worker = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     for (rows, expected) in [(4_usize, vec![9, 9, 8]), (5, vec![9, 9])] {
         let right = ZeroPostingsRawTable {
             kinds: &[CellKind::Symbol],

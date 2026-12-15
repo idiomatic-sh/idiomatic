@@ -72,7 +72,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
     assert_eq!(shape.as_ref().len(), 3);
 
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let kernels = crate::kernels::factory::new(
+    let kernels = crate::kernels::service::KernelsService::new(
         &OperatorCatalogService::new(OperatorItems::all(), Off),
         CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),
@@ -129,7 +129,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
 #[test]
 fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
     let kit = Recorder::default();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
 
     let file_eq = Scalar::Compare(
         Comparator::Equal,

@@ -153,7 +153,7 @@ fn prepare_probed_antijoin_plan(
     preparing::emit(&mut logical, 0.into(), outer_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = PrepareService::new(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
         Off,
@@ -168,7 +168,7 @@ fn open_probed_work(
     tables: Vec<TestTable>,
     dictionary: Dictionary,
 ) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let tree = crate::builder::empty_tree();
     Work {
         worker: crate::run::factory::new(
@@ -273,7 +273,7 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), Oper
 #[test]
 fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
     let kit = Recorder::default();
-    let service = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let service = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let plan = PreparedProgram::default();
     let buffers = FileBuffers::from(Store::<false>::default());
     let decide = |rows: usize| {

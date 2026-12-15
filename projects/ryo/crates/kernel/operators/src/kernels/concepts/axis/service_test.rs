@@ -43,7 +43,7 @@ fn run_filled_reports_malformed_inputs_and_tree_only_directions() {
     };
     let tables = &work.input.tables;
     let kit = Recorder::default();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let run = |direction, shapes: &[Shape]| {
         let mut call = *args;
         call.direction = direction;
@@ -197,7 +197,7 @@ fn direct_and_dispatched_walks_agree_on_materialized_edges() {
     assert_eq!(point.outcomes["Failed"], 1);
 
     let args = materialized_arguments(node);
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let mut dispatched = TestWriter::new(&node.shape);
     kernels
         .axis::<Store, _, _>(

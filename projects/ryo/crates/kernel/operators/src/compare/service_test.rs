@@ -219,7 +219,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         glob_calls: Arc::clone(&glob_calls),
     };
     let prepare = PrepareService::new(
-        crate::kernels::factory::new(
+        crate::kernels::service::KernelsService::new(
             &OperatorCatalogService::new(OperatorItems::all(), Off),
             counting,
             ryo_symbols::factory::new(Off),
@@ -370,7 +370,7 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
     let compare = CompareService::new(FunctionItems::all(), Off);
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kit = Recorder::default();
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let resolver = crate::compare::concepts::binding::factory::new(&kit, &kernels);
     let mut binder = SelectBinder::from(&args);
     let mut compiled = None;

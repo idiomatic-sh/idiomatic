@@ -103,7 +103,7 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
         ] {
             let mut writer = TestWriter::new(&output_shape);
             let _old = PORTS.replace(Some(Vec::new()));
-            crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+            crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
                 .pair_rows(
                     &Input {
                         rows: &store.read(&left),
@@ -198,7 +198,7 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
                 .expect("valid projection");
         let mut writer = TestWriter::new(&output_shape);
         let _old = PORTS.replace(Some(Vec::new()));
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+        crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
             .pair_rows(
                 &Input {
                     rows: &store.read(&left),
@@ -295,7 +295,7 @@ fn as_of_with_excluded_files_binds_each_column_once() {
     let excluded = [CellWord::from(1)];
     let mut writer = TestWriter::new(&output_shape);
     let _old = PORTS.replace(Some(Vec::new()));
-    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
         .pair_rows(
             &Input {
                 rows: &store.read(&left),
@@ -350,7 +350,7 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
     let excluded = [CellWord::from(1)];
     let mut n_writer = TestWriter::new(&n_out_shape);
     let _old = PORTS.replace(Some(Vec::new()));
-    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
         .pair_rows(
             &Input {
                 rows: &store.read(&n_left),

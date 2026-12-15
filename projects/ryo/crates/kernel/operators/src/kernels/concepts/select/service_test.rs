@@ -129,7 +129,7 @@ fn build_selection_preserves_deferred_fault_and_records_both_decisions() {
     let work = test_operations::workload(OperatorName::Select, 1, Off).unwrap();
     let bound = crate::prepare::service::bound_node(&work.plan, work.node);
     let kit = Recorder::default();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     for fault in [None, Some(Box::new(OperatorFault::SourceNotText))] {
         let result = kernels.build_selection(
             &work.plan,
@@ -207,7 +207,7 @@ impl SelectUniquenessServicePort for Deduplicate {
 fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     let work = test_operations::workload(OperatorName::Select, 1, Off).unwrap();
     let node = crate::prepare::service::bound_node(&work.plan, work.node);
-    let planner = crate::kernels::factory::new(
+    let planner = crate::kernels::service::KernelsService::new(
         &OperatorCatalogService::new(OperatorItems::all(), Off),
         CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),
@@ -223,14 +223,15 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
         )
     };
     let source = [&node.source_shapes[0]];
-    let baseline = test_worker::kernels(ryo_symbols::factory::new(Off), Off).build_selection(
-        &work.plan,
-        work.node,
-        &source,
-        condition(),
-        vec![Scalar::Value(CellKind::Flag, 1.into())],
-        None,
-    );
+    let baseline = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
+        .build_selection(
+            &work.plan,
+            work.node,
+            &source,
+            condition(),
+            vec![Scalar::Value(CellKind::Flag, 1.into())],
+            None,
+        );
     assert!(matches!(baseline.candidates, Candidates::Literal { .. }));
     assert_eq!(baseline.multiplicity, Multiplicity::All);
     let custom = planner.build_selection(

@@ -260,7 +260,7 @@ pub(crate) fn traced<I>(
 where
     I: Instruments,
 {
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let stops = crate::stops::service::StopsService::new(
         FunctionItems::all(),
         worker.prefix().clone(),

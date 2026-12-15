@@ -226,7 +226,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
 #[test]
 fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
     let kit = Recorder::default();
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     check(&super::factory::new(&kit, &kernels));
     let snapshot = kit.snapshot().expect("binding faults close their own call");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::compare::concepts::binding::service::bind_select_step"];

@@ -84,7 +84,7 @@ fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
 #[test]
 fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
     let kit = Recorder::default();
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let mut store = Store::<true>::default();
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
@@ -133,7 +133,7 @@ fn projection_batches_share_the_same_lazy_output() {
     let sink = writer.projection();
     sink.column(left);
     sink.column(right);
-    let worker = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let result = worker.finish_lazy(writer, Ok(())).unwrap().unwrap();
     assert_eq!(result.rows_as_words(), [[13, 7], [11, 5]]);
 }

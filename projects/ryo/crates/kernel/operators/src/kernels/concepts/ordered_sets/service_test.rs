@@ -127,7 +127,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
         let expected = left.rows_as_words();
         let mut paired = crate::run::factory::new(
             crate::run::concepts::run_driver::factory::new(
-                test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+                crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
                 StopsService::new(
                     FunctionItems::all(),
                     crate::builder::prefix(Off, &work.input.tree),
@@ -166,7 +166,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
             rows_in: 0_u64.into(),
             output: NodeTable::Absent,
         };
-        let worker = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+        let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
         let mark = frame.buffers.scratch.temporaries.len();
         let _prior = PORTS.replace(Some(Vec::new()));
         let result = worker
@@ -222,7 +222,7 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
-    let worker = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let mark = frame.buffers.scratch.temporaries.len();
     assert_eq!(
         worker
@@ -294,7 +294,7 @@ fn ordered_operations_require_their_output_slot() {
         OperatorName::OrderedMatch,
     ] {
         let mut work = test_operations::workload(name, 4, Off).expect("ordered operation");
-        let worker = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+        let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
         let node = prepare::bound_node(&work.plan, work.node);
         let tables = work.input.tables.clone();
         let shapes = node.source_shapes.iter().collect::<Vec<_>>();
@@ -462,7 +462,7 @@ where
 #[test]
 fn rows_recover_after_an_unrelated_recipe_is_rejected() {
     let mut work = test_operations::workload(OperatorName::Rows, 4, Off).unwrap();
-    let worker = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let step = worker
         .prepare(
             &work.plan,

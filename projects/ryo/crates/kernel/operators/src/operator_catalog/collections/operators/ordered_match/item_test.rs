@@ -77,7 +77,7 @@ pub(crate) fn outcomes(
         .collect::<Vec<_>>()
         .into();
     let mut writer = TestWriter::new(&out_shape);
-    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off).pair_rows(
+    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off).pair_rows(
         &left_input,
         &right_input,
         &output,
@@ -337,7 +337,7 @@ fn distinct_ordinals(
     };
     let mut writer = TestWriter::new(&columns(&[(output_name.as_ref(), CellKind::Number)]));
     let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off).pair_rows(
+    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off).pair_rows(
         &Input {
             rows: &lhs.reader(),
             shape: &left,

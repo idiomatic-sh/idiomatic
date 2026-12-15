@@ -163,7 +163,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
     preparing::emit(&mut logical, 0.into(), join_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = PrepareService::new(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
         Off,
@@ -185,7 +185,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
 #[test]
 fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing() {
     let kit = Recorder::default();
-    let owner = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let mut work =
         test_operations::workload(OperatorName::Select, 128, Off).expect("select workload");
     let node = preparing::bound_node(&work.plan, work.node);

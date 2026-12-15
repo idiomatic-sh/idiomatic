@@ -1,7 +1,6 @@
 //! Preparation and execution must select the same worker.
-use crate::kernels::concepts::active_kernel::interface::{
-    ActiveKernelFactory, ActiveKernelServicePort as _,
-};
+use crate::kernels::concepts::active_kernel;
+use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::operator_catalog::errors::OperatorFault;
@@ -82,7 +81,7 @@ fn check(service: &impl KernelsServicePort<Store>) {
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
-    let refused = ActiveKernelFactory::new(service, driver, &mut work.input, &mut work.context)
+    let refused = active_kernel::factory::new(service, driver, &mut work.input, &mut work.context)
         .kernel(&step, missing);
     assert_eq!(refused.answer, Err(OperatorFault::NotRun));
     assert!(matches!(refused.output, NodeTable::Absent));
@@ -102,7 +101,7 @@ fn check(service: &impl KernelsServicePort<Store>) {
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
-    let result = ActiveKernelFactory::new(service, driver, &mut work.input, &mut work.context)
+    let result = active_kernel::factory::new(service, driver, &mut work.input, &mut work.context)
         .kernel(&step, ready);
     assert_eq!(result.answer, Ok(()));
     assert!(matches!(result.output, NodeTable::Materialized(_)));

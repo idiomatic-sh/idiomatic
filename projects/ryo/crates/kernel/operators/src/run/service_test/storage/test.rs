@@ -102,7 +102,7 @@ fn stored_side() {
     let right = [asked_read.column(0.into())];
     let mut keys = DistinctRows::default();
     let mut retained = Vec::new();
-    test_worker::kernels(ryo_symbols::factory::new(Off), Off).first_rows(
+    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off).first_rows(
         &mut keys,
         &left,
         (0..4_u32).map(Into::into),
@@ -276,7 +276,7 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
             let _previous = PORTS.replace(Some(Vec::new()));
             let mut alternate = crate::run::factory::new(
                 crate::run::concepts::run_driver::factory::new(
-                    test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+                    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
                     Proceed(builder::prefix(Off, &builder::empty_tree())),
                     crate::run::concepts::evaluate::factory::new(Off),
                     Off,

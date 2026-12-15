@@ -39,7 +39,7 @@ fn union_aligns_reordered_columns_and_keeps_the_first_row() {
     let left = TestTable::from_rows(&shape, &[&[1, 3], &[0, 2]]);
     let right = TestTable::from_rows(&reversed, &[&[2, 0], &[2, 1], &[3, 1]]);
     let recorder = Recorder::default();
-    let result = crate::test_worker::kernels(ryo_symbols::factory::new(Off), recorder.clone())
+    let result = crate::test_kernels::worker(ryo_symbols::factory::new(Off), recorder.clone())
         .union(
             &mut Store::<false>::default(),
             &shape,
@@ -70,7 +70,7 @@ fn union_aligns_reordered_columns_and_keeps_the_first_row() {
 
 #[test]
 fn restricted_union_refuses_wrong_width_and_missing_source_columns() {
-    let owner = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let shape = test_dispatch::numeric_shape(2);
     let left = TestTable::from_rows(&shape, &[&[1, 2]]);
     let right = TestTable::from_rows(&test_dispatch::numeric_shape(3), &[&[3, 4, 5]]);
@@ -110,7 +110,7 @@ fn restricted_union_refuses_wrong_width_and_missing_source_columns() {
 
 #[test]
 fn union_validates_every_source_before_gathering_rows() {
-    let owner = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let shape = test_dispatch::numeric_shape(2);
     let input = TestTable::from_rows(&shape, &[&[1, 2]]);
     let sources = [0, 1, 2].map(|ordinal| UnionSource {
@@ -152,7 +152,7 @@ fn union_validates_every_source_before_gathering_rows() {
 #[test]
 fn authored_union_keeps_the_mapping_for_each_surviving_input_when_an_earlier_one_is_empty() {
     let recorder = Recorder::default();
-    let owner = crate::test_worker::kernels(ryo_symbols::factory::new(Off), recorder.clone());
+    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), recorder.clone());
     let shape = test_dispatch::numeric_shape(2);
     let first = TestTable::from_rows(&shape, &[&[1, 2], &[5, 7]]);
     let third = TestTable::from_rows(&shape, &[&[2, 1], &[3, 4]]);

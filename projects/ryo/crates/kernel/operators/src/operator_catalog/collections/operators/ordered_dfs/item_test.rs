@@ -65,7 +65,7 @@ fn walk(
     };
     let mut writer =
         TestWriter::new(&super::factory::new(&args).shape(&[&roots_shape, &edges_shape])?);
-    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
         .paired(
             &TestTable::from_rows(&roots_shape, roots).reader(),
             &TestTable::from_rows(&edges_shape, edges).reader(),
@@ -294,7 +294,7 @@ fn partitioned_walk_binds_columns_once_across_sort_visits_and_emission() {
             );
             let store = Store::<true>::default();
             let _old = PORTS.replace(Some(Vec::new()));
-            crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+            crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
                 .paired(&store.read(&roots), &store.read(&edges), [], &mut writer)
                 .write_ordered_dfs(&args, &roots_shape, &edges_shape, &mut Walk::default())
                 .expect("ordered walk");
@@ -354,7 +354,7 @@ fn aliased_walk_arguments_open_each_physical_column_once() {
     );
     let store = Store::<true>::default();
     let _old = PORTS.replace(Some(Vec::new()));
-    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
         .paired(&store.read(&roots), &store.read(&edges), [], &mut writer)
         .write_ordered_dfs(&args, &roots_shape, &edges_shape, &mut Walk::default())
         .expect("aliased ordered walk succeeds");
