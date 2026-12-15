@@ -45,6 +45,7 @@ pub(crate) mod select_kernel;
 pub(crate) mod select_order;
 pub(crate) mod select_uniqueness;
 pub(crate) mod selection_binding;
+mod selection_paths;
 pub(crate) mod selection_scan;
 pub(crate) mod source_matches_kernel;
 pub(crate) mod span_between_kernel;

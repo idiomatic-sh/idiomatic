@@ -856,3 +856,116 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for CaptureExpected {
         Ok(())
     }
 }
+
+/// Select one production entry in a physical worker workload.
+pub(crate) trait PhysicalOperation<T> {
+    /// Independently runnable operation.
+    const ISOLATED: OperationId;
+    /// The named service, or the physical item's own dispatch.
+    const POINT: Option<&'static str> = None;
+}
+/// Select the item called by the worker.
+pub(crate) struct Item;
+
+/// Bind each operation to the worker that restores its inputs and verifies its answer.
+macro_rules! physical_operation {
+    ($scope:ident, $worker:ident, $operation:literal, $point:literal) => {
+        #[doc = $operation]
+        pub(crate) struct $scope;
+        physical_operation!(@bind $scope, $worker, $operation, $point);
+    };
+    (@bind $scope:ident, $worker:ident, $operation:literal $(, $point:literal)?) => {
+        impl PhysicalOperation<$worker> for $scope {
+            const ISOLATED: OperationId = OperationId::new($operation);
+            $(const POINT: Option<&'static str> = Some($point);)?
+        }
+    };
+}
+physical_operation!(@bind Item, BandReplay, "item.select");
+physical_operation!(
+    SelectionScan,
+    BandReplay,
+    "kernel.scan-selection",
+    "ryo_operators::kernels::concepts::selection_scan::service::scan"
+);
+physical_operation!(@bind Item, AxisReplay, "item.axis");
+physical_operation!(@bind Item, CaptureReplay, "item.capture");
+physical_operation!(@bind Item, AntijoinReplay, "item.antijoin");
+physical_operation!(
+    FirstRows,
+    ProjectReplay,
+    "run.first-rows",
+    "ryo_operators::run::concepts::resources::service::first_rows"
+);
+physical_operation!(
+    AxisWalk,
+    AxisReplay,
+    "kernel.run-filled",
+    "ryo_operators::kernels::concepts::axis::service::run_filled"
+);
+physical_operation!(
+    Pair,
+    BandReplay,
+    "kernel.run-pair",
+    "ryo_operators::kernels::concepts::band::service::run_pair"
+);
+physical_operation!(
+    Projection,
+    BandReplay,
+    "kernel.compile-projections",
+    "ryo_operators::kernels::concepts::flat_eval::service::compile_projections"
+);
+
+physical_operation!(
+    ResolveInput,
+    ProjectReplay,
+    "run.resolve-input",
+    "ryo_operators::run::concepts::inputs::service::resolve_input"
+);
+physical_operation!(
+    Install,
+    ProjectReplay,
+    "run.install",
+    "ryo_operators::run::service::install"
+);
+/// Run the measured production body below the regular kernel dispatch.
+pub(crate) struct IsolatedReplay<T, Scope = Item>(std::marker::PhantomData<(T, Scope)>);
+impl<
+    Bind: FnOnce(ryo_replay::ComponentKit, &Tree) -> Prefix,
+    Prefix: ryo_operators::prefix::interface::PrefixServicePort + 'static,
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+    T: ReplayCase<ryo_replay::ComponentKit, (ryo_replay::ComponentKit, Words, (Tree, Prefix))>,
+    Scope: PhysicalOperation<T>,
+> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, (Tree, Bind))>
+    for IsolatedReplay<T, Scope>
+where
+    T::Expected: ryo_replay::Counterexample<Self>,
+{
+    const OPERATION: OperationId = Scope::ISOLATED;
+    type Prepared = T::Prepared;
+    type Expected = T::Expected;
+    type Output<'a>
+        = T::Output<'a>
+    where
+        Self::Prepared: 'a;
+    fn prepare(
+        capture: &Capture,
+        kit: (ryo_replay::RecordingKit, Words, (Tree, Bind)),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (kit, dictionaries, (file, bind)) = kit;
+        let observer = Scope::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point));
+        let prefix = bind(observer.clone(), &file);
+        let file_tree = (file, prefix);
+        T::prepare(capture, (observer, dictionaries, file_tree))
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        T::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        T::verify(expected, actual, checks);
+    }
+}

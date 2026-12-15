@@ -55,13 +55,13 @@ fn replay() -> Result<(), ReplayError> {
     )?;
     suite.run_corpus_matrix_with::<stops::StopsReplay, _>(&run_dir, fixtures::bind_worker)?;
     suite.run_corpus_matrix_with::<kernels::ProjectReplay, _>(&run_dir, fixtures::bind_worker)?;
-    suite.run_corpus_matrix_with::<run::IsolatedReplay<kernels::ProjectReplay, run::Install>, _>(
+    suite.run_corpus_matrix_with::<kernels::IsolatedReplay<kernels::ProjectReplay, kernels::Install>, _>(
         &run_dir, bind_scan,
     )?;
-    suite.run_corpus_matrix_with::<run::IsolatedReplay<kernels::ProjectReplay, run::ResolveInput>,_>(
+    suite.run_corpus_matrix_with::<kernels::IsolatedReplay<kernels::ProjectReplay, kernels::ResolveInput>,_>(
         &run_dir,bind_scan)?;
     suite
-        .run_corpus_matrix_with::<run::IsolatedReplay<kernels::ProjectReplay, run::FirstRows>, _>(
+        .run_corpus_matrix_with::<kernels::IsolatedReplay<kernels::ProjectReplay, kernels::FirstRows>, _>(
             &run_dir, bind_scan,
         )?;
     suite.run_corpus_matrix_with::<run::UnionReplay, _>(&run_dir, fixtures::bind_worker)?;
@@ -110,34 +110,34 @@ fn selection_replays(
         &ryo_replay::Capture::manifest(&kernels_dir.join("capture")),
         fixtures::bind_worker,
     )?;
-    suite.run_with::<run::IsolatedReplay<kernels::BandReplay>, _>(
+    suite.run_with::<kernels::IsolatedReplay<kernels::BandReplay>, _>(
         &ryo_replay::Capture::manifest(&kernels_dir.join("band")),
         bind_scan,
     )?;
-    suite.run_with::<run::IsolatedReplay<kernels::AxisReplay>, _>(
+    suite.run_with::<kernels::IsolatedReplay<kernels::AxisReplay>, _>(
         &ryo_replay::Capture::manifest(&kernels_dir.join("axis")),
         bind_scan,
     )?;
-    suite.run_with::<run::IsolatedReplay<kernels::CaptureReplay>, _>(
+    suite.run_with::<kernels::IsolatedReplay<kernels::CaptureReplay>, _>(
         &ryo_replay::Capture::manifest(&kernels_dir.join("capture")),
         bind_scan,
     )?;
-    suite.run_with::<run::IsolatedReplay<kernels::AntijoinReplay>, _>(
+    suite.run_with::<kernels::IsolatedReplay<kernels::AntijoinReplay>, _>(
         &ryo_replay::Capture::manifest(&kernels_dir.join("antijoin")),
         bind_scan,
     )?;
-    suite.run_with::<run::IsolatedReplay<kernels::AxisReplay, run::AxisWalk>, _>(
+    suite.run_with::<kernels::IsolatedReplay<kernels::AxisReplay, kernels::AxisWalk>, _>(
         &ryo_replay::Capture::manifest(&kernels_dir.join("axis")),
         bind_scan,
     )?;
-    suite.run_with::<run::IsolatedReplay<kernels::BandReplay, run::Pair>, _>(
+    suite.run_with::<kernels::IsolatedReplay<kernels::BandReplay, kernels::Pair>, _>(
         &ryo_replay::Capture::manifest(&kernels_dir.join("band")),
         bind_scan,
     )?;
-    suite.run_with::<run::IsolatedReplay<kernels::BandReplay, run::SelectionScan>, _>(
+    suite.run_with::<kernels::IsolatedReplay<kernels::BandReplay, kernels::SelectionScan>, _>(
         &band, bind_scan,
     )?;
-    suite.run_with::<run::IsolatedReplay<kernels::BandReplay, run::Projection>, _>(
+    suite.run_with::<kernels::IsolatedReplay<kernels::BandReplay, kernels::Projection>, _>(
         &band, bind_scan,
     )?;
     Ok(())

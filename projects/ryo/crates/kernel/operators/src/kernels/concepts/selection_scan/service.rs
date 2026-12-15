@@ -1,11 +1,11 @@
 //! Evaluate pair and general SELECT plans over the same opened writer and projection state.
-use super::interface::SelectionPathsServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort as _;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
+use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::schema::SelectScratch;

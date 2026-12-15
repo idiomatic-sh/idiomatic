@@ -13,19 +13,3 @@ pub(crate) trait SelectionScanServicePort<'scan> {
     /// Visit candidates in encounter order after the item has admitted this product.
     fn scan(self, spec: SelectSpec<'_>) -> Result<(), OperatorFault>;
 }
-
-/// Execution paths share one exclusive selection loan until the final column is published.
-pub(super) trait SelectionPathsServicePort {
-    /// Deduplicate projected values before publishing a pair.
-    fn run_select_pair_distinct(
-        &mut self,
-        spec: SelectSpec<'_>,
-    ) -> Result<crate::kernels::concepts::band::schema::BandHandled, OperatorFault>;
-    /// Decline unsupported pairs before opening any writer.
-    fn run_select_pair(
-        &mut self,
-        spec: SelectSpec<'_>,
-    ) -> Result<crate::kernels::concepts::band::schema::BandHandled, OperatorFault>;
-    /// Visit arbitrary candidates and project values in original order.
-    fn run_select_general(&mut self, spec: SelectSpec<'_>) -> Result<(), OperatorFault>;
-}
