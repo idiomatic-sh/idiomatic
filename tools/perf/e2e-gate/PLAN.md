@@ -27,6 +27,12 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Store contract evidence.** [#1078](https://github.com/idiomatic-sh/idiomatic/pull/1078) is open at `d0d6afe7d` on #1077. The [Ryo job on #1077](https://github.com/idiomatic-sh/idiomatic/actions/runs/49560022743/job/152597058865) and [Ryo job on #1078](https://github.com/idiomatic-sh/idiomatic/actions/runs/49560907202/job/152600238037) are pending after three successful checks on each. The full operator snapshot `c18e85570` completed in 8m15s with 8,980 findings and 30 suppressions. All 29 removals since `ba0dea0fe` came from fixture placement and constructor injection. No findings were added.
+
+The full workspace at `ee3aab5bf` took 7m30s and exited 1 with **8,967 findings across 19 of 25 crates, plus 30 suppressions**. The only change from `c18e85570` was clearing 13 store obligations. No other package gained or lost evidence. The next batch covers the domain case-test scaffold and the programs and RyoQL migrations.
+
+**Verified locally.** Store tests at `60cd7b617` compare raw and translated cells, retained contents, valid and invalid two-column fills, and clearing previously populated matching rows. Opus review prompted the balanced case and four new negative controls for circular expectations. TM accepted all ten affected definitions, including 435 service contract scenarios. The focused scan went from 13 to zero with zero suppressions. Deliberately breaking four evidence paths restored 11 findings. Strict Clippy, formatting, docs, 82 Nextest cases and eight doctests passed. All 80 replay captures passed wrong-answer checks again after the final test updates. A checked transition establishes that the issuing method participated. Distinguishing different inputs still depends on the executed examples.
+
 **Set and text operators.** [#1077](https://github.com/idiomatic-sh/idiomatic/pull/1077) is open at `6cf728236`. Its four-crate local verification passed 710 tests including doctests. Three GitHub checks passed and one was running at the last poll.
 
 At `c18e85570` the set operators and four text operators use the dictionary service selected at construction. Opus review prompted regressions for malformed restricted mapping widths and late invalid mappings. Both failed on the earlier implementation. Preflight now rejects them before opening a writer or changing scratch. Focused TM fell from 2,413 to 2,368 findings, with five suppressions unchanged. Asymptote formatting, strict Clippy and docs passed, as did 748 operator tests including ten allocation cases, and 158 capture audits with wrong-answer controls. All 1,635 previous timing entries pair across 951 operations. This checks comparability only.
@@ -319,20 +325,20 @@ TM 0.1.7 validated 395 packages after two specialized specs were replaced by the
 
 Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffold generation preserved 280 files including edits to 20 factories. A filled shared expectation compiled with warnings denied and an edited span failed. The following table covers the combined local workspace scan with these changes. Asymptote 0.2.4 passed EditorConfig, merge-conflict, typos and Taplo. [#1015](https://github.com/idiomatic-sh/idiomatic/pull/1015) documents the focused check and coordinated full scan. The two cold definition checks took 2.97 seconds together. A cached repeat took 0.06 seconds. The last published tool releases are tracked separately from asset verification.
 
-**TM 0.1.8 migration inventory at local snapshot `ba0dea0fe`.** Each row is the net result for that crate.
+**TM 0.1.8 migration inventory at local snapshot `ee3aab5bf`.** Each row is the net result for that crate.
 
 | Area | Crate path under `crates/` | Active | Suppressed |
 |---|---|---:|---:|
 | Adapters | `engine` | 1,293 | 9 |
 | Adapters | `languages/interface` | 792 | 10 |
-| Adapters | `kernel/table/adapters/store` | 13 | 0 |
+| Adapters | `kernel/table/adapters/store` | 0 | 0 |
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
 | Edges | `edges/sdk` | 517 | 3 |
 | Edges | `edges/cli` | 287 | 2 |
-| Kernel | `kernel/operators` | 2,039 | 5 |
-| Kernel | `kernel/plan` | 550 | 0 |
+| Kernel | `kernel/operators` | 2,031 | 5 |
+| Kernel | `kernel/plan` | 540 | 0 |
 | Kernel | `kernel/ryoql` | 295 | 0 |
-| Kernel | `kernel/programs` | 106 | 0 |
+| Kernel | `kernel/programs` | 95 | 0 |
 | Kernel | `kernel/relations` | 116 | 0 |
 | Kernel | `kernel/table/interface` | 0 | 0 |
 | Kernel | `kernel/tree` | 0 | 0 |
@@ -348,7 +354,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 6 | 0 |
 | Workflows | `workflows/query` | 584 | 1 |
 | Workflows | `workflows/validate` | 0 | 0 |
-| **Total** | **20 crates with remaining work** | **9,009** | **30** |
+| **Total** | **19 crates with remaining work** | **8,967** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
