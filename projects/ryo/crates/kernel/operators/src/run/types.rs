@@ -35,7 +35,7 @@ pub struct RunCounts {
 ///
 /// ```compile_fail,E0423
 /// use ryo_operators::run::types::{NodeTable, Publication};
-/// let _ = Publication::<()>(NodeTable::Empty);
+/// fn forge() { let _ = Publication::<()>(NodeTable::Empty); }
 /// ```
 #[derive(Debug)]
 pub struct Publication<T>(pub(crate) NodeTable<TableHandle<T>>);
