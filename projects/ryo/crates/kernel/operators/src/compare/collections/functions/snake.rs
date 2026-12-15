@@ -1,5 +1,5 @@
 //! Join words with underscores.
-pub(crate) mod factory;
+pub mod factory;
 mod item;
 #[cfg(test)]
 mod item_test;

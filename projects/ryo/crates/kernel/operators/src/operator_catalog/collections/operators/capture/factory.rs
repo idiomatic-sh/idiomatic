@@ -4,6 +4,7 @@ use super::item::CaptureItem;
 use crate::operator_catalog::types::CaptureArguments;
 
 /// Borrow the typed arguments for this catalog call.
-pub(crate) fn new(arguments: &CaptureArguments) -> impl OperatorsItem {
+#[must_use = "the borrowed operator must be queried or prepared to affect a plan"]
+pub fn new(arguments: &CaptureArguments) -> impl OperatorsItem {
     CaptureItem(arguments)
 }

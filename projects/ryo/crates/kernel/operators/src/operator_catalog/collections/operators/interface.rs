@@ -85,7 +85,7 @@ use ryo_table::table::schema::Shape;
 ///     buffers.rows(node)
 /// }
 /// ```
-pub(crate) trait OperatorsItem {
+pub trait OperatorsItem {
     /// The stable typed operator identity.
     const NAME: OperatorName;
     /// Read the identity through an opaque item returned by the member factory.
@@ -93,8 +93,14 @@ pub(crate) trait OperatorsItem {
     /// Which producer references the caller wrote, retaining order and repetitions.
     fn inputs(&self) -> StepInputs;
     /// Output schema for this call over these source schemas.
+    ///
+    /// # Errors
+    /// Returns a fault if the sources do not match the operation's arguments.
     fn shape(&self, inputs: &[&Shape]) -> Result<Shape, OperatorFault>;
     /// Bind the kernel's reusable recipe against this plan's names.
+    ///
+    /// # Errors
+    /// Returns a fault when the supplied schemas cannot produce the requested recipe.
     fn prepare(&self, inputs: &[&Shape]) -> Result<SelectedRecipe, OperatorFault>;
 }
 

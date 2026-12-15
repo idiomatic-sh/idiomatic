@@ -1,5 +1,5 @@
 //! Compare numeric operands using the executor’s numeric coercion.
-pub(crate) mod factory;
+pub mod factory;
 mod item;
 
 #[cfg(test)]

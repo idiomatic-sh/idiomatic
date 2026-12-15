@@ -4,6 +4,7 @@ use super::item::FitsRenderedItem;
 use crate::operator_catalog::types::FitsRenderedArguments;
 
 /// Borrow the typed arguments for this catalog call.
-pub(crate) fn new(arguments: &FitsRenderedArguments) -> impl OperatorsItem {
+#[must_use = "the borrowed operator must be queried or prepared to affect a plan"]
+pub fn new(arguments: &FitsRenderedArguments) -> impl OperatorsItem {
     FitsRenderedItem(arguments)
 }

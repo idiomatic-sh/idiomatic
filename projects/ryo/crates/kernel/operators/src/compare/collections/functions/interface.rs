@@ -4,7 +4,8 @@ use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::lookup::types::TextBytes;
 
 /// Borrowed argument of the selected predicate binder.
-pub(crate) enum PredicateInput<'a> {
+#[derive(Debug)]
+pub enum PredicateInput<'a> {
     /// A single scalar spelling, including a single glob.
     Single(TextBytes<'a>),
     /// Alternatives supplied together by a glob-list expression.
@@ -12,7 +13,8 @@ pub(crate) enum PredicateInput<'a> {
 }
 
 /// Operands of a scalar call after resolving the query's names.
-pub(crate) enum FunctionInput<'a> {
+#[derive(Debug)]
+pub enum FunctionInput<'a> {
     /// Prepare the right side of a comparison.
     Bind(PredicateInput<'a>),
     /// Render the complete operand sequence into reusable storage.
@@ -21,7 +23,7 @@ pub(crate) enum FunctionInput<'a> {
 
 /// Effect of the requested scalar operation.
 #[derive(Debug)]
-pub(crate) enum FunctionResult {
+pub enum FunctionResult {
     /// Prepared comparison for subsequent rows.
     Bound(BoundComparison),
     /// The requested bytes are now in the supplied buffer.
@@ -42,10 +44,13 @@ pub(crate) enum PredicateMode {
 }
 
 /// Each query function implements the same call contract.
-pub(crate) trait FunctionsItem {
+pub trait FunctionsItem {
     /// Identify the query function before dispatch to this item.
     const NAME: Function;
     /// Evaluate with the observer chosen at construction.
+    ///
+    /// # Errors
+    /// Rejects incompatible operands and invalid predicate patterns.
     fn apply(&self, input: FunctionInput<'_>) -> Result<FunctionResult, OperatorFault>;
 }
 

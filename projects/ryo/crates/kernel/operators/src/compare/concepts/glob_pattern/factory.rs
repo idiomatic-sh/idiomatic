@@ -4,6 +4,6 @@ use super::service::GlobPatternService;
 use instrumentation::Instruments;
 
 /// Construct a compiler sharing the supplied recorder.
-pub(crate) fn new(kit: &impl Instruments) -> impl GlobPatternServicePort {
+pub fn new(kit: &impl Instruments) -> impl GlobPatternServicePort {
     GlobPatternService::new(kit)
 }

@@ -1,5 +1,5 @@
 //! Order finite floating-point text.
-pub(crate) mod factory;
+pub mod factory;
 mod item;
 
 #[cfg(test)]

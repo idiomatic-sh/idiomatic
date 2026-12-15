@@ -1,5 +1,5 @@
 //! Compile and apply a byte regular expression.
-pub(crate) mod factory;
+pub mod factory;
 mod item;
 
 #[cfg(test)]

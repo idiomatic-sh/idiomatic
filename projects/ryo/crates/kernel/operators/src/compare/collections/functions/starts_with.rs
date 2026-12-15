@@ -1,5 +1,5 @@
 //! Match a byte prefix.
-pub(crate) mod factory;
+pub mod factory;
 mod item;
 
 #[cfg(test)]

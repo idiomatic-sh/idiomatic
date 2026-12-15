@@ -4,6 +4,7 @@ use super::item::CyclesItem;
 use crate::operator_catalog::types::CyclesArguments;
 
 /// Borrow the typed arguments for this catalog call.
-pub(crate) fn new(arguments: &CyclesArguments) -> impl OperatorsItem {
+#[must_use = "the borrowed operator must be queried or prepared to affect a plan"]
+pub fn new(arguments: &CyclesArguments) -> impl OperatorsItem {
     CyclesItem(arguments)
 }

@@ -1,4 +1,4 @@
-pub(crate) mod factory;
+pub mod factory;
 mod item;
 /// Typed inputs and scratch borrowed by the physical operation.
 pub(crate) mod types;

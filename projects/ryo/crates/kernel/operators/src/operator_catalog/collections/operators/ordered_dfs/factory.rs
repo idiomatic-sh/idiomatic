@@ -4,6 +4,7 @@ use super::item::OrderedDfsItem;
 use crate::operator_catalog::types::OrderedDfsArguments;
 
 /// Borrow the typed arguments for this catalog call.
-pub(crate) fn new(arguments: &OrderedDfsArguments) -> impl OperatorsItem {
+#[must_use = "the borrowed operator must be queried or prepared to affect a plan"]
+pub fn new(arguments: &OrderedDfsArguments) -> impl OperatorsItem {
     OrderedDfsItem(arguments)
 }

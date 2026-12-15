@@ -56,15 +56,15 @@ pub(crate) struct Subject<'a>(pub &'a str);
 
 /// The text of a glob.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct GlobText<'a>(pub &'a str);
+pub struct GlobText<'a>(pub &'a str);
 
 /// The authored glob and a literal that must occur in every matching subject.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct OwnedGlobText {
+pub struct OwnedGlobText {
     /// The original glob when its pattern needs interpretation.
-    pub pattern: AuthoredGlob,
+    pub(crate) pattern: AuthoredGlob,
     /// Byte range of the longest mandatory literal used to reject a subject early.
-    pub required: Range<GlobIndex>,
+    pub(crate) required: Range<GlobIndex>,
 }
 
 /// A character of the text.

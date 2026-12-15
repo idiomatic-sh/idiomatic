@@ -27,7 +27,7 @@ use ryo_tree::tree_read::types::Presence;
 /// The catalog and evaluator own the concrete kernel operations. Implementors provide the public call.
 ///
 /// ```compile_fail,E0603
-/// use ryo_operators::operator_catalog::collections::operators::span_bounds;
+/// use ryo_operators::operator_catalog::collections::operators::span_bounds::item::SpanBoundsItem;
 /// ```
 ///
 /// ```compile_fail,E0046

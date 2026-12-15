@@ -5,7 +5,7 @@ use crate::compare::concepts::glob_pattern::interface::GlobPatternServicePort;
 use instrumentation::Instruments;
 
 /// Construct a compiler sharing the supplied recorder.
-pub(crate) fn new(
+pub fn new(
     kit: &impl Instruments,
     patterns: impl GlobPatternServicePort,
 ) -> impl GlobMatchingServicePort {

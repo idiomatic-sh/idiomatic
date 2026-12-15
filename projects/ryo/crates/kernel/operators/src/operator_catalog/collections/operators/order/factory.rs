@@ -4,6 +4,7 @@ use super::item::OrderItem;
 use crate::operator_catalog::types::OrderArguments;
 
 /// Borrow the typed arguments for this catalog call.
-pub(crate) fn new(arguments: &OrderArguments) -> impl OperatorsItem {
+#[must_use = "the borrowed operator must be queried or prepared to affect a plan"]
+pub fn new(arguments: &OrderArguments) -> impl OperatorsItem {
     OrderItem(arguments)
 }

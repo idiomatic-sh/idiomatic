@@ -4,6 +4,7 @@ use super::item::AsOfItem;
 use crate::operator_catalog::types::AsOfArguments;
 
 /// Borrow the typed arguments for this catalog call.
-pub(crate) fn new(arguments: &AsOfArguments) -> impl OperatorsItem {
+#[must_use = "the borrowed operator must be queried or prepared to affect a plan"]
+pub fn new(arguments: &AsOfArguments) -> impl OperatorsItem {
     AsOfItem(arguments)
 }

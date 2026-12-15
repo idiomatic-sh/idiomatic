@@ -4,6 +4,7 @@ use super::item::SpanBoundsItem;
 use crate::operator_catalog::types::SpanBoundsArguments;
 
 /// Borrow the typed arguments for this catalog call.
-pub(crate) fn new(arguments: &SpanBoundsArguments) -> impl OperatorsItem {
+#[must_use = "the borrowed operator must be queried or prepared to affect a plan"]
+pub fn new(arguments: &SpanBoundsArguments) -> impl OperatorsItem {
     SpanBoundsItem(arguments)
 }

@@ -2,7 +2,7 @@
 use crate::compare::concepts::glob_pattern::types::{GlobText, TextGlobProgram};
 
 /// Compile exact regex alternatives and retain interpreted patterns.
-pub(crate) trait GlobMatchingServicePort {
+pub trait GlobMatchingServicePort {
     /// Prepare a single matcher for the supplied alternatives.
     fn compile_globs<'a>(
         &self,

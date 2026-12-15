@@ -4,6 +4,7 @@ use super::item::SpanBetweenItem;
 use crate::operator_catalog::types::SpanBetweenArguments;
 
 /// Borrow the typed arguments for this catalog call.
-pub(crate) fn new(arguments: &SpanBetweenArguments) -> impl OperatorsItem {
+#[must_use = "the borrowed operator must be queried or prepared to affect a plan"]
+pub fn new(arguments: &SpanBetweenArguments) -> impl OperatorsItem {
     SpanBetweenItem(arguments)
 }

@@ -29,7 +29,7 @@ use ryo_table::table::types::CellWord;
 /// ```
 ///
 /// ```compile_fail,E0603
-/// use ryo_operators::operator_catalog::collections::operators::closure;
+/// use ryo_operators::operator_catalog::collections::operators::closure::item::ClosureItem;
 /// ```
 ///
 /// ```compile_fail,E0603
