@@ -375,7 +375,7 @@ fn decode_word(
 /// Decodes all rows written into `sink` using `kinds` and `lookup`.
 #[must_use = "returns decoded rows from the column sink"]
 pub(crate) fn reading(
-    columns: &[Vec<CellWord>],
+    columns: &[impl AsRef<[CellWord]>],
     kinds: &[CellKind],
     lookup: &Dictionary,
     bytes: &[u8],
@@ -383,9 +383,10 @@ pub(crate) fn reading(
     unknowns: &[UnknownName],
 ) -> Vec<Vec<Cell>> {
     assert_eq!(columns.len(), kinds.len(), "missing columns for {shown}");
-    let row_count = columns.first().map_or(0_usize, Vec::len);
+    let row_count = columns.first().map_or(0, |column| column.as_ref().len());
     let mut rows = vec![Vec::new(); row_count];
     for (&kind, column) in kinds.iter().zip(columns) {
+        let column = column.as_ref();
         assert_eq!(column.len(), row_count, "uneven columns for {shown}");
         for (row, &word) in rows.iter_mut().zip(column) {
             row.push(decode_word(kind, word, lookup, bytes, shown, unknowns));

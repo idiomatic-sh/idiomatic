@@ -145,7 +145,7 @@ fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> C
 /// Decodes a columnar `ColumnSink` into sorted rows of `Cell`.
 #[must_use = "decodes columnar cell words into sorted cell rows"]
 pub(crate) fn decode_columns(
-    columns: &[Vec<CellWord>],
+    columns: &[impl AsRef<[CellWord]>],
     kinds: &[CellKind],
     lookup: &Dictionary,
     text: &[u8],
@@ -160,12 +160,15 @@ pub(crate) fn decode_columns(
         shown,
         unknowns,
     };
-    let row_count = columns.first().map_or(0, Vec::len);
+    let row_count = columns.first().map_or(0, |column| column.as_ref().len());
     let mut rows = Vec::with_capacity(row_count);
     for row_idx in 0..row_count {
         let mut row = Vec::with_capacity(kinds.len());
         for (col_idx, kind) in kinds.iter().enumerate() {
-            if let Some(word) = columns.get(col_idx).and_then(|col| col.get(row_idx)) {
+            if let Some(word) = columns
+                .get(col_idx)
+                .and_then(|col| col.as_ref().get(row_idx))
+            {
                 row.push(decode_word(*kind, *word, &context));
             }
         }
