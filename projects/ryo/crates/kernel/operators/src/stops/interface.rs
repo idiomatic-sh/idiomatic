@@ -1,6 +1,8 @@
 //! Demand-driven early empty decisions.
 /// Checks whether a node is already known empty in the current file.
-pub trait Stops<S: ryo_table::Tables>: Send + Sync {
+pub trait Stops<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>:
+    Send + Sync
+{
     /// Decide whether execution can stop before making any producer.
     fn stopped<P, R>(
         &self,

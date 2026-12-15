@@ -59,7 +59,7 @@ impl AsRef<str> for ConstantEntryKey {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ExpressionColumn {
     /// The column.
-    pub column: ryo_table::ColumnName,
+    pub column: ryo_table::table::types::ColumnName,
     /// The alias the query wrote before it.
     pub alias: SourceAlias,
 }
@@ -297,9 +297,16 @@ pub(crate) enum BoundPredicate {
 #[derive(Debug)]
 pub(crate) enum Scalar {
     /// Read one typed column from a bound source.
-    Column(SourceOrdinal, ryo_table::ColumnNumber, ryo_table::CellKind),
+    Column(
+        SourceOrdinal,
+        ryo_table::table::schema::ColumnNumber,
+        ryo_table::table::types::CellKind,
+    ),
     /// A constant word in its declared cell domain.
-    Value(ryo_table::CellKind, ryo_table::CellWord),
+    Value(
+        ryo_table::table::types::CellKind,
+        ryo_table::table::types::CellWord,
+    ),
     /// Apply an order or equality predicate.
     Compare(Comparator, Box<Scalar>, Box<Scalar>),
     /// Require both predicates, evaluating left first.
@@ -311,7 +318,12 @@ pub(crate) enum Scalar {
     /// Test a list of alternatives; the final flag selects negation.
     Member(Box<Scalar>, Vec<Scalar>, Membership),
     /// Test against a pre-bound homogeneous literal word bitset.
-    MemberSet(Box<Scalar>, ryo_table::CellKind, SymbolSet, Membership),
+    MemberSet(
+        Box<Scalar>,
+        ryo_table::table::types::CellKind,
+        SymbolSet,
+        Membership,
+    ),
     /// Match a subject against an already bound right operand.
     Test(BoundComparison, Box<Scalar>, AnswerScope),
     /// Report a fixed pattern's stored diagnostic after evaluating its operands.
@@ -391,7 +403,7 @@ pub(crate) struct PageBits(pub [AnswerBitLane; 8]);
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FileVerdict {
     /// Active file-path word.
-    pub file: ryo_table::CellWord,
+    pub file: ryo_table::table::types::CellWord,
     /// Cached matcher verdict for `file`.
     pub outcome: PredicateOutcome,
 }

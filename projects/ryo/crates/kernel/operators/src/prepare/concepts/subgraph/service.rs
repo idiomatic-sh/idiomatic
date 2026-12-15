@@ -10,7 +10,7 @@ use crate::prepare::types::{
 };
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
-use ryo_table::ColumnNumber;
+use ryo_table::table::schema::ColumnNumber;
 
 /// Minimum static unique-DAG subgraph weight required before probing a shared node privately.
 pub(crate) const SHARED_PROBE_MIN_WEIGHT: u16 = 48;
@@ -77,12 +77,10 @@ fn other_source(source: SourceOrdinal) -> SourceOrdinal {
 
 /// Look up a column ordinal by name directly on `shape`.
 fn find_column_ordinal(
-    shape: &ryo_table::Shape,
-    name: &ryo_table::ColumnName,
+    shape: &ryo_table::table::schema::Shape,
+    name: &ryo_table::table::types::ColumnName,
 ) -> Option<ColumnNumber> {
-    let position = ryo_table::table::service::columns(shape)
-        .iter()
-        .position(|col| col.name == *name)?;
+    let position = shape.as_ref().iter().position(|col| col.name == *name)?;
     u32::try_from(position).map_or(None, |ord| Some(ColumnNumber::from(ord)))
 }
 
@@ -108,7 +106,7 @@ pub(crate) fn equijoin_partner_column(
         else {
             continue;
         };
-        if lk != rk || *lk == ryo_table::CellKind::File {
+        if lk != rk || *lk == ryo_table::table::types::CellKind::File {
             continue;
         }
         if *ls == source && *lc == column && *rs == other {
@@ -125,10 +123,10 @@ pub(crate) fn equijoin_partner_column(
 fn group_key_input_column(
     node: &BoundNode,
     column: ColumnNumber,
-    keys: &[ryo_table::ColumnName],
+    keys: &[ryo_table::table::types::ColumnName],
 ) -> Option<ColumnNumber> {
     let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-    let out_col = ryo_table::table::service::columns(&node.shape).get(col_idx)?;
+    let out_col = node.shape.as_ref().get(col_idx)?;
     if !keys.contains(&out_col.name) {
         return None;
     }
@@ -230,7 +228,7 @@ fn partition_inputs(node: &BoundNode, column: ColumnNumber) -> Option<PartitionS
         OperatorCall::Select(args) => partition_select_inputs(node, args, column),
         OperatorCall::Antijoin(args) => partition_antijoin_inputs(node, args, column),
         OperatorCall::SpanBounds(_) | OperatorCall::SpanBetween(_) | OperatorCall::Extend(_) => {
-            let in_cols = ryo_table::table::service::columns(node.source_shapes.first()?).len();
+            let in_cols = node.source_shapes.first()?.as_ref().len();
             (usize::try_from(u32::from(column)).unwrap_or(usize::MAX) < in_cols)
                 .then(|| single_partition_step(column))
         }

@@ -9,7 +9,7 @@ use super::super::interface::OperatorsItem;
 
 use crate::operator_catalog::concepts::columns::service::field;
 
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 
 /// A literal table has no upstream relation and obtains its symbols once during binding.
 #[derive(Clone, Debug)]

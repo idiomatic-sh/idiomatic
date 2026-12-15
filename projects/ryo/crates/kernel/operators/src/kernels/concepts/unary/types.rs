@@ -7,12 +7,12 @@ pub(crate) struct UnaryScratch<'a> {
     /// Distinct-row table for `Project`.
     pub projected: &'a mut crate::run::concepts::row_groups::schema::DistinctRows,
     /// Scratch row ordinals for `Project`.
-    pub numbers: &'a mut Vec<ryo_table::RowNumber>,
+    pub numbers: &'a mut Vec<ryo_table::table::types::RowNumber>,
 }
 /// Immutable evaluation context for unary operators disjoint from `WorkerStorage`.
 pub(crate) struct UnaryContext<'a, R> {
     /// Bound schema of this invocation's primary source.
-    pub shape: &'a ryo_table::Shape,
+    pub shape: &'a ryo_table::table::schema::Shape,
     /// Active execution phase (`File` vs `AfterLastFile`).
     pub phase: RunPhase<'a>,
     /// Effective file-domain guarantee for grouping operators.

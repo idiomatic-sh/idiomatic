@@ -48,7 +48,7 @@ pub enum OperatorFault {
     #[error("no column {}", u32::from(*.index))]
     NoSuchColumn {
         /// Column ordinal that could not be read.
-        index: ryo_table::ColumnNumber,
+        index: ryo_table::table::schema::ColumnNumber,
     },
     /// The lattice rows of a dataflow make no lattice: their order has a cycle, no least state, or two
     /// states with no one least upper bound; or a root or edge names a state they do not hold.
@@ -103,15 +103,15 @@ pub enum OperatorFault {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoColumnNamedFault {
     /// Requested column name.
-    pub name: ryo_table::ColumnName,
+    pub name: ryo_table::table::types::ColumnName,
     /// Schema searched for that name.
-    pub shape: ryo_table::Shape,
+    pub shape: ryo_table::table::schema::Shape,
 }
 
 impl core::fmt::Display for NoColumnNamedFault {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         core::fmt::Display::fmt(
-            &ryo_table::TableError::NoSuchColumn {
+            &ryo_table::table::errors::TableError::NoSuchColumn {
                 name: self.name.clone(),
                 shape: self.shape.clone(),
             },

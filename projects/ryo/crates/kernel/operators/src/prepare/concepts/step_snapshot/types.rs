@@ -8,8 +8,8 @@ use crate::prepare::concepts::snapshot::types::{
     CallPoolId, GlobPoolEntry, PatternString, ShapePoolId, SymbolSetPoolId, WordList,
 };
 use rustc_hash::FxHashMap;
-use ryo_table::Count;
-use ryo_table::{Shape, ShapeColumn};
+use ryo_table::table::types::Count;
+use ryo_table::table::{schema::Shape, types::ShapeColumn};
 
 /// Newtype key wrapping schema columns for pool deduplication.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

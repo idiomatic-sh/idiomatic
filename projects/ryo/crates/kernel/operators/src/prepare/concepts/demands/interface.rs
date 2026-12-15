@@ -21,7 +21,7 @@ pub(crate) trait DemandSummary {
     fn tests(
         &self,
         select: &crate::operator_catalog::types::SelectArguments,
-        shapes: &[&ryo_table::Shape],
+        shapes: &[&ryo_table::table::schema::Shape],
         expr: &crate::compare::types::PlanExpression,
         symbols: &mut ryo_symbols::intern::types::Dictionary,
         output: &mut Vec<crate::prepare::types::StepTest>,
@@ -30,8 +30,8 @@ pub(crate) trait DemandSummary {
     fn describe(
         &self,
         call: &crate::operator_catalog::types::OperatorCall,
-        inputs: &[&ryo_table::Shape],
-        output: &ryo_table::Shape,
+        inputs: &[&ryo_table::table::schema::Shape],
+        output: &ryo_table::table::schema::Shape,
         scope: crate::prepare::types::StepScope,
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> crate::prepare::types::StepSummary;

@@ -19,8 +19,15 @@ use crate::run::concepts::writers::service::writer;
 use crate::run::service::publish;
 use crate::steps::types::SourceOrdinal;
 use ryo_table::{
-    CellWord, ColumnName, ColumnNumber, ColumnRead as _, RowNumber, Shape, StoredRead as _,
-    TableColumns, TableWrite as _, Tables, table::service::column_number,
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellWord, ColumnName, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 
 use super::interface::TraversalKernels;
@@ -158,8 +165,8 @@ pub(crate) fn write_slot<T>(values: &mut [T], slot: NodeSlot) -> Result<&mut T, 
 /// Emit each node in a nontrivial component or with a self-edge exactly once.
 pub(crate) fn emit_components(
     graph: &mut Components,
-    from: &impl ryo_table::ColumnRead,
-    to: &impl ryo_table::ColumnRead,
+    from: &impl ryo_table::column_read::interface::ColumnReadServicePort,
+    to: &impl ryo_table::column_read::interface::ColumnReadServicePort,
     last: Option<RowNumber>,
     writer: &mut impl RowWrite,
 ) -> Result<(), GraphFault> {
@@ -268,18 +275,18 @@ fn mark_components(graph: &mut Components) -> Result<(), GraphFault> {
 }
 
 /// Mark an endpoint once per walk and retain its identity for a proportional reset.
-pub(crate) fn meet(search: &mut Search, vertex: Vertex) -> ryo_table::RowHit {
+pub(crate) fn meet(search: &mut Search, vertex: Vertex) -> ryo_table::table::types::RowHit {
     if search.visited.insert(vertex) {
         search.touched.push(vertex);
-        ryo_table::RowHit::Miss
+        ryo_table::table::types::RowHit::Miss
     } else {
-        ryo_table::RowHit::Hit
+        ryo_table::table::types::RowHit::Hit
     }
 }
 
 /// Reset dense sets in bulk and sparse sets by their actual touched slots.
 /// The return value counts the slots processed by the selected branch.
-pub(crate) fn reset_search(search: &mut Search) -> ryo_table::Count {
+pub(crate) fn reset_search(search: &mut Search) -> ryo_table::table::types::Count {
     let touched = search.touched.len();
     let capacity = search.visited.capacity();
     let work = if touched.saturating_mul(8) >= capacity {
@@ -299,7 +306,12 @@ pub(crate) fn reset_search(search: &mut Search) -> ryo_table::Count {
 
 /// Resolve a typed source column while retaining its name and shape in a refusal.
 fn graph_ordinal(shape: &Shape, name: &ColumnName) -> Result<ColumnNumber, GraphFault> {
-    column_number(shape, name.as_ref().into()).map_err(GraphFault::Table)
+    ColumnNumber::try_from((shape, name.as_ref().into())).map_err(|_missing| {
+        GraphFault::Table(ryo_table::table::errors::TableError::NoSuchColumn {
+            name: name.clone(),
+            shape: shape.clone(),
+        })
+    })
 }
 
 /// Check the full source is addressable before writing any output.
@@ -350,7 +362,7 @@ pub(crate) fn traverse(
 
 /// Physical roots and row positions retained for the current indexed traversal.
 #[cfg(test)]
-pub(crate) fn cached_reach(scratch: &GraphScratch) -> [ryo_table::RowCount; 2] {
+pub(crate) fn cached_reach(scratch: &GraphScratch) -> [ryo_table::table::types::RowCount; 2] {
     [scratch.runs.len().into(), scratch.reached_rows.len().into()]
 }
 
@@ -390,7 +402,7 @@ where
 /// Emit distinct reachable endpoints for one origin, including the origin only through an actual cycle.
 pub(crate) fn reachable_from(
     scratch: &mut GraphScratch,
-    columns: &GraphColumns<impl ryo_table::ColumnRead>,
+    columns: &GraphColumns<impl ryo_table::column_read::interface::ColumnReadServicePort>,
     partition: &[CellWord],
     origin: CellWord,
     mut emit: impl FnMut(CellWord),
@@ -518,7 +530,7 @@ where
 fn walk(
     edges: &Adjacency,
     search: &mut Search,
-    to: &impl ryo_table::ColumnRead,
+    to: &impl ryo_table::column_read::interface::ColumnReadServicePort,
     partition: RowNumber,
     origin: CellWord,
     destinations: Destinations,
@@ -537,7 +549,7 @@ fn walk(
         if let Some(slot) = edges.starts.get(&key) {
             for &row in read_slot(&edges.outgoing, *slot)? {
                 let next = Vertex(to.at(row));
-                if meet(search, next) == ryo_table::RowHit::Hit {
+                if meet(search, next) == ryo_table::table::types::RowHit::Hit {
                     continue;
                 }
                 search.stack.push(next);
@@ -578,7 +590,7 @@ pub(crate) fn cycles(
 /// Translate graph addressing errors into the public operator refusal.
 pub(crate) fn graph_fault(fault: GraphFault) -> OperatorFault {
     match fault {
-        GraphFault::Table(ryo_table::TableError::NoSuchColumn { name, shape }) => {
+        GraphFault::Table(ryo_table::table::errors::TableError::NoSuchColumn { name, shape }) => {
             OperatorFault::NoColumnNamed(Box::new(
                 crate::operator_catalog::errors::NoColumnNamedFault { name, shape },
             ))

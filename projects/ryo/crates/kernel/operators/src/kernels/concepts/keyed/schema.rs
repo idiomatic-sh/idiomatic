@@ -4,7 +4,9 @@ use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::BoundNode;
 use crate::steps::types::PlanNodeId;
-use ryo_table::{ColumnNumber, Tables};
+use ryo_table::{
+    table::schema::ColumnNumber, worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// A supported way to evaluate a producer for the requested keys.
 #[derive(Clone, Copy)]

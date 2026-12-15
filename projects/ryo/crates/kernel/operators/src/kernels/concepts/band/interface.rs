@@ -5,7 +5,9 @@ use crate::compare::types::Scalar;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{RowNumber, TableRead};
+use ryo_table::{
+    table::types::RowNumber, table_read::interface::TableReadServicePort as TableRead,
+};
 
 /// Evaluate a selection over two readers and emit accepted row pairs.
 pub(crate) trait PairKernel {

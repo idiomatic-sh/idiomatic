@@ -2,8 +2,8 @@
 use super::types::AnchorChoice;
 use crate::prepare::concepts::prefix::types::{PrefixReg, TreePattern};
 use crate::run::concepts::prefix::types::{MatcherFileState, PrefixEpoch};
-use ryo_table::Count;
-use ryo_tree::Presence;
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::Presence;
 
 /// Choose a starting register before walking the pattern.
 pub(crate) trait AnchorSelection {

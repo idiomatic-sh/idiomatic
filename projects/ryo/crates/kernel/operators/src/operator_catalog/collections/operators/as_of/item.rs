@@ -12,7 +12,7 @@ fn inputs(arguments: &AsOfArguments) -> StepInputs {
 
 use crate::operator_catalog::concepts::columns::service::sided;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &AsOfArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     sided(shapes, &arguments.output)
@@ -30,11 +30,11 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         arguments: &AsOfArguments,
         left: ShapedInput<'_, T>,
         right: ShapedInput<'_, T>,
-        excluded: Option<&[ryo_table::CellWord]>,
+        excluded: Option<&[ryo_table::table::types::CellWord]>,
         out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
     ) -> Result<(), OperatorFault>
     where
-        T: ryo_table::TableColumns,
+        T: ryo_table::table_columns::interface::TableColumnsServicePort,
     {
         use instrumentation::Instruments as _;
         self.operation_observer()

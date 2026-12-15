@@ -42,7 +42,7 @@ pub trait Prepare: Sync {
     fn prepare(
         &self,
         program: &crate::prepare::types::LogicalProgram<'_>,
-        kind_words: &[ryo_table::CellWord],
+        kind_words: &[ryo_table::table::types::CellWord],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<
         crate::prepare::types::PreparedProgram,

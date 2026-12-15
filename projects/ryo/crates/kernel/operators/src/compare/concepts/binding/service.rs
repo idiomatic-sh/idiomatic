@@ -9,7 +9,7 @@ use crate::compare::types::{
 };
 use crate::operator_catalog::errors::OperatorFault;
 
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 
 /// Extract literal glob patterns from a `glob_any` argument list.
 pub(crate) fn glob_patterns(items: &[PlanExpression]) -> Result<Vec<LiteralText>, OperatorFault> {
@@ -403,7 +403,7 @@ struct FoldColumn {
     /// Bound source ordinal.
     source: crate::steps::types::SourceOrdinal,
     /// Column ordinal within `source`.
-    column: ryo_table::ColumnNumber,
+    column: ryo_table::table::schema::ColumnNumber,
     /// Homogeneous cell domain (`Symbol` or `Number`).
     kind: CellKind,
 }
@@ -413,7 +413,7 @@ struct FoldBucket {
     /// Target column identity.
     key: FoldColumn,
     /// Number of contributing leaves in the chain.
-    hits: ryo_table::Count,
+    hits: ryo_table::table::types::Count,
     /// Collected literal words from all contributing leaves.
     words: Vec<crate::compare::types::LiteralWord>,
     /// Whether the folded `MemberSet` has already been emitted in place of the first leaf.
@@ -510,7 +510,7 @@ fn fold_chain(
         .iter()
         .all(|leaf| has_fallible(leaf) == Fallibility::Pure);
     let mut buckets: Vec<FoldBucket> = Vec::new();
-    let mut leaf_bucket: Vec<Option<ryo_table::Count>> = Vec::new();
+    let mut leaf_bucket: Vec<Option<ryo_table::table::types::Count>> = Vec::new();
     if all_pure {
         leaf_bucket.reserve(leaves.len());
         for leaf in &leaves {
@@ -522,18 +522,19 @@ fn fold_chain(
                     .enumerate()
                     .find(|(_, bucket)| bucket.key == key)
                 {
-                    bucket.hits = ryo_table::Count::from(usize::from(bucket.hits) + 1);
+                    bucket.hits =
+                        ryo_table::table::types::Count::from(usize::from(bucket.hits) + 1);
                     bucket.words.extend(words);
-                    leaf_bucket.push(Some(ryo_table::Count::from(idx)));
+                    leaf_bucket.push(Some(ryo_table::table::types::Count::from(idx)));
                 } else {
                     let idx = buckets.len();
                     buckets.push(FoldBucket {
                         key,
-                        hits: ryo_table::Count::from(1),
+                        hits: ryo_table::table::types::Count::from(1),
                         words,
                         emitted: FoldEmitState::Pending,
                     });
-                    leaf_bucket.push(Some(ryo_table::Count::from(idx)));
+                    leaf_bucket.push(Some(ryo_table::table::types::Count::from(idx)));
                 }
             } else {
                 leaf_bucket.push(None);
@@ -702,7 +703,10 @@ fn finish_stage_expr(
 
 impl<R: crate::run::concepts::resources::interface::Resources> super::interface::ScalarWords for R {
     type Instruments = R::Instruments;
-    fn path(&self, file: ryo_table::CellWord) -> ryo_symbols::lookup::types::TextBytes<'_> {
+    fn path(
+        &self,
+        file: ryo_table::table::types::CellWord,
+    ) -> ryo_symbols::lookup::types::TextBytes<'_> {
         crate::run::concepts::resources::interface::Resources::path(self, file)
     }
     fn intern_word(
@@ -949,12 +953,14 @@ impl<Owner: crate::compare::concepts::binding::interface::LiteralBinding> Scalar
                 || (shapes.len() == 1 && matches!(alias, SourceAlias::Unwritten))
             {
                 matched = Some(*shape);
-                if let Ok(id) =
-                    ryo_table::table::service::column_number(shape, column.column.as_ref().into())
-                {
+                if let Ok(id) = ryo_table::table::schema::ColumnNumber::try_from((
+                    *shape,
+                    column.column.as_ref().into(),
+                )) {
                     let index = usize::try_from(u32::from(id))
                         .map_err(|_overflow| OperatorFault::MissingInput)?;
-                    let kind = ryo_table::table::service::columns(shape)
+                    let kind = shape
+                        .as_ref()
                         .get(index)
                         .ok_or(OperatorFault::MissingInput)?
                         .kind;

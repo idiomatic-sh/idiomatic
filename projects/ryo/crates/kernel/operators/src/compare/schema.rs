@@ -1,6 +1,6 @@
 //! Data contracts for prepared scalar cells and borrowed spellings.
 use crate::compare::types::PredicateOutcome;
-use ryo_table::{CellKind, CellWord};
+use ryo_table::table::types::{CellKind, CellWord};
 use std::borrow::Cow;
 
 /// A typed word read from a row or produced by a scalar call.

@@ -5,7 +5,7 @@ use crate::run::interface::PlanInputs;
 use crate::run::schema::ResolvedInput;
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Resolve inputs before any upstream work or relation fill.
 pub(crate) trait InputResolution {

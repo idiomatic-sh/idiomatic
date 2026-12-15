@@ -1,7 +1,7 @@
 //! Bind a SELECT projection once when its first output row is needed.
 use super::schema::FlatProj;
 use crate::compare::types::Scalar;
-use ryo_table::ColumnRead;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 
 /// Compile row expressions against the open worker cursors.
 pub(crate) trait ProjectionBinding {

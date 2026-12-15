@@ -1,6 +1,6 @@
 //! The text dictionary and path capabilities used while evaluating scalars.
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 /// Worker data read or written while evaluating a scalar expression.
 pub(crate) trait ScalarWords {
@@ -28,7 +28,7 @@ pub(crate) trait ScalarLiterals {
     fn column<'a>(
         &self,
         column: &crate::compare::types::ExpressionColumn,
-        shapes: &[&ryo_table::Shape],
+        shapes: &[&ryo_table::table::schema::Shape],
         aliases: impl Iterator<Item = &'a crate::compare::types::SourceAlias> + Clone,
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<crate::compare::types::Scalar, crate::operator_catalog::errors::OperatorFault>;
@@ -43,7 +43,7 @@ pub(crate) trait ScalarLiterals {
         &self,
         binder: &mut super::schema::SelectBinder<'a>,
         expression: &'a crate::compare::types::FunctionCall,
-        shapes: &[&ryo_table::Shape],
+        shapes: &[&ryo_table::table::schema::Shape],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<
         Option<Result<crate::compare::types::Scalar, super::schema::SelectBindStep>>,
@@ -55,7 +55,7 @@ pub(crate) trait ScalarLiterals {
         &self,
         binder: &mut super::schema::SelectBinder<'a>,
         expr: &'a crate::compare::types::PlanExpression,
-        shapes: &[&ryo_table::Shape],
+        shapes: &[&ryo_table::table::schema::Shape],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<
         Option<Result<crate::compare::types::Scalar, super::schema::SelectBindStep>>,
@@ -71,7 +71,7 @@ pub(crate) trait ScalarLiterals {
                 crate::operator_catalog::errors::OperatorFault,
             >,
         >,
-        shapes: &[&ryo_table::Shape],
+        shapes: &[&ryo_table::table::schema::Shape],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<super::schema::SelectBindStep, crate::operator_catalog::errors::OperatorFault>;
 }

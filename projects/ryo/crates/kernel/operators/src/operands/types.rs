@@ -32,11 +32,11 @@ pub enum Side {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OutputColumn {
     /// The name it is written under.
-    pub name: ryo_table::ColumnName,
+    pub name: ryo_table::table::types::ColumnName,
     /// The input it is read from.
     pub side: Side,
     /// The column of that input.
-    pub column: ryo_table::ColumnName,
+    pub column: ryo_table::table::types::ColumnName,
 }
 
 /// Which right row an `as-of` answers: the nearest at or before the left row's order, before it, at or
@@ -66,9 +66,9 @@ pub enum CaptureSeparator {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CapturedText {
     /// The capture group's name in the pattern.
-    pub group: ryo_table::ColumnName,
+    pub group: ryo_table::table::types::ColumnName,
     /// The column its text is written to.
-    pub output: ryo_table::ColumnName,
+    pub output: ryo_table::table::types::ColumnName,
 }
 
 /// One row of a constant table.
@@ -93,7 +93,7 @@ pub enum CountedRows {
     /// Every row: the query names no `distinct`.
     Every,
     /// The distinct values of this column.
-    Distinct(ryo_table::ColumnName),
+    Distinct(ryo_table::table::types::ColumnName),
 }
 
 /// Which way an axis walks.
@@ -123,7 +123,7 @@ pub enum EdgeKeys {
     /// The query names none.
     Unwritten,
     /// The query names these.
-    Written(Vec<ryo_table::ColumnName>),
+    Written(Vec<ryo_table::table::types::ColumnName>),
 }
 
 /// The planner's existence mark on an axis: none, or a start keeps one row when it has an admitted
@@ -140,7 +140,7 @@ pub enum ExistsMark {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ExtendedValue {
     /// The column's name.
-    pub name: ryo_table::ColumnName,
+    pub name: ryo_table::table::types::ColumnName,
     /// Its value on every row.
     pub value: PlanConstant,
 }
@@ -151,14 +151,14 @@ pub enum OptionalColumn {
     /// The query names none.
     Unwritten,
     /// The query names this one.
-    Written(ryo_table::ColumnName),
+    Written(ryo_table::table::types::ColumnName),
 }
 
 /// One lexicographic comparison in an ordered group.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OrderComparison {
     /// Column to read on this input.
-    pub column: ryo_table::ColumnName,
+    pub column: ryo_table::table::types::ColumnName,
     /// Comparison rule applied to this key.
     pub kind: OrderKind,
     /// Direction of this comparison.
@@ -222,7 +222,7 @@ pub enum RowCondition {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SelectItem {
     /// The name it is kept under.
-    pub name: ryo_table::ColumnName,
+    pub name: ryo_table::table::types::ColumnName,
     /// What it holds.
     pub value: PlanExpression,
 }

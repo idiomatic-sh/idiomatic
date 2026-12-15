@@ -7,9 +7,12 @@ use crate::run::interface::PlanInputs;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent};
 use crate::steps::types::SourceOrdinal;
 use crate::stops::types::StopAnswer;
-use ryo_table::CellKind::Symbol;
-use ryo_table::{CellWord, ColumnNumber, Tables};
-use ryo_tree::{Presence, TreeRead as _};
+use ryo_table::table::types::CellKind::Symbol;
+use ryo_table::{
+    table::{schema::ColumnNumber, types::CellWord},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::tree_read::{interface::TreeReadServicePort as _, types::Presence};
 
 /// Fast O(1)/O(log B) membership test against a sparse 64-bit `SymbolSet`, delegating to `compare`.
 #[must_use = "Inspect symbol membership before proving a predicate leaf empty."]
@@ -62,7 +65,7 @@ where
         return StopAnswer::Proceed;
     }
     let kind_words = inputs.kind_words();
-    if ryo_tree::tree_read::service::kinds(inputs.tree().kinds_present()).any(|code| {
+    if inputs.tree().kinds().any(|code| {
         let idx = usize::from(u16::from(code));
         idx >= kind_words.len() || kind_words.get(idx) == Some(&word)
     }) {
@@ -103,7 +106,7 @@ where
         return StopAnswer::Proceed;
     }
     let kind_words = inputs.kind_words();
-    if ryo_tree::tree_read::service::kinds(inputs.tree().kinds_present()).any(|code| {
+    if inputs.tree().kinds().any(|code| {
         let idx = usize::from(u16::from(code));
         kind_words
             .get(idx)
@@ -152,7 +155,7 @@ where
         return StopAnswer::Proceed;
     }
     let kind_words = inputs.kind_words();
-    if ryo_tree::tree_read::service::kinds(inputs.tree().kinds_present()).any(|code| {
+    if inputs.tree().kinds().any(|code| {
         let idx = usize::from(u16::from(code));
         kind_words.get(idx).is_none_or(|present| {
             items

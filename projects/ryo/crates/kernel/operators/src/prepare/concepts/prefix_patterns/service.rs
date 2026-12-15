@@ -26,8 +26,11 @@ use crate::prepare::types::{BoundGraph, BoundNode, BoundSource, Producer, StepSc
 use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
 
-use ryo_table::{CellKind, ColumnNumber, Shape};
-use ryo_tree::Presence;
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::CellKind,
+};
+use ryo_tree::tree_read::types::Presence;
 
 /// Resolve a `TreeForm::Edges` physical column ordinal (`0..=4`) to `(reg, col)`.
 fn edges_physical_col(ordinal: ColumnNumber) -> Option<PrefixOutCol> {
@@ -47,7 +50,7 @@ pub(crate) fn edges_source_chain(
     columns: &[ColumnNumber],
     shape: &Shape,
 ) -> Option<ChainState> {
-    let width = ryo_table::table::service::columns(shape).len();
+    let width = shape.as_ref().len();
     let mut output_cols = Vec::with_capacity(width);
     if columns.is_empty() {
         for idx in 0..width {

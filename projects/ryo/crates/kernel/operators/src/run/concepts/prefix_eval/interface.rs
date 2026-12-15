@@ -3,7 +3,7 @@ use crate::prepare::concepts::prefix::types::SyntaxPrefixProgram;
 use crate::run::concepts::prefix::types::PrefixScratch;
 use crate::run::types::{NativeExtent, PrefixPassInput};
 use crate::steps::types::RelationInput;
-use ryo_tree::TreeRead;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
 
 /// Evaluation over active syntax matchers.
 pub(crate) trait ActivePass {

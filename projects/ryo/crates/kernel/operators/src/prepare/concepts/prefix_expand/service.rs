@@ -31,8 +31,11 @@ use crate::prepare::types::{BoundGraph, BoundNode, Producer};
 use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
 use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::{CellKind, CellWord, ColumnNumber, Shape};
-use ryo_tree::Presence;
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, CellWord},
+};
+use ryo_tree::tree_read::types::Presence;
 
 /// Intern or reuse a constant UTF-8 text literal in `compiler.texts` for lazy materialization.
 pub(crate) fn intern_text(
@@ -56,7 +59,7 @@ pub(crate) fn intern_text(
 fn collect_group_count_keys(
     prev: &ChainState,
     source_shape: &Shape,
-    keys: &[ryo_table::ColumnName],
+    keys: &[ryo_table::table::types::ColumnName],
     parent_reg: PrefixReg,
 ) -> Option<Vec<PrefixOutCol>> {
     let mut output_cols = Vec::with_capacity(keys.len() + 1);
@@ -260,7 +263,7 @@ pub(crate) fn compile_union(
     let BoundOperation::Columns(column_mappings) = &step.as_ref().as_ref().data else {
         return None;
     };
-    let out_cols = ryo_table::table::service::columns(&bound.shape);
+    let out_cols = bound.shape.as_ref();
     let width = out_cols.len();
     let mut flattened: Vec<ChainState> = Vec::new();
     for (ord, prod) in bound.producers.iter().enumerate() {
@@ -268,7 +271,7 @@ pub(crate) fn compile_union(
             return None;
         };
         let src_shape = bound.source_shapes.get(ord)?;
-        let src_cols = ryo_table::table::service::columns(src_shape);
+        let src_cols = src_shape.as_ref();
         let mapping = if ord == 0 {
             if src_cols.len() != width
                 || src_cols

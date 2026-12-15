@@ -44,7 +44,7 @@ pub enum PlanInput<'p> {
         /// Relation supplying these facts.
         relation: ryo_relations::catalog::types::Relation,
         /// Position of this relation in the caller’s input set.
-        slot: ryo_table::Count,
+        slot: ryo_table::table::types::Count,
     },
     /// A projected relation backed by the current tree.
     Tree(TreeInput<'p>),
@@ -87,11 +87,11 @@ pub struct TreeInput<'p> {
     /// Catalog identity used to resolve the native relation.
     pub catalog: ryo_relations::catalog::types::Relation,
     /// Position of this relation in the caller’s input set.
-    pub slot: ryo_table::Count,
+    pub slot: ryo_table::table::types::Count,
     /// Native tree traversal used to produce these rows.
     pub form: TreeForm,
     /// Column ordinals or origins in projection order.
-    pub columns: &'p [ryo_table::ColumnNumber],
+    pub columns: &'p [ryo_table::table::schema::ColumnNumber],
 }
 
 /// Input availability needed before a step may yield rows.
@@ -115,18 +115,18 @@ pub enum BoundSource {
         /// Relation supplying these facts.
         relation: ryo_relations::catalog::types::Relation,
         /// Position of this relation in the caller’s input set.
-        slot: ryo_table::Count,
+        slot: ryo_table::table::types::Count,
     },
     /// A projected relation backed by the current tree.
     Tree {
         /// Relation supplying these facts.
         relation: ryo_relations::catalog::types::Relation,
         /// Position of this relation in the caller’s input set.
-        slot: ryo_table::Count,
+        slot: ryo_table::table::types::Count,
         /// Native tree traversal used to produce these rows.
         form: TreeForm,
         /// Column ordinals or origins in projection order.
-        columns: Box<[ryo_table::ColumnNumber]>,
+        columns: Box<[ryo_table::table::schema::ColumnNumber]>,
     },
     /// An externally held producer.
     Other,
@@ -138,7 +138,7 @@ pub enum SubjectScope {
     /// Every subject can participate.
     AllRows,
     /// The subject must be admitted by the named output column.
-    AdmittedBy(ryo_table::ColumnNumber),
+    AdmittedBy(ryo_table::table::schema::ColumnNumber),
 }
 
 /// Positions of inputs used by one step.
@@ -171,7 +171,7 @@ pub enum ColumnOrigin {
         /// Input in the owning plan.
         input: InputNumber,
         /// Column to read on this input.
-        column: ryo_table::ColumnNumber,
+        column: ryo_table::table::schema::ColumnNumber,
     },
     /// Value constructed by this step.
     Made,
@@ -185,7 +185,7 @@ pub enum RowFailure {
     /// A row from the listed inputs can cause a fault.
     OnRows(InputSet),
     /// A missing location can cause a fault.
-    UnlessLocated(ryo_table::ColumnNumber),
+    UnlessLocated(ryo_table::table::schema::ColumnNumber),
 }
 
 /// A bound predicate over one input column.
@@ -194,7 +194,7 @@ pub struct StepTest {
     /// Input in the owning plan.
     pub input: InputNumber,
     /// Column to read on this input.
-    pub column: ryo_table::ColumnNumber,
+    pub column: ryo_table::table::schema::ColumnNumber,
     /// Bound scalar predicate.
     pub function: crate::compare::types::Function,
     /// Literal words in the owner dictionary.
@@ -258,15 +258,15 @@ pub enum Demand {
     /// Rows matching one equality operand.
     Key {
         /// Column to read on this input.
-        column: ryo_table::ColumnNumber,
+        column: ryo_table::table::schema::ColumnNumber,
         /// Value matched in the chosen column.
-        key: ryo_table::CellWord,
+        key: ryo_table::table::types::CellWord,
     },
 }
 
 /// Ordered column ordinals requested from a producer.
 #[derive(Clone, Debug)]
-pub struct ColumnSet(pub Box<[ryo_table::ColumnNumber]>);
+pub struct ColumnSet(pub Box<[ryo_table::table::schema::ColumnNumber]>);
 
 /// Borrowed graph compiled for the rules and relations of one language.
 #[derive(Default, Debug)]
@@ -294,7 +294,7 @@ pub(crate) enum OwnedPlanInput {
         /// Relation supplying these facts.
         relation: ryo_relations::catalog::types::Relation,
         /// Position of this relation in the caller's input set.
-        slot: ryo_table::Count,
+        slot: ryo_table::table::types::Count,
     },
     /// Native tree reading with owned physical column projection.
     Tree {
@@ -303,11 +303,11 @@ pub(crate) enum OwnedPlanInput {
         /// Catalog identity used to resolve the native relation.
         catalog: ryo_relations::catalog::types::Relation,
         /// Position of this relation in the caller's input set.
-        slot: ryo_table::Count,
+        slot: ryo_table::table::types::Count,
         /// Native tree traversal form.
         form: TreeForm,
         /// Physical column ordinals in projection order.
-        columns: Box<[ryo_table::ColumnNumber]>,
+        columns: Box<[ryo_table::table::schema::ColumnNumber]>,
     },
 }
 
@@ -315,11 +315,11 @@ pub(crate) enum OwnedPlanInput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LogicalCapacity {
     /// Expected number of declared external inputs.
-    pub sources: ryo_table::Count,
+    pub sources: ryo_table::table::types::Count,
     /// Expected number of logical nodes.
-    pub nodes: ryo_table::Count,
+    pub nodes: ryo_table::table::types::Count,
     /// Expected number of emitted rule outputs.
-    pub emits: ryo_table::Count,
+    pub emits: ryo_table::table::types::Count,
 }
 
 /// Owned declared input and schema pair inside [`OwnedLogicalGraph`].
@@ -328,7 +328,7 @@ pub(crate) struct OwnedDeclaredSource {
     /// Owned external input descriptor.
     pub input: OwnedPlanInput,
     /// Admitted schema for `input`.
-    pub shape: ryo_table::Shape,
+    pub shape: ryo_table::table::schema::Shape,
 }
 
 /// Owned backing storage for [`OwnedLogicalProgram`].
@@ -364,7 +364,7 @@ pub(crate) struct DeclaredInput<'p> {
     /// Provider or plan step supplying this input.
     pub source: PlanInput<'p>,
     /// Schema available before the first row is requested.
-    pub shape: ryo_table::Shape,
+    pub shape: ryo_table::table::schema::Shape,
 }
 
 /// The node and column a rule emits.
@@ -375,7 +375,7 @@ pub(crate) struct RuleOutput {
     /// Node producing the rows.
     pub node: PlanNodeId,
     /// Column containing the emitted subject.
-    pub column: ryo_table::ColumnNumber,
+    pub column: ryo_table::table::schema::ColumnNumber,
 }
 
 /// Mutable node declarations accumulated by the plan builder.
@@ -419,7 +419,7 @@ pub(crate) struct PartitionTarget {
     /// Output node ID rooted by the closed partition-keyed subgraph.
     pub node: PlanNodeId,
     /// Output column carrying the partition key.
-    pub column: ryo_table::ColumnNumber,
+    pub column: ryo_table::table::schema::ColumnNumber,
 }
 
 /// Precomputed static boundary metadata for a closed partition-keyed subgraph rooted at `(target, col)`.
@@ -430,7 +430,7 @@ pub(crate) struct StaticPartitionEntry {
     /// Input ordinal of `entry_id` reading the partitioned boundary source.
     pub keyed_source: crate::steps::types::SourceOrdinal,
     /// Column on `keyed_source` restricted by the driving keys.
-    pub keyed_col: ryo_table::ColumnNumber,
+    pub keyed_col: ryo_table::table::schema::ColumnNumber,
     /// External `Producer::Node` inputs read by the closed subgraph that must be ready first.
     pub external_nodes: Box<[PlanNodeId]>,
     /// All plan node IDs inside the closed subgraph (cleaned from `frame` and `known` on exit).
@@ -601,7 +601,7 @@ pub(crate) struct InternedShapeBucket {
 #[derive(Debug, Default)]
 pub(crate) struct InternedShapes {
     /// Deduplicated `Shape` handles in insertion order.
-    pub shapes: Vec<ryo_table::Shape>,
+    pub shapes: Vec<ryo_table::table::schema::Shape>,
     /// Index buckets keyed by 64-bit hash of the shape's column slice.
     pub buckets: rustc_hash::FxHashMap<InternedShapeHash, InternedShapeBucket>,
 }
@@ -612,7 +612,7 @@ pub(crate) struct BoundNode {
     /// Immutable argument values for this operator.
     pub call: crate::operator_catalog::types::OperatorCall,
     /// Shared output schema.
-    pub shape: ryo_table::Shape,
+    pub shape: ryo_table::table::schema::Shape,
     /// Referenced upstream node IDs.
     pub inputs: Vec<PlanNodeId>,
     /// Input sources in the order seen by this node or logical plan.
@@ -624,11 +624,11 @@ pub(crate) struct BoundNode {
     /// Whether exactly one reader can safely request a narrowed result.
     pub consumers: Consumers,
     /// Exact count of downstream consumers (operator inputs plus rule emissions) reading this node.
-    pub consumer_count: ryo_table::Count,
+    pub consumer_count: ryo_table::table::types::Count,
     /// All sources in authored input order.
     pub producers: Vec<Producer>,
     /// Resolved schemas in producer order.
-    pub source_shapes: Vec<ryo_table::Shape>,
+    pub source_shapes: Vec<ryo_table::table::schema::Shape>,
     /// Shared prepared recipe when binding succeeds without actual rows.
     pub binding: Option<std::sync::Arc<crate::kernels::concepts::recipe::types::PreparedStep>>,
     /// First schema or dependency error discovered while binding.

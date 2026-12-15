@@ -12,9 +12,9 @@ use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::TableHandle;
 use crate::steps::types::PlanNodeId;
-use ryo_table::Position;
-use ryo_table::RowCount;
-use ryo_table::Tables;
+use ryo_table::table::types::Position;
+use ryo_table::table::types::RowCount;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Materialize and deduplicate tables directly from syntax matches.
 pub(crate) trait PrefixTables {
     /// Evaluate a deferred `Pending*` tree-pattern matcher on first demand and return its updated state.

@@ -1,7 +1,7 @@
 //! Candidate positions for a syntax pattern anchor.
 use crate::prepare::concepts::prefix::types::AnchorPlan;
 use crate::run::concepts::prefix::types::PrefixHitOffset;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Source of candidate positions for the chosen [`AnchorPlan`].
 #[derive(Clone, Copy)]

@@ -1,5 +1,5 @@
 //! Data contracts for grouping and deduplicating input rows in first-encounter order.
-use ryo_table::RowNumber;
+use ryo_table::table::types::RowNumber;
 
 /// Hash of a projected row under the worker's Fx hash function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

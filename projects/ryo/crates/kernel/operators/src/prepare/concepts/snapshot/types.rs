@@ -15,7 +15,10 @@ use crate::prepare::types::{
 use crate::steps::types::SourceOrdinal;
 use crate::steps::types::{PlanNodeId, RelationInput};
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::{CellKind, CellWord, ColumnNumber, Count, Shape};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, CellWord, Count},
+};
 
 /// Dense index into [`PreparedSnapshot::shapes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -25,7 +25,10 @@ use crate::run::interface::PlanInputs;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
 use operators::interface::RenderSyntaxKernel as _;
-use ryo_table::{TableWrite as _, Tables};
+use ryo_table::{
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Writer allocation mode for a single-input unary operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,7 +80,10 @@ pub(crate) const fn writer_mode(operation: &Call) -> UnaryWriterMode {
 }
 
 /// Initial row capacity hint for a lazily opened unary writer.
-pub(crate) fn lazy_room(operation: &Call, source_rows: ryo_table::RowCount) -> ryo_table::RowCount {
+pub(crate) fn lazy_room(
+    operation: &Call,
+    source_rows: ryo_table::table::types::RowCount,
+) -> ryo_table::table::types::RowCount {
     if matches!(
         operation,
         Call::GroupCount(_)
@@ -101,7 +107,7 @@ pub(crate) fn open<S>(
     buffers: &mut crate::run::types::FileBuffers<S>,
     node: crate::steps::types::PlanNodeId,
     operation: &Call,
-    source: &impl ryo_table::TableColumns,
+    source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
 ) -> Result<S::Writer, OperatorFault>
 where
     S: Tables,
@@ -115,8 +121,10 @@ where
         let Some(prepared) = state.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
-        let mut out = state.store.write_prefix(prepared, source);
-        ryo_table::TableWrite::append(&mut out, source);
+        let mut out = state
+            .store
+            .write_prefix(prepared, source.width(), source.rows());
+        RowWrite::append(&mut out, source);
         return Ok(out);
     }
     let room = if matches!(
@@ -160,7 +168,7 @@ where
 }
 
 /// A cross-file digest uses the original all-ones file identity.
-fn digest_file(phase: &RunPhase<'_>) -> ryo_table::CellWord {
+fn digest_file(phase: &RunPhase<'_>) -> ryo_table::table::types::CellWord {
     match phase {
         RunPhase::File(file) => *file,
         RunPhase::AfterLastFile(_) => u64::MAX.into(),
@@ -208,9 +216,9 @@ impl<Owner: OperationInstruments> UnaryKernels for Owner {
         ctx: &mut UnaryContext<'_, R>,
         operation: &Call,
         step: &StepRecipe,
-        source: &impl ryo_table::TableRead,
-        shape: &ryo_table::Shape,
-        out: &mut impl ryo_table::TableWrite,
+        source: &impl ryo_table::table_read::interface::TableReadServicePort,
+        shape: &ryo_table::table::schema::Shape,
+        out: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
         R: Resources,
@@ -345,7 +353,7 @@ impl<Owner: OperationInstruments> UnaryKernels for Owner {
     /// Use the worker’s project scratch for the bound source columns.
     fn project_bound(
         &self,
-        source: &impl ryo_table::TableColumns,
+        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         step: &StepRecipe,
         scratch: &mut UnaryScratch<'_>,
         writer: &mut impl RowWrite,
@@ -361,8 +369,8 @@ impl<Owner: OperationInstruments> UnaryKernels for Owner {
         ctx: &mut UnaryContext<'_, R>,
         operation: &Call,
         step: &StepRecipe,
-        source: &impl ryo_table::TableRead,
-        shape: &ryo_table::Shape,
+        source: &impl ryo_table::table_read::interface::TableReadServicePort,
+        shape: &ryo_table::table::schema::Shape,
         out: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>
     where

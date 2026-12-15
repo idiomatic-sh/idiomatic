@@ -5,7 +5,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Execute a standard prepared row-kernel step.
 pub(crate) trait StandardKernels {
     /// Run a unary operator over its already-opened primary `source` reader and publish its result.

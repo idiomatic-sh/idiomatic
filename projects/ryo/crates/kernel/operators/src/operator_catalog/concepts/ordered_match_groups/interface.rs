@@ -5,7 +5,10 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{Inpu
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{CellWord, RowNumber, TableColumns};
+use ryo_table::{
+    table::types::{CellWord, RowNumber},
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+};
 
 /// Pair either the next unused row or the nearest point on an ordered timeline.
 pub(crate) trait OrderedPairing {

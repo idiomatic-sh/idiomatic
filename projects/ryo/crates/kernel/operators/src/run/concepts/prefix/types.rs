@@ -5,7 +5,7 @@ use crate::prepare::concepts::prefix::types::{
     PatternKindDispatch, PrefixDispatchOffset, PrefixFingerprint, PrefixMatcherId,
 };
 use crate::steps::types::PlanNodeId;
-use ryo_table::Position;
+use ryo_table::table::types::Position;
 
 /// Generation stamp invalidating worker-local per-file or active-set prefix slots in O(1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

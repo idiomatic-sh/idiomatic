@@ -6,7 +6,7 @@ use crate::operands::types::{
     RowCondition, SelectSource, SelectedColumns, StepInputs,
 };
 use crate::steps::types::{RelationInput, StepNumber};
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 /// Stable identity of a source operator or internal base relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

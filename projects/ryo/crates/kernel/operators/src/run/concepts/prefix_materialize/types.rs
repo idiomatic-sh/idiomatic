@@ -5,10 +5,10 @@ use crate::prepare::concepts::prefix::types::PrefixOutCol;
 use crate::prepare::concepts::prefix::types::SyntaxPrefixProgram;
 use crate::run::types::NativeExtent;
 use crate::steps::types::PlanNodeId;
-use ryo_table::CellWord;
-use ryo_table::Count;
-use ryo_table::Shape;
-use ryo_tree::Presence;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::Presence;
 /// Output specification for materializing prefix hit tuples.
 pub(crate) struct WriteSpec<'a> {
     /// Compiled prefix program supplying predicates and constant texts.

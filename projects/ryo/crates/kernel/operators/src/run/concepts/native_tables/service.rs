@@ -6,8 +6,18 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent, TextCarriage};
 
-use ryo_table::{CellWord, ColumnNumber, Count, Offset, Position, TableWrite as _, Tables};
-use ryo_tree::{TokenText, TreeRead as _, TreeText as _};
+use ryo_table::{
+    table::{
+        schema::ColumnNumber,
+        types::{CellWord, Count, Offset, Position},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::{
+    tree_read::{interface::TreeReadServicePort as _, types::TokenText},
+    tree_reports::interface::TreeReportsServicePort as _,
+};
 
 /// A place in the original input, measured in physical lines and bytes.
 struct SourcePlace {
@@ -113,7 +123,8 @@ where
     match form {
         TreeForm::Elements => {
             let kind_words = inputs.kind_words();
-            if ryo_tree::tree_read::service::kinds(tree.kinds_present())
+            if tree
+                .kinds()
                 .any(|code| usize::from(u16::from(code)) >= kind_words.len())
             {
                 return Err(OperatorFault::Unbound);
@@ -179,7 +190,7 @@ pub(crate) enum BucketMaterialize<T> {
 
 /// Validate that a native [`Projection`] matches the physical width of its [`TreeForm`].
 pub(crate) fn validate_projection(projection: Projection<'_>) -> Result<Count, OperatorFault> {
-    let width = ryo_table::table::service::columns(projection.shape).len();
+    let width = projection.shape.as_ref().len();
     let physical_width = match projection.form {
         TreeForm::Elements | TreeForm::Edges => 5_u32,
         TreeForm::Places => 9_u32,
@@ -230,7 +241,7 @@ where
         TreeForm::Edges => 3_u32.into(),
         TreeForm::Places | TreeForm::TokenLinks => return Ok(BucketMaterialize::Declined),
     };
-    let width = ryo_table::table::service::columns(projection.shape).len();
+    let width = projection.shape.as_ref().len();
     let logical_column = if projection.columns.is_empty() {
         let idx = usize::try_from(u32::from(target_physical)).unwrap_or(usize::MAX);
         (idx < width).then_some(target_physical)
@@ -367,9 +378,11 @@ where
         shape,
         positions.len().into(),
     )?;
-    let mut fields = std::iter::repeat_with(|| ryo_table::TableFill::take(&mut out))
-        .take(width)
-        .collect::<Vec<_>>();
+    let mut fields = std::iter::repeat_with(|| {
+        ryo_table::table_fill::interface::TableFillServicePort::take(&mut out)
+    })
+    .take(width)
+    .collect::<Vec<_>>();
     let written = positions.into_iter().try_for_each(|number| {
         let at = number?;
         if form == TreeForm::Edges && (u32::from(at) == 0 || tree.parent_of(at) == at) {
@@ -377,7 +390,9 @@ where
         }
         // Implied nodes and decoded properties belong to the tree but have no location.
         // Exclude them even when the projection never reads a coordinate.
-        if form == TreeForm::Places && tree.span_of(at) == ryo_table::NO_SPAN {
+        if form == TreeForm::Places
+            && tree.span_of(at) == ryo_table::table::types::ByteSpan::NO_SPAN
+        {
             return Ok(());
         }
         if fields.is_empty() {
@@ -399,7 +414,7 @@ where
         if written.is_err() {
             field.clear();
         }
-        ryo_table::TableFill::column(&mut out, field);
+        ryo_table::table_fill::interface::TableFillServicePort::column(&mut out, field);
     }
     let table = out.finish();
     if let Err(fault) = written {

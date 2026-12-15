@@ -4,7 +4,7 @@ use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::concepts::prefix::schema::ChainState;
 use crate::prepare::types::{BoundGraph, BoundNode};
 use crate::steps::types::RelationInput;
-use ryo_table::{ColumnNumber, Shape};
+use ryo_table::table::schema::{ColumnNumber, Shape};
 
 /// Source and projection metadata shared by pair compilation and structural joins.
 pub(crate) struct PairSelectCtx<'a> {

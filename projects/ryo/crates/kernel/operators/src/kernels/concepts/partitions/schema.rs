@@ -1,7 +1,7 @@
 //! Data contracts for graph partitions borrowing key cells from edge rows.
 use crate::kernels::concepts::columns::schema::BoundCursors;
 use hashbrown::HashTable;
-use ryo_table::{CellKind, RowNumber};
+use ryo_table::table::types::{CellKind, RowNumber};
 
 /// Full hash of the original row's partition columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

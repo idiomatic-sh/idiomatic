@@ -11,9 +11,16 @@ use crate::run::interface::PlanInputs;
 use crate::run::types::{NativeExtent, RunPhase};
 use ryo_relations::cells::types::NodeId;
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Shape, TableColumns, TableRead, Tables,
+    column_read::interface::ColumnReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table_read::interface::TableReadServicePort as TableRead,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::TreeRead as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use std::collections::VecDeque;
 use std::hash::Hasher as _;
 use std::ops::ControlFlow;
@@ -440,13 +447,10 @@ where
                 (*parent, *child)
             };
             let endpoint = source.column(value);
-            let hit = source.find(key, u64::from(node).into(), |row| {
-                match visit(NodeId::from(u64::from(endpoint.at(row)))) {
-                    ControlFlow::Continue(()) => ryo_table::RowHit::Miss,
-                    ControlFlow::Break(()) => ryo_table::RowHit::Hit,
-                }
-            });
-            if hit == ryo_table::RowHit::Hit {
+            if source
+                .find(key, u64::from(node).into())
+                .any(|row| visit(NodeId::from(u64::from(endpoint.at(row)))).is_break())
+            {
                 return ControlFlow::Break(());
             }
         }
@@ -585,18 +589,18 @@ where
     if domain_rows <= SMALL_DOMAIN_SCAN_LIMIT {
         let cursor = domain.column(domain_id);
         return match cursor.direct_slice() {
-            ryo_table::DirectSlice::Contiguous(slice) => {
+            ryo_table::table::types::DirectSlice::Contiguous(slice) => {
                 let ids = slice.get(..domain_rows).unwrap_or(slice);
                 axis_run_filtered::<S, P, R>(args, input, shape, links, writer, |node| {
                     ids.contains(&CellWord::from(u64::from(node)))
                         .then_some(node)
                 })
             }
-            ryo_table::DirectSlice::Translated => {
+            ryo_table::table::types::DirectSlice::Translated => {
                 let mut ids = [CellWord::from(u64::MAX); SMALL_DOMAIN_SCAN_LIMIT];
                 for (idx, slot) in ids.iter_mut().take(domain_rows).enumerate() {
                     if let Ok(row_u32) = u32::try_from(idx) {
-                        *slot = cursor.at(ryo_table::RowNumber::from(row_u32));
+                        *slot = cursor.at(ryo_table::table::types::RowNumber::from(row_u32));
                     }
                 }
                 let slice = ids.get(..domain_rows).unwrap_or(&ids);
@@ -609,9 +613,10 @@ where
         };
     }
     axis_run_filtered::<S, P, R>(args, input, shape, links, writer, |node| {
-        (domain.find(domain_id, u64::from(node).into(), |_| {
-            ryo_table::RowHit::Hit
-        }) == ryo_table::RowHit::Hit)
+        domain
+            .find(domain_id, u64::from(node).into())
+            .next()
+            .is_some()
             .then_some(node)
     })
 }

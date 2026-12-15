@@ -7,7 +7,7 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
 
-use ryo_table::{CellWord, ColumnRead as _};
+use ryo_table::{column_read::interface::ColumnReadServicePort as _, table::types::CellWord};
 
 use crate::operator_catalog::types::CaptureArguments;
 
@@ -21,7 +21,7 @@ use crate::operator_catalog::concepts::columns::service::{
     all_columns, append, field, first, ordinal, row_numbers,
 };
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &CaptureArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(append(
@@ -87,7 +87,7 @@ pub(super) fn walk<F>(
             .find(|(_, character)| sep.contains(*character))
             .map_or(from.len(), |(offset, _)| offset)
     };
-    let mut visit = |offset: ryo_table::Count| {
+    let mut visit = |offset: ryo_table::table::types::Count| {
         let end = usize::from(offset);
         let Some(next_path) = from.get(end..) else {
             return;
@@ -184,7 +184,7 @@ impl<Owner: OperationInstruments> CaptureKernel for Owner {
     fn capture(
         &self,
         arguments: &CaptureArguments,
-        source: &impl ryo_table::TableColumns,
+        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         phase: &RunPhase<'_>,
         resources: &mut impl Resources,
@@ -228,16 +228,11 @@ impl<Owner: OperationInstruments> CaptureKernel for Owner {
                                 continue;
                             }
                             let symbols = resources.symbols();
-                            if u64::from(identifier)
-                                >= u64::from(ryo_symbols::lookup::types::TextCount::from(&*symbols))
-                            {
+                            if u64::from(identifier) >= u64::from(TextCount::from(&*symbols)) {
                                 return Err(OperatorFault::UnboundCaptureText);
                             }
                             spelling.extend_from_slice(
-                                ryo_symbols::lookup::types::TextBytes::from(
-                                    &symbols[identifier.into()],
-                                )
-                                .into(),
+                                TextBytes::from(&symbols[identifier.into()]).into(),
                             );
                         }
                         let Ok(text) = std::str::from_utf8(&spelling) else {
@@ -264,16 +259,11 @@ impl<Owner: OperationInstruments> CaptureKernel for Owner {
                     if let Some(captured) = cache.get(&key) {
                         if captures.is_empty() {
                             for _ in 0..usize::from(captured.matches) {
-                                crate::operator_catalog::concepts::columns::service::selected(
-                                    writer,
-                                    source,
-                                    &output_columns,
-                                    at,
-                                );
+                                selected(writer, source, &output_columns, at);
                             }
                         } else {
                             for capture in captured.ids.chunks_exact(captures.len()) {
-                                crate::operator_catalog::concepts::columns::service::with_fields(
+                                with_fields(
                                     writer,
                                     source,
                                     &output_columns,
@@ -296,3 +286,11 @@ impl<Owner: OperationInstruments> CaptureKernel for Owner {
             })
     }
 }
+
+use ryo_symbols::lookup::types::TextBytes;
+
+use ryo_symbols::lookup::types::TextCount;
+
+use crate::operator_catalog::concepts::columns::service::selected;
+
+use crate::operator_catalog::concepts::columns::service::with_fields;

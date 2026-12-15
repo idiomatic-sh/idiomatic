@@ -11,7 +11,7 @@ fn inputs(arguments: &FitsRenderedArguments) -> StepInputs {
 
 use crate::operator_catalog::concepts::columns::service::first;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(_: &FitsRenderedArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(first(shapes)?.clone())
@@ -65,7 +65,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     fn fits_rendered(
         &self,
         arguments: &FitsRenderedArguments,
-        input: &impl ryo_table::TableColumns,
+        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         resources: &mut impl Resources,
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
@@ -77,7 +77,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     all_columns, cursors, ordinal, ordinals, row_numbers,
                 };
 
-                use ryo_table::ColumnRead as _;
+                use ryo_table::column_read::interface::ColumnReadServicePort as _;
                 let raw = <&[u8]>::from(resources.source());
                 let _source =
                     std::str::from_utf8(raw).map_err(|_invalid| OperatorFault::SourceNotText)?;

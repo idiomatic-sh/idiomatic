@@ -11,7 +11,7 @@ fn inputs(arguments: &ExtendArguments) -> StepInputs {
 
 use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &ExtendArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(append(
@@ -42,9 +42,9 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     fn extend(
         &self,
         arguments: &ExtendArguments,
-        count: ryo_table::RowCount,
+        count: ryo_table::table::types::RowCount,
         resources: &mut impl crate::run::concepts::resources::interface::Resources,
-        writer: &mut impl ryo_table::TableWrite,
+        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()

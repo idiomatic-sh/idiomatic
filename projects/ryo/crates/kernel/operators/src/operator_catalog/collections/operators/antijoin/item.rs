@@ -14,8 +14,13 @@ use crate::operator_catalog::concepts::observation::interface::OperationInstrume
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead, DirectSlice, KeyReach, RowCount, RowHit,
-    RowNumber, Shape, TableColumns, TableRead, table::service::columns,
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, DirectSlice, KeyReach, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table_read::interface::TableReadServicePort as TableRead,
 };
 
 use crate::operator_catalog::types::AntijoinArguments;
@@ -463,24 +468,26 @@ where
         let remaining_left = left_len.saturating_sub(idx);
         let mut bucket_visits = 0_usize;
         let mut skewed = false;
-        let hit = right.find(primary_right, primary_left.at(number), |right_row| {
-            bucket_visits += 1;
-            if composite_equal(rest_left, number, rest_right, right_row) == KeyEquality::Same {
-                RowHit::Hit
-            } else if bucket_visits > BUCKET_SKEW_LIMIT
-                && remaining_left > MIN_REMAINING_FOR_FALLBACK
-            {
-                skewed = true;
-                RowHit::Hit
-            } else {
-                RowHit::Miss
-            }
-        });
+        let hit = right
+            .find(primary_right, primary_left.at(number))
+            .any(|right_row| {
+                bucket_visits += 1;
+                if composite_equal(rest_left, number, rest_right, right_row) == KeyEquality::Same {
+                    true
+                } else if bucket_visits > BUCKET_SKEW_LIMIT
+                    && remaining_left > MIN_REMAINING_FOR_FALLBACK
+                {
+                    skewed = true;
+                    true
+                } else {
+                    false
+                }
+            });
         if skewed {
             fallback_start = Some(number);
             break;
         }
-        if hit != RowHit::Hit {
+        if !hit {
             selected(writer, left, output_columns, number);
         }
         checked += 1;
@@ -548,7 +555,7 @@ where
         );
     }
     for number in row_numbers(left.rows())? {
-        if right.find(right_ord, left_col.at(number), |_| RowHit::Hit) != RowHit::Hit {
+        if right.find(right_ord, left_col.at(number)).next().is_none() {
             selected(writer, left, output_columns, number);
         }
     }
@@ -563,7 +570,7 @@ fn order_key_pairs(
     right_shape: &Shape,
     ctx: AntijoinContext<'_>,
 ) -> Vec<KeyPair> {
-    let (left_cols, right_cols) = (columns(left_shape), columns(right_shape));
+    let (left_cols, right_cols) = (left_shape.as_ref(), right_shape.as_ref());
     let mut pairs: Vec<KeyPair> = left_ords
         .into_iter()
         .zip(right_ords)

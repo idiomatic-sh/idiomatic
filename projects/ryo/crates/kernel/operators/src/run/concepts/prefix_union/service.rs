@@ -22,8 +22,12 @@ use crate::run::types::{
     FileBuffers, NativeExtent, NodeTable, PrefixPassInput, TableHandle, WriterSlot,
 };
 use crate::steps::types::RelationInput;
-use ryo_table::{Count, Position, TableWrite as _, Tables};
-use ryo_tree::{Presence, TreeRead};
+use ryo_table::{
+    table::types::{Count, Position},
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::tree_read::{interface::TreeReadServicePort as TreeRead, types::Presence};
 
 /// Resolve the agreed native extent (`Own` or `Whole`) for one `(elements, edges)` pair.
 fn pair_extent(
@@ -185,7 +189,7 @@ where
 /// Build the per-branch [`WriteSpec`] for one union branch.
 fn branch_write_spec<'a>(
     ctx: &'a UnionMaterialize<'a>,
-    shape: &'a ryo_table::Shape,
+    shape: &'a ryo_table::table::schema::Shape,
     branch: &'a UnionBranch,
     sub_matcher: &'a PrefixMatcher,
 ) -> WriteSpec<'a> {
@@ -441,7 +445,7 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
     fn finish_union_table<S>(
         &self,
         ctx: &UnionMaterialize<'_>,
-        shape: &ryo_table::Shape,
+        shape: &ryo_table::table::schema::Shape,
         buffers: &mut FileBuffers<S>,
         raw_table: S::Table,
         rows_emitted: Count,
@@ -499,20 +503,15 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
                 let skip_dedup = unique_branch(&resolved);
                 let bound = crate::prepare::service::bound_node(ctx.program, ctx.node);
                 let prefix = &ctx.program.as_ref().prefix;
-                let width = ryo_table::table::service::columns(&bound.shape).len();
+                let width = bound.shape.as_ref().len();
                 let slot = if skip_dedup == Presence::Present {
                     WriterSlot::Output(ctx.node)
                 } else {
                     WriterSlot::Source
                 };
-                let mut out = crate::run::concepts::writers::service::temporary_writer(
-                    buffers,
-                    slot,
-                    &bound.shape,
-                    0_usize.into(),
-                )?;
+                let mut out = temporary_writer(buffers, slot, &bound.shape, 0_usize.into())?;
                 let mut fields: Vec<_> =
-                    std::iter::repeat_with(|| ryo_table::TableFill::take(&mut out))
+                    std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
                         .take(width)
                         .collect();
                 let mut rows_emitted = 0_usize;
@@ -568,7 +567,7 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
                     if written.is_err() {
                         field.clear();
                     }
-                    ryo_table::TableFill::column(&mut out, field);
+                    TableFillServicePort::column(&mut out, field);
                 }
                 let raw_table = out.finish();
                 if let Err(fault) = written {
@@ -588,3 +587,7 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
         )
     }
 }
+
+use ryo_table::table_fill::interface::TableFillServicePort;
+
+use crate::run::concepts::writers::service::temporary_writer;

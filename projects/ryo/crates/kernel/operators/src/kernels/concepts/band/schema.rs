@@ -1,6 +1,6 @@
 //! Data contracts for two-source filter pushdown and sorted-band joins.
 use crate::compare::types::{Comparator, Scalar};
-use ryo_table::{CellKind, ColumnNumber};
+use ryo_table::table::{schema::ColumnNumber, types::CellKind};
 
 /// Which input of a two-source select plays a given role (`Left` = 0, `Right` = 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,7 +96,7 @@ pub(crate) struct PairContext<'a, C> {
     /// Single-file vs cross-file execution phase.
     pub phase: PairPhase,
     /// Piece-routing reach for each side's primary join key column (`EveryPiece` when non-population).
-    pub reaches: [ryo_table::KeyReach; 2],
+    pub reaches: [ryo_table::table::types::KeyReach; 2],
 }
 
 /// Decomposition of a two-source select predicate for single-source pushdown and equijoin execution.
