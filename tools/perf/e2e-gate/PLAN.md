@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Workflow visibility, local.** Internal outbound modules, application services and case helpers now use crate visibility. Fixtures name inbound types directly. Public inbound types and construction remain available. A fresh 47-file scaffold produced a filled workflow with five passing unit tests, no isolated nu-hex findings and no suppressions. Ten mutations failed as expected. Seven wider visibility mutations also failed under Rust. Opus identified an ambiguous negative case. It now includes the same imports as the passing fixture.
+
+**Verification scope.** All 395 TM versions passed, including a fresh run and a follow-up with 381 cached proofs. In a scoped comparison before consumer migration, the revised definitions surfaced 57 stale declarations and cleared two. The shared case template also affects other crate families. The integrated workspace scan will establish totals. [#1041](https://github.com/idiomatic-sh/idiomatic/pull/1041) contains the batch-clock support.
+
 **Sequential component clocks.** The runner can now isolate a repeated private operation by injecting `at_batch_point` through the public workflow. Each call contributes its production wall and CPU duration. The manifest names one point and its required count. Rust and CI reject missing calls, overlapping spans, wrong clock selection and altered timing receipts. Opus found that sample reset lost conflicting selections. The fix preserves that error across resets. A separate operation-clock comparison begins when the timing boundary changes. Like-for-like point comparisons remain required.
 
 **Evidence.** Strict replay Clippy, 73 Rust tests and doctests, and 392 CI tests with seven subtests passed. A local validation consumer proved 28 captures and their wrong-answer challenges in all four corpora. [#1040](https://github.com/idiomatic-sh/idiomatic/pull/1040) is the last published parent. The workflow and its visibility templates are being checked separately.
