@@ -8,7 +8,8 @@ use ops::run::interface::RunServicePort as _;
 use ryo_operators as ops;
 use ryo_operators::{
     CompareService, FunctionItems, OperatorItems, compare::interface::CompareServicePort as _,
-    operator_catalog::errors::OperatorFault, operator_catalog::interface::OperatorCatalog as _,
+    operator_catalog::errors::OperatorFault,
+    operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
     prepare::types::PlanInput, run::types::NodeTable,
 };

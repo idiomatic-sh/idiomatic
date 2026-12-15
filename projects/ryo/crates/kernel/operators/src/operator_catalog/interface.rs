@@ -6,7 +6,7 @@ use crate::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorWord}
 
 use ryo_table::table::schema::Shape;
 /// Resolve query syntax and derive the output of a typed call from its ordered input shapes.
-pub trait OperatorCatalog {
+pub trait OperatorCatalogServicePort {
     /// Return names accepted in source order by the query vocabulary.
     fn operators(&self) -> &'static [OperatorName];
     /// Derive a typed output without executing the call.

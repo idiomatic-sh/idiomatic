@@ -7,7 +7,7 @@ use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ops::{
     compare::interface::CompareServicePort as _, compare::types::Function,
-    operator_catalog::interface::OperatorCatalog as _, prepare::interface::Prepare as _,
+    operator_catalog::interface::OperatorCatalogServicePort as _, prepare::interface::Prepare as _,
 };
 use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;

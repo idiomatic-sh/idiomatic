@@ -4,7 +4,7 @@ use super::collections::operators::interface::OperatorSelection;
 use super::schema::OperatorList;
 use crate::operands::types::{ItemStorage, SelectItem, SharedItems, StepInputs};
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::interface::OperatorCatalog;
+use crate::operator_catalog::interface::OperatorCatalogServicePort;
 use crate::operator_catalog::types::{
     OperatorCall, OperatorLookup, OperatorName, OperatorWord, RowsArguments, SharedRows,
 };
@@ -129,7 +129,7 @@ macro_rules! dispatch {
     }
 }
 crate::operator_catalog::schema::collection!(dispatch);
-impl<I: Instruments, Ops: OperatorBindings<OperatorCall>> OperatorCatalog
+impl<I: Instruments, Ops: OperatorBindings<OperatorCall>> OperatorCatalogServicePort
     for OperatorCatalogService<I, Ops>
 {
     fn operators(&self) -> &'static [OperatorName] {

@@ -8,11 +8,11 @@ use crate::test_tables::TestTable;
 use crate::{
     OperatorItems, PrepareService, cases, kernels::types::KernelRun,
     operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
-    operator_catalog::interface::OperatorCatalog as _, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorName, operator_catalog::types::OrderArguments,
-    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
-    prepare::types::PlanInputList, prepare::types::StepScope, run::types::NodeTable, test_dispatch,
-    test_streams, test_worker,
+    operator_catalog::interface::OperatorCatalogServicePort as _,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::OrderArguments, prepare::interface::Prepare as _,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, run::types::NodeTable, test_dispatch, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

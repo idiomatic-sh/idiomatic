@@ -2,6 +2,8 @@
 use crate::tables::{Store, TestTable};
 use instrumentation::{Instruments, Off};
 use ops::kernel_prepare::interface::KernelPrepareServicePort;
+use ops::operator_catalog::collections::operators::interface::OperatorSelection;
+use ops::operator_catalog::interface::OperatorCatalogServicePort;
 use ops::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, snapshot, step_snapshot};
 use ops::prepare::service as preparing;
 use ops::prepare::service::PrepareService;
@@ -47,6 +49,13 @@ use ryo_tree::trees::interface::TreesServicePort as _;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Bind the built-in vocabulary to the recorder selected by the test or replay.
+pub(crate) fn operator_catalog(
+    kit: impl Instruments,
+) -> impl OperatorCatalogServicePort + OperatorSelection<Items = OperatorItems> {
+    ops::operator_catalog::factory::new(OperatorItems::all(), kit)
+}
+
 /// Inject the same observer into scalar comparison and kernel execution.
 pub(crate) fn kernels<I, Words>(
     dictionaries: Words,
@@ -57,7 +66,7 @@ where
     Words: InternServicePort,
 {
     ryo_operators::kernels::factory::new(
-        &ops::operator_catalog::factory::new(OperatorItems::all(), kit.clone()),
+        &operator_catalog(kit.clone()),
         CompareService::new(FunctionItems::all(), kit.clone()),
         dictionaries,
         kit.clone(),
@@ -386,7 +395,7 @@ where
 {
     let compare = CompareService::new(items.clone(), kit.clone());
     let kernels = ryo_operators::kernels::factory::new(
-        &ops::operator_catalog::factory::new(OperatorItems::all(), kit.clone()),
+        &operator_catalog(kit.clone()),
         compare,
         dictionaries.clone(),
         kit.clone(),

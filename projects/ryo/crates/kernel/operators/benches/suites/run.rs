@@ -6,7 +6,7 @@ use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
 use instrumentation::{Instruments, MeasurementCount, Off};
-use op::operator_catalog::interface::OperatorCatalog as _;
+use op::operator_catalog::interface::OperatorCatalogServicePort as _;
 use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::{RunServicePort, WorkerFrameServicePort as _};

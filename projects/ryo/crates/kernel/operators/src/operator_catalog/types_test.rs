@@ -1,5 +1,5 @@
 //! Borrowed query words can arrive as part of a larger source buffer.
-use super::interface::OperatorCatalog as _;
+use super::interface::OperatorCatalogServicePort as _;
 use super::types::{OperatorLookup, OperatorName, OperatorWord};
 use crate::OperatorItems;
 use instrumentation::Off;

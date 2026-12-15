@@ -13,10 +13,11 @@ use ryo_operators::{
     operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectedColumns,
     operator_catalog::collections::operators::interface::OperatorBindings as _,
     operator_catalog::collections::operators::interface::OperatorSelection as _,
-    operator_catalog::errors::OperatorFault, operator_catalog::interface::OperatorCatalog,
-    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
-    operator_catalog::types::SelectArguments, operator_catalog::types::UnionArguments,
-    prepare::types::PlanInput, prepare::types::TreeForm, run::types::TextCarriage,
+    operator_catalog::errors::OperatorFault,
+    operator_catalog::interface::OperatorCatalogServicePort, operator_catalog::types::OperatorCall,
+    operator_catalog::types::ProjectArguments, operator_catalog::types::SelectArguments,
+    operator_catalog::types::UnionArguments, prepare::types::PlanInput, prepare::types::TreeForm,
+    run::types::TextCarriage,
 };
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
@@ -127,7 +128,7 @@ pub(crate) fn catalog_shape(bencher: Bencher<'_, '_>, size: u32) {
 
 /// Resolve the output layout from the original projection's source names and selected ordinals.
 pub(crate) struct CatalogReplay;
-impl<C: OperatorCatalog + 'static> ReplayCase<RecordingKit, C> for CatalogReplay {
+impl<C: OperatorCatalogServicePort + 'static> ReplayCase<RecordingKit, C> for CatalogReplay {
     const OPERATION: OperationId = OperationId::new("catalog-project-shape");
     type Prepared = (C, OperatorCall, Vec<Shape>);
     type Expected = Oracle;
