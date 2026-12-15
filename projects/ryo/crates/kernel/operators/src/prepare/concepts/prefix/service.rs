@@ -8,26 +8,24 @@ use super::types::{
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
-use crate::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort as _;
-use crate::prepare::concepts::prefix_expand::interface::PrefixExpandServicePort as _;
+use crate::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort;
+use crate::prepare::concepts::prefix_expand::interface::PrefixExpandServicePort;
 use crate::prepare::concepts::prefix_expand::service::compile_union;
 use crate::prepare::concepts::prefix_fields::service::{
     field_always, is_pure_single_node, tree_source_chain,
 };
 use crate::prepare::concepts::prefix_joins::{
-    interface::PrefixJoinsServicePort as _, schema::PairSelectCtx,
+    interface::PrefixJoinsServicePort, schema::PairSelectCtx,
 };
-use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort as _;
 use crate::prepare::concepts::prefix_patterns::service::edges_source_chain;
 use crate::prepare::concepts::prefix_predicates::service::{
     and_expr, compile_scalar, extract_kinds,
 };
 use crate::prepare::concepts::prefix_probes::service::{compile_antijoin, compile_axis};
 use crate::prepare::concepts::prefix_semijoins::service::compile_antijoin_union;
-use crate::prepare::service::PrepareService;
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
@@ -167,10 +165,12 @@ fn single_step(chain: ChainState) -> StepResult {
     StepResult::Single(Box::new(chain))
 }
 
-impl<K, I, Words> PrepareService<K, I, Words>
+impl<Owner> super::interface::PrefixServicePort for Owner
 where
-    I: instrumentation::Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
+    Owner: ObservationServicePort
+        + PrefixJoinsServicePort
+        + PrefixExpandServicePort
+        + PrefixAnchorsServicePort,
 {
     /// Resolve the input chain for a single-source `Select` step and compile it.
     fn compile_select_bound(
@@ -474,18 +474,13 @@ where
             node_to_matcher,
         )
     }
-}
-impl<K, I, Words> super::interface::PrefixServicePort for PrepareService<K, I, Words>
-where
-    I: instrumentation::Instruments,
-    Words: ryo_symbols::intern::interface::InternServicePort,
-{
     fn compile_program(
         &self,
         graph: &BoundGraph,
         kind_words: &[CellWord],
         symbols: &ryo_symbols::intern::types::Dictionary,
     ) -> SyntaxPrefixProgram {
+        use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::compile_program)).into();
         let start = kit.enter(point);

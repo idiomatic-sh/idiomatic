@@ -10,12 +10,17 @@ fn collects_empty_demands_for_empty_program() {
     let logical = logical_program();
     let mut prepared = PreparedProgram::default();
     let faults = FxHashMap::default();
-    crate::test_worker::kernels(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .collect_demands(&mut prepared, &logical, &faults)
-    .expect("empty program collects");
+    let recorder = instrumentation::recording::Recorder::default();
+    let observation = crate::compare::service::ScalarFunctions::new(
+        crate::FunctionItems::all(),
+        recorder.clone(),
+    );
+    observation
+        .collect_demands(&mut prepared, &logical, &faults)
+        .expect("empty program collects");
+    let snapshot = recorder.snapshot().unwrap();
+    let entry = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::demands::service::collect_demands"];
+    assert_eq!(entry.calls, 1);
     assert!(prepared.as_ref().demands.is_empty());
 }
 

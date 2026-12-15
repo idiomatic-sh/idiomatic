@@ -21,7 +21,8 @@ pub(crate) trait DemandsServicePort {
         expr: &crate::compare::types::PlanExpression,
         symbols: &mut ryo_symbols::intern::types::Dictionary,
         output: &mut Vec<crate::prepare::types::StepTest>,
-    );
+    ) where
+        Self: crate::compare::concepts::binding::interface::BindingServicePort;
     /// Summarize only facts representable by the public screen contract; the screen owns witness algebra.
     fn describe(
         &self,
@@ -30,5 +31,7 @@ pub(crate) trait DemandsServicePort {
         output: &ryo_table::table::schema::Shape,
         scope: crate::prepare::types::StepScope,
         symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> crate::prepare::types::StepSummary;
+    ) -> crate::prepare::types::StepSummary
+    where
+        Self: crate::compare::concepts::binding::interface::BindingServicePort;
 }

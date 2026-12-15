@@ -74,3 +74,63 @@ fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() 
     assert_eq!(entry.outcomes["Unified"], 1);
     assert_eq!(entry.outcomes["Declined"], 3);
 }
+
+#[test]
+fn antijoin_with_a_union_excludes_each_right_branch() {
+    use super::service::compile_antijoin_union;
+    use crate::prepare::concepts::prefix::types::{
+        CheckPolarity, PrefixMaterializeMode, PrefixReg,
+    };
+    use crate::prepare::concepts::prefix_fields::service::tree_source_chain;
+    use crate::{AntijoinArguments, OperatorCall, PlanInput, TreeForm, TreeInput};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "id".to_owned().into(),
+        kind: CellKind::Node,
+    }]);
+    let args = AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec!["id".to_owned().into()],
+        right_on: vec!["id".to_owned().into()],
+    };
+    let source = PlanInput::Tree(TreeInput {
+        relation: 0.into(),
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
+        slot: 0.into(),
+        form: TreeForm::Elements,
+        columns: &[],
+    });
+    let work = crate::test_worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(instrumentation::Off),
+        &OperatorCall::Antijoin(args.clone()),
+        [source, PlanInput::Relation(1.into())],
+        &[shape.clone(), shape.clone()],
+        Vec::new(),
+        instrumentation::Off,
+    )
+    .unwrap();
+    let bound = crate::prepare::service::bound_node(&work.plan, work.node);
+    let mut branches = [10_u64, 21].map(|kind| {
+        let mut branch = tree_source_chain(0.into(), &[], &shape).unwrap();
+        branch.regs[0].expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(kind)));
+        branch
+    });
+    let attempt =
+        |inputs: &[_]| compile_antijoin_union(work.plan.as_ref(), bound, &args, &[], inputs);
+    let result = attempt(&branches).expect("one anti-probe per union branch");
+    assert_eq!(result.checks.len(), 2_usize);
+    for (check, kind) in result.checks.iter().zip([10_u64, 21]) {
+        assert_eq!(check.polarity, CheckPolarity::NotExists);
+        assert_eq!(check.host, PrefixReg(0));
+        assert_eq!(check.host_cond.required_kinds.as_ref(), [LiteralWord(kind)]);
+        assert!(check.steps.is_empty());
+    }
+    assert!(attempt(&[]).is_none());
+    branches[1].mode = PrefixMaterializeMode::Fallback;
+    assert!(attempt(&branches).is_none());
+}

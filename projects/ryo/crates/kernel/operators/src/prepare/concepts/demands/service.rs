@@ -23,10 +23,8 @@ fn merge_columns(prior: &mut InputDemand, another: &InputDemand) {
         before.0 = merged.into();
     }
 }
-impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + crate::compare::concepts::binding::interface::BindingServicePort,
-> super::interface::DemandsServicePort for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    super::interface::DemandsServicePort for Owner
 {
     fn collect_demands(
         &self,
@@ -135,7 +133,9 @@ impl<
         expr: &crate::compare::types::PlanExpression,
         symbols: &mut ryo_symbols::intern::types::Dictionary,
         output: &mut Vec<crate::prepare::types::StepTest>,
-    ) {
+    ) where
+        Self: crate::compare::concepts::binding::interface::BindingServicePort,
+    {
         use crate::compare::types::{Function, PlanConstant, PlanExpression};
         if let PlanExpression::And(pair) = expr {
             self.tests(select, shapes, &pair.left, symbols, output);
@@ -198,7 +198,10 @@ impl<
         output: &ryo_table::table::schema::Shape,
         scope: crate::prepare::types::StepScope,
         symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> crate::prepare::types::StepSummary {
+    ) -> crate::prepare::types::StepSummary
+    where
+        Self: crate::compare::concepts::binding::interface::BindingServicePort,
+    {
         use crate::operands::types::RowCondition;
         use crate::prepare::types::{ColumnOrigin, StepSummary};
         let mut predicates = Vec::new();
