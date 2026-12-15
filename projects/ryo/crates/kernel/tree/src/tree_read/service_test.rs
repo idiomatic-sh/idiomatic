@@ -522,12 +522,18 @@ use crate::{
 
 mod events;
 mod reports;
+/// Interrupt a structured writer before its first closing event.
+fn interrupt(service: &mut impl super::interface::TreeReadServicePort) {
+    service.enter_node(3.into(), 1.into(), 0.into());
+    service.decoded_token(2.into(), 2.into(), 0.into(), 1.into(), "unfinished".into());
+    assert_eq!(service.element_count(), 1.into());
+}
 fn check(service: &mut impl super::interface::TreeReadServicePort) {
     use crate::tree_lookup::interface::TreeLookupServicePort as _;
-    let columns = crate::tree_read::types::FileColumns::default();
+    let columns = FileColumns::default();
     assert_eq!(
         service.lookup().presence_of(&columns, 0.into()),
-        crate::tree_read::types::Presence::Absent
+        Presence::Absent
     );
 
     assert_eq!(
@@ -536,9 +542,7 @@ fn check(service: &mut impl super::interface::TreeReadServicePort) {
             .element_count(),
         0.into()
     );
-    service.enter_node(3.into(), 1.into(), 0.into());
-    service.decoded_token(2.into(), 2.into(), 0.into(), 1.into(), "unfinished".into());
-    assert_eq!(service.element_count(), 1.into());
+    interrupt(service);
     assert_eq!(service.writer(4.into()).element_count(), 0.into());
     service.enter_node(1.into(), FieldCode::NO_FIELD, 0.into());
     service.token(2.into(), 3.into(), 0.into(), 1.into());
@@ -586,7 +590,7 @@ fn check(service: &mut impl super::interface::TreeReadServicePort) {
         ),
         (leaves, nodes)
     );
-    assert_eq!(service.children_of(0.into()), [1.into()]);
+    assert_eq!(service.children_of(root), leaves);
     assert_eq!(service.child_rows(0.into()).collect::<Vec<_>>(), [1.into()]);
 
     assert_eq!(
@@ -620,6 +624,7 @@ fn check(service: &mut impl super::interface::TreeReadServicePort) {
 fn new_writer_reclaims_interrupted_staging_and_rebuilds_only_current_rows() {
     use ryo_table::table::interface::TableServicePort as _;
     check(&mut super::factory::new(
+        instrumentation::Off,
         ryo_table::factory::new(
             instrumentation::Off,
             ryo_table::row_lookup::types::IndexSpare::default(),

@@ -39,6 +39,7 @@ fn empty_workers_start_before_any_input() {
         queries.clone(),
         move || {
             crate::tree_read::factory::new(
+                instrumentation::Off,
                 lookup.clone(),
                 crate::numbering::factory::new(instrumentation::Off),
                 queries.clone(),
