@@ -29,16 +29,18 @@ Generalize by default. Write each asset for every instance of the design, even w
 
 ## Fast local checks and full verification
 
-**Focus each edit. Run one full local scan per integrated batch. Keep CI on every PR.**
+**Keep editing while checks run.** Split independent crates or specs across worktrees. Give each change one owner. Run focused checks after each edit and one full local scan per integrated batch. Keep CI on every PR.
 
 | When | Run from the product root |
 |---|---|
-| Rule or template edit | `tm validate rule/<name> spec/<owner>` or `tm validate template/<name> spec/<owner>`. Include affected parents explicitly. Select the owning spec for nested assets. |
+| Rule or template edit | `tm validate rule/<name>@ spec/<owner>@` or `tm validate template/<name>@ spec/<owner>@`. Include affected parents explicitly. Select the owning spec for nested assets. |
 | Implementation edit | Run focused tests and the [relevant Asymptote tools](../asymptote/SKILL.md). In Ryo, use `asymptote check --tool cargo-fmt --tool cargo-clippy` for formatting and Clippy. |
-| Integration | One owner runs `tm check` on a stable revision. It validates definitions and checks actual files. Continue independent work in other worktrees. Save the revision, findings, suppressions and delta. Split for diagnosis and recheck changed inputs. |
-| Every PR | Validate all definitions with `tm validate` before publishing asset changes. Run matching local and remote checks. Confirm CI runs full TM (Ryo’s `pr` group). Report pending or failed checks. Require a full scan and green CI for compliance. |
+| Integration | One owner runs `tm --json check` on a clean, fixed commit to validate definitions and check files. Record the SHA, tool version, exit status, findings, suppressions and delta. |
+| Every PR | Validate all definitions with `tm validate` before publishing asset changes. Run matching local and remote checks. Confirm CI runs full TM (Ryo’s `pr` group). Report pending or failed checks. Require a full scan and green CI on the same head for compliance. |
 
-**Check the selection.** Validation filters match substrings of `<package>/<kind>/<name>@<version>`. In Ryo, `tm validate spec/language@` selects only that spec. Add `spec/language-crate@` for its parent. Check version counts and use full IDs to disambiguate. “Kept from an earlier run” means a cached proof.
+**While the scan runs**, leave its worktree untouched. Run tests, replays and review in parallel elsewhere, using separate build directories for concurrent builds. Share results by commit. Split failures for diagnosis, recheck changed inputs and include fixes in the next integrated scan.
+
+**Check the selection.** Validation filters match substrings of `<package>/<kind>/<name>@<version>`. In Ryo, `tm validate spec/language@` selects only that spec. Add `spec/language-crate@` for its parent. Check version counts and use full IDs to disambiguate. Report cached proofs (“kept from an earlier run”) separately from fresh ones.
 
 **Avoid duplicate scans.** `tm check <path>` filters reports and can still scan the workspace. Asymptote’s `--tool tastemaker` runs a full check. At the [repository root](../../../asymptote.toml), it can select multiple products. For repository-only checks, run `asymptote check --root . --groups repository,repository-check` from the repository root.
 
