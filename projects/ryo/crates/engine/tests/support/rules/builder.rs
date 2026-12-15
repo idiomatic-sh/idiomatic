@@ -519,7 +519,7 @@ pub(crate) fn build_mixed_programs(
         ));
     }
     let frozen = dict_service.freeze(dict);
-    ryo_programs::load::service::programs(frozen, absent, vec![plan], entries)
+    ryo_programs::programs(frozen, absent, vec![plan], entries)
 }
 
 /// Builds a file-local program joining `SyntaxTree.text` against hosted relation 0 column `entry`.

@@ -3,18 +3,16 @@
 use crate::outbound::corpus::memory::InnerOff;
 use instrumentation::Instruments;
 use ryo_operators::{CompareService, KernelsService, OperatorCatalogService, PrepareService};
-use ryo_plan::lower::service::{LowerEnv, LowerParts, LowerService};
+use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_programs::load::service::{LoadEnv, LoadService};
 use ryo_query::outbound::session_report::types::RoundTally;
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{Capture, ReplayError};
 use ryo_ryoql::parse::service::ParseService;
 use ryo_ryoql::ryo_ql_syntax::service::{RyoQlSyntaxEnv, RyoQlSyntaxService};
 use serde::Deserialize;
-use std::marker::PhantomData;
 
 /// The two counter fields captured before the historical reporter consumed the tally.
 #[derive(Deserialize)]
@@ -106,23 +104,9 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for ReplayLoadLowerEnv
     }
 }
 
-/// Real `ryo_programs::LoadEnv` for the captured program loader.
-struct ReplayLoadEnv<D>(PhantomData<fn() -> D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = InnerOff>> LoadEnv
-    for ReplayLoadEnv<D>
-{
-    type Dictionaries = D;
-    type Parse = ParseService<RyoQlSyntaxService<ReplaySyntaxEnv>, InnerOff>;
-    type Lower = LowerService<ReplayLoadLowerEnv>;
-    type Prepare =
-        PrepareService<KernelsService<CompareService<InnerOff>, InnerOff, D>, InnerOff, D>;
-    type Terms = TermsService;
-    type Instruments = InnerOff;
-}
-
 /// Real loader shared by cache misses and the uncached corpus matrix.
-pub(crate) fn real_loader() -> impl ryo_programs::Load {
-    LoadService::<ReplayLoadEnv<_>>::new(
+pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePort {
+    ryo_programs::factory::new(
         ParseService::new(
             RyoQlSyntaxService::<ReplaySyntaxEnv>::new(
                 ryo_ryoql::ProgramTextService::new(
@@ -191,6 +175,7 @@ pub(crate) fn real_loader() -> impl ryo_programs::Load {
             InnerOff,
         ),
         TermsService,
+        CatalogService,
         ryo_symbols::factory::new(InnerOff),
         InnerOff,
     )

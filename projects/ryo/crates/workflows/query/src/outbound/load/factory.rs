@@ -25,21 +25,21 @@ use super::adapters::programs::types::{CodecPrimitives, PackCacheState};
 use super::interface::LoadOutboundPort;
 use super::types::PackCachePolicy;
 use instrumentation::Instruments;
-use ryo_programs::Load;
+use ryo_programs::load::interface::LoadServicePort;
 
 use ryo_relations::catalog::interface::Catalog;
 
-/// Wraps a `ryo_programs::Load` service as the `load` port without on-disk pack caching.
+/// Wraps a `ryo_programs::load::interface::LoadServicePort` service as the `load` port without on-disk pack caching.
 #[must_use = "use the constructed programs load adapter as a LoadOutboundPort"]
 pub fn programs<L, I>(loader: L, kit: I) -> impl LoadOutboundPort
 where
-    L: Load + 'static,
+    L: LoadServicePort + 'static,
     I: Instruments,
 {
     super::adapters::programs::factory::new(loader, (), kit)
 }
 
-/// Wraps a `ryo_programs::Load` service with canonical BLAKE3 keys and a fail-closed on-disk `.ryopack` cache.
+/// Wraps a `ryo_programs::load::interface::LoadServicePort` service with canonical BLAKE3 keys and a fail-closed on-disk `.ryopack` cache.
 #[must_use = "use the constructed cached programs load adapter as a LoadOutboundPort"]
 pub fn programs_with_blake3_cache<L, C, X, I>(
     loader: L,
@@ -49,7 +49,7 @@ pub fn programs_with_blake3_cache<L, C, X, I>(
     kit: I,
 ) -> impl LoadOutboundPort
 where
-    L: Load + 'static,
+    L: LoadServicePort + 'static,
     C: Catalog + Clone + Send + Sync,
     X: ryo_programs::ProgramSnapshots<Instruments = I> + Clone + Send + Sync,
     I: Instruments,
@@ -83,7 +83,7 @@ where
         cache: PackCachePolicy,
     ) -> impl LoadOutboundPort
     where
-        L: Load,
+        L: LoadServicePort,
         X: ryo_programs::ProgramSnapshots<Instruments = I> + Clone + Send + Sync,
     {
         let kit = self.kit.clone();

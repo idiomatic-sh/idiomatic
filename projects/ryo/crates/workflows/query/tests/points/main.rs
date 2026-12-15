@@ -37,8 +37,9 @@ use ryo_plan::{
     partition::types::{RuleCut, RuleSlice},
 };
 use ryo_programs::{
-    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
-    LoadRequest, LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
+    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
+    LoadRequest, LoadedRules, RefusedRule, RuleCoverage, RuleRefusal,
+    load::interface::LoadServicePort, programs,
 };
 use ryo_query::application::pipeline::errors::PipelineError;
 use ryo_query::application::pipeline::types::CheckedBatchResult;
@@ -678,7 +679,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for PointsLowerEnv {
     }
 }
 
-/// `ryo_programs::Load` double supporting file-local, cross-file (`"cross_file"`), and broken (`"???"`) rules.
+/// `ryo_programs::load::interface::LoadServicePort` double supporting file-local, cross-file (`"cross_file"`), and broken (`"???"`) rules.
 #[derive(Clone, Copy, Default)]
 struct PointsProgramsLoad;
 
@@ -804,7 +805,7 @@ fn admit_planned_rules(
     }
 }
 
-impl Load for PointsProgramsLoad {
+impl LoadServicePort for PointsProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
         let dictionary_service = ryo_symbols::factory::new(InnerOff);
         let mut dictionary = dictionary_service.layer(&FrozenDictionary::default());

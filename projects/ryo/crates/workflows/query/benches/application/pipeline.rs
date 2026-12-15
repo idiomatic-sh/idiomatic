@@ -34,8 +34,9 @@ use ryo_plan::{
     partition::types::{RuleCut, RuleSlice},
 };
 use ryo_programs::{
-    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
-    LoadRequest, LoadedRules, Programs, RefusedRule, RuleCoverage, RuleRefusal, programs,
+    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
+    LoadRequest, LoadedRules, Programs, RefusedRule, RuleCoverage, RuleRefusal,
+    load::interface::LoadServicePort, programs,
 };
 use ryo_query::PipelineServicePort;
 use ryo_query::domain::admit::types::SourceLanguage;
@@ -541,7 +542,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for ReplayLowerEnv {
     }
 }
 
-/// `ryo_programs::Load` double supporting file-local, cross-file (`"cross_file"`), and broken (`"???"`) rules.
+/// `ryo_programs::load::interface::LoadServicePort` double supporting file-local, cross-file (`"cross_file"`), and broken (`"???"`) rules.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ReplayProgramsLoad;
 
@@ -659,7 +660,7 @@ fn admit_replay_rules(
     }
 }
 
-impl Load for ReplayProgramsLoad {
+impl LoadServicePort for ReplayProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
         let dictionary_service = ryo_symbols::factory::new(InnerOff);
         let mut dictionary = dictionary_service.layer(&FrozenDictionary::default());

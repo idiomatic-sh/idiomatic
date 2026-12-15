@@ -109,7 +109,7 @@ pub struct LoadPack<'a> {
     pub rules: &'a [LoadRule<'a>],
 }
 
-/// One compatible rule/schema group lowered together in a single `ryo_programs::Load::load` call.
+/// One compatible rule/schema group lowered together in a single `ryo_programs::load::interface::LoadServicePort::load` call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoadGroup<'a> {
     /// Packs grouped by module catalog.
@@ -132,7 +132,7 @@ pub struct LoadGroups<'a> {
 pub(crate) enum LoadPoint {
     /// Entire [`super::interface::LoadOutboundPort::load`] envelope.
     Groups,
-    /// Single group forwarded to `ryo_programs::Load::load`.
+    /// Single group forwarded to `ryo_programs::load::interface::LoadServicePort::load`.
     Group,
 }
 

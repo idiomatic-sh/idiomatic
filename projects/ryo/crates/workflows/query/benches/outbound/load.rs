@@ -16,8 +16,8 @@ use ryo_plan::{
     lower::errors::PlanError, lower::types::PlanLoweringError, partition::types::RuleCut,
 };
 use ryo_programs::{
-    LinkedLanguage, Load, LoadRequest, LoadedRules, ProgramSnapshots as _, RelationSupply, Supply,
-    bases, program_emit,
+    LinkedLanguage, LoadRequest, LoadedRules, ProgramSnapshots as _, RelationSupply, Supply, bases,
+    load::interface::LoadServicePort, program_emit,
 };
 use ryo_programs::{ProgramsSnapshotFault, RuleRefusal, program_cut};
 use ryo_query::outbound::load::factory::programs as programs_load;
@@ -150,7 +150,7 @@ pub(crate) struct LoadState<I> {
     kit: I,
 }
 
-/// Replay case for `LoadOutboundPort::load` backed by the real `ryo_programs::LoadService`.
+/// Replay case for `LoadOutboundPort::load` backed by the real `ryo_programs::load::interface::LoadServicePort`.
 pub(crate) struct LoadReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for LoadReplay<I>
@@ -407,7 +407,7 @@ struct Counted<L> {
     /// Calls observed by the verifier.
     calls: Arc<AtomicUsize>,
 }
-impl<L: Load> Load for Counted<L> {
+impl<L: LoadServicePort> LoadServicePort for Counted<L> {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
         let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
         self.loader.load(request)

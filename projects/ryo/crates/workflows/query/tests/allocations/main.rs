@@ -37,8 +37,8 @@ use ryo_plan::{
     partition::types::{RuleCut, RuleSlice},
 };
 use ryo_programs::{
-    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
-    LoadRequest, LoadedRules, RuleCoverage, programs,
+    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
+    LoadRequest, LoadedRules, RuleCoverage, load::interface::LoadServicePort, programs,
 };
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
@@ -488,11 +488,11 @@ fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
     .lower()
 }
 
-/// `ryo_programs::Load` implementation for allocation tests.
+/// `ryo_programs::load::interface::LoadServicePort` implementation for allocation tests.
 #[derive(Clone, Copy, Default)]
 struct AllocProgramsLoad;
 
-impl Load for AllocProgramsLoad {
+impl LoadServicePort for AllocProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
         let lower = build_alloc_lower();
         let prepare = PrepareService::new(

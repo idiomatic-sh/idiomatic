@@ -406,10 +406,7 @@ where
         RootPath::from("/repo".to_owned()),
         FileAnswers::default(),
     );
-    let (dict, mid) = (
-        ryo_programs::load::service::symbols(programs),
-        state.3.len().div_ceil(2),
-    );
+    let (dict, mid) = (ryo_programs::symbols(programs), state.3.len().div_ceil(2));
     let (left, right) = state.3.split_at_checked(mid).unwrap_or((&state.3, &[]));
     Ok(with_session(&state, programs, &[2], |svc, scratch| {
         [(0_usize, left), (mid, right)]

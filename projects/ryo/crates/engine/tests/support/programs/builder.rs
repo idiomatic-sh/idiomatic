@@ -444,7 +444,7 @@ pub(crate) fn build_programs(
         ));
     }
     let frozen = dict_service.freeze(dict);
-    ryo_programs::load::service::programs(frozen, absent, vec![plan], entries)
+    ryo_programs::programs(frozen, absent, vec![plan], entries)
 }
 
 /// Builds a `LinkedLanguage` supplying `relations` and `kind_names` for `BindService`.
@@ -484,8 +484,7 @@ pub(crate) fn bind_programs(
     kind_names: &[&str],
     rules: &[(u32, usize)],
 ) -> (BoundPrograms, ryo_symbols::intern::types::Dictionary) {
-    let mut dict =
-        ryo_symbols::factory::new(Off).layer(ryo_programs::load::service::symbols(programs));
+    let mut dict = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(programs));
     let kind_words = intern_kind_words(&mut dict, kind_names);
     let workers: Vec<WorkerRule> = rules
         .iter()

@@ -3,7 +3,7 @@
 use crate::outbound::corpus::memory::InnerOff;
 use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::{RuleId, RuleRole, WrittenText};
-use ryo_programs::{Load, LoadRequest, LoadedRules};
+use ryo_programs::{LoadRequest, LoadedRules, load::interface::LoadServicePort};
 use ryo_query::outbound::load::factory::{programs, programs_with_blake3_cache};
 use ryo_query::outbound::load::interface::LoadOutboundPort as _;
 use ryo_query::outbound::load::types::{
@@ -28,10 +28,10 @@ impl Variant {
     const ALL: [Self; 2] = [Self::Programs, Self::ProgramsWithCache];
 }
 
-/// Minimal in-memory `ryo_programs::Load` double returning an empty refusal-free `Programs`.
+/// Minimal in-memory `ryo_programs::load::interface::LoadServicePort` double returning an empty refusal-free `Programs`.
 struct EmptyLoader;
 
-impl Load for EmptyLoader {
+impl LoadServicePort for EmptyLoader {
     fn load(&self, _request: LoadRequest<'_>) -> LoadedRules {
         LoadedRules {
             programs: ryo_programs::programs(

@@ -387,5 +387,5 @@ fn programs_with_filter(present_word: &str, filter_name: PlanExpression) -> Prog
         admit_local_rule(&lower, &prepare, &plan, &mut dict, 1, "function"),
         split_entry,
     ];
-    ryo_programs::load::service::programs(dict_service.freeze(dict), absent, vec![plan], entries)
+    ryo_programs::programs(dict_service.freeze(dict), absent, vec![plan], entries)
 }
