@@ -69,7 +69,7 @@ where
             .map(Arc::clone)
     };
     if found.is_some() {
-        let _slot = crate::run::concepts::writers::service::ensure_shape(
+        let _slot = crate::run::concepts::writers::service::ensure_output_slot(
             &mut buffers.store,
             state,
             crate::run::types::WriterSlot::Output(id),
@@ -107,7 +107,7 @@ where
     };
     let bound = Arc::new(step);
     *slot = Some(Arc::clone(&bound));
-    let _slot = crate::run::concepts::writers::service::ensure_shape(
+    let _slot = crate::run::concepts::writers::service::ensure_output_slot(
         &mut buffers.store,
         state,
         crate::run::types::WriterSlot::Output(id),

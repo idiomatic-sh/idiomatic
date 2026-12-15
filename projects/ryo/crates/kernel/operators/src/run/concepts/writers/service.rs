@@ -33,7 +33,7 @@ where
     S: Tables,
 {
     let state = &mut buffers.scratch;
-    let shape_slot = ensure_shape(&mut buffers.store, state, slot, shape);
+    let shape_slot = ensure_output_slot(&mut buffers.store, state, slot, shape);
     let Some(prepared) = state.prepared_shapes.get(shape_slot.0) else {
         return Err(OperatorFault::NotRun);
     };
@@ -55,8 +55,8 @@ where
     Ok(table)
 }
 
-/// Prepare each canonical shape at most once. Bound nodes cache their slot for later files.
-pub(crate) fn ensure_shape<S>(
+/// Resolve the output slot for a source or node writer, preparing each canonical shape only once.
+pub(crate) fn ensure_output_slot<S>(
     store: &mut S,
     state: &mut WorkerStorage<S::Table, S::Prepared>,
     writer: WriterSlot,

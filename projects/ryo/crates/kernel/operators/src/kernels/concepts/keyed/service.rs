@@ -14,7 +14,9 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{BoundNode, PreparedProgram, Producer, StepScope};
-use crate::run::concepts::writers::service::{ensure_shape, finish, gather_keys, temporary_writer};
+use crate::run::concepts::writers::service::{
+    ensure_output_slot, finish, gather_keys, temporary_writer,
+};
 use crate::run::types::{FileBuffers, NodeRows, RunPhase, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
@@ -547,7 +549,7 @@ impl<Owner: OperationInstruments> KeyedKernels for Owner {
         let result = match gather_keys(buffers, right_shape, rhs, right_column, keys) {
             Ok(right) => {
                 let state = &mut buffers.scratch;
-                let slot = ensure_shape(
+                let slot = ensure_output_slot(
                     &mut buffers.store,
                     state,
                     WriterSlot::Output(id),
