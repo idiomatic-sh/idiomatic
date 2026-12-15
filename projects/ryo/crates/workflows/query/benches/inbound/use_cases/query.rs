@@ -42,7 +42,7 @@ use ryo_replay::{
 };
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -115,10 +115,28 @@ pub(crate) struct QueryState<U> {
     repo_dir: TempDir,
     /// Keep both observations on one on-disk cache for the entire sample.
     _cache_dir: TempDir,
+    /// Scenario selected once from the capture mode.
+    scenario: QueryScenario<U>,
+}
+
+/// Each scenario owns exactly the callers it needs.
+enum QueryScenario<U> {
+    /// Reuse the on-disk cache with an independent caller.
+    WarmCache(QueryPair<U>),
+    /// Re-query after changing a source file.
+    EditInvalidation(QueryPair<U>),
+    /// Observe both rejected slots in one batch.
+    Refusal(QueryPass<U>),
+    /// Apply path globs to the cross-file query.
+    CrossFileGlobs(QueryPass<U>),
+}
+
+/// Independent callers sharing the repository and cache directory.
+struct QueryPair<U> {
     /// First request and its independent scan count.
     first: QueryPass<U>,
     /// Fresh caller over the same files for cache reuse and invalidation.
-    second: Option<QueryPass<U>>,
+    second: QueryPass<U>,
 }
 
 /// Replay case for `QueryUseCase::query` across all four corpora.
@@ -192,127 +210,111 @@ fn single_report(
     result.map_err(|err| ReplayError::new(err.to_string()))
 }
 
-/// Runs the `warm_cache` replay scenario (cold + warm hit skipping scans).
-fn run_warm_cache(state: &QueryState<impl QueryUseCase>) -> Result<Vec<String>, ReplayError> {
-    let mut out = Vec::new();
+impl<U: QueryUseCase> QueryPair<U> {
+    /// Runs the `warm_cache` replay scenario (cold + warm hit skipping scans).
+    fn warm_cache(&self, fixture: &CorpusFixture, root: &Path) -> Result<Vec<String>, ReplayError> {
+        let mut out = Vec::new();
 
-    let req = build_request(
-        &state.fixture,
-        state.repo_dir.path(),
-        SourceLanguage::Recognized,
-    )?;
-    let cold_report = single_report(state.first.service.query(vec![req.clone()]))?;
-    out.push(format_report("query.query", "cold", &cold_report)?);
-    out.push(format!(
-        "query.query\tcold_scans={}",
-        state.first.calls.load(Ordering::Relaxed)
-    ));
+        let req = build_request(fixture, root, SourceLanguage::Recognized)?;
+        let cold_report = single_report(self.first.service.query(vec![req.clone()]))?;
+        out.push(format_report("query.query", "cold", &cold_report)?);
+        out.push(format!(
+            "query.query\tcold_scans={}",
+            self.first.calls.load(Ordering::Relaxed)
+        ));
 
-    let second = state
-        .second
-        .as_ref()
-        .ok_or_else(|| ReplayError::new("missing second query pass"))?;
-    let warm_report = single_report(second.service.query(vec![req]))?;
-    out.push(format_report("query.query", "warm", &warm_report)?);
-    out.push(format!(
-        "query.query\twarm_scans={}",
-        second.calls.load(Ordering::Relaxed)
-    ));
-    Ok(out)
-}
-
-/// Runs the `edit_invalidation` replay scenario (cold + file edit + re-query).
-fn run_edit_invalidation(
-    state: &QueryState<impl QueryUseCase>,
-) -> Result<Vec<String>, ReplayError> {
-    let mut out = Vec::new();
-
-    let req = build_request(
-        &state.fixture,
-        state.repo_dir.path(),
-        SourceLanguage::Recognized,
-    )?;
-    let cold_report = single_report(state.first.service.query(vec![req.clone()]))?;
-    out.push(format_report("query.query", "before_edit", &cold_report)?);
-    out.push(format!(
-        "query.query\tbefore_scans={}",
-        state.first.calls.load(Ordering::Relaxed)
-    ));
-
-    if let Some((edit_path, new_lines)) = &state.fixture.edit {
-        let full = state.repo_dir.path().join(edit_path);
-        let updated = "edited_line\n".repeat(*new_lines);
-        std::fs::write(&full, updated).map_err(|err| ReplayError::new(err.to_string()))?;
+        let warm_report = single_report(self.second.service.query(vec![req]))?;
+        out.push(format_report("query.query", "warm", &warm_report)?);
+        out.push(format!(
+            "query.query\twarm_scans={}",
+            self.second.calls.load(Ordering::Relaxed)
+        ));
+        Ok(out)
     }
 
-    let second = state
-        .second
-        .as_ref()
-        .ok_or_else(|| ReplayError::new("missing second query pass"))?;
-    let after_report = single_report(second.service.query(vec![req]))?;
-    out.push(format_report("query.query", "after_edit", &after_report)?);
-    out.push(format!(
-        "query.query\tafter_scans={}",
-        second.calls.load(Ordering::Relaxed)
-    ));
-    Ok(out)
-}
+    /// Runs the `edit_invalidation` replay scenario (cold + file edit + re-query).
+    fn edit_invalidation(
+        &self,
+        fixture: &CorpusFixture,
+        root: &Path,
+    ) -> Result<Vec<String>, ReplayError> {
+        let mut out = Vec::new();
 
-/// Runs the `refusal` replay scenario (unrunnable rule + unknown language).
-fn run_refusal(state: &QueryState<impl QueryUseCase>) -> Result<Vec<String>, ReplayError> {
-    let mut out = Vec::new();
+        let req = build_request(fixture, root, SourceLanguage::Recognized)?;
+        let cold_report = single_report(self.first.service.query(vec![req.clone()]))?;
+        out.push(format_report("query.query", "before_edit", &cold_report)?);
+        out.push(format!(
+            "query.query\tbefore_scans={}",
+            self.first.calls.load(Ordering::Relaxed)
+        ));
 
-    let req_broken = build_request(
-        &state.fixture,
-        state.repo_dir.path(),
-        SourceLanguage::Recognized,
-    )?;
-    let req_unknown = build_request(
-        &state.fixture,
-        state.repo_dir.path(),
-        SourceLanguage::Named(LanguageName::from("unknown_lang".to_owned())),
-    )?;
-    for (ix, res) in state
-        .first
-        .service
-        .query(vec![req_broken, req_unknown])
-        .into_iter()
-        .enumerate()
-    {
-        match res {
-            Ok(report) => out.push(format_report("query.query", &format!("slot{ix}"), &report)?),
-            Err(QueryError::Unrunnable { id, reason }) => {
-                out.push(format!(
-                    "query.query\tslot{ix}=err:unrunnable:{id}:{reason}"
-                ));
-            }
-            Err(QueryError::SourceLanguage { name }) => {
-                out.push(format!(
-                    "query.query\tslot{ix}=err:unknown_language:{}",
-                    name.as_ref()
-                ));
-            }
-            Err(other) => out.push(format!("query.query\tslot{ix}=err:{other}")),
+        if let Some((edit_path, new_lines)) = &fixture.edit {
+            let full = root.join(edit_path);
+            let updated = "edited_line\n".repeat(*new_lines);
+            std::fs::write(&full, updated).map_err(|err| ReplayError::new(err.to_string()))?;
         }
+
+        let after_report = single_report(self.second.service.query(vec![req]))?;
+        out.push(format_report("query.query", "after_edit", &after_report)?);
+        out.push(format!(
+            "query.query\tafter_scans={}",
+            self.second.calls.load(Ordering::Relaxed)
+        ));
+        Ok(out)
     }
-    Ok(out)
 }
 
-/// Runs the `cross_file_globs` replay scenario.
-fn run_cross_file_globs(state: &QueryState<impl QueryUseCase>) -> Result<Vec<String>, ReplayError> {
-    let req = build_request(
-        &state.fixture,
-        state.repo_dir.path(),
-        SourceLanguage::Recognized,
-    )?;
-    let report = single_report(state.first.service.query(vec![req]))?;
-    Ok(vec![
-        format_report("query.query", "run", &report)?,
-        format!(
-            "query.query\tscans={}",
-            state.first.calls.load(Ordering::Relaxed)
-        ),
-    ])
+impl<U: QueryUseCase> QueryPass<U> {
+    /// Runs the `refusal` replay scenario (unrunnable rule + unknown language).
+    fn refusal(&self, fixture: &CorpusFixture, root: &Path) -> Result<Vec<String>, ReplayError> {
+        let mut out = Vec::new();
+
+        let req_broken = build_request(fixture, root, SourceLanguage::Recognized)?;
+        let req_unknown = build_request(
+            fixture,
+            root,
+            SourceLanguage::Named(LanguageName::from("unknown_lang".to_owned())),
+        )?;
+        for (ix, res) in self
+            .service
+            .query(vec![req_broken, req_unknown])
+            .into_iter()
+            .enumerate()
+        {
+            match res {
+                Ok(report) => {
+                    out.push(format_report("query.query", &format!("slot{ix}"), &report)?);
+                }
+                Err(QueryError::Unrunnable { id, reason }) => {
+                    out.push(format!(
+                        "query.query\tslot{ix}=err:unrunnable:{id}:{reason}"
+                    ));
+                }
+                Err(QueryError::SourceLanguage { name }) => {
+                    out.push(format!(
+                        "query.query\tslot{ix}=err:unknown_language:{}",
+                        name.as_ref()
+                    ));
+                }
+                Err(other) => out.push(format!("query.query\tslot{ix}=err:{other}")),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Runs the `cross_file_globs` replay scenario.
+    fn cross_file_globs(
+        &self,
+        fixture: &CorpusFixture,
+        root: &Path,
+    ) -> Result<Vec<String>, ReplayError> {
+        let req = build_request(fixture, root, SourceLanguage::Recognized)?;
+        let report = single_report(self.service.query(vec![req]))?;
+        Ok(vec![
+            format_report("query.query", "run", &report)?,
+            format!("query.query\tscans={}", self.calls.load(Ordering::Relaxed)),
+        ])
+    }
 }
 
 impl<U, Bind> ReplayCase<RecordingKit, (RecordingKit, Bind)> for QueryReplay
@@ -336,32 +338,43 @@ where
         let expected = expected_lines(capture, "query.query\t")?;
         let repo_dir = materialize_corpus(&fixture)?;
         let cache_dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
-        let (build_id, repeat) = match fixture.mode.as_str() {
-            "warm_cache" => ("replay-warm", true),
-            "edit_invalidation" => ("replay-edit", true),
-            "refusal" => ("replay-refusal", false),
-            _ => ("replay-cross", false),
+        let pass = |build| bind(&repo_dir, &cache_dir, kit.clone(), build);
+        // Both callers read the corpus and cache only at query time, so the
+        // second observes the first write and any intervening source edit.
+        let pair = |build| QueryPair {
+            first: pass(build),
+            second: pass(build),
         };
-        let first = bind(&repo_dir, &cache_dir, kit.clone(), build_id);
-        let second = repeat.then(|| bind(&repo_dir, &cache_dir, kit, build_id));
+        let scenario = match fixture.mode.as_str() {
+            "warm_cache" => QueryScenario::WarmCache(pair("replay-warm")),
+            "edit_invalidation" => QueryScenario::EditInvalidation(pair("replay-edit")),
+            "refusal" => QueryScenario::Refusal(pass("replay-refusal")),
+            "cross_file_globs" => QueryScenario::CrossFileGlobs(pass("replay-cross")),
+            mode => {
+                return Err(ReplayError::new(format!(
+                    "unknown query replay mode {mode:?}"
+                )));
+            }
+        };
         Ok(Preparation {
             prepared: QueryState {
                 fixture,
                 repo_dir,
                 _cache_dir: cache_dir,
-                first,
-                second,
+                scenario,
             },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        match state.fixture.mode.as_str() {
-            "warm_cache" => run_warm_cache(state),
-            "edit_invalidation" => run_edit_invalidation(state),
-            "refusal" => run_refusal(state),
-            _ => run_cross_file_globs(state),
+        let fixture = &state.fixture;
+        let root = state.repo_dir.path();
+        match &state.scenario {
+            QueryScenario::WarmCache(pair) => pair.warm_cache(fixture, root),
+            QueryScenario::EditInvalidation(pair) => pair.edit_invalidation(fixture, root),
+            QueryScenario::Refusal(pass) => pass.refusal(fixture, root),
+            QueryScenario::CrossFileGlobs(pass) => pass.cross_file_globs(fixture, root),
         }
     }
 
