@@ -69,7 +69,10 @@ use ryo_replay::{
     ReplayError,
 };
 use ryo_ryoql::RuleText;
-use ryo_symbols::{DictionaryFactory, intern::interface::{InternServicePort as Dictionaries, InternServicePort as _}, lookup::types::{FrozenDictionary, TextBytes, TextId}};
+use ryo_symbols::{
+    intern::interface::InternServicePort as Dictionaries,
+    lookup::types::{FrozenDictionary, TextBytes, TextId},
+};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
 };
@@ -86,9 +89,13 @@ type PipelineEnvMarker<L, C, G, K, R, F, S, I> =
     PhantomData<(fn() -> (L, C, G, K), fn() -> (R, F, S, I))>;
 
 /// Concrete `PipelineEnv` wiring replay doubles and real adapters.
-struct ReplayPipelineEnv<L, C, G, K, R, F, S, I>(PipelineEnvMarker<L, C, G, K, R, F, S, I>);
+struct ReplayPipelineEnv<D, L, C, G, K, R, F, S, I>(
+    PipelineEnvMarker<L, C, G, K, R, F, S, I>,
+    PhantomData<fn() -> D>,
+);
 
-impl<L, C, G, K, R, F, S, I> PipelineEnv for ReplayPipelineEnv<L, C, G, K, R, F, S, I>
+impl<D: Dictionaries<Instruments = I>, L, C, G, K, R, F, S, I> PipelineEnv
+    for ReplayPipelineEnv<D, L, C, G, K, R, F, S, I>
 where
     L: LoadOutboundPort + 'static,
     C: CorpusOutboundPort + 'static,
@@ -99,8 +106,8 @@ where
     S: SchedulerOutboundPort + 'static,
     I: Instruments,
 {
-    type Scan = ReplayScan<I>;
-    type CrossFile = ReplayCrossFile<I>;
+    type Scan = ReplayScan<I, D>;
+    type CrossFile = ReplayCrossFile<I, D>;
     type Language = LanguagePortService<I>;
     type Load = L;
     type Corpus = C;
@@ -157,9 +164,12 @@ where
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let root_str = state.repo_dir.path().to_string_lossy().into_owned();
         let service = ryo_query::factory::new((
-            PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>> {
+            PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _, _>> {
                 scan: ReplayScan::default(),
-                cross_file: ReplayCrossFile(state.kit.clone()),
+                cross_file: ReplayCrossFile::new(
+                    state.kit.clone(),
+                    ryo_symbols::factory::new(state.kit.clone()),
+                ),
                 language: LanguagePortService::new(Languages::default(), state.kit.clone()),
                 load: programs_load(ReplayProgramsLoad, state.kit.clone()),
                 corpus: ignore_corpus(
@@ -205,14 +215,14 @@ impl WorkerState for ReplayScratch {
 
 /// Fake `Scan` counting newlines per file and recording scan invocations for cache-hit verification.
 #[derive(Clone)]
-pub(crate) struct ReplayScan<I> {
+pub(crate) struct ReplayScan<I, D> {
     /// Selects the worker type without owning a recorder.
-    pub(crate) kit: PhantomData<I>,
+    pub(crate) kit: PhantomData<(I, D)>,
     /// Total number of per-file `scan` calls performed.
     pub(crate) calls: Arc<AtomicUsize>,
 }
 
-impl<I> Default for ReplayScan<I> {
+impl<I, D> Default for ReplayScan<I, D> {
     fn default() -> Self {
         Self {
             kit: PhantomData,
@@ -221,17 +231,12 @@ impl<I> Default for ReplayScan<I> {
     }
 }
 
-impl<I: Instruments> ScanWorkers for ReplayScan<I> {
+impl<I: Instruments, D: Dictionaries<Instruments = I>> ScanWorkers for ReplayScan<I, D> {
     type Instruments = I;
     type Locate = LocateService<I>;
     type Store = ReplayStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<
-        ReplayAnswers,
-        I,
-        SymbolTableService,
-        <ReplayCrossFile<I> as CrossFile>::Projector,
-    >;
+    type Project = ProjectPopulation<ReplayAnswers, I, SymbolTableService, ReplayProjector<I>, D>;
     type Shared<'p>
         = ()
     where
@@ -258,7 +263,7 @@ impl<I: Instruments> ScanWorkers for ReplayScan<I> {
     }
 }
 
-impl<I: Instruments> Scan for ReplayScan<I> {
+impl<I: Instruments, D: Dictionaries<Instruments = I>> Scan for ReplayScan<I, D> {
     fn scan<'s, X, O>(
         &'s self,
         file: ScanFile<'_, Self::Project, O>,
@@ -312,14 +317,14 @@ impl MissingContribution for ReplayMissing {
 }
 
 /// Internal `CrossFileEnv` used by [`ReplayCrossFile::project_population`].
-struct CfEnv<I>(PhantomData<I>);
+struct CfEnv<I, D>(PhantomData<(I, D)>);
 
 /// Keep the replay and its backend on the same row representation.
 type ReplayProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
 
-impl<I: Instruments> CrossFileEnv for CfEnv<I> {
+impl<I: Instruments, D: Dictionaries<Instruments = I>> CrossFileEnv for CfEnv<I, D> {
     type Trees = ryo_tree::FileTreeFactory<I>;
-    type Dictionaries = DictionaryFactory<I>;
+    type Dictionaries = D;
     type Language = LanguagePortService<I>;
     type Stores = ReplayStore;
     type Host = RequestHosts;
@@ -340,7 +345,7 @@ impl<I: Instruments> CrossFileEnv for CfEnv<I> {
     >;
     type Symbols = SymbolTableService;
     type Projector = ReplayProjector<I>;
-    type Run = RunService<KernelsService<CompareService<I>, I>, StopsService<I>, I>;
+    type Run = RunService<KernelsService<CompareService<I>, I, D>, StopsService<I>, I>;
     type Locate = LocateService<I>;
     type Spread = SerialSpread<I>;
     type Budget = UnboundedBudget<I>;
@@ -349,45 +354,46 @@ impl<I: Instruments> CrossFileEnv for CfEnv<I> {
 }
 
 /// Fake `CrossFile` returning one cross-file answer per closed rule.
-#[derive(Clone, Copy)]
-pub(crate) struct ReplayCrossFile<I>(pub(crate) I);
+pub(crate) struct ReplayCrossFile<I: Instruments, D: Dictionaries<Instruments = I>>(
+    CrossFileService<CfEnv<I, D>>,
+);
 
-impl<I: Instruments> ReplayCrossFile<I> {
+impl<I: Instruments, D: Dictionaries<Instruments = I>> ReplayCrossFile<I, D> {
     /// Uses the same worker factories for population and handover.
-    fn backend(&self) -> CrossFileService<CfEnv<I>> {
-        let kit = self.0.clone();
+    pub(crate) fn new(kit: I, dictionaries: D) -> Self {
         let items = ryo_operators::OperatorItems::all();
         let functions = ryo_operators::FunctionItems::all();
         let compare = CompareService::new(functions.clone(), kit.clone());
         let operators = OperatorCatalogService::new(items, kit.clone());
-        let kernels = KernelsService::new(&operators, compare, kit.clone());
+        let kernels = KernelsService::new(&operators, compare, dictionaries.clone(), kit.clone());
         let stops = StopsService::new(functions, kit.clone());
-        CrossFileService::new(CrossFileParts::<CfEnv<I>> {
-            language: LanguagePortService::new(Languages::default(), self.0.clone()),
+        Self(CrossFileService::new(CrossFileParts::<CfEnv<I, D>> {
+            language: LanguagePortService::new(Languages::default(), kit.clone()),
             stores: ReplayStore,
             catalog: CatalogService,
             description: DescriptionService,
             operators,
             populations: ryo_engine::ProjectPopulationFactory::default(),
             symbols: SymbolTableService,
-            run: RunService::new(kernels, stops, kit),
-            locate: LocateService::new(self.0.clone()),
-            spread: SerialSpread::new(self.0.clone()),
-            budget: UnboundedBudget::new(self.0.clone()),
+            run: RunService::new(kernels, stops, kit.clone()),
+            locate: LocateService::new(kit.clone()),
+            spread: SerialSpread::new(kit.clone()),
+            budget: UnboundedBudget::new(kit.clone()),
             missing: ReplayMissing,
             projector: FormService::new(
-                RowEncoder::new(self.0.clone()),
-                RowWriterService::new(self.0.clone()),
-                self.0.clone(),
+                RowEncoder::new(kit.clone()),
+                RowWriterService::new(kit.clone()),
+                kit.clone(),
             ),
-            trees: ryo_tree::FileTreeFactory::new(self.0.clone()),
-            dictionaries: ryo_symbols::factory::new(self.0.clone()),
-            instruments: self.0.clone(),
-        })
+            trees: ryo_tree::FileTreeFactory::new(kit.clone()),
+            dictionaries,
+            instruments: kit,
+        }))
     }
 }
 
-impl<I: Instruments> CrossFile for ReplayCrossFile<I> {
+impl<I: Instruments, D: Dictionaries<Instruments = I>> CrossFile for ReplayCrossFile<I, D> {
+    type Dictionaries = D;
     type Store = ReplayStore;
     type Host = RequestHosts;
     type Instruments = I;
@@ -399,11 +405,11 @@ impl<I: Instruments> CrossFile for ReplayCrossFile<I> {
         _programs: &Programs,
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<ReplayAnswers, I, SymbolTableService, Self::Projector>
+    ) -> ProjectPopulation<ReplayAnswers, I, SymbolTableService, Self::Projector, D>
     where
         O: FileProject,
     {
-        let service = self.backend();
+        let service = &self.0;
         let empty = programs(
             FrozenDictionary::default(),
             TextId::from(0_u32),
@@ -419,7 +425,14 @@ impl<I: Instruments> CrossFile for ReplayCrossFile<I> {
         absent: ryo_engine::AbsentWord,
         vocabularies: &[ryo_engine::TransferVocabulary<'_>],
     ) -> Handover<Self::Store> {
-        self.backend().handover(prefix, absent, vocabularies)
+        self.0.handover(prefix, absent, vocabularies)
+    }
+
+    fn file<'a>(
+        &'a self,
+        handover: &'a mut Handover<Self::Store>,
+    ) -> impl CrossFileSink<Self::Store, Self::Instruments> + 'a {
+        self.0.file(handover)
     }
 
     fn receive(&self, _handover: &mut Handover<Self::Store>) {}
@@ -544,7 +557,12 @@ fn admit_replay_rules(
     let functions = ryo_operators::FunctionItems::all();
     let operators = OperatorCatalogService::new(items, InnerOff);
     let compare = CompareService::new(functions, InnerOff);
-    let kernels = KernelsService::new(&operators, compare.clone(), InnerOff);
+    let kernels = KernelsService::new(
+        &operators,
+        compare.clone(),
+        ryo_symbols::factory::new(InnerOff),
+        InnerOff,
+    );
     let lower = ryo_plan::factory::new(LowerParts {
         sessions: ReplayLowerEnv {
             catalog: CatalogService,
@@ -572,7 +590,7 @@ fn admit_replay_rules(
     })
     .lower();
 
-    let prepare = PrepareService::new(kernels, InnerOff);
+    let prepare = PrepareService::new(kernels, ryo_symbols::factory::new(InnerOff), InnerOff);
     for planned in &plan.rules {
         let worker = [WorkerRule {
             rule: planned.rule,
@@ -623,12 +641,10 @@ fn admit_replay_rules(
 
 impl Load for ReplayProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
-        let mut dictionary = Dictionaries::layer(
-            &ryo_symbols::factory::new(InnerOff),
-            &FrozenDictionary::default(),
-        );
-        let _empty = dictionary.intern(TextBytes::from(&[][..]));
-        let absent = dictionary.reserve(TextBytes::from(&[][..]));
+        let dictionary_service = ryo_symbols::factory::new(InnerOff);
+        let mut dictionary = dictionary_service.layer(&FrozenDictionary::default());
+        let _empty = dictionary_service.intern(&mut dictionary, TextBytes::from(&[][..]));
+        let absent = dictionary_service.reserve(&mut dictionary, TextBytes::from(&[][..]));
         let mut planned_rules = Vec::new();
         let mut entries = Vec::new();
         let mut refused = Vec::new();
@@ -679,7 +695,7 @@ impl Load for ReplayProgramsLoad {
 
         let plan = build_replay_plan(planned_rules);
         admit_replay_rules(&plan, &is_cross_file_by_ord, &mut dictionary, &mut entries);
-        let frozen = ryo_symbols::intern::service::freeze(dictionary);
+        let frozen = dictionary_service.freeze(dictionary);
         LoadedRules {
             programs: programs(frozen, absent, vec![plan], entries),
             refused,
@@ -733,9 +749,9 @@ where
 {
     let cache = Arc::new(memory_cache(kit.clone()));
     let service = ryo_query::factory::new((
-        PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>> {
+        PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
-            cross_file: ReplayCrossFile(kit.clone()),
+            cross_file: ReplayCrossFile::new(kit.clone(), ryo_symbols::factory::new(kit.clone())),
             language: LanguagePortService::new(Languages::default(), kit.clone()),
             load: programs_load(ReplayProgramsLoad, kit.clone()),
             corpus: memory_corpus(
