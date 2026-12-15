@@ -1,3 +1,7 @@
+## 0.1.15
+
+Verify issued reader and writer behavior through checked output changes, provider contracts and contrasting publication results.
+
 ## 0.1.14
 
 Trace receiver and argument dependencies without conflating local variables with method and qualified function names.

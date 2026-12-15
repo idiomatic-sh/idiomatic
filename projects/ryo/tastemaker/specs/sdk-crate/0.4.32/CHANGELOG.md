@@ -1,3 +1,7 @@
+## 0.4.32
+
+Verify issued reader and writer behavior through checked output changes, provider contracts and contrasting publication results.
+
 ## 0.4.31
 
 Refresh pins for the CLI runner boundary. Other crate roles retain their current contracts.
