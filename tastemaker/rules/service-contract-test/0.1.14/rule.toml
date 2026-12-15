@@ -1484,8 +1484,8 @@ let chain-handles = select c.site as site,c.file as file,c.producer as producer,
 let chain-unique = antijoin(left=chain-handles,right=ambiguous-inspections,left-on=["definition","method"],right-on=["definition","method"]);
 let chain-types = select c.site as site,c.file as file,c.producer as producer,c.method as method,c.terminal as terminal,c.path as path,i.target as target,i.port as port,i.service as service from chain-unique as c join reader-impl-ports as i on c.path=i.path and c.definition=i.definition;
 let chain-local = select c.site as site,c.file as file,c.producer as producer,c.method as method,c.terminal as terminal,c.path as path,c.port as port,c.service as service from chain-types as c join imports as i on c.file=i.file and c.target=i.target;
-let chain-owners = select c.site as site,c.file as file,c.producer as producer,c.step as method,c.terminal as terminal,i.target as target,i.path as path from chain-operations as c join primary-impls as i on c.path=i.path and c.port=i.port and c.service=i.service;
-let chain-subjects = select c.site as site,c.file as file,c.producer as producer,c.method as method,c.terminal as terminal,c.path as path from chain-owners as c join named-subjects as n on c.file=n.file and c.target=n.target;
+let chain-owners = select c.site as site,c.file as file,c.producer as producer,c.step as method,c.terminal as terminal,i.impl as impl,i.target as target,i.path as path from chain-operations as c join primary-impls as i on c.path=i.path and c.port=i.port and c.service=i.service;
+let chain-subjects = select c.site as site,c.file as file,c.producer as producer,c.method as method,c.terminal as terminal,c.impl as impl,c.path as path from chain-owners as c join named-subjects as n on c.file=n.file and c.target=n.target;
 let chain-external = select c.site as site,c.file as file,c.producer as producer,c.method as method,c.terminal as terminal,c.path as path,r.target as target from chain-subjects as c join explicit-returns as r on c.producer=r.id;
 let chain-imported = select c.site as site,c.file as file,c.producer as producer,c.method as method,c.terminal as terminal,c.path as path,c.target as target from chain-external as c join imports as i on c.file=i.file and c.target=i.target;
 let chain-packages = select c.site as site,c.file as file,c.producer as producer,c.method as method,c.terminal as terminal,c.target as target,s.crate as package from chain-imported as c join sources as s on c.path=s.path;
@@ -1569,15 +1569,16 @@ let stream-contracts = select c.id as id,c.file as file,c.method as method,m.pat
 let stream-boundaries = union(left=stream-local,right=stream-contracts);
 let stream-declarations = select b.path as path,b.port as port,b.member as member,b.bound as bound from assoc-bounds as b join types as t on b.bound=t.owner where glob_any(t.target,"{Iterator,std::iter::Iterator,core::iter::Iterator}");
 let stream-unmasked = antijoin(left=stream-declarations,right=shadow-files,left-on=["path"],right-on=["file"]);
-let stream-paths = select d.path as path,d.port as port,d.member as member,p.id as node from stream-unmasked as d join paths as p on d.bound=p.owner;
-let stream-segments = select d.path as path,d.port as port,d.member as member,e.id as segment from stream-paths as d join edges as e on d.node=e.parent where e.kind="path-segment";
-let stream-lists = select d.path as path,d.port as port,d.member as member,e.id as list from stream-segments as d join edges as e on d.segment=e.parent where e.kind="generic-arg-list";
-let stream-items = select d.path as path,d.port as port,d.member as member,e.id as arg from stream-lists as d join edges as e on d.list=e.parent where e.kind="assoc-type-arg";
-let stream-fields = select a.arg as arg,e.id as name from stream-items as a join edges as e on a.arg=e.parent where e.kind="name-ref";
-let stream-titles = select a.arg as arg,e.child as word from stream-fields as a join "syntax-child" as e on a.name=e.parent;
-let stream-bindings = select a.arg as arg from stream-titles as a join words as w on a.word=w.id where w.text="Item";
-let stream-payloads = select d.path as path,d.port as port,d.member as member,t.target as item,t.owner as arg from stream-items as d join references as t on d.arg=t.owner;
-let stream-associated = select d.path as path,d.port as port,d.member as member,d.item as item from stream-payloads as d join stream-bindings as b on d.arg=b.arg;
+let member-paths = select d.path as path,d.port as port,d.member as member,d.bound as bound,p.id as node from assoc-bounds as d join paths as p on d.bound=p.owner;
+let member-segments = select d.path as path,d.port as port,d.member as member,d.bound as bound,e.id as segment from member-paths as d join edges as e on d.node=e.parent where e.kind="path-segment";
+let member-lists = select d.path as path,d.port as port,d.member as member,d.bound as bound,e.id as list from member-segments as d join edges as e on d.segment=e.parent where e.kind="generic-arg-list";
+let member-items = select d.path as path,d.port as port,d.member as member,d.bound as bound,e.id as arg from member-lists as d join edges as e on d.list=e.parent where e.kind="assoc-type-arg";
+let member-fields = select a.arg as arg,e.id as name from member-items as a join edges as e on a.arg=e.parent where e.kind="name-ref";
+let member-titles = select a.arg as arg,e.child as word from member-fields as a join "syntax-child" as e on a.name=e.parent;
+let stream-bindings = select a.arg as arg from member-titles as a join words as w on a.word=w.id where w.text="Item";
+let member-payloads = select d.path as path,d.port as port,d.member as member,d.bound as bound,t.target as item,t.owner as arg from member-items as d join references as t on d.arg=t.owner;
+let stream-candidates = select d.path as path,d.port as port,d.member as member,d.bound as bound,d.item as item from member-payloads as d join stream-bindings as b on d.arg=b.arg;
+let stream-associated = select c.path as path,c.port as port,c.member as member,c.item as item from stream-candidates as c join stream-unmasked as d on c.bound=d.bound;
 let stream-elements = select d.path as path,d.port as port,d.member as member,m.definition as definition from stream-associated as d join declared-reader-members as m on d.path=m.path and d.port=m.port where d.item=concat("Self::",m.member);
 let stream-receivers = select c.id as id,c.file as file,c.method as method,m.path as path,m.definition as definition from stream-boundaries as c join stream-elements as m on c.path=m.path and c.port=m.port where c.spelling=concat("Self::",m.member);
 let forwarded-members = select c.id as id,c.file as file,c.method as method,p.package as package,p.target as target,p.source as source from assigned-products as c join forwarding-members as p on c.impl=p.impl where c.spelling=concat("Self::",p.member);
@@ -1589,7 +1590,29 @@ let assigned-implementations = select c.id as id,c.file as file,c.method as meth
 let resolved-handle-values = select c.id as id,c.file as file,c.target as target from assigned-implementations as c join complete-values as v on c.path=v.path and c.service=v.service and c.port=v.port and c.method=v.method;
 let resolved-handle-proof = select v.id as id,v.file as file from resolved-handle-values as v join imports as i on v.file=i.file and v.target=i.target;
 let nested-proof = union(left=chain-proof,right=product-proof);
-let projection-proof = union(left=nested-proof,right=resolved-handle-proof);
+let published-handles = select c.file as file,c.producer as id,c.method as method,c.terminal as reader,c.impl as impl,h.spelling as spelling from chain-subjects as c join handle-productions as h on c.producer=h.id;
+let published-providers = select c.id as id,c.file as file,c.method as method,c.reader as reader,p.package as package,p.target as target,p.source as source from published-handles as c join forwarding-members as p on c.impl=p.impl where c.spelling=concat("Self::",p.member);
+let published-writers = select p.id as id,p.file as file,p.method as method,p.reader as reader,p.package as package,m.path as path,m.port as port,m.member as member,m.target as writer from published-providers as p join provider-modules as m on p.package=m.package and p.source=m.member where p.target=concat("crate::",m.module,"::interface::",m.port);
+let publish-bindings = select p.path as path,p.port as port,p.member as member,p.item as item,p.bound as bound,t.word as word from member-payloads as p join member-titles as t on p.arg=t.arg;
+let publish-names = select p.path as path,p.port as port,p.member as member,p.item as item,p.bound as bound,w.text as product from publish-bindings as p join words as w on p.word=w.id;
+let publish-owners = select p.path as path,p.port as port,p.member as member,p.item as item,t.target as writer,p.product as product from publish-names as p join exact-ports as t on p.bound=t.owner;
+let publish-readers = select p.path as path,p.port as port,p.member as member,p.writer as writer,p.product as product,r.target as target from publish-owners as p join member-readers as r on p.path=r.path and p.port=r.port where p.item=concat("Self::",r.member);
+let publish-results = select w.id as id,w.file as file,w.method as method,w.reader as reader,w.package as package,w.writer as writer,r.product as product,r.target as target from published-writers as w join publish-readers as r on w.path=r.path and w.port=r.port and w.member=r.member and w.writer=r.writer;
+let publish-super = select b.path as path,b.port as port,p.target as inherited from inherited-bounds as b join exact-ports as p on b.id=p.owner;
+let publish-members = select b.path as path,b.port as port,b.inherited as inherited,s.crate as package,s.role as role from publish-super as b join sources as s on b.path=s.path;
+let publish-roots = replace(from=publish-members,text="role",pattern="/service[.]rs$",replacement="",output="root");
+let publish-modules = replace(from=publish-roots,text="root",pattern="/",replacement="::",output="module");
+let publish-implementors = select b.path as path,b.inherited as inherited,b.package as package,b.module as module,b.port as port,p.service as service from publish-modules as b join primary-impls as p on b.path=p.path and b.port=p.port where p.target=concat("super::interface::",b.port);
+let publish-roles = select b.path as path,b.inherited as inherited,b.package as package,b.module as module,b.port as port,b.service as service,p.impl as impl,p.port as parent from publish-implementors as b join primary-impls as p on b.path=p.path and b.service=p.service and b.inherited=p.target;
+let publish-methods = select p.package as package,p.module as module,p.port as port,p.inherited as inherited,p.impl as impl,v.id as id,v.method as method from publish-roles as p join complete-values as v on p.path=v.path and p.parent=v.port and p.service=v.service;
+let publish-returns = select p.package as package,p.module as module,p.port as port,p.inherited as inherited,p.impl as impl,p.method as method,r.spelling as result from publish-methods as p join handle-spellings as r on p.id=r.id;
+let publish-assigned = select p.package as package,p.module as module,p.port as port,p.inherited as inherited,p.method as method,a.member as product from publish-returns as p join assigned-types as a on p.impl=a.impl and p.result=a.value;
+let publish-matches = select r.id as id,r.file as file,r.reader as reader,r.package as package,r.target as target,p.inherited as inherited from publish-results as r join publish-assigned as p on r.package=p.package and r.product=p.product and r.method=p.method where r.writer=concat("crate::",p.module,"::interface::",p.port);
+let publish-in-scope = select m.id as id,m.file as file,m.reader as reader,m.package as package,m.target as target from publish-matches as m join imports as i on m.file=i.file and m.inherited=i.target;
+let publish-readable = select m.id as id,m.file as file,m.reader as reader,m.package as package,m.target as target from publish-in-scope as m join imports as i on m.file=i.file and m.target=i.target;
+let publish-proof = select m.id as id,m.file as file from publish-readable as m join chain-terminals as r on m.package=r.package and m.target=r.target and m.reader=r.method;
+let provider-proof = union(left=resolved-handle-proof,right=publish-proof);
+let projection-proof = union(left=nested-proof,right=provider-proof);
 let linked-proof = union(left=linked-pairs,right=projection-proof);
 let single-proof = union(left=previous-single-proof,right=linked-proof);
 let proven = union(left=single-proof,right=paired-proof);
@@ -10521,5 +10544,485 @@ given.files.'src/read/service_test.rs' = '''
 use domain::issue::interface::IssueServicePort as _;
 #[test] fn run() { check(&mut super::factory::new(kit)); }
 fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.open().take(), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-publication-checked"
+scenario = "Inspect the provider-bound publication with the exact assigned reader."
+given.files.'src/view/service.rs' = '''
+impl domain::data::interface::DataServicePort for View { fn weight(&self) -> u32 { self.size } }
+'''
+given.files.'src/view/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::data::interface::DataServicePort) { assert_eq!(service.weight(), 5); }
+'''
+given.files.'src/build/interface.rs' = '''
+trait BuildServicePort: domain::publish::interface::PublishServicePort {}
+'''
+given.files.'src/build/service.rs' = '''
+#[derive(Clone,Copy)] struct Build<T> { result: T }
+impl<T> super::interface::BuildServicePort for Build<T> {}
+impl<T> domain::publish::interface::PublishServicePort for Build<T> {
+    type Product = T;
+    fn finish(self) -> T { self.result }
+}
+'''
+given.files.'src/build/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &(impl domain::publish::interface::PublishServicePort<Product=u32> + Copy)) { assert_eq!(service.finish(), 5); }
+'''
+given.files.'src/holder/interface.rs' = '''
+trait HolderServicePort {
+    type View: domain::data::interface::DataServicePort;
+    type Maker: crate::build::interface::BuildServicePort<Product = Self::View>;
+}
+'''
+given.files.'src/holder/service.rs' = '''
+impl<V,B> super::interface::HolderServicePort for Holder<V,B> { type View = V; type Maker = B; }
+'''
+given.files.'src/read/service.rs' = '''
+impl<H> domain::read::interface::ReadServicePort for Reader<H> where H: crate::holder::interface::HolderServicePort {
+    type Writer = H::Maker;
+    fn write(&mut self) -> Self::Writer { self.provider.writer() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::publish::interface::PublishServicePort as _;
+use domain::data::interface::DataServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.write().finish().weight(), 5); }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "forwarded-publication-other-port"
+scenario = "An unrelated provider cannot supply the declared writer."
+given.files.'src/view/service.rs' = '''
+impl domain::data::interface::DataServicePort for View { fn weight(&self) -> u32 { self.size } }
+'''
+given.files.'src/view/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::data::interface::DataServicePort) { assert_eq!(service.weight(), 5); }
+'''
+given.files.'src/build/interface.rs' = '''
+trait BuildServicePort: domain::publish::interface::PublishServicePort {}
+'''
+given.files.'src/build/service.rs' = '''
+#[derive(Clone,Copy)] struct Build<T> { result: T }
+impl<T> super::interface::BuildServicePort for Build<T> {}
+impl<T> domain::publish::interface::PublishServicePort for Build<T> {
+    type Product = T;
+    fn finish(self) -> T { self.result }
+}
+'''
+given.files.'src/build/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &(impl domain::publish::interface::PublishServicePort<Product=u32> + Copy)) { assert_eq!(service.finish(), 5); }
+'''
+given.files.'src/holder/interface.rs' = '''
+trait HolderServicePort {
+    type View: domain::data::interface::DataServicePort;
+    type Maker: crate::build::interface::BuildServicePort<Product = Self::View>;
+}
+'''
+given.files.'src/holder/service.rs' = '''
+impl<V,B> super::interface::HolderServicePort for Holder<V,B> { type View = V; type Maker = B; }
+'''
+given.files.'src/read/service.rs' = '''
+impl<H> domain::read::interface::ReadServicePort for Reader<H> where H: crate::foreign::interface::HolderServicePort {
+    type Writer = H::Maker;
+    fn write(&mut self) -> Self::Writer { self.provider.writer() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::publish::interface::PublishServicePort as _;
+use domain::data::interface::DataServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.write().finish().weight(), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-publication-other-writer"
+scenario = "The provider’s writer must select the exact publishing service."
+given.files.'src/view/service.rs' = '''
+impl domain::data::interface::DataServicePort for View { fn weight(&self) -> u32 { self.size } }
+'''
+given.files.'src/view/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::data::interface::DataServicePort) { assert_eq!(service.weight(), 5); }
+'''
+given.files.'src/build/interface.rs' = '''
+trait BuildServicePort: domain::publish::interface::PublishServicePort {}
+'''
+given.files.'src/build/service.rs' = '''
+#[derive(Clone,Copy)] struct Build<T> { result: T }
+impl<T> super::interface::BuildServicePort for Build<T> {}
+impl<T> domain::publish::interface::PublishServicePort for Build<T> {
+    type Product = T;
+    fn finish(self) -> T { self.result }
+}
+'''
+given.files.'src/build/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &(impl domain::publish::interface::PublishServicePort<Product=u32> + Copy)) { assert_eq!(service.finish(), 5); }
+'''
+given.files.'src/holder/interface.rs' = '''
+trait HolderServicePort {
+    type View: domain::data::interface::DataServicePort;
+    type Maker: crate::foreign::interface::BuildServicePort<Product = Self::View>;
+}
+'''
+given.files.'src/holder/service.rs' = '''
+impl<V,B> super::interface::HolderServicePort for Holder<V,B> { type View = V; type Maker = B; }
+'''
+given.files.'src/read/service.rs' = '''
+impl<H> domain::read::interface::ReadServicePort for Reader<H> where H: crate::holder::interface::HolderServicePort {
+    type Writer = H::Maker;
+    fn write(&mut self) -> Self::Writer { self.provider.writer() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::publish::interface::PublishServicePort as _;
+use domain::data::interface::DataServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.write().finish().weight(), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-publication-other-supertrait"
+scenario = "The selected writer must inherit the exact publication contract."
+given.files.'src/view/service.rs' = '''
+impl domain::data::interface::DataServicePort for View { fn weight(&self) -> u32 { self.size } }
+'''
+given.files.'src/view/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::data::interface::DataServicePort) { assert_eq!(service.weight(), 5); }
+'''
+given.files.'src/build/interface.rs' = '''
+trait BuildServicePort: foreign::publish::interface::PublishServicePort {}
+'''
+given.files.'src/build/service.rs' = '''
+#[derive(Clone,Copy)] struct Build<T> { result: T }
+impl<T> super::interface::BuildServicePort for Build<T> {}
+impl<T> domain::publish::interface::PublishServicePort for Build<T> {
+    type Product = T;
+    fn finish(self) -> T { self.result }
+}
+'''
+given.files.'src/build/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &(impl domain::publish::interface::PublishServicePort<Product=u32> + Copy)) { assert_eq!(service.finish(), 5); }
+'''
+given.files.'src/holder/interface.rs' = '''
+trait HolderServicePort {
+    type View: domain::data::interface::DataServicePort;
+    type Maker: crate::build::interface::BuildServicePort<Product = Self::View>;
+}
+'''
+given.files.'src/holder/service.rs' = '''
+impl<V,B> super::interface::HolderServicePort for Holder<V,B> { type View = V; type Maker = B; }
+'''
+given.files.'src/read/service.rs' = '''
+impl<H> domain::read::interface::ReadServicePort for Reader<H> where H: crate::holder::interface::HolderServicePort {
+    type Writer = H::Maker;
+    fn write(&mut self) -> Self::Writer { self.provider.writer() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::publish::interface::PublishServicePort as _;
+use domain::data::interface::DataServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.write().finish().weight(), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-publication-other-binding"
+scenario = "The selected producer must assign the named publication type."
+given.files.'src/view/service.rs' = '''
+impl domain::data::interface::DataServicePort for View { fn weight(&self) -> u32 { self.size } }
+'''
+given.files.'src/view/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::data::interface::DataServicePort) { assert_eq!(service.weight(), 5); }
+'''
+given.files.'src/build/interface.rs' = '''
+trait BuildServicePort: domain::publish::interface::PublishServicePort {}
+'''
+given.files.'src/build/service.rs' = '''
+#[derive(Clone,Copy)] struct Build<T> { result: T }
+impl<T> super::interface::BuildServicePort for Build<T> {}
+impl<T> domain::publish::interface::PublishServicePort for Build<T> {
+    type Product = T;
+    fn finish(self) -> T { self.result }
+}
+'''
+given.files.'src/build/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &(impl domain::publish::interface::PublishServicePort<Product=u32> + Copy)) { assert_eq!(service.finish(), 5); }
+'''
+given.files.'src/holder/interface.rs' = '''
+trait HolderServicePort {
+    type View: domain::data::interface::DataServicePort;
+    type Maker: crate::build::interface::BuildServicePort<Other = Self::View>;
+}
+'''
+given.files.'src/holder/service.rs' = '''
+impl<V,B> super::interface::HolderServicePort for Holder<V,B> { type View = V; type Maker = B; }
+'''
+given.files.'src/read/service.rs' = '''
+impl<H> domain::read::interface::ReadServicePort for Reader<H> where H: crate::holder::interface::HolderServicePort {
+    type Writer = H::Maker;
+    fn write(&mut self) -> Self::Writer { self.provider.writer() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::publish::interface::PublishServicePort as _;
+use domain::data::interface::DataServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.write().finish().weight(), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-publication-other-member"
+scenario = "The operation must return the associated product selected by the provider."
+given.files.'src/view/service.rs' = '''
+impl domain::data::interface::DataServicePort for View { fn weight(&self) -> u32 { self.size } }
+'''
+given.files.'src/view/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::data::interface::DataServicePort) { assert_eq!(service.weight(), 5); }
+'''
+given.files.'src/build/interface.rs' = '''
+trait BuildServicePort: domain::publish::interface::PublishServicePort {}
+'''
+given.files.'src/build/service.rs' = '''
+#[derive(Clone,Copy)] struct Build<T> { result: T }
+impl<T> super::interface::BuildServicePort for Build<T> {}
+impl<T> domain::publish::interface::PublishServicePort for Build<T> {
+    type Product = T;
+    fn finish(self) -> T { self.result }
+}
+'''
+given.files.'src/build/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &(impl domain::publish::interface::PublishServicePort<Product=u32> + Copy)) { assert_eq!(service.finish(), 5); }
+'''
+given.files.'src/holder/interface.rs' = '''
+trait HolderServicePort {
+    type View: domain::data::interface::DataServicePort;
+    type Maker: crate::build::interface::BuildServicePort<Product = Self::Other>;
+}
+'''
+given.files.'src/holder/service.rs' = '''
+impl<V,B> super::interface::HolderServicePort for Holder<V,B> { type View = V; type Maker = B; }
+'''
+given.files.'src/read/service.rs' = '''
+impl<H> domain::read::interface::ReadServicePort for Reader<H> where H: crate::holder::interface::HolderServicePort {
+    type Writer = H::Maker;
+    fn write(&mut self) -> Self::Writer { self.provider.writer() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::publish::interface::PublishServicePort as _;
+use domain::data::interface::DataServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.write().finish().weight(), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-publication-other-method"
+scenario = "A terminal observer must belong to the declared product contract."
+given.files.'src/view/service.rs' = '''
+impl domain::data::interface::DataServicePort for View { fn weight(&self) -> u32 { self.size } }
+'''
+given.files.'src/view/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::data::interface::DataServicePort) { assert_eq!(service.weight(), 5); }
+'''
+given.files.'src/build/interface.rs' = '''
+trait BuildServicePort: domain::publish::interface::PublishServicePort {}
+'''
+given.files.'src/build/service.rs' = '''
+#[derive(Clone,Copy)] struct Build<T> { result: T }
+impl<T> super::interface::BuildServicePort for Build<T> {}
+impl<T> domain::publish::interface::PublishServicePort for Build<T> {
+    type Product = T;
+    fn finish(self) -> T { self.result }
+}
+'''
+given.files.'src/build/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &(impl domain::publish::interface::PublishServicePort<Product=u32> + Copy)) { assert_eq!(service.finish(), 5); }
+'''
+given.files.'src/holder/interface.rs' = '''
+trait HolderServicePort {
+    type View: domain::data::interface::DataServicePort;
+    type Maker: crate::build::interface::BuildServicePort<Product = Self::View>;
+}
+'''
+given.files.'src/holder/service.rs' = '''
+impl<V,B> super::interface::HolderServicePort for Holder<V,B> { type View = V; type Maker = B; }
+'''
+given.files.'src/read/service.rs' = '''
+impl<H> domain::read::interface::ReadServicePort for Reader<H> where H: crate::holder::interface::HolderServicePort {
+    type Writer = H::Maker;
+    fn write(&mut self) -> Self::Writer { self.provider.writer() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::publish::interface::PublishServicePort as _;
+use domain::data::interface::DataServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.write().finish().other(), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-publication-unchecked"
+scenario = "An unchecked binding cannot prove publication."
+given.files.'src/view/service.rs' = '''
+impl domain::data::interface::DataServicePort for View { fn weight(&self) -> u32 { self.size } }
+'''
+given.files.'src/view/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::data::interface::DataServicePort) { assert_eq!(service.weight(), 5); }
+'''
+given.files.'src/build/interface.rs' = '''
+trait BuildServicePort: domain::publish::interface::PublishServicePort {}
+'''
+given.files.'src/build/service.rs' = '''
+#[derive(Clone,Copy)] struct Build<T> { result: T }
+impl<T> super::interface::BuildServicePort for Build<T> {}
+impl<T> domain::publish::interface::PublishServicePort for Build<T> {
+    type Product = T;
+    fn finish(self) -> T { self.result }
+}
+'''
+given.files.'src/build/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &(impl domain::publish::interface::PublishServicePort<Product=u32> + Copy)) { assert_eq!(service.finish(), 5); }
+'''
+given.files.'src/holder/interface.rs' = '''
+trait HolderServicePort {
+    type View: domain::data::interface::DataServicePort;
+    type Maker: crate::build::interface::BuildServicePort<Product = Self::View>;
+}
+'''
+given.files.'src/holder/service.rs' = '''
+impl<V,B> super::interface::HolderServicePort for Holder<V,B> { type View = V; type Maker = B; }
+'''
+given.files.'src/read/service.rs' = '''
+impl<H> domain::read::interface::ReadServicePort for Reader<H> where H: crate::holder::interface::HolderServicePort {
+    type Writer = H::Maker;
+    fn write(&mut self) -> Self::Writer { self.provider.writer() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::publish::interface::PublishServicePort as _;
+use domain::data::interface::DataServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { let _ = service.write().finish().weight(); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-publication-stub"
+scenario = "A stub publication cannot connect an observer to the provider."
+given.files.'src/view/service.rs' = '''
+impl domain::data::interface::DataServicePort for View { fn weight(&self) -> u32 { self.size } }
+'''
+given.files.'src/view/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::data::interface::DataServicePort) { assert_eq!(service.weight(), 5); }
+'''
+given.files.'src/build/interface.rs' = '''
+trait BuildServicePort: domain::publish::interface::PublishServicePort {}
+'''
+given.files.'src/build/service.rs' = '''
+#[derive(Clone,Copy)] struct Build<T> { result: T }
+impl<T> super::interface::BuildServicePort for Build<T> {}
+impl<T> domain::publish::interface::PublishServicePort for Build<T> {
+    type Product = T;
+    fn finish(self) -> T { todo!() }
+}
+'''
+given.files.'src/build/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &(impl domain::publish::interface::PublishServicePort<Product=u32> + Copy)) { assert_eq!(service.finish(), 5); }
+'''
+given.files.'src/holder/interface.rs' = '''
+trait HolderServicePort {
+    type View: domain::data::interface::DataServicePort;
+    type Maker: crate::build::interface::BuildServicePort<Product = Self::View>;
+}
+'''
+given.files.'src/holder/service.rs' = '''
+impl<V,B> super::interface::HolderServicePort for Holder<V,B> { type View = V; type Maker = B; }
+'''
+given.files.'src/read/service.rs' = '''
+impl<H> domain::read::interface::ReadServicePort for Reader<H> where H: crate::holder::interface::HolderServicePort {
+    type Writer = H::Maker;
+    fn write(&mut self) -> Self::Writer { self.provider.writer() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::publish::interface::PublishServicePort as _;
+use domain::data::interface::DataServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.write().finish().weight(), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-publication-alias"
+scenario = "The expected outcome must be independent of the complete chain."
+given.files.'src/view/service.rs' = '''
+impl domain::data::interface::DataServicePort for View { fn weight(&self) -> u32 { self.size } }
+'''
+given.files.'src/view/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::data::interface::DataServicePort) { assert_eq!(service.weight(), 5); }
+'''
+given.files.'src/build/interface.rs' = '''
+trait BuildServicePort: domain::publish::interface::PublishServicePort {}
+'''
+given.files.'src/build/service.rs' = '''
+#[derive(Clone,Copy)] struct Build<T> { result: T }
+impl<T> super::interface::BuildServicePort for Build<T> {}
+impl<T> domain::publish::interface::PublishServicePort for Build<T> {
+    type Product = T;
+    fn finish(self) -> T { self.result }
+}
+'''
+given.files.'src/build/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &(impl domain::publish::interface::PublishServicePort<Product=u32> + Copy)) { assert_eq!(service.finish(), 5); }
+'''
+given.files.'src/holder/interface.rs' = '''
+trait HolderServicePort {
+    type View: domain::data::interface::DataServicePort;
+    type Maker: crate::build::interface::BuildServicePort<Product = Self::View>;
+}
+'''
+given.files.'src/holder/service.rs' = '''
+impl<V,B> super::interface::HolderServicePort for Holder<V,B> { type View = V; type Maker = B; }
+'''
+given.files.'src/read/service.rs' = '''
+impl<H> domain::read::interface::ReadServicePort for Reader<H> where H: crate::holder::interface::HolderServicePort {
+    type Writer = H::Maker;
+    fn write(&mut self) -> Self::Writer { self.provider.writer() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::publish::interface::PublishServicePort as _;
+use domain::data::interface::DataServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { let exp = service.write().finish().weight(); assert_eq!(service.write().finish().weight(), exp); }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
