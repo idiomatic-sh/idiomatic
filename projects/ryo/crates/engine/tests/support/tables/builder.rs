@@ -5,7 +5,6 @@ use super::{
     LocalTable, NULL, PackedBlock, Store, TestReader, TestTable, TestWriter, mapped_half,
     remap_word, slot_index,
 };
-use ryo_table::table::service::columns as shape_columns;
 use ryo_table::{table::{types::{CellKind, CellWord, FileRenumbering, KeyReach, PackedColumn, PopulationEquality, RowCount, WordMap, WordRenumbering}, schema::{ColumnNumber, Shape}, errors::TableError}, pack_tables::interface::PackTablesServicePort as PackTables, stored_read::interface::StoredReadServicePort as StoredRead, table_columns::interface::TableColumnsServicePort as TableColumns, worker_tables::interface::WorkerTablesServicePort as Tables};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
@@ -21,6 +20,10 @@ where
 {
     type Table = TestTable<C>;
     type Packed = FakePacked;
+    fn packed<'a>(&self, packed: &'a Self::Packed) -> impl StoredRead + 'a + use<'a, C>
+    where Self: 'a {
+        packed.clone()
+    }
 
     fn columns<'t>(&self, table: &'t Self::Table) -> impl TableColumns + Copy + 't + use<'t, C>
     where
@@ -70,7 +73,7 @@ where
     where
         Self: 't,
     {
-        TestReader::local(table.inner(), false, self.indexes)
+        TestReader::local(table.inner(), false)
     }
 
     fn prepare(&mut self, shape: &Shape) -> Self::Prepared {
@@ -81,7 +84,7 @@ where
         TestWriter::new(
             shape,
             usize::from(room),
-            shape_columns(shape).len(),
+            shape.as_ref().len(),
             Arc::clone(&self.pool),
             true,
             self.counter.clone(),
@@ -103,7 +106,7 @@ where
         TestWriter::new(
             shape,
             usize::from(room),
-            shape_columns(shape).len(),
+            shape.as_ref().len(),
             Arc::clone(&self.pool),
             false,
             self.counter.clone(),
@@ -140,13 +143,13 @@ where
     where
         Self: 't,
     {
-        TestReader::local(slot.inner(), true, self.indexes)
+        TestReader::local(slot.inner(), true)
     }
 
     fn bind_words(&mut self, slot: &Self::Validated, make: impl FnOnce() -> WordMap) {
         let inner = slot.inner();
         if inner.rows != 0_usize
-            && shape_columns(&inner.shape)
+            && inner.shape.as_ref()
                 .iter()
                 .any(|col| col.kind == CellKind::Symbol)
         {
@@ -214,7 +217,7 @@ where
                 }
                 (ContentsKind::Population, _) | (_, ContentsKind::Population) => false,
                 _ => {
-                    let width = shape_columns(&left_in.shape).len();
+                    let width = left_in.shape.as_ref().len();
                     left_in.rows == right_in.rows
                         && (0_usize..left_in.rows).all(|row| {
                             (0_usize..width).all(|col| {
@@ -273,7 +276,7 @@ where
             payload: packed.0.payload.clone(),
             indexes: Vec::new(),
         };
-        for (col_decl, data) in shape_columns(&block.shape)
+        for (col_decl, data) in block.shape.as_ref()
             .iter()
             .zip(block.payload.iter_mut())
         {
@@ -308,7 +311,7 @@ where
         } else {
             mapped_half(files.0, u64::from(block.home)).into()
         };
-        block.indexes = shape_columns(&block.shape)
+        block.indexes = block.shape.as_ref()
             .iter()
             .map(|_| OnceLock::new())
             .collect();
@@ -379,7 +382,7 @@ where
                 bits
             }
         });
-        FakePieces::new(table.inner(), home, self.indexes)
+        FakePieces::new(table.inner(), home)
     }
 
     fn reach(&self, table: &Self::Table, column: ColumnNumber) -> KeyReach {
