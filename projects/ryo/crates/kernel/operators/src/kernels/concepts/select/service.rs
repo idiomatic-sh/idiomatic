@@ -1,15 +1,12 @@
 //! Recognize seeded closure joins and project discovered destinations without invoking collaborators.
 use super::interface::SelectServicePort;
 use super::types::{AccessPath, Admission, CandidateSource};
-use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
-use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
-use crate::kernels::types::Evaluation;
+use crate::kernels::schema::GraphScratch;
 use crate::operands::types::EdgeKeys;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, Selection,
 };
-use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::concepts::select_execution::service::{
@@ -23,7 +20,6 @@ use crate::steps::types::PlanNodeId;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort;
-use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_fill::interface::TableFillServicePort;
@@ -177,57 +173,6 @@ where
             Err(fault)
         }
     }
-}
-
-/// Index closure edges for a seeded traversal target.
-pub(crate) fn index_seeded<'a, S>(
-    graph: &mut GraphScratch,
-    target: &SeededTarget<'_>,
-    edges: &'a S::Reader<'a>,
-) -> Result<GraphColumns<<S::Reader<'a> as TableColumnsServicePort>::Cursor<'a>>, OperatorFault>
-where
-    S: Tables,
-{
-    edges
-        .index_graph(
-            graph,
-            Endpoints {
-                start: &target.closure.source,
-                end: &target.closure.destination,
-            },
-            &[],
-            target.edge_shape,
-            Destinations::Reachable,
-        )
-        .map_err(OperatorFault::from)
-}
-
-/// Complete a seeded closure projection once adjacency indexing has succeeded.
-pub(crate) fn finish_seeded_table<D, S, P, R>(
-    run: &mut Evaluation<'_, D, S, P, R>,
-    target: &SeededTarget<'_>,
-    driving: &S::Reader<'_>,
-    destination: &GraphColumns<impl ColumnReadServicePort>,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-{
-    let out = run.buffers.store.writer(
-        &mut run.buffers.scratch,
-        run.node,
-        StoredReadServicePort::rows(driving),
-    )?;
-    let state = &mut run.buffers.scratch;
-    let table = seeded_closure(
-        &target.projection,
-        driving,
-        destination,
-        &mut state.graph,
-        &mut run.buffers.store,
-        out,
-    )?;
-    crate::run::service::publish(run, table);
-    Ok(())
 }
 
 impl From<&Candidates> for CandidateSource {

@@ -45,6 +45,7 @@ use instrumentation::MeasurementCount;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis::service as axis_kernel;
+use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::keyed::interface::KeyedServicePort as _;
 use crate::kernels::concepts::keyed::schema::{
     Form, NullKeyPolicy, PairProbePhase, PendingPairFrame, ProbeEligibility, ProbeTarget,
@@ -67,6 +68,7 @@ use crate::kernels::concepts::subgraph::schema::{PartitionEntry, SlotAvailabilit
 use crate::kernels::concepts::subgraph::service as subgraph;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::schema::SelectScratch;
+use crate::kernels::schema::{Destinations, Endpoints};
 use crate::kernels::types::Evaluation;
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators;
@@ -1872,13 +1874,31 @@ where
             let e_slot = OnceCell::new();
             let edges = self.pull_ready(target.closure_id, 0.into(), &e_slot)?;
             let start = self.kit.enter(crate::kernels::constants::ADJACENCY.into());
-            let dest = select_kernel::index_seeded::<Store>(
+            let indexed = edges.index_graph(
                 &mut self.run.buffers.scratch.graph,
-                &target,
-                &edges,
+                Endpoints {
+                    start: &target.closure.source,
+                    end: &target.closure.destination,
+                },
+                &[],
+                target.edge_shape,
+                Destinations::Reachable,
             );
             self.kit.leave(start, &[]);
-            select_kernel::finish_seeded_table(self.run, &target, &driving, &dest?)?;
+            let destination = indexed?;
+            let buffers = &mut *self.run.buffers;
+            let out = buffers
+                .store
+                .writer(&mut buffers.scratch, owner, driving.rows())?;
+            let table = select_kernel::seeded_closure(
+                &target.projection,
+                &driving,
+                &destination,
+                &mut buffers.scratch.graph,
+                &mut buffers.store,
+                out,
+            )?;
+            crate::run::service::publish(self.run, table);
             return Ok(KernelProgress::Done);
         }
         if node.source_shapes.len() == 2 {
