@@ -1336,6 +1336,7 @@ dependencies = [
  "idiomatic-sh-ryo-replay",
  "sha2",
  "strum",
+ "tempfile",
 ]
 
 [[package]]

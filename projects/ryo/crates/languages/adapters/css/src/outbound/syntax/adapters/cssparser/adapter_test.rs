@@ -331,44 +331,80 @@ fn subject(given: Input) -> Result<Value, Failure> {
         )),
         Input::Standard(directory) => {
             let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join(directory);
-            let fixtures = standard
-                .parent()
-                .ok_or_else(|| format!("no fixture root for {}", standard.display()))?;
-            let found = pinned(&standard)?;
-            if found.is_empty() {
-                return Err(format!("no .tree files under {}", standard.display()));
-            }
-            let mut differing = Vec::new();
-            for (print, input) in found {
-                let source = fixtures.join(&input);
-                let dump = standard.join(&print);
-                let text = std::fs::read_to_string(&source).map_err(|error| {
-                    format!(
-                        "cannot read {} for {} ({error})",
-                        source.display(),
-                        dump.display()
-                    )
-                })?;
-                let printed = std::fs::read_to_string(&dump).map_err(|error| {
-                    format!(
-                        "cannot read {} for {} ({error})",
-                        dump.display(),
-                        source.display()
-                    )
-                })?;
-                if first_difference(&text, &printed).is_some() {
-                    differing.push(Cow::Owned(
-                        input
-                            .components()
-                            .map(|part| part.as_os_str().to_string_lossy())
-                            .collect::<Vec<_>>()
-                            .join("/"),
-                    ));
-                }
-            }
-            Ok(Seen::Pinned(Cow::Owned(differing)))
+            compare_standard(&standard)
         }
     }
+}
+
+/// Compare every dump in the pinned directory with the corresponding source.
+fn compare_standard(standard: &Path) -> Result<Value, Failure> {
+    let fixtures = standard
+        .parent()
+        .ok_or_else(|| format!("no fixture root for {}", standard.display()))?;
+    let found = pinned(standard)?;
+    if found.is_empty() {
+        return Err(format!("no .tree files under {}", standard.display()));
+    }
+    let mut differing = Vec::new();
+    for (print, input) in found {
+        let source = fixtures.join(&input);
+        let dump = standard.join(&print);
+        let text = std::fs::read_to_string(&source).map_err(|error| {
+            format!(
+                "cannot read {} for {} ({error})",
+                source.display(),
+                dump.display()
+            )
+        })?;
+        let printed = std::fs::read_to_string(&dump).map_err(|error| {
+            format!(
+                "cannot read {} for {} ({error})",
+                dump.display(),
+                source.display()
+            )
+        })?;
+        if first_difference(&text, &printed).is_some() {
+            differing.push(Cow::Owned(
+                input
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/"),
+            ));
+        }
+    }
+    Ok(Seen::Pinned(Cow::Owned(differing)))
+}
+
+/// An unreadable pair must not disappear from the independent comparison.
+fn check_incomplete_standard() {
+    let root = tempfile::tempdir().expect("a temporary fixture root");
+    let standard = root.path().join("standard");
+    let listing = compare_standard(&standard).expect_err("missing standard directory");
+    assert!(
+        listing.contains(&standard.display().to_string()),
+        "{listing}"
+    );
+    std::fs::create_dir_all(&standard).expect("create the standard directory");
+    let empty = compare_standard(&standard).expect_err("an empty reference set");
+    assert!(empty.contains("no .tree files"), "{empty}");
+
+    let dump = standard.join("orphan.tree");
+    let source = root
+        .path()
+        .join("relations")
+        .join("orphan")
+        .join("input.css");
+    std::fs::write(&dump, [0xff]).expect("write a non-UTF-8 dump");
+    let missing = compare_standard(&standard).expect_err("tree without its source");
+    assert!(missing.contains(&source.display().to_string()), "{missing}");
+    assert!(missing.contains(&dump.display().to_string()), "{missing}");
+
+    std::fs::create_dir_all(source.parent().expect("source directory")).expect("create fixture");
+    std::fs::write(&source, "a {}").expect("write source");
+    let invalid = compare_standard(&standard).expect_err("unreadable reference");
+    assert!(invalid.contains(&dump.display().to_string()), "{invalid}");
+    assert!(invalid.contains(&source.display().to_string()), "{invalid}");
 }
 
 /// Counts completed source reads independently of the parser's other measurements.
@@ -423,6 +459,7 @@ fn check_source_reader() {
 
 #[test]
 fn succeeds() {
+    check_incomplete_standard();
     check_source_reader();
     check(&crate::fixtures::contracts::syntax());
     run(CASES, Word::Succeeds, subject);
