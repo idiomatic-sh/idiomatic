@@ -105,18 +105,15 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
 }
 
 /// Production [`LoadEnv`] wiring real domain collaborators over measuring adapter `I`.
-pub(crate) struct BenchLoadEnv<I, D, P>(PhantomData<(I, D, P)>);
+pub(crate) struct BenchLoadEnv<I, D>(PhantomData<(I, D)>);
 
-impl<
-    I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    P: ryo_symbols::intern::interface::InternServicePort,
-> LoadEnv for BenchLoadEnv<I, D, P>
+impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>> LoadEnv
+    for BenchLoadEnv<I, D>
 {
     type Dictionaries = D;
     type Parse = ParseService<SyntaxService<BenchSyntaxEnv>, Off>;
     type Lower = LowerService<BenchLowerEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, P>, Off, P>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Terms = TermsService;
     type Instruments = I;
 }
@@ -184,22 +181,23 @@ where
         ),
         Off,
     );
+    let dictionaries = ryo_symbols::factory::new(kit.clone());
     let prepare = PrepareService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
-            ryo_symbols::factory::new(Off),
+            dictionaries.clone(),
             Off,
         ),
-        ryo_symbols::factory::new(Off),
+        dictionaries.clone(),
         Off,
     );
-    LoadService::<BenchLoadEnv<I, _, _>>::new(
+    LoadService::<BenchLoadEnv<I, _>>::new(
         parse,
         build_lower(),
         prepare,
         TermsService,
-        ryo_symbols::factory::new(kit.clone()),
+        dictionaries,
         kit,
     )
 }
