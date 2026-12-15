@@ -306,7 +306,32 @@ where
             files: (self.files)(self.kit.clone()),
             context: (self.context)(self.kit.clone()),
         };
-        ryo_rust::factory::new(self.kit.clone(), project(), dictionaries, registrar)
+        let words = dictionaries.clone();
+        let trees = ryo_language::LanguageRegistration::<I>::trees(registrar);
+        let lookup = ryo_language::FileTrees::lookup(trees).clone();
+        let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+            instruments: self.kit.clone(),
+            project,
+            worker: move |observer: I| ryo_language::TextRoles {
+                dictionaries: words.clone(),
+                lookup: lookup.clone(),
+                cells: ryo_language::CellsService,
+                source: (),
+                diagnostics: (),
+                relations: ryo_language::ExpansionRoles {
+                    elements: ryo_language::ElementReadsService,
+                    decoded: ryo_language::DecodedService,
+                    symbols: ryo_language::SymbolTableService,
+                    names: ryo_language::NamesService,
+                    builders: ryo_language::BuildersService,
+                    expansion_marks: ryo_language::ExpansionMarksService,
+                    shapes: ryo_language::ShapesService,
+                    index: ryo_language::factory::new(observer).shapes(),
+                },
+            },
+        })
+        .registration();
+        ryo_rust::factory::new(self.kit.clone(), selected, dictionaries, registrar)
     }
 
     /// Bind the toml provider to this registry's selected policies.

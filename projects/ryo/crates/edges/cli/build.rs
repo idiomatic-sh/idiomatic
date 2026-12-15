@@ -134,6 +134,16 @@ fn registration(text: &mut String, provider: &Path, name: &str) -> std::fmt::Res
         "go" => "ryo_language::TermsService",
         "json" => "ryo_language::DecodedService",
         "markdown" => "ryo_language::TargetsService",
+        "rust" => "ryo_language::ExpansionRoles {
+                    elements: ryo_language::ElementReadsService,
+                    decoded: ryo_language::DecodedService,
+                    symbols: ryo_language::SymbolTableService,
+                    names: ryo_language::NamesService,
+                    builders: ryo_language::BuildersService,
+                    expansion_marks: ryo_language::ExpansionMarksService,
+                    shapes: ryo_language::ShapesService,
+                    index: ryo_language::factory::new(observer).shapes(),
+                }",
         "toml" => "()",
         "typescript" => "ryo_language::FlowRoles {
                     keys: ryo_language::KeysService,
@@ -165,10 +175,14 @@ fn registration(text: &mut String, provider: &Path, name: &str) -> std::fmt::Res
     let input = if relations.is_empty() {
         "project()"
     } else {
-        let kit = if name == "html" {
-            "observer.clone()"
-        } else {
-            "observer"
+        let source = match name {
+            "rust" => "()",
+            _ => "ryo_language::SourceTextService::owned(observer.clone())",
+        };
+        let diagnostics = match name {
+            "rust" => "()",
+            "html" => "ryo_language::DiagnosticRowsService::new(observer.clone(), words.clone())",
+            _ => "ryo_language::DiagnosticRowsService::new(observer, words.clone())",
         };
         writeln!(
             text,
@@ -182,8 +196,8 @@ fn registration(text: &mut String, provider: &Path, name: &str) -> std::fmt::Res
                 dictionaries: words.clone(),
                 lookup: lookup.clone(),
                 cells: ryo_language::CellsService,
-                source: ryo_language::SourceTextService::owned(observer.clone()),
-                diagnostics: ryo_language::DiagnosticRowsService::new({kit}, words.clone()),
+                source: {source},
+                diagnostics: {diagnostics},
                 relations: {relations},
             }},
         }})
