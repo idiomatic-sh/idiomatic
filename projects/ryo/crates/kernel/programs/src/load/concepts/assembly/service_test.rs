@@ -30,7 +30,7 @@ use ryo_relations::{
         HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
     },
     terms::interface::{Term, Terms},
-    terms::types::{AbsenceCause, DeclaredTerm, Symbol, WordBlock},
+    terms::types::{AbsenceCause, DeclaredTerm, Symbol},
 };
 use ryo_ryoql::{
     Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
@@ -64,12 +64,6 @@ impl Terms for SampleTerms {
             text: NameText::from(text),
         };
         [term(1_u32, "declared-alpha"), term(2_u32, "declared-beta")].into_iter()
-    }
-    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
-        TermsService.words_of(block)
-    }
-    fn owner_of(&self, block: WordBlock) -> NameText<'static> {
-        TermsService.owner_of(block)
     }
     fn reason_name(&self, cause: AbsenceCause) -> NameText<'static> {
         TermsService.reason_name(cause)

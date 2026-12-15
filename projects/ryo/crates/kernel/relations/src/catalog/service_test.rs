@@ -522,11 +522,10 @@ fn new_catalog_relations_expose_expected_metadata_and_columns() {
 #[test]
 fn bound_sources_keep_scope_tree_strategy_and_misses_distinct() {
     use super::interface::ResolveCatalog as _;
-    use super::service::CatalogReader;
     use super::types::{RelationShape, SourceLookup};
     use crate::description::types::HostKind;
     let kit = instrumentation::recording::Recorder::default();
-    let sources = CatalogReader::new(CatalogService, kit.clone());
+    let sources = crate::factory::new(kit.clone());
     assert_eq!(
         sources.resolve("syntax-child".into()),
         SourceLookup::Found(RelationShape {
@@ -559,4 +558,106 @@ fn bound_sources_keep_scope_tree_strategy_and_misses_distinct() {
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points.len(), 1);
     assert_eq!(points["relations.catalog.resolve"].calls, 3);
+}
+
+#[test]
+fn each_bound_reader_uses_the_selected_query_recorder() {
+    use super::interface::{CatalogServicePort as _, ResolveCatalog as _};
+    use super::types::{RelationShape, SourceLookup};
+    use crate::description::interface::DescriptionServicePort as _;
+    use crate::terms::interface::TermsServicePort as _;
+    use crate::terms::types::WordBlock;
+    use instrumentation::recording::Recorder;
+
+    let selected = Recorder::default();
+    let separate = Recorder::default();
+    let readers = crate::factory::new(selected.clone());
+    let other = crate::factory::new(separate.clone());
+    let catalog = &readers;
+    assert_eq!(
+        catalog.resolve("package-dependency".into()),
+        SourceLookup::Found(RelationShape {
+            relation: Relation::PackageDependency,
+            scope: RowScope::Project,
+            reading: TreeReading::Filled
+        })
+    );
+    assert_eq!(
+        other.resolve("unknown-schema".into()),
+        SourceLookup::Missing
+    );
+    let fields = catalog.declared_fields(Relation::PackageDependency);
+    let columns = readers
+        .description()
+        .describe(fields.iter().map(|&column| catalog.field(column)));
+    assert_eq!(columns[4].name.as_ref(), "kind");
+    let words = readers.terms().words_of(WordBlock::Dependency);
+    let reference = include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture");
+    assert!(
+        words.into_iter().map(<&str>::from).eq(reference
+            .lines()
+            .nth(4)
+            .expect("dependency vocabulary")
+            .split_ascii_whitespace())
+    );
+
+    let thread = &std::thread::current().id();
+    let selected_log = selected.snapshot().expect("all reader measurements closed");
+    let points = &selected_log.threads[thread].points;
+    assert_eq!(points.len(), 4);
+    for name in [
+        "relations.catalog.resolve",
+        "relations.description.columns",
+        "relations.terms.words",
+        "relations.words.dependency",
+    ] {
+        assert_eq!(points[name].calls, 1);
+    }
+    let separate_log = separate.snapshot().expect("independent lookup closed");
+    let other_points = &separate_log.threads[thread].points;
+    assert_eq!(other_points.len(), 1);
+    assert_eq!(other_points["relations.catalog.resolve"].calls, 1);
+}
+
+#[test]
+fn bound_readers_preserve_the_declared_vocabulary_and_owner() {
+    use instrumentation::Off;
+    check(&super::factory::new(
+        crate::description::factory::new(Off),
+        crate::terms::factory::new(Off),
+        Off,
+    ));
+}
+
+fn check(service: &impl super::interface::CatalogServicePort) {
+    use crate::catalog::types::{CatalogField, Column, DefinesColumn};
+    use crate::description::interface::DescriptionServicePort as _;
+    use crate::description::types::ColumnDescription;
+    use crate::terms::interface::TermsServicePort as _;
+    use crate::terms::types::{Vocabulary, WordBlock};
+    use ryo_table::table::types::{CellKind, ColumnName};
+
+    let kind = CatalogField {
+        column: Column::Defines(DefinesColumn::Kind),
+        name: "kind".into(),
+        kind: CellKind::Symbol,
+    };
+    let expected = vec![ColumnDescription {
+        name: ColumnName::from("kind".to_owned()),
+        kind: CellKind::Symbol,
+        words: Vocabulary::Closed(WordBlock::Declaration),
+    }];
+    let block = WordBlock::Declaration;
+    let owner = ryo_table::table::types::NameText::from("defines");
+    let declarations =
+        include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture")
+            .lines()
+            .next()
+            .expect("declaration words")
+            .split_ascii_whitespace()
+            .map(ryo_table::table::types::NameText::from)
+            .collect::<Vec<_>>();
+    assert_eq!(service.terms().words_of(block), declarations);
+    assert_eq!(service.description().describe([kind].into_iter()), expected);
+    assert_eq!(service.terms().owner_of(block), owner);
 }

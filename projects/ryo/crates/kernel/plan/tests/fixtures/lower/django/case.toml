@@ -439,6 +439,21 @@ point = "plan.logical"
 calls = 1
 counts = { rows_in = 2, rows_out = 231 }
 
+# Count each distinct built-in source once per linked root, plus each non-source
+# text argument for lookup only. The typing cases also read syntax-tree in the refusal.
+# (lookups, schemas) by root — LOG009 (126, 5), E902 (1, 1)
+[[points]]
+operation = "plan.judge"
+point = "relations.catalog.resolve"
+calls = 127
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "relations.description.columns"
+calls = 6
+counts = {}
+
 [[points]]
 operation = "plan.judge"
 point = "plan.expansion"
@@ -644,6 +659,18 @@ counts = {}
 
 [[points]]
 operation = "plan.typing"
+point = "relations.catalog.resolve"
+calls = 128
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "relations.description.columns"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "plan.typing"
 point = "plan.expansion"
 calls = 2
 counts = { rows_in = 2, rows_out = 238 }
@@ -706,6 +733,18 @@ calls = 3
 counts = {}
 
 # The isolated check uses the typing observation from the original judgment of these exact queries.
+[[points]]
+operation = "plan.typing.check"
+point = "relations.catalog.resolve"
+calls = 128
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "relations.description.columns"
+calls = 7
+counts = {}
+
 [[points]]
 operation = "plan.typing.check"
 point = "plan.typing"

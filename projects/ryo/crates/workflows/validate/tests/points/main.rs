@@ -29,7 +29,7 @@ use ryo_plan::{
     lower::types::{LowerRequest, Plan, StepNodes, WorkerRule},
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService,
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
 };
 use ryo_ryoql::ryo_ql_syntax::types::RyoQlQuery;
@@ -353,9 +353,7 @@ fn point_lower() -> impl LowerServicePort {
             InnerOff,
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(InnerOff),
             ryo_plan::factory::new(InnerOff).sessions(),
         ))
         .typing(),

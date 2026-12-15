@@ -403,6 +403,21 @@ point = "plan.logical"
 calls = 1
 counts = { rows_in = 2, rows_out = 197 }
 
+# Count each distinct built-in source once per linked root, plus each non-source
+# text argument for lookup only. The typing cases also read syntax-tree in the refusal.
+# (lookups, schemas) by root — oxc.bad-match-all-arg (98, 7), eslint.no-debugger (60, 2)
+[[points]]
+operation = "plan.judge"
+point = "relations.catalog.resolve"
+calls = 158
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "relations.description.columns"
+calls = 9
+counts = {}
+
 [[points]]
 operation = "plan.judge"
 point = "plan.expansion"
@@ -608,6 +623,18 @@ counts = {}
 
 [[points]]
 operation = "plan.typing"
+point = "relations.catalog.resolve"
+calls = 159
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "relations.description.columns"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "plan.typing"
 point = "plan.expansion"
 calls = 2
 counts = { rows_in = 2, rows_out = 215 }
@@ -670,6 +697,18 @@ calls = 3
 counts = {}
 
 # The isolated check uses the typing observation from the original judgment of these exact queries.
+[[points]]
+operation = "plan.typing.check"
+point = "relations.catalog.resolve"
+calls = 159
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "relations.description.columns"
+calls = 10
+counts = {}
+
 [[points]]
 operation = "plan.typing.check"
 point = "plan.typing"

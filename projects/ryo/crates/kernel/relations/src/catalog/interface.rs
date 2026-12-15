@@ -9,7 +9,7 @@ use crate::description::types::HostKind;
 
 /// What a query and a plan read of each relation: names, columns, kinds, form, scope and keys. Every call is total
 /// and answers from compile-time data on the unit service `CatalogService`; read once per relation per load or binding.
-pub trait Catalog: ResolveCatalog {
+pub trait Catalog {
     /// Every relation of the catalog, in declaration order.
     fn all(&self) -> &'static [Relation];
     /// The relation's name as rule text writes it.
@@ -183,4 +183,14 @@ where
 pub(crate) trait ColumnOrdinal {
     /// Erase the typed identity to its zero-based position.
     fn ordinal(self) -> ryo_table::table::schema::ColumnNumber;
+}
+
+/// Select the readers used to bind declared schemas and closed vocabulary.
+pub trait CatalogServicePort: Catalog + ResolveCatalog {
+    /// Describe the schema of a resolved source.
+    fn description(
+        &self,
+    ) -> impl crate::description::interface::DescriptionServicePort + Send + Sync + use<Self>;
+    /// Project closed vocabulary blocks for typed columns.
+    fn terms(&self) -> impl crate::terms::interface::TermsServicePort + Send + Sync + use<Self>;
 }

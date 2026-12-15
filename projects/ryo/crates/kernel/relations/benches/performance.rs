@@ -1,5 +1,6 @@
 //! Replay frozen Django inputs and measure the public per-element operations.
 mod suites;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use std::io::{self, Write as _};
 use std::process::{Command, Stdio};
 use suites::catalog::BASE_INPUTS;
@@ -113,19 +114,40 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     let schemas = ryo_replay::Capture::manifest(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/schemas/bind"),
     );
-    suite.run::<suites::catalog::ResolveReplay>(&schemas)?;
-    suite.run::<suites::description::ColumnsReplay>(&schemas)?;
+    suite.run_with::<suites::catalog::ResolveReplay, _>(&schemas, |kit| {
+        ryo_relations::factory::new(kit.at_point(suites::catalog::ResolveReplay::POINT))
+    })?;
+    suite.run_with::<suites::description::ColumnsReplay, _>(&schemas, |kit| {
+        let catalog =
+            ryo_relations::factory::new(kit.at_point(suites::description::ColumnsReplay::POINT));
+        let reader = catalog.description();
+        (catalog, reader)
+    })?;
     let vocabulary = ryo_replay::Capture::manifest(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/terms/closed-vocabularies"),
     );
-    suite.run::<suites::terms::DispatchReplay>(&vocabulary)?;
-    suite.run::<suites::terms::DeclarationReplay>(&vocabulary)?;
-    suite.run::<suites::terms::ParameterReplay>(&vocabulary)?;
-    suite.run::<suites::terms::ValueReplay>(&vocabulary)?;
-    suite.run::<suites::terms::MappingReplay>(&vocabulary)?;
-    suite.run::<suites::terms::DependencyReplay>(&vocabulary)?;
-    suite.run::<suites::terms::OriginReplay>(&vocabulary)?;
+    suite.run_with::<suites::terms::DispatchReplay, _>(&vocabulary, |kit| {
+        ryo_relations::factory::new(kit.at_point(suites::terms::DispatchReplay::POINT)).terms()
+    })?;
+    suite.run_with::<suites::terms::DeclarationReplay, _>(&vocabulary, |kit| {
+        ryo_relations::factory::new(kit.at_point(suites::terms::DeclarationReplay::POINT)).terms()
+    })?;
+    suite.run_with::<suites::terms::ParameterReplay, _>(&vocabulary, |kit| {
+        ryo_relations::factory::new(kit.at_point(suites::terms::ParameterReplay::POINT)).terms()
+    })?;
+    suite.run_with::<suites::terms::ValueReplay, _>(&vocabulary, |kit| {
+        ryo_relations::factory::new(kit.at_point(suites::terms::ValueReplay::POINT)).terms()
+    })?;
+    suite.run_with::<suites::terms::MappingReplay, _>(&vocabulary, |kit| {
+        ryo_relations::factory::new(kit.at_point(suites::terms::MappingReplay::POINT)).terms()
+    })?;
+    suite.run_with::<suites::terms::DependencyReplay, _>(&vocabulary, |kit| {
+        ryo_relations::factory::new(kit.at_point(suites::terms::DependencyReplay::POINT)).terms()
+    })?;
+    suite.run_with::<suites::terms::OriginReplay, _>(&vocabulary, |kit| {
+        ryo_relations::factory::new(kit.at_point(suites::terms::OriginReplay::POINT)).terms()
+    })?;
     suite.finish()
 }
 /// Use the dev runner's common parser to price the existing N/4N growth checks.

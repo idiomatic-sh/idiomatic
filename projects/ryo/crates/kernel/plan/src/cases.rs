@@ -16,14 +16,15 @@ use ryo_operators::{
 };
 use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService,
     catalog::interface::Catalog as _,
+    catalog::interface::CatalogServicePort as _,
     catalog::types::{NameRef, RelationLookup, RowScope, TreeReading},
     description::interface::Description as _,
     description::types::{
         HostedRelation, KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
     },
-    terms::interface::Terms as _,
+    terms::interface::TermsServicePort as _,
     terms::types::Vocabulary,
 };
 use ryo_ryoql::check::service::observation_binding_name_text;
@@ -242,9 +243,7 @@ where
             kit.clone(),
         ),
         typing: crate::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(kit.clone()),
             crate::factory::new(kit.clone()).sessions(),
         ))
         .typing(),
@@ -317,6 +316,9 @@ fn query_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
 
 /// Build a pre-resolved [`TypingState`] backed by the built-in catalog, descriptions, and terms.
 pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
+    let catalog = ryo_relations::factory::new(Off);
+    let description = catalog.description();
+    let terms = catalog.terms();
     let mut steps = Vec::with_capacity(query.hosted.len() + query.linked.steps.len());
     for host in &query.hosted {
         let fields = host
@@ -324,7 +326,7 @@ pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
             .iter()
             .map(|col| ColumnDescription {
                 name: ColumnName::from(col.name.as_ref().to_owned()),
-                kind: CatalogService.host_cell_kind(col.kind),
+                kind: catalog.host_cell_kind(col.kind),
                 words: Vocabulary::Open,
             })
             .collect();
@@ -342,33 +344,33 @@ pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
         if catalog_steps.contains_key(&key) {
             continue;
         }
-        let RelationLookup::Found(rel) = CatalogService.relation_named(name) else {
+        let RelationLookup::Found(rel) = catalog.relation_named(name) else {
             continue;
         };
-        let fields: Vec<ColumnDescription> = CatalogService
+        let fields: Vec<ColumnDescription> = catalog
             .columns(rel)
             .iter()
             .map(|&col| {
-                let col_name: &str = CatalogService.column_name(col).into();
-                let words = DescriptionService.vocabulary_of(col);
+                let col_name: &str = catalog.column_name(col).into();
+                let words = description.vocabulary_of(col);
                 if let Vocabulary::Closed(block) = words {
                     let _entry = closed_words.entry(block).or_insert_with(|| ClosedWordSet {
-                        owner: TermsService.owner_of(block),
-                        words: TermsService.words_of(block),
+                        owner: terms.owner_of(block),
+                        words: terms.words_of(block),
                     });
                 }
                 ColumnDescription {
                     name: ColumnName::from(col_name.to_owned()),
-                    kind: CatalogService.kind(col),
+                    kind: catalog.kind(col),
                     words,
                 }
             })
             .collect();
-        let scope = match CatalogService.scope_of(rel) {
+        let scope = match catalog.scope_of(rel) {
             RowScope::File => StepScope::PerFile,
             RowScope::Project => StepScope::CrossFile,
         };
-        let native_edges = if CatalogService.tree_reading(rel) == TreeReading::Edges {
+        let native_edges = if catalog.tree_reading(rel) == TreeReading::Edges {
             NativeEdges::Native
         } else {
             NativeEdges::Other

@@ -44,8 +44,8 @@ use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as 
 use ryo_query::outbound::scheduler::factory::rayon as rayon_scheduler;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService, catalog::interface::Catalog as _,
-    catalog::types::Relation, cells::types::FileId, description::types::RelationName,
+    CatalogService, DescriptionService, catalog::interface::Catalog as _, catalog::types::Relation,
+    cells::types::FileId, description::types::RelationName,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -122,9 +122,7 @@ fn build_spread_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
             InnerOff,
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(InnerOff),
             ryo_plan::factory::new(InnerOff).sessions(),
         ))
         .typing(),

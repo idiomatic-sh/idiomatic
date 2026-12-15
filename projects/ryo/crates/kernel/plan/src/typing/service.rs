@@ -13,12 +13,12 @@ use instrumentation::{Instruments as _, MeasurementCount};
 use ryo_operators::StepScope;
 use ryo_relations::catalog::interface::ResolveCatalog;
 use ryo_relations::catalog::types::SourceLookup;
-use ryo_relations::description::interface::DescribeColumns;
+use ryo_relations::description::interface::DescriptionServicePort;
 use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::{
     catalog::types::{NameRef, RowScope, TreeReading},
     description::types::RelationName,
-    terms::interface::Terms,
+    terms::interface::TermsServicePort,
     terms::types::{Vocabulary, WordBlock},
 };
 use ryo_ryoql::check::service::observation_binding_name_text;
@@ -102,8 +102,8 @@ pub(super) struct TypingService<C, D, T, S> {
 impl<C, D, T, S> TypingService<C, D, T, S>
 where
     C: ResolveCatalog,
-    D: DescribeColumns,
-    T: Terms,
+    D: DescriptionServicePort,
+    T: TermsServicePort,
     S: TypingSessionsServicePort,
 {
     /// Construct the typing service with its collaborators and measuring adapter.
@@ -202,8 +202,8 @@ where
 impl<C, D, T, S> TypingServicePort for TypingService<C, D, T, S>
 where
     C: ResolveCatalog + Send + Sync,
-    D: DescribeColumns + Send + Sync,
-    T: Terms + Send + Sync,
+    D: DescriptionServicePort + Send + Sync,
+    T: TermsServicePort + Send + Sync,
     S: TypingSessionsServicePort,
 {
     fn check(&self, query: &CheckedQuery) -> Result<TypedQuery, Box<LocatedFault>> {

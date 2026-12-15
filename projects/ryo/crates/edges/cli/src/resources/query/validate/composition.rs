@@ -9,10 +9,7 @@ use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_relations::catalog::service::CatalogReader;
-use ryo_relations::description::service::DescriptionReader;
-use ryo_relations::terms::service::VocabularyReader;
-use ryo_relations::{CatalogService, DescriptionService};
+use ryo_relations::CatalogService;
 use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::ryo_ql_syntax::service::RyoQlSyntaxEnv;
 use ryo_ryoql::{CheckService, RyoQlSyntaxService};
@@ -147,9 +144,7 @@ where
             kit.clone(),
         ),
         typing: ryo_plan::factory::new((
-            CatalogReader::new(CatalogService, kit.clone()),
-            DescriptionReader::new(DescriptionService, kit.clone()),
-            VocabularyReader::new(kit.clone()),
+            ryo_relations::factory::new(kit.clone()),
             ryo_plan::factory::new(kit.clone()).sessions(),
         ))
         .typing(),

@@ -46,7 +46,7 @@ use ryo_programs::{
     RuleCoverage, programs,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService, DescriptionService,
     catalog::interface::Catalog as _,
     catalog::types::Relation,
     cells::types::FileId,
@@ -377,9 +377,7 @@ fn build_test_lower(rec: &Recorder) -> impl ryo_plan::lower::interface::LowerSer
             rec.clone(),
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(rec.clone()),
             ryo_plan::factory::new(rec.clone()).sessions(),
         ))
         .typing(),

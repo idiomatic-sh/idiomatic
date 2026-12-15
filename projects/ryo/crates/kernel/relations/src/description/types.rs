@@ -187,7 +187,7 @@ impl AsRef<str> for RelationName {
 }
 
 /// An owned column declaration with its vocabulary.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ColumnDescription {
     /// Column name.
     pub name: ryo_table::table::types::ColumnName,

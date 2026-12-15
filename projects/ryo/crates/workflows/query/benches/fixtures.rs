@@ -7,7 +7,7 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_query::outbound::session_report::types::RoundTally;
-use ryo_relations::{CatalogService, DescriptionService, TermsService};
+use ryo_relations::{CatalogService, TermsService};
 use ryo_replay::{Capture, ReplayError};
 use ryo_ryoql::ryo_ql_syntax::service::{RyoQlSyntaxEnv, RyoQlSyntaxService};
 use serde::Deserialize;
@@ -123,9 +123,7 @@ pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePo
                 InnerOff,
             ),
             typing: ryo_plan::factory::new((
-                CatalogService,
-                DescriptionService,
-                TermsService,
+                ryo_relations::factory::new(InnerOff),
                 ryo_plan::factory::new(InnerOff).sessions(),
             ))
             .typing(),

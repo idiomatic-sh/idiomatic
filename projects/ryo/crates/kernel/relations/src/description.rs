@@ -1,7 +1,8 @@
 //! Relation declarations, provenance and hosted names.
 
+pub(crate) mod factory;
 pub mod interface;
-pub mod service;
+pub(crate) mod service;
 pub mod types;
 
 #[cfg(test)]

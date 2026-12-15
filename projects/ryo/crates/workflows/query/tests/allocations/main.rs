@@ -65,7 +65,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 
 use ryo_language::FileTrees;
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService, DescriptionService,
     catalog::types::Relation,
     description::types::{KindVocabularies, RelationName},
 };
@@ -463,9 +463,7 @@ fn build_alloc_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
             AllocOff,
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(AllocOff),
             ryo_plan::factory::new(AllocOff).sessions(),
         ))
         .typing(),

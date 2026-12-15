@@ -78,7 +78,7 @@ use ryo_programs::{
     HostSlicing, InputSource, InventoryNeed, LayoutUse, LoadEntry, Programs, RuleReads, TreeNeed,
 };
 use ryo_relations::{
-    CatalogService, CellsService, DescriptionService, TermsService,
+    CatalogService, CellsService, DescriptionService,
     catalog::interface::Catalog as _,
     catalog::types::{Expansions, Relation},
     cells::interface::Cells as _,
@@ -761,9 +761,7 @@ fn lower_service(instruments: Off) -> impl ryo_plan::lower::interface::LowerServ
             instruments,
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(instruments),
             ryo_plan::factory::new(instruments).sessions(),
         ))
         .typing(),

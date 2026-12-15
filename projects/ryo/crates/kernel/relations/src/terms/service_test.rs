@@ -1,7 +1,7 @@
 //! Terms regression cases.
 use crate::{
     TermsService,
-    terms::interface::Terms as _,
+    terms::interface::{Terms as _, TermsServicePort},
     terms::types::{
         AbsenceCause, DeclarationKind, DependencyKind, MappingKind, ParameterKind, SymbolMeaning,
         ValueKind, Wordness,
@@ -150,7 +150,7 @@ fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
 fn typing_and_stateless_vocabularies_agree_at_every_wire_ordinal() {
     use crate::terms::types::WordBlock;
     let kit = instrumentation::recording::Recorder::default();
-    let reader = crate::factory::new(kit.clone());
+    let reader = super::factory::new(kit.clone());
     let input = include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture");
     let blocks = [
         WordBlock::Declaration,
@@ -161,13 +161,28 @@ fn typing_and_stateless_vocabularies_agree_at_every_wire_ordinal() {
         WordBlock::Origin,
     ];
     assert_eq!(input.lines().count(), blocks.len());
-    for (block, words) in blocks.into_iter().zip(input.lines()) {
+    let starts = [
+        0xffff_0000_u32,
+        0xffff_0100,
+        0xffff_0200,
+        0xffff_0300,
+        0xffff_0400,
+        0xffff_0600,
+    ];
+    for ((block, words), start) in blocks.into_iter().zip(input.lines()).zip(starts) {
         let expected = words
             .split_ascii_whitespace()
             .map(ryo_table::table::types::NameText::from)
             .collect::<Vec<_>>();
         assert_eq!(reader.words_of(block), expected);
-        assert_eq!(TermsService.words_of(block), expected);
+        for (ordinal, word) in expected.into_iter().enumerate() {
+            let symbol = (start + u32::try_from(ordinal).expect("finite vocabulary")).into();
+            assert_eq!(
+                TermsService.symbol_meaning(symbol),
+                SymbolMeaning::Word(word)
+            );
+            assert_eq!(reader.symbol_meaning(symbol), SymbolMeaning::Word(word));
+        }
     }
     assert_eq!(
         reader.words_of(WordBlock::Unknown),
@@ -225,7 +240,8 @@ impl instrumentation::Instruments for AttributedWords {
 #[test]
 fn each_projection_records_its_own_member_and_point() {
     use crate::terms::types::WordBlock;
-    for (block, member, point) in [
+    let expected = include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture");
+    for ((block, member, point), words) in [
         (
             WordBlock::Declaration,
             "declaration_kind",
@@ -252,18 +268,45 @@ fn each_projection_records_its_own_member_and_point() {
             "dependency_origin",
             "relations.words.origin",
         ),
-    ] {
+    ]
+    .into_iter()
+    .zip(expected.lines())
+    {
         let recorder = instrumentation::recording::Recorder::default();
-        let reader = crate::factory::new(AttributedWords {
+        let reader = super::factory::new(AttributedWords {
             point,
             member,
             recorder: recorder.clone(),
         });
-        assert_eq!(reader.words_of(block), TermsService.words_of(block));
+        assert_eq!(
+            reader.words_of(block),
+            words
+                .split_ascii_whitespace()
+                .map(ryo_table::table::types::NameText::from)
+                .collect::<Vec<_>>()
+        );
         let snapshot = recorder.snapshot().expect("closed vocabulary spans");
         let points = &snapshot.threads[&std::thread::current().id()].points;
         assert_eq!(points.len(), 2);
         assert_eq!(points["relations.terms.words"].calls, 1);
         assert_eq!(points[point].calls, 1);
     }
+}
+
+#[test]
+fn projected_words_preserve_the_owner_and_the_whole_block() {
+    check(&super::factory::new(instrumentation::Off));
+}
+fn check(service: &impl TermsServicePort) {
+    use crate::terms::types::WordBlock;
+    let input = include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture");
+    let expected = input
+        .lines()
+        .next()
+        .expect("declaration words")
+        .split_ascii_whitespace()
+        .map(ryo_table::table::types::NameText::from)
+        .collect::<Vec<_>>();
+    assert_eq!(service.words_of(WordBlock::Declaration), expected);
+    assert_eq!(service.owner_of(WordBlock::Declaration), "defines".into());
 }

@@ -246,11 +246,14 @@ emit walk subject \"file\" key(\"pos\");";
 #[test]
 fn typing_service_accepts_a_query_with_select_and_call() {
     use instrumentation::Off;
-    use ryo_relations::{CatalogService, DescriptionService, TermsService};
+    use ryo_relations::catalog::interface::CatalogServicePort as _;
+    let catalog = ryo_relations::factory::new(Off);
+    let description = catalog.description();
+    let terms = catalog.terms();
     check(&super::factory::new(
-        CatalogService,
-        DescriptionService,
-        TermsService,
+        catalog,
+        description,
+        terms,
         crate::factory::new(Off).sessions(),
     ));
 }

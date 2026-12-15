@@ -85,17 +85,17 @@ fn host_columns_and_language_vocabularies_keep_the_declared_spellings() {
 
 #[test]
 fn bound_description_preserves_order_types_and_both_dependency_blocks() {
-    use super::interface::DescribeColumns as _;
-    use super::service::DescriptionReader;
-    use crate::catalog::interface::ResolveCatalog as _;
+    use super::interface::DescriptionServicePort as _;
+    use crate::catalog::interface::{CatalogServicePort as _, ResolveCatalog as _};
     use ryo_table::table::types::CellKind;
     let kit = instrumentation::recording::Recorder::default();
-    let reader = DescriptionReader::new(DescriptionService, kit.clone());
+    let catalog = crate::factory::new(kit.clone());
+    let reader = catalog.description();
     let columns = reader.describe(
-        CatalogService
+        catalog
             .declared_fields(Relation::PackageDependency)
             .iter()
-            .map(|&column| CatalogService.field(column)),
+            .map(|&column| catalog.field(column)),
     );
     assert_eq!(columns.len(), 16);
     assert_eq!(
@@ -144,4 +144,38 @@ fn bound_description_preserves_order_types_and_both_dependency_blocks() {
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points.len(), 1);
     assert_eq!(points["relations.description.columns"].calls, 1);
+}
+
+#[test]
+fn the_projection_distinguishes_closed_and_open_columns() {
+    check(&super::factory::new(instrumentation::Off));
+}
+
+fn check(service: &impl super::interface::DescriptionServicePort) {
+    use super::types::ColumnDescription;
+    use crate::catalog::types::{CatalogField, DefinesColumn};
+    use ryo_table::table::types::{CellKind, ColumnName};
+    let kind = CatalogField {
+        column: Column::Defines(DefinesColumn::Kind),
+        name: "kind".into(),
+        kind: CellKind::Symbol,
+    };
+    let id = CatalogField {
+        column: Column::Defines(DefinesColumn::Id),
+        name: "id".into(),
+        kind: CellKind::Node,
+    };
+    let expected = vec![
+        ColumnDescription {
+            name: ColumnName::from("kind".to_owned()),
+            kind: CellKind::Symbol,
+            words: Vocabulary::Closed(WordBlock::Declaration),
+        },
+        ColumnDescription {
+            name: ColumnName::from("id".to_owned()),
+            kind: CellKind::Node,
+            words: Vocabulary::Open,
+        },
+    ];
+    assert_eq!(service.describe([kind, id].into_iter()), expected);
 }

@@ -1,9 +1,10 @@
 //! Stable term numbers and names.
 
+use super::interface::TermsServicePort;
+use super::interface::{Term, Terms};
 use crate::terms::collections::vocabularies::interface::{
     CollectWords, VocabulariesItem, VocabularyPoint, VocabularyProjectionServicePort,
 };
-use crate::terms::interface::{Term, Terms};
 use crate::terms::types::{
     AbsenceCause, DeclarationKind, DeclaredTerm, DependencyKind, DependencyOrigin, MappingKind,
     ParameterKind, Symbol, SymbolMeaning, UnknownReason, ValueKind, WordBlock, Wordness,
@@ -14,6 +15,7 @@ use super::constants::{
     NO_SUCH_CONSTRUCT, NOT_A_DOCUMENT, NOT_A_KEYED_DOCUMENT, NOT_CODE, NOT_YET_READ, ORIGIN_OWNER,
     PARAMETER_OWNER, TERM_BASE, UNKNOWN_OWNER, VALUE_OWNER,
 };
+
 use ryo_table::table::types::NameText;
 /// Resolves each closed term to its declared text and number.
 #[derive(Clone, Copy, Debug, Default)]
@@ -41,7 +43,10 @@ where
 {
     (u32::from(start_of(T::BLOCK)) + u32::from(term.number())).into()
 }
-impl Terms for TermsService {
+impl<R> Terms for R
+where
+    for<'a> &'a R: VocabularyProjectionServicePort,
+{
     fn term_symbol<T>(&self, term: T) -> Symbol
     where
         T: Term,
@@ -99,32 +104,6 @@ impl Terms for TermsService {
             .chain(DependencyKind::iter().map(declared))
             .chain(DependencyOrigin::iter().map(declared))
     }
-    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
-        match block {
-            WordBlock::Declaration => {
-                CollectWords::<DeclarationKind>::vocabulary(self).ordered_words()
-            }
-            WordBlock::Parameter => CollectWords::<ParameterKind>::vocabulary(self).ordered_words(),
-            WordBlock::Value => CollectWords::<ValueKind>::vocabulary(self).ordered_words(),
-            WordBlock::Mapping => CollectWords::<MappingKind>::vocabulary(self).ordered_words(),
-            WordBlock::Dependency => {
-                CollectWords::<DependencyKind>::vocabulary(self).ordered_words()
-            }
-            WordBlock::Origin => CollectWords::<DependencyOrigin>::vocabulary(self).ordered_words(),
-            WordBlock::Unknown => Vec::new(),
-        }
-    }
-    fn owner_of(&self, block: WordBlock) -> NameText<'static> {
-        match block {
-            WordBlock::Declaration => DECLARATION_OWNER,
-            WordBlock::Parameter => PARAMETER_OWNER,
-            WordBlock::Value => VALUE_OWNER,
-            WordBlock::Mapping => MAPPING_OWNER,
-            WordBlock::Dependency => DEPENDENCY_OWNER,
-            WordBlock::Unknown => UNKNOWN_OWNER,
-            WordBlock::Origin => ORIGIN_OWNER,
-        }
-    }
     fn reason_name(&self, cause: AbsenceCause) -> NameText<'static> {
         match cause {
             AbsenceCause::NoSuchConstruct => NO_SUCH_CONSTRUCT,
@@ -144,14 +123,14 @@ impl From<VocabularyPoint> for instrumentation::PointName {
 
 /// Read closed vocabularies during typing using the query worker's measurement adapter.
 #[derive(Debug, Clone, Copy)]
-pub struct VocabularyReader<I> {
+pub(super) struct VocabularyReader<I> {
     /// The worker's kit, shared only with this owner’s vocabulary implementations.
     instruments: I,
 }
 
 impl<I: instrumentation::Instruments> VocabularyReader<I> {
     /// Bind the query worker's instruments.
-    pub const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
@@ -176,30 +155,9 @@ impl<I: instrumentation::Instruments> VocabularyProjectionServicePort for &Vocab
     }
 }
 
-impl<I: instrumentation::Instruments> Terms for VocabularyReader<I> {
-    fn term_symbol<T>(&self, term: T) -> Symbol
-    where
-        T: Term,
-    {
-        term_symbol(term)
-    }
-    fn unknown_symbol(&self, reason: UnknownReason) -> Symbol {
-        TermsService.unknown_symbol(reason)
-    }
-    fn symbol_meaning(&self, symbol: Symbol) -> SymbolMeaning {
-        TermsService.symbol_meaning(symbol)
-    }
-    fn is_term(&self, symbol: Symbol) -> Wordness {
-        TermsService.is_term(symbol)
-    }
-    fn declared_terms(&self) -> impl Iterator<Item = DeclaredTerm> {
-        TermsService.declared_terms()
-    }
+impl<I: instrumentation::Instruments> TermsServicePort for VocabularyReader<I> {
     fn owner_of(&self, block: WordBlock) -> NameText<'static> {
-        TermsService.owner_of(block)
-    }
-    fn reason_name(&self, cause: AbsenceCause) -> NameText<'static> {
-        TermsService.reason_name(cause)
+        vocabulary_owner(block)
     }
     fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
         if block == WordBlock::Unknown {
@@ -223,5 +181,18 @@ impl<I: instrumentation::Instruments> Terms for VocabularyReader<I> {
                 }
                 WordBlock::Unknown => Vec::new(),
             })
+    }
+}
+
+/// The schema label belonging to this block.
+const fn vocabulary_owner(block: WordBlock) -> NameText<'static> {
+    match block {
+        WordBlock::Declaration => DECLARATION_OWNER,
+        WordBlock::Parameter => PARAMETER_OWNER,
+        WordBlock::Value => VALUE_OWNER,
+        WordBlock::Mapping => MAPPING_OWNER,
+        WordBlock::Dependency => DEPENDENCY_OWNER,
+        WordBlock::Unknown => UNKNOWN_OWNER,
+        WordBlock::Origin => ORIGIN_OWNER,
     }
 }

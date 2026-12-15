@@ -70,7 +70,7 @@ use ryo_programs::{
     LoadedRules, RuleCoverage, programs,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService, DescriptionService,
     catalog::types::Relation,
     description::types::{KindVocabularies, RelationName},
 };
@@ -471,9 +471,7 @@ fn build_rows_lower(
         },
         kind_check: ryo_plan::KindCheckService::new(CatalogService, compare.clone(), rec.clone()),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(rec.clone()),
             ryo_plan::factory::new(rec.clone()).sessions(),
         ))
         .typing(),

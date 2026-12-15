@@ -17,7 +17,7 @@ use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
     lower::interface::LowerServicePort as _, lower::types::LowerParts, lower::types::LowerRequest,
 };
-use ryo_relations::{CatalogService, DescriptionService, TermsService};
+use ryo_relations::CatalogService;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::hint::black_box;
 use std::marker::PhantomData;
@@ -115,9 +115,7 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
             Off,
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(Off),
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),

@@ -8,8 +8,6 @@ use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsServic
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::inbound::use_cases::rows::types::RowsEnv;
 use ryo_query::inbound::use_cases::rows::types::RowsPorts;
-use ryo_relations::catalog::service::CatalogReader;
-use ryo_relations::description::service::DescriptionReader;
 use std::sync::Arc;
 
 use instrumentation::Instruments;
@@ -39,7 +37,6 @@ use ryo_query::{
     RequestHosts, RowsError, SchedulerOutboundPort, SessionReportOutboundPort, SkippedDirectories,
     WorkerCount, WorkersAsked,
 };
-use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService, description::types::RelationName,
 };
@@ -680,9 +677,7 @@ where
                 kit.clone(),
             ),
             typing: ryo_plan::factory::new((
-                CatalogReader::new(CatalogService, kit.clone()),
-                DescriptionReader::new(DescriptionService, kit.clone()),
-                VocabularyReader::new(kit.clone()),
+                ryo_relations::factory::new(kit.clone()),
                 ryo_plan::factory::new(kit.clone()).sessions(),
             ))
             .typing(),

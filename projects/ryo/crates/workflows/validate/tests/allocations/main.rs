@@ -24,7 +24,7 @@ use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService,
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
 };
 use ryo_ryoql::ryo_ql_syntax::types::RyoQlQuery;
@@ -268,9 +268,7 @@ fn build_alloc_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
             AllocOff,
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(AllocOff),
             ryo_plan::factory::new(AllocOff).sessions(),
         ))
         .typing(),

@@ -31,7 +31,7 @@ use ryo_plan::lower::types::{JudgedQuery, PlanLoweringError, UnknownKind};
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_relations::description::types::RelationName;
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService,
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
 };
 use ryo_ryoql::check::errors::CheckError;
@@ -183,9 +183,7 @@ fn bdd_lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
             BddInstruments,
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(BddInstruments),
             ryo_plan::factory::new(BddInstruments).sessions(),
         ))
         .typing(),

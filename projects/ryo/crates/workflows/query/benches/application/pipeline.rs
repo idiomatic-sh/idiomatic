@@ -66,8 +66,8 @@ use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort;
 use ryo_query::outbound::session_report::factory::off as off_report;
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService, catalog::types::Relation,
-    cells::service::RowEncoder, description::types::RelationName, form::service::FormService,
+    CatalogService, DescriptionService, catalog::types::Relation, cells::service::RowEncoder,
+    description::types::RelationName, form::service::FormService,
     row_writer::service::RowWriterService,
 };
 use ryo_replay::{
@@ -615,9 +615,7 @@ fn admit_replay_rules(
         },
         kind_check: KindCheckService::new(CatalogService, compare, InnerOff),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(InnerOff),
             ryo_plan::factory::new(InnerOff).sessions(),
         ))
         .typing(),

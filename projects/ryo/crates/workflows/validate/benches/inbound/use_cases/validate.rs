@@ -16,7 +16,7 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService,
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName},
 };
 use ryo_replay::{
@@ -163,9 +163,7 @@ pub(crate) fn lower_service() -> impl ryo_plan::lower::interface::LowerServicePo
             Off,
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(Off),
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),

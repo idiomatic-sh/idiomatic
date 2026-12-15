@@ -14,7 +14,7 @@ use ryo_plan::{
     lower::types::{JudgedQuery, PlanLoweringError, UnknownKind, WrittenText},
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService,
     catalog::interface::Catalog as _,
     catalog::types::{NameRef, RelationLookup},
     description::types::{KindVocabularies, KindWord},
@@ -93,9 +93,7 @@ pub(crate) fn real_lower_service() -> impl ryo_plan::lower::interface::LowerServ
             NoopInstruments,
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(NoopInstruments),
             ryo_plan::factory::new(NoopInstruments).sessions(),
         ))
         .typing(),

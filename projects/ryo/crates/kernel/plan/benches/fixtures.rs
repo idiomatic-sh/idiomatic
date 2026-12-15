@@ -14,7 +14,7 @@ use ryo_plan::{
     OperatorsService, ParseArguments as _, ParseCaptures as _, ParsersService, ReadArguments as _,
     TextOpsService, lower::types::PlanLoweringError,
 };
-use ryo_relations::{CatalogService, DescriptionService, TermsService};
+use ryo_relations::CatalogService;
 use ryo_replay::RecordingKit;
 use ryo_replay::ReplayError;
 use ryo_ryoql::Argument;
@@ -147,9 +147,7 @@ where
             kit.clone(),
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(kit.clone()),
             ryo_plan::factory::new(kit.clone()).sessions(),
         ))
         .typing(),

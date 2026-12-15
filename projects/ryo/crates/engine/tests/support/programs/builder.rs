@@ -27,7 +27,7 @@ use ryo_programs::{
     Programs, RelationSupply, RuleCoverage, Supply,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService,
     catalog::interface::Catalog as _,
     catalog::types::{FactForm, Relation},
     description::types::{KindVocabulary, KindWord, LanguageName, RelationName},
@@ -116,9 +116,7 @@ where
             instruments.clone(),
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(instruments.clone()),
             ryo_plan::factory::new(instruments.clone()).sessions(),
         ))
         .typing(),

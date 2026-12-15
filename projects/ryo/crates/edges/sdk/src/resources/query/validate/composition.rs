@@ -13,10 +13,7 @@ use ryo_operators::{
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
-use ryo_relations::catalog::service::CatalogReader;
-use ryo_relations::description::service::DescriptionReader;
-use ryo_relations::terms::service::VocabularyReader;
-use ryo_relations::{CatalogService, DescriptionService};
+use ryo_relations::CatalogService;
 use ryo_ryoql::{CheckEnv, CheckService, RyoQlSyntaxEnv, RyoQlSyntaxService};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use std::sync::Arc;
@@ -160,9 +157,7 @@ where
             kit.clone(),
         ),
         typing: ryo_plan::factory::new((
-            CatalogReader::new(CatalogService, kit.clone()),
-            DescriptionReader::new(DescriptionService, kit.clone()),
-            VocabularyReader::new(kit.clone()),
+            ryo_relations::factory::new(kit.clone()),
             ryo_plan::factory::new(kit.clone()).sessions(),
         ))
         .typing(),

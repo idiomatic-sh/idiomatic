@@ -101,7 +101,12 @@ fn all_declared_words_round_trip_through_their_original_blocks() {
         T: Term + IntoEnumIterator,
         &'static str: From<T>,
     {
-        let mut spellings = TermsService.words_of(T::BLOCK).into_iter();
+        use ryo_relations::catalog::interface::CatalogServicePort as _;
+        use ryo_relations::terms::interface::TermsServicePort as _;
+        let mut spellings = ryo_relations::factory::new(instrumentation::Off)
+            .terms()
+            .words_of(T::BLOCK)
+            .into_iter();
         for (offset, word) in T::iter().enumerate() {
             let ordinal = u32::try_from(offset).expect("a closed vocabulary fits its wire block");
             let expected_symbol = (base + ordinal).into();
