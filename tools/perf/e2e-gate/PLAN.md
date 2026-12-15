@@ -27,6 +27,12 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Store contract checks.** Built on [#1035](https://github.com/idiomatic-sh/idiomatic/pull/1035). Verify full answer entries and independent location, word and release results. Compare packing with a wrapped fixture and separately with worker-produced data. The public AnswerLocation value now derives Eq and PartialEq. The private located answer also supports equality. Opus review caught an ambiguous fixture. Its origin is now 1 and its words are 3, 2 and 3. The suite rejected substituting the origin for a stored word, mutating each of word, line or column and dropping a table without invoking release.
+
+**Local evidence.** The first pass ran 169 table and store tests, 17 doctests and 80 replay captures with wrong-answer controls. The revised fixture passed all 71 store tests, formatting and strict Clippy. The focused checker reported 26 store service findings, down from 33 on that baseline. Keep these separate from the integrated workspace count. The remaining checks include owned outputs, forwarded readers and terminal operations. Remote checks are pending.
+
+**Timing investigation on the next worker branch.** The 100/400-rule preparation check reported wall times of 1.61 and 18.66 ms and thread CPU of 1.61 and 6.66 ms. The 8× wall limit failed while other work was running. The isolated rerun passed at 2.49 and 12.75 ms. A second normal run passed all 669 operator unit tests at 1.67 and 6.71 ms for that check. Retain the threshold. Check repeatability on a quiet runner before drawing a performance conclusion.
+
 **Tree worker verification.** The integrated scan at `ff2ae3e7b` confirmed that [#1034](https://github.com/idiomatic-sh/idiomatic/pull/1034) removed 11 findings with no additions. It left 10,023 active. The table now records `e96ae25f6`, with 10,007 active and 30 suppressed across 21 crates with remaining work. Tree is clean. The tree changes removed 31 findings and added 15, including renamed language-side diagnostics. Existing TypeScript helper selection still needs migration.
 
 **Breaking API change.** Language clients using `ryo_language::TreesService` must use `ryo_language::LosslessTreesService`. This distinguishes the author helper from the kernel worker implementation. Workspace users were updated. The language trait and kernel worker contract remain unchanged.
