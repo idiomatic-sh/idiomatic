@@ -189,6 +189,11 @@ pub(crate) fn bind(
 > + Clone
 + Send {
     let instruments = kit.clone();
+    let inspect_kit = kit.clone();
+    let inspect = move |block: &packed_table::types::PackedTable| {
+        tables::concepts::packed_reader::factory::new(block, &inspect_kit)
+    };
+    let worker_reader = inspect.clone();
     tables::factory::new(
         move |share: ryo_table::tables::types::WorkerShare| {
             let guard = pool.share(share);
@@ -213,12 +218,7 @@ pub(crate) fn bind(
             let writers = worker_writer::factory::new(Rc::clone(&context), kit.clone());
             let distinct = distinct::factory::new(Rc::clone(&context), keys.clone(), kit.clone());
             let encoder = packed_words::factory::new(kit.clone());
-            let inspect_kit = kit.clone();
-            let receiver = packed_table::factory::new(
-                rooms,
-                move |block| tables::concepts::packed_reader::factory::new(block, &inspect_kit),
-                kit.clone(),
-            );
+            let receiver = packed_table::factory::new(rooms, worker_reader.clone(), kit.clone());
             let answer_kit = kit.clone();
             let answers = answer_rows::factory::new(
                 move |shape, capacity| {
@@ -254,6 +254,7 @@ pub(crate) fn bind(
                 guard,
             )
         },
+        inspect,
         instruments,
     )
 }
