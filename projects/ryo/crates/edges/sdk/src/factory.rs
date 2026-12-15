@@ -33,8 +33,8 @@ use core::marker::PhantomData;
 use instrumentation::Instruments;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    ClausesService, CrossFileParts, CrossFileService, ExactService, ScanParts, ScanService,
-    ScreenParts, ScreenServicePort, ScreeningPassService, WitnessRunService,
+    CrossFileParts, CrossFileService, ExactService, ScanParts, ScanService, ScreenParts,
+    ScreenServicePort, ScreeningPassService,
 };
 use ryo_language::{
     FilePath, GivenProjectInventory, LanguagePortService, Languages, RootPath, SymbolTableService,
@@ -729,14 +729,18 @@ where
     let screen = SharedScreen(Arc::new(
         ryo_engine::factory::new(ScreenParts {
             dictionaries: dictionaries.clone(),
-            price: ryo_engine::factory::new(ryo_engine::selection::types::CostInputs {
+            price: ryo_engine::factory::new(ryo_engine::screen::types::CostInputs {
                 compactor: ryo_engine::factory::new(kit.clone()).compact(),
                 price: ryo_table::table::types::Count::from,
                 instruments: kit.clone(),
             })
             .cost(),
-            clauses: ClausesService::new(kit.clone()),
-            witness_run: WitnessRunService::new(kit.clone()),
+            clauses: ryo_engine::factory::new(kit.clone()).clauses(),
+            witness_run: ryo_engine::factory::new(ryo_engine::selection::types::WitnessRunInputs {
+                guards: ryo_engine::factory::new(kit.clone()).probe(),
+                instruments: kit.clone(),
+            })
+            .witness_run(),
             compare,
             exact: ExactService::new(CatalogService, operators.clone(), kit.clone()),
             description: DescriptionService,
