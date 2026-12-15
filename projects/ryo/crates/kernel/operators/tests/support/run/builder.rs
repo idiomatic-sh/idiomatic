@@ -36,7 +36,13 @@ use std::path::Path;
 pub(crate) fn kernels<I, Words>(
     dictionaries: Words,
     kit: I,
-) -> KernelsService<CompareService<I>, I, Words>
+) -> KernelsService<
+    CompareService<I>,
+    I,
+    Words,
+    impl ops::kernels::concepts::select::interface::SelectServicePort,
+    impl ops::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort,
+>
 where
     I: Instruments,
     Words: InternServicePort,
@@ -45,7 +51,9 @@ where
         &OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
         CompareService::new(FunctionItems::all(), kit.clone()),
         dictionaries,
-        kit,
+        kit.clone(),
+        ops::kernels::concepts::select::factory::new(kit.clone()),
+        ops::kernels::concepts::select_uniqueness::factory::new(kit),
     )
 }
 /// File-local resources lent to the evaluation worker.
@@ -373,6 +381,8 @@ where
         compare,
         dictionaries.clone(),
         kit.clone(),
+        ops::kernels::concepts::select::factory::new(kit.clone()),
+        ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
     );
     let driver = ops::run::factory::new(
         kernels.clone(),

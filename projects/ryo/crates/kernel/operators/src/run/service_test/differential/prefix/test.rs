@@ -14,7 +14,7 @@ use crate::operator_catalog::types::{
 };
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::interface::PrefixServicePort as _;
-use crate::prepare::interface::Prepare as _;
+use crate::prepare::interface::Prepare;
 use crate::prepare::service as preparing;
 use crate::prepare::service::PrepareService;
 use crate::prepare::types::{
@@ -34,12 +34,11 @@ use crate::steps::types::PlanNodeId;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::{
-    BoundObservationPlace, CapturePath, CompareService, Demand, FileBuffers, FrontierPlace,
-    FunctionItems, HostedNumber, InputNumber, KernelsService, RelationInput, RenderOutcome,
-    RenderRequest, WithheldInput, test_worker as builder,
+    BoundObservationPlace, CapturePath, Demand, FileBuffers, FrontierPlace, FunctionItems,
+    HostedNumber, InputNumber, RelationInput, RenderOutcome, RenderRequest, WithheldInput,
+    test_worker as builder,
 };
 use instrumentation::Off;
-use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -855,12 +854,7 @@ fn prepare_differential_case(
     rng: &mut Rng,
     frozen: &FrozenDictionary,
     kind_words: &[CellWord],
-    prep: &PrepareService<
-        KernelsService<CompareService<Off>, Off, impl InternServicePort>,
-        Off,
-        impl InternServicePort,
-        impl CatalogServicePort + Sync,
-    >,
+    prep: &impl Prepare,
     coverage: &mut OracleCoverage,
 ) -> (
     PreparedProgram,
@@ -968,12 +962,7 @@ fn run_differential_case(
     rng: &mut Rng,
     frozen: &FrozenDictionary,
     kind_words: &[CellWord],
-    prep: &PrepareService<
-        KernelsService<CompareService<Off>, Off, impl InternServicePort>,
-        Off,
-        impl InternServicePort,
-        impl CatalogServicePort + Sync,
-    >,
+    prep: &impl Prepare,
     coverage: &mut OracleCoverage,
 ) {
     let with_embedded = case_idx.is_multiple_of(3);
