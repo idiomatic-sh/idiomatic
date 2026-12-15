@@ -73,8 +73,16 @@ fn replay() -> Result<(), ReplayError> {
     compare::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
     suite.run::<CompareReplay>(&scalar_manifest)?;
     suite.run_corpus_matrix::<CatalogReplay>(&run_dir)?;
-    suite.run_corpus_matrix_with::<PrepareReplay, _>(&run_dir, fixtures::bind_words)?;
-    suite.run_corpus_matrix_with::<DemandReplay, _>(&run_dir, fixtures::bind_words)?;
+    suite.run_corpus_matrix_with::<PrepareReplay, _>(&run_dir, |kit| {
+        let catalog = ryo_relations::factory::new(kit.clone());
+        let (kit, words) = fixtures::bind_words(kit);
+        (kit, words, catalog)
+    })?;
+    suite.run_corpus_matrix_with::<DemandReplay, _>(&run_dir, |kit| {
+        let catalog = ryo_relations::factory::new(kit.clone());
+        let (kit, words) = fixtures::bind_words(kit);
+        (kit, words, catalog)
+    })?;
     suite.run_corpus_matrix_with::<BindingReplay<Graph>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<BindingReplay<Project>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<StopsReplay, _>(&run_dir, fixtures::bind_worker)?;
