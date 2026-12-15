@@ -675,12 +675,15 @@ fn seeded_worker_uses_the_same_recorder_and_owns_its_suffix() {
             .expect("worker")
     });
     assert_eq!(symbols.find(&seed, appended), TextLookup::Missing);
+    let frozen = symbols.snapshot_frozen(&seed);
+    assert_eq!(frozen.reserved.len(), 0);
     let snapshot = recorder.snapshot().expect("closed spans");
     let worker = &snapshot.threads[&worker_id].points;
     assert_eq!(worker["symbols.intern"].calls, 1);
     assert_eq!(worker["symbols.find"].calls, 2);
     let owner = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(owner["symbols.intern"].calls, 1);
+    assert!(!owner.contains_key("symbols.find"));
 }
 
 /// Compare visible dictionary values, independent of buffer capacity or snapshot identity.
