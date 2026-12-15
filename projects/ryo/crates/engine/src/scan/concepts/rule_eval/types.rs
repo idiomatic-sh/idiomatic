@@ -14,16 +14,16 @@ use ryo_programs::BoundEmit;
 use ryo_relations::{cells::types::FileId, description::types::LanguageName, terms::types::Symbol};
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{table::types::RowCount, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::{FileTree, tree_read::types::Presence};
+use ryo_tree::{tree_read::types::FileColumns, tree_read::types::Presence};
 use std::collections::BTreeMap;
 
 /// Lent numbered file and symbol arena passed into rule evaluation.
-pub(crate) struct LentFile<'a, F, I>
+pub(crate) struct LentFile<'a, F>
 where
-    F: FactAccess<I>,
+    F: FactAccess,
 {
     /// Finished file tree written by the walk.
-    pub tree: &'a FileTree<I>,
+    pub tree: &'a FileColumns,
     /// Per-element token words (`NO_SYMBOL` for non-leaves or omitted kinds).
     pub words: &'a [Symbol],
     /// Per-file dictionary for catalog fills and concrete renders.
@@ -51,7 +51,7 @@ pub(crate) struct MaterializedCut<T> {
 }
 
 /// Borrowed per-rule evaluation context shared between rule evaluation and emit publication.
-pub(crate) struct NodeEvalContext<'a, S, I>
+pub(crate) struct NodeEvalContext<'a, S>
 where
     S: Tables,
 {
@@ -62,7 +62,7 @@ where
     /// Raw file source bytes.
     pub source_bytes: FileBytes<'a>,
     /// Lent or empty syntax tree.
-    pub tree: &'a FileTree<I>,
+    pub tree: &'a FileColumns,
     /// File extent bounds.
     pub bounds: ExtentBounds,
     /// Producing language name.

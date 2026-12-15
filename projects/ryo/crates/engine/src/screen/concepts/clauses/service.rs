@@ -314,7 +314,7 @@ where
         let Ok(code) = u16::try_from(idx) else {
             break;
         };
-        if !tree.ids_of_field(FieldCode::from(code)).is_empty() {
+        if !tree[FieldCode::from(code)].is_empty() {
             let _inserted = clause_state
                 .present_fields
                 .insert(FieldWordKey(u64::from(word)));

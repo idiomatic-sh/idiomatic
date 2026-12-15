@@ -59,7 +59,7 @@ pub trait CrossFileEnv: Send + Sync {
     /// Creates the dictionaries used by workers and the coordinator.
     type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// Creates the empty semantic tree required by cross-file evaluation.
-    type Trees: ryo_tree::trees::interface::TreesServicePort<Instruments = Self::Instruments>;
+    type Trees: ryo_tree::trees::interface::TreesServicePort;
     /// Table store factory creating one worker store per shard.
     type Stores: StoreFactory + Send + Sync;
     /// Host table supplier fixed by the composing edge.
@@ -292,7 +292,7 @@ struct CoalescedCollectionGroup {
 /// Mutable accumulators populated while resolving coalesced closed-project populations.
 struct CollectedRequestSlots<P>
 where
-    P: StoredRead + Send + Sync + 'static,
+    P: Send + Sync + 'static,
 {
     /// Deduplicated active closed populations indexed by [`ProjectPopulationSlot::Active`].
     active_populations: Vec<Arc<CollectedPopulation<P>>>,
@@ -306,7 +306,7 @@ where
 
 impl<P> CollectedRequestSlots<P>
 where
-    P: StoredRead + Send + Sync + 'static,
+    P: Send + Sync + 'static,
 {
     /// Allocates empty per-request slots sized for `req_count`.
     fn empty(req_count: Count) -> Self {

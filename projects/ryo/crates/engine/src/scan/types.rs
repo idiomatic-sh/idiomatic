@@ -278,13 +278,13 @@ pub enum FileRead<'f> {
 }
 
 /// All call-wide immutable inputs passed once to `ScanWorkers::share`.
-pub struct ScanInputs<'p, H, I> {
+pub struct ScanInputs<'p, H> {
     /// Each declaration set and its own requirement cache.
     pub loads: &'p [ScanLoad<'p>],
     /// Canonical qualified bindings indexed by [`BindingPlace`].
     pub bindings: &'p [ScanBinding],
     /// Linked languages indexed by [`LanguageNumber`].
-    pub languages: &'p [ScanLanguage<'p, I>],
+    pub languages: &'p [ScanLanguage<'p>],
     /// Partition of canonical bindings per target language (including unclaimed files).
     pub targets: &'p [ScanTarget<'p>],
     /// Run-wide repository paths indexed by [`FileId`].
@@ -293,20 +293,16 @@ pub struct ScanInputs<'p, H, I> {
     pub hosted: &'p [H],
 }
 
-impl<H, I> Clone for ScanInputs<'_, H, I>
-where
-    I: instrumentation::Instruments,
+impl<H> Clone for ScanInputs<'_, H>
 {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<H, I> Copy for ScanInputs<'_, H, I> where I: instrumentation::Instruments {}
+impl<H> Copy for ScanInputs<'_, H> {}
 
-impl<H, I> fmt::Debug for ScanInputs<'_, H, I>
-where
-    I: instrumentation::Instruments,
+impl<H> fmt::Debug for ScanInputs<'_, H>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ScanInputs))
@@ -374,22 +370,22 @@ pub struct ScanTarget<'p> {
 }
 
 /// Language metadata pair supplied at its linked ordinal in `ScanInputs.languages`.
-pub struct ScanLanguage<'p, I> {
+pub struct ScanLanguage<'p> {
     /// Connection providing walk engine, naming, and declared schemas.
-    pub connection: &'p LanguageConnection<I>,
+    pub connection: &'p LanguageConnection,
     /// Programs' linked language metadata for binding.
     pub linked: &'p LinkedLanguage,
     /// Screen metadata (kinds, fields, extensions).
     pub screen: &'p ScreenLanguage<'p>,
 }
 
-impl<I> Copy for ScanLanguage<'_, I> {}
-impl<I> Clone for ScanLanguage<'_, I> {
+impl Copy for ScanLanguage<'_> {}
+impl Clone for ScanLanguage<'_> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<I> fmt::Debug for ScanLanguage<'_, I> {
+impl fmt::Debug for ScanLanguage<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ScanLanguage))
             .field(stringify!(connection), &self.connection)

@@ -32,7 +32,7 @@ use ryo_operators::{
 };
 use ryo_programs::{BoundEmit, RuleCoverage};
 use ryo_relations::{
-    ryo_table::table::types::ByteSpan::NO_SPAN, catalog::interface::Catalog, catalog::interface::RelationsItem as _,
+    catalog::interface::Catalog, catalog::interface::RelationsItem as _,
     catalog::types::FilesystemFile, catalog::types::NameRef, cells::types::FileId,
     description::types::RelationName, row_writer::types::Missing,
 };

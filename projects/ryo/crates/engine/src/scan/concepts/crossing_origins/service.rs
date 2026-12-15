@@ -15,7 +15,7 @@ use ryo_plan::{
 use ryo_programs::{BoundKey, BoundPrograms};
 use ryo_relations::catalog::types::NodeExtent;
 use ryo_table::{table::{types::{CellKind, CellWord, Count, Position, RowCount, RowNumber}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as _, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::{FileTree, tree_read::interface::TreeReadServicePort as _};
+use ryo_tree::{tree_read::types::FileColumns, tree_read::interface::TreeReadServicePort as _};
 
 /// Canonicalizes a slice of crossing literal keys for structural deduplication.
 fn canonicalize_keys(keys: &[CrossingKey]) -> Box<[KeySignature]> {
@@ -248,14 +248,14 @@ pub(crate) fn find_node_column(shape: &Shape, role: NodeColumnRole) -> Option<Co
 
 /// Exclusive upper bound on tree node positions visible under `extent`.
 #[must_use = "Use the returned upper bound to filter tree traversal positions."]
-pub(crate) fn extent_limit<I>(tree: &FileTree<I>, extent: NodeExtent) -> Position
+pub(crate) fn extent_limit<I>(tree: &FileColumns, extent: NodeExtent) -> Position
 where
     I: instrumentation::Instruments,
 {
     match extent {
-        NodeExtent::Own => tree.own_end(),
+        NodeExtent::Own => ryo_tree::tree_read::types::FileSummary::from(tree).own_end,
         NodeExtent::Embedded => {
-            Position::from(u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX))
+            Position::from(u32::try_from(usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements)).unwrap_or(u32::MAX))
         }
     }
 }
@@ -263,7 +263,7 @@ where
 /// Strict descendants of `seeds` strictly below `limit`, returned sorted and distinct.
 #[must_use = "Use the sorted descendant positions to restrict bounded crossings."]
 pub(crate) fn descendants_of<I>(
-    tree: &FileTree<I>,
+    tree: &FileColumns,
     seeds: &[Position],
     limit: Position,
 ) -> Vec<Position>
@@ -292,7 +292,7 @@ where
 /// Strict ancestors of `seeds` strictly below `limit`, returned sorted and distinct.
 #[must_use = "Use the sorted ancestor positions to restrict bounded crossings."]
 pub(crate) fn ancestors_of<I>(
-    tree: &FileTree<I>,
+    tree: &FileColumns,
     seeds: &[Position],
     limit: Position,
 ) -> Vec<Position>
@@ -307,7 +307,7 @@ where
         .filter(|&pos| u32::from(pos) < limit_raw)
         .collect();
     while let Some(pos) = pending.pop() {
-        let parent = tree.parent_of(pos);
+        let parent = ryo_tree::tree_read::types::Element::from((tree, pos)).parent;
         if parent != pos && u32::from(parent) < limit_raw && seen.insert(parent) {
             pending.push(parent);
         }

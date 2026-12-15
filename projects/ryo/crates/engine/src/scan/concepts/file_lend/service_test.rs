@@ -545,7 +545,7 @@ fn visit_test_reader<R>(
     reader: &mut R,
 ) -> crate::scan::concepts::outcomes::types::ScanResult
 where
-    R: TypedReader<Instruments = Off>,
+    R: TypedReader,
 {
     let demand = FileDemand::default();
     lend_svc.visit_with_reader(

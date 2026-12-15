@@ -15,14 +15,14 @@ use ryo_table::{table::types::ByteSpan, worker_tables::interface::WorkerTablesSe
 pub(crate) fn new<'a, Nodes, S, H, F, P, O, Loc, I>(
     dispatch: &'a RuleDispatchService<Nodes, I>,
     loop_ctx: &'a RuleLoopContext<'_, S, P, O>,
-    lent: &'a mut Option<LentFile<'_, F, I>>,
-    state: &'a mut RuleDispatchState<'_, '_, S, H, I>,
+    lent: &'a mut Option<LentFile<'_, F>>,
+    state: &'a mut RuleDispatchState<'_, '_, S, H>,
     locate: &'a mut Loc,
 ) -> impl RuleDispatchServicePort
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
-    F: FactAccess<I>,
+    F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {

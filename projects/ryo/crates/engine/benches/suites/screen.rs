@@ -190,13 +190,13 @@ fn prepare_file(
         ParseRecovery::Whole
     };
     let (count, empty_id) = (
-        usize::from(tree.element_count()),
+        usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements),
         words_service.intern(dict, TextBytes::from(b"".as_slice())),
     );
     let mut words = Vec::with_capacity(count);
     for pos_idx in 0_usize..count {
         let pos = Position::from(u32::try_from(pos_idx).unwrap_or(u32::MAX));
-        let span = tree.span_of(pos);
+        let span = ryo_tree::tree_read::types::Element::from((tree, pos)).span;
         let (st, en) = (
             usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX),
             usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX),

@@ -52,7 +52,7 @@ pub trait Screen: Send + Sync {
 /// The file being screened, so the screen reads one file in place without knowing how it was filled.
 pub trait ScreenFile {
     /// The tree type; static, so no tree call is virtual.
-    type Tree: TreeRead;
+
 
     /// The reader of a filled relation, lent in place, so no column is copied.
     type Reader<'r>: TableColumns + Copy
@@ -60,7 +60,7 @@ pub trait ScreenFile {
         Self: 'r;
 
     /// The file's syntax tree.
-    fn tree(&self) -> &Self::Tree;
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns;
 
     /// The file's bytes, for text tests.
     fn source(&self) -> ByteSlice<'_>;

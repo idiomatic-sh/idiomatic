@@ -166,13 +166,13 @@ impl<I: Instruments, D: Words<Instruments = I>> FillItem for FunctionFill<'_, I,
                 return;
             };
             let empty = Symbol::from(u32::from(self.1.intern(words,TextBytes::from(b"".as_slice()))));
-            let count = usize::from(tree.element_count());
+            let count = usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements);
             for pos_idx in 0_usize..count {
                 let pos = Position::from(u32::try_from(pos_idx).unwrap_or(u32::MAX));
                 if tree.form_of(pos) != ElementForm::Token {
                     continue;
                 }
-                let span = tree.span_of(pos);
+                let span = ryo_tree::tree_read::types::Element::from((tree, pos)).span;
                 let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
                 let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
                 let name = file.3.get(start..end).map_or(empty, |slice| {

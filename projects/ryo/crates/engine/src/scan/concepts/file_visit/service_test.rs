@@ -174,7 +174,7 @@ fn compute_file_demand_records_out_of_range_binding_as_unbound() {
 }
 
 fn assert_interned_demand_borrows_without_cloning<S, L, H, I>(
-    core: &super::types::ScanScratchCore<'_, S, L, H, I>,
+    core: &super::types::ScanScratchCore<'_, S, L, H>,
     enabled: &[EnabledRule],
 ) where
     S: ryo_table::worker_tables::interface::WorkerTablesServicePort,

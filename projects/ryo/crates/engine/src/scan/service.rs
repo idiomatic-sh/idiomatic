@@ -67,7 +67,7 @@ pub trait ScanEnv: Sized + Send + Sync {
     /// Create writable dictionaries for worker groups.
     type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// Open worker-local file trees.
-    type Trees: ryo_tree::trees::interface::TreesServicePort<Instruments = Self::Instruments>;
+    type Trees: ryo_tree::trees::interface::TreesServicePort;
 }
 
 /// Collaborator bundle passed to [`ScanService::new`].
@@ -263,7 +263,7 @@ where
     where
         Self: 's;
 
-    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host, E::Instruments>) -> Self::Shared<'p>
+    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -420,7 +420,7 @@ where
 /// Restores the worker core even when a language reader unwinds during a pass.
 struct PassScratch<'a, 's, S: Tables, L, H, I> {
     /// Worker slot temporarily emptied while the core is on loan.
-    slot: &'a mut Option<ScanScratchCore<'s, S, L, H, I>>,
+    slot: &'a mut Option<ScanScratchCore<'s, S, L, H>>,
     /// Active pass, independent of the worker's concrete reader type.
     pass: ScanScratch<'s, S, L, H, (), I>,
 }

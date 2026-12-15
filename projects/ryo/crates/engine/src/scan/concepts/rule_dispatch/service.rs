@@ -98,7 +98,7 @@ where
 fn resolve_rule_group<'a, 's, S, H, I>(
     enabled: &EnabledRule,
     language: FileLanguage,
-    shared: &'s FrozenScan<'s, H, I>,
+    shared: &'s FrozenScan<'s, H>,
     groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S>>,
 ) -> Result<ResolvedRuleGroup<'a, 's, S>, BindingRefusal>
 where
@@ -226,7 +226,7 @@ pub(super) struct FileRuleService<
     'scan,
     Nodes,
     S: Tables,
-    F: FactAccess<I>,
+    F: FactAccess,
     H,
     P,
     O,
@@ -238,9 +238,9 @@ pub(super) struct FileRuleService<
     /// File inputs and screening verdicts.
     pub(super) loop_ctx: &'a RuleLoopContext<'data, S, P, O>,
     /// Optional provider for lazy fills.
-    pub(super) lent: &'a mut Option<LentFile<'f, F, I>>,
+    pub(super) lent: &'a mut Option<LentFile<'f, F>>,
     /// Exclusive loan of the worker and publication destinations.
-    pub(super) state: &'a mut RuleDispatchState<'state, 'scan, S, H, I>,
+    pub(super) state: &'a mut RuleDispatchState<'state, 'scan, S, H>,
     /// Span locator for this file.
     pub(super) locate: &'a mut Loc,
 }
@@ -250,7 +250,7 @@ impl<Nodes, S, F, H, P, O, Loc, I> RuleDispatchServicePort
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
-    F: FactAccess<I>,
+    F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {
@@ -355,13 +355,13 @@ where
 }
 
 /// A resolved binding borrows the worker only until this rule returns.
-struct ResolvedRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess<I>, P, O, Loc, I> {
+struct ResolvedRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess, P, O, Loc, I> {
     /// Shared dispatch collaborators.
     dispatch: &'a RuleDispatchService<Nodes, I>,
     /// Prepared group and binding identity.
-    target: &'a RuleTarget<'a, S, P, O, I>,
+    target: &'a RuleTarget<'a, S, P, O>,
     /// Optional provider loan for lazy reads.
-    lent: &'a mut Option<LentFile<'f, F, I>>,
+    lent: &'a mut Option<LentFile<'f, F>>,
     /// Worker buffers and screen scratch.
     worker_group: &'a mut GroupWorkerState<S>,
     /// Span locator bound to the file.
@@ -371,11 +371,11 @@ struct ResolvedRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess<I>, P, O, Loc
 }
 
 /// Only a rule that survives screening needs the resolved input tables.
-struct ActiveRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess<I>, P, O, Loc, I> {
+struct ActiveRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess, P, O, Loc, I> {
     /// Resolved rule and its borrowed worker.
     rule: ResolvedRuleService<'a, 'f, Nodes, S, F, P, O, Loc, I>,
     /// Immutable file view shared across recursive demands.
-    eval_ctx: NodeEvalContext<'a, S, I>,
+    eval_ctx: NodeEvalContext<'a, S>,
     /// Merged plan of this binding.
     plan: &'a PreparedProgram,
 }
@@ -384,7 +384,7 @@ impl<Nodes, S, F, P, O, Loc, I> ResolvedRuleService<'_, '_, Nodes, S, F, P, O, L
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
-    F: FactAccess<I>,
+    F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {
@@ -421,7 +421,7 @@ where
             tree: target.tree_ref,
             bounds: ExtentBounds {
                 home: target.loop_ctx.file.file,
-                elements: Count::from(usize::from(target.tree_ref.element_count())),
+                elements: Count::from(usize::from(ryo_tree::tree_read::types::FileSummary::from(target.tree_ref).elements)),
                 bytes: Count::from(raw_bytes.len()),
             },
             language_name: target.loop_ctx.language_name,
@@ -565,7 +565,7 @@ impl<Nodes, S, F, P, O, Loc, I> ActiveRuleService<'_, '_, Nodes, S, F, P, O, Loc
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
-    F: FactAccess<I>,
+    F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {

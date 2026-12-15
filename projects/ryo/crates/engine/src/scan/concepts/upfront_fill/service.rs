@@ -266,7 +266,7 @@ fn fill_project_witness<S, P, O, I>(
 /// Returns `Presence::Present` iff `peer_slot` can safely be copied into `target_key`'s group
 /// without under-filling any column required by `target_key`.
 fn peer_slot_covers_target<H, T, I>(
-    shared: &FrozenScan<'_, H, I>,
+    shared: &FrozenScan<'_, H>,
     target_key: GroupKey,
     peer_key: GroupKey,
     rel: Relation,
@@ -339,7 +339,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> UpfrontWords<D> {
     pub(crate) fn sync_group_fact_cache<S, H, I>(
         &self,
         target_key: GroupKey,
-        shared: &FrozenScan<'_, H, I>,
+        shared: &FrozenScan<'_, H>,
         reader_store: &S,
         groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
     ) where
@@ -536,13 +536,13 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> UpfrontWords<D> {
     pub(crate) fn fill_group_upfront<S, P, O, F, I>(
         &self,
         ctx: &UpfrontFillContext<'_, P, O>,
-        lent_file: Option<&mut LentWalk<'_, '_, F, I>>,
+        lent_file: Option<&mut LentWalk<'_, '_, F>>,
         worker_group: &mut GroupWorkerState<S>,
     ) where
         I: instrumentation::Instruments,
         S: Tables,
         P: ProjectTables<I>,
-        F: FactAccess<I>,
+        F: FactAccess,
     {
         let upfront =
             collect_upfront_relations(ctx.catalog, ctx.group, ctx.binding_nums, ctx.verdicts);
@@ -561,7 +561,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> UpfrontWords<D> {
         {
             let bounds = ExtentBounds {
                 home: ctx.file.file,
-                elements: Count::from(usize::from(num_file.tree.element_count())),
+                elements: Count::from(usize::from(ryo_tree::tree_read::types::FileSummary::from(num_file.tree).elements)),
                 bytes: ctx.source_bytes,
             };
             let facts_cell = RefCell::new(&mut *num_file.facts);

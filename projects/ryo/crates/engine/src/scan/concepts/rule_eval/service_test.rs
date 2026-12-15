@@ -281,7 +281,7 @@ fn with_antijoin(
     right_source: InputSource,
     language: crate::scan::types::FileLanguage,
     check: impl FnOnce(
-        NodeEvalContext<'_, TestStore, Off>,
+        NodeEvalContext<'_, TestStore>,
         &mut GroupWorkerState<TestStore>,
         PlanNodeId,
     ),
@@ -400,7 +400,7 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
                 ryo_symbols::factory::new(Off),
                 Off,
             );
-            let mut lent: Option<LentFile<'_, NoFactSource, Off>> = None;
+            let mut lent: Option<LentFile<'_, NoFactSource>> = None;
             let mut locator = LocateService::new(Off);
             let mut locate =
                 |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
@@ -445,7 +445,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
                 ryo_symbols::factory::new(Off),
                 Off,
             );
-            let mut lent: Option<LentFile<'_, NoFactSource, Off>> = None;
+            let mut lent: Option<LentFile<'_, NoFactSource>> = None;
 
             // 1) Complete right input: Antijoin produces 1 row.
             let mut no_partials = Vec::new();

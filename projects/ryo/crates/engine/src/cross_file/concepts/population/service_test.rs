@@ -58,7 +58,7 @@ struct EmptyLang;
 
 impl LanguagePort for EmptyLang {
     type Instruments = Off;
-    fn connections(&self) -> &[LanguageConnection<Off>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
 
@@ -664,11 +664,11 @@ impl ProjectEngine for PerFileNamespaceAndWholeAnalyzedProject {
     fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
-struct SingleConnLang(Vec<LanguageConnection<Off>>);
+struct SingleConnLang(Vec<LanguageConnection>);
 
 impl LanguagePort for SingleConnLang {
     type Instruments = Off;
-    fn connections(&self) -> &[LanguageConnection<Off>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &self.0
     }
 

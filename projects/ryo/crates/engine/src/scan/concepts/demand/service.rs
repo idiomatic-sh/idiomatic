@@ -221,7 +221,7 @@ struct DemandAccumulator {
 
 /// Accumulates one runnable binding's relation, named, and tree demands into `accum`.
 fn accumulate_binding_demand<H, I>(
-    shared: &FrozenScan<'_, H, I>,
+    shared: &FrozenScan<'_, H>,
     group: &PreparedGroup,
     binding_num: BindingNumber,
     lang_decls: &'static [FileRelation],
@@ -292,7 +292,7 @@ struct ResolvedBinding<'s> {
 
 /// Resolves one enabled binding into its [`ResolvedBinding`] or a [`FileRefusal`].
 fn resolve_binding_for_demand<'s, H, I>(
-    shared: &'s FrozenScan<'s, H, I>,
+    shared: &'s FrozenScan<'s, H>,
     host_refusals: &BTreeMap<HostSource, FileRefusal>,
     language: FileLanguage,
     binding: BindingPlace,
@@ -336,7 +336,7 @@ where
 /// Computes the per-file [`FileDemand`] for one selection of enabled bindings against `shared`.
 #[must_use = "Inspect FileDemand to determine whether to lend the file and what relations to request."]
 pub(crate) fn compute_file_demand<H, I>(
-    shared: &FrozenScan<'_, H, I>,
+    shared: &FrozenScan<'_, H>,
     host_refusals: &BTreeMap<HostSource, FileRefusal>,
     language: FileLanguage,
     rules: EnabledRules<'_>,

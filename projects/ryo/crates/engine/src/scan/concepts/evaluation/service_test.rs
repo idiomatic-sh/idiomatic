@@ -1055,7 +1055,7 @@ static TWO_LOAD_NAMED_SCHEMA: ryo_language::FileRelation = ryo_language::FileRel
 };
 
 fn open_two_load_scratch<'p>(
-    frozen: &'p FrozenScan<'p, EmptyHost, Off>,
+    frozen: &'p FrozenScan<'p, EmptyHost>,
     places: &'p [BindingPlace],
 ) -> ScanScratch<'p, TestStore, LocateService<Off>, EmptyHost, (), Off> {
     let visit = FileVisitService::new(
@@ -1111,7 +1111,7 @@ fn make_two_load_frozen<'p>(
     bindings: &'p [ScanBinding],
     paths: &'p [SourcePath<'p>],
     hosts: &'p [EmptyHost],
-) -> (FrozenScan<'p, EmptyHost, Off>, [GroupKey; 2]) {
+) -> (FrozenScan<'p, EmptyHost>, [GroupKey; 2]) {
     let keys = [
         GroupKey {
             load: Count::from(0_usize),
@@ -1362,7 +1362,7 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
     let file_absent = make_two_load_file(paths[0], lang, &[], &observe, &empty_projects, &root);
     let lent_none: Option<
-        crate::scan::concepts::rule_eval::types::LentFile<'_, NoFactSource, Off>,
+        crate::scan::concepts::rule_eval::types::LentFile<'_, NoFactSource>,
     > = None;
     eval_svc
         .evaluate_file_body(

@@ -43,7 +43,7 @@ use ryo_symbols::{
     lookup::types::{TextBytes, TextId, TextLookup},
 };
 use ryo_table::{table::{types::{CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber}, schema::{ColumnNumber, Shape}}, column_read::interface::ColumnReadServicePort as _, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::FileTree;
+use ryo_tree::tree_read::types::FileColumns;
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::Path;
@@ -208,12 +208,11 @@ fn record_refusal(
 
 impl<
     S: Tables,
-    F: FactAccess<I>,
+    F: FactAccess,
     I: Instruments,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
 > ScreenFile for FileInputs<'_, '_, S, F, I, D>
 {
-    type Tree = FileTree<I>;
     type Reader<'a>
         = S::Reader<'a>
     where
@@ -227,7 +226,7 @@ impl<
         ByteSlice::from(<&[u8]>::from(self.source))
     }
 
-    fn tree(&self) -> &FileTree<I> {
+    fn tree(&self) -> &FileColumns {
         self.tree
     }
 
@@ -395,7 +394,7 @@ impl<
 
 impl<
     S: Tables,
-    F: FactAccess<I>,
+    F: FactAccess,
     I: Instruments,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
 > FileInputs<'_, '_, S, F, I, D>
@@ -431,13 +430,13 @@ impl<
 
 impl<
     S: Tables,
-    F: FactAccess<I>,
+    F: FactAccess,
     I: Instruments,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
 > PlanInputs<S> for FileInputs<'_, '_, S, F, I, D>
 {
     type Instruments = I;
-    type Tree = FileTree<I>;
+    type Tree = FileColumns;
 
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table> {
         match ryo_programs::input(self.bound, relation) {
@@ -636,7 +635,7 @@ impl<
     }
 }
 
-impl<'f, D: ryo_symbols::intern::interface::InternServicePort, F: FactAccess<D::Instruments>>
+impl<'f, D: ryo_symbols::intern::interface::InternServicePort, F: FactAccess>
     Resources for FileResources<'_, 'f, F, D>
 {
     type Instruments = D::Instruments;
@@ -749,7 +748,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> CatalogWords<D> {
     where
         I: Instruments,
         S: Tables,
-        F: FactAccess<I>,
+        F: FactAccess,
     {
         let fail = |refusal: FileRefusal| -> Result<(), FileRefusal> {
             if req.timing == FillTiming::Lazy {
@@ -809,7 +808,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> CatalogWords<D> {
     where
         I: Instruments,
         S: Tables,
-        F: FactAccess<I>,
+        F: FactAccess,
     {
         let ordinal = req.catalog.number_of(req.relation);
         let Some(slot_cell) = req.facts.slot(ordinal) else {

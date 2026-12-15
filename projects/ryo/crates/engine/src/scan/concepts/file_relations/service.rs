@@ -19,7 +19,7 @@ use rustc_hash::FxHashMap;
 use ryo_language::{FileRelation, FileRows, NamedRequest};
 use ryo_operators::FileBuffers;
 use ryo_relations::{
-    DIAGNOSTIC_BASE, ryo_table::table::types::ByteSpan::NO_SPAN,
+    DIAGNOSTIC_BASE,
     catalog::interface::Catalog,
     catalog::interface::RelationsItem as _,
     catalog::types::{
@@ -940,7 +940,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> RelationWords<D> {
     where
         I: instrumentation::Instruments,
         S: Tables,
-        F: FactAccess<I>,
+        F: FactAccess,
     {
         let mut out = NamedReadResult::default();
         if ctx.schemas.is_empty() {

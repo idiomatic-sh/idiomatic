@@ -57,7 +57,7 @@ type BenchRunner<O> =
 struct BenchLanguagePort<I>(Vec<(u32, u32)>, PhantomData<I>);
 impl<I: Instruments> LanguagePort for BenchLanguagePort<I> {
     type Instruments = I;
-    fn connections(&self) -> &[LanguageConnection<I>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {

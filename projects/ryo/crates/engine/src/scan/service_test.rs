@@ -147,12 +147,12 @@ impl ScreeningPass<TestStore, LocateService<Off>, Self, Self, Off> for TestStub 
     fn pass<O, F>(
         &self,
         _: &ScanFile<'_, Self, O>,
-        _: FileLend<'_, '_, F, Off>,
+        _: FileLend<'_, '_, F>,
         _: &mut ScanScratch<'_, TestStore, LocateService<Off>, Self, (), Off>,
     ) -> ScreenedFile
     where
         O: FileProject,
-        F: FactAccess<Off>,
+        F: FactAccess,
     {
         ScreenedFile::new(Vec::new())
     }
