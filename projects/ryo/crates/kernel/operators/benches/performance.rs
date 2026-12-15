@@ -17,12 +17,12 @@ use std::io;
 use std::io::{Error as IoError, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use suites::active_kernel::ActiveKernelReplay;
 use suites::compare::CompareReplay;
 use suites::kernel_prepare::ReplacementReplay;
 use suites::kernels::{
-    ActiveKernel, AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, Driver,
-    FirstRows, Install, IsolatedReplay, Pair, ProjectReplay, Projection, ResolveInput,
-    SelectReplay, SelectionScan,
+    AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, FirstRows, Install,
+    IsolatedReplay, Pair, ProjectReplay, Projection, ResolveInput, SelectReplay, SelectionScan,
 };
 use suites::operator_catalog::CatalogReplay;
 use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget};
@@ -33,6 +33,7 @@ use suites::prepare::{
 use suites::run::{
     BoundItemReplay, KindReplay, PartitionReplay, PlacesReplay, UnionReplay, WorkerWriteReplay,
 };
+use suites::run_driver::RunDriverReplay;
 use suites::snapshot::SnapshotReplay;
 use suites::stops::StopsReplay;
 use suites::worker::WorkerReplay;
@@ -136,11 +137,8 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<BindingReplay<Project>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<StopsReplay, _>(&run_dir, bind_worker)?;
     suite.run_corpus_matrix_with::<ProjectReplay, _>(&run_dir, bind_worker)?;
-    suite.run_corpus_matrix_with::<IsolatedReplay<ProjectReplay, ActiveKernel>, _>(
-        &run_dir, bind_scan,
-    )?;
-    suite
-        .run_corpus_matrix_with::<IsolatedReplay<ProjectReplay, Driver>, _>(&run_dir, bind_scan)?;
+    suite.run_corpus_matrix_with::<ActiveKernelReplay, _>(&run_dir, bind_scan)?;
+    suite.run_corpus_matrix_with::<RunDriverReplay, _>(&run_dir, bind_scan)?;
     suite
         .run_corpus_matrix_with::<IsolatedReplay<ProjectReplay, Install>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<IsolatedReplay<ProjectReplay, ResolveInput>, _>(

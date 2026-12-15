@@ -983,13 +983,6 @@ physical_operation!(
     "ryo_operators::run::concepts::inputs::service::resolve_input"
 );
 physical_operation!(
-    ActiveKernel,
-    ProjectReplay,
-    "kernel.active",
-    "ryo_operators::active_kernel::service::kernel"
-);
-physical_operation!(Driver, ProjectReplay, "run.driver", "operators.run");
-physical_operation!(
     Install,
     ProjectReplay,
     "run.install",

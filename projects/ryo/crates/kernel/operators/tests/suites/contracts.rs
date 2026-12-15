@@ -1,4 +1,6 @@
 //! Register the operator contracts suite.
+#[path = "active_kernel/contracts_suite.rs"]
+mod active_kernel;
 #[path = "compare/contracts_suite.rs"]
 mod compare;
 #[path = "kernel_prepare/contracts_suite.rs"]
@@ -11,8 +13,12 @@ mod operator_catalog;
 mod prefix;
 #[path = "prepare/contracts_suite.rs"]
 mod prepare;
+#[path = "producer.rs"]
+mod producer;
 #[path = "run/contracts_suite.rs"]
 mod run;
+#[path = "run_driver/contracts_suite.rs"]
+mod run_driver;
 #[path = "snapshot/contracts_suite.rs"]
 mod snapshot;
 #[path = "stops/contracts_suite.rs"]
