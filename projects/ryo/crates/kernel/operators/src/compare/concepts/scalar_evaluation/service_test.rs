@@ -281,7 +281,7 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
         bytes: vec![],
     };
     let items = FunctionItems;
-    let worker = crate::compare::factory::new(items.clone(), Off);
+    let worker = crate::compare::factory::new(items, Off);
     let binder = RejectPrefix(Cell::new(0));
     let columns: &[Vec<TestCursor<'_>>] = &[];
     let mut answers = AnswerBank::default();

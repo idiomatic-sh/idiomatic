@@ -466,7 +466,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
 
     let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
     let functions = FunctionItems;
-    let compare = ryo_operators::compare::factory::new(functions.clone(), Off);
+    let compare = ryo_operators::compare::factory::new(functions, Off);
     let kernels = ryo_operators::kernels::factory::new(
         &catalog,
         compare,
