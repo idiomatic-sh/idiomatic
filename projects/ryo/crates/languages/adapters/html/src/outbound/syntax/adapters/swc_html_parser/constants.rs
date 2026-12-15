@@ -9,3 +9,7 @@ pub(super) const HTML_WHITESPACE: [char; 5] = ['\t', '\n', '\u{c}', '\r', ' '];
 
 /// Maximum attribute count checked with an allocation-free linear duplicate scan before switching to a `HashSet`.
 pub(super) const SMALL_ATTR_LIMIT: usize = 16;
+
+/// Stable clock identifier shared with previously captured token replays.
+pub(super) const LEXICAL_POINT: &str =
+    "ryo_html::outbound::syntax::adapters::swc_html_parser::writer::service::LexicalWriter.lexical";

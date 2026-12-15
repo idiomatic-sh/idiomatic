@@ -9,6 +9,13 @@ use ryo_language::{FieldCode, Instruments, Offset, WalkError, WalkRequest};
 /// Read nonempty plain text as one character token.
 pub(crate) struct SyntaxFake;
 
+impl SyntaxFake {
+    /// Select the plain text parser for independent port checks.
+    pub(crate) const fn new() -> Self {
+        Self
+    }
+}
+
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     type Scratch = ();
     type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree>;

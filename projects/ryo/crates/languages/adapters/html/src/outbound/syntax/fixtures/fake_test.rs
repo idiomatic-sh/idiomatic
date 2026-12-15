@@ -5,5 +5,5 @@ use super::SyntaxFake;
 
 #[test]
 fn succeeds() {
-    check(&SyntaxFake);
+    check(&SyntaxFake::new());
 }

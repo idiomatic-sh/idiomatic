@@ -1,7 +1,7 @@
 //! Link or register this provider with caller-supplied dependencies.
 use ryo_language::FileTrees as _;
 
-use crate::domain::bases::{interface::Bases as _, service::BasesService};
+use crate::domain::bases::service::BasesService;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::HtmlScratch;
 use crate::inbound::use_cases::walk::{self, readers::fills};
@@ -16,7 +16,7 @@ where
 {
     crate::outbound::syntax::adapters::swc_html_parser::factory::new(
         instruments.clone(),
-        BasesService.reader(instruments.clone()),
+        BasesService,
         ryo_language::SourceTextService::owned(instruments),
     )
 }

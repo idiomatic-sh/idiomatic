@@ -34,10 +34,3 @@ pub(super) struct PropertyValue<'a> {
 /// The number of source bytes consumed.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SourceLength(pub usize);
-
-/// Writes source-ordered token spans with the provider's measuring kit.
-#[derive(Debug)]
-pub(crate) struct LexicalWriter<I> {
-    /// Kit supplied by the language composition root.
-    pub(crate) instruments: I,
-}

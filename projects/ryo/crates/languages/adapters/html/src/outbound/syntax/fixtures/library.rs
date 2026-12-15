@@ -15,5 +15,5 @@ pub(crate) fn walk() -> LibraryWalk {
 /// How the independent parse5 reference checks emitted syntax rows.
 #[must_use = "returns the independent parse5 DOM oracle comparator"]
 pub(crate) fn oracle() -> HtmlOracle {
-    crate::outbound::syntax::adapters::swc_html_parser::fixtures::oracle::against
+    crate::outbound::syntax::adapters::swc_html_parser::fixtures::oracle::oracle
 }

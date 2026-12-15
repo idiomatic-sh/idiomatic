@@ -165,7 +165,7 @@ fn emitted(rows: &OracleRows) -> Result<Value, String> {
 }
 
 /// Compare actual emitted rows with an independently supplied whole-tree expectation.
-pub(crate) fn against(rows: &OracleRows, expected: &Value) -> Vec<String> {
+pub(crate) fn oracle(rows: &OracleRows, expected: &Value) -> Vec<String> {
     match emitted(rows).and_then(|actual| normalize(&actual)) {
         Ok(actual) if normalize(expected).as_ref() == Ok(&actual) => Vec::new(),
         Ok(actual) => vec![format!(

@@ -13,7 +13,7 @@ roles = ["expected"]
 sha256 = "e4e181007c2aecf8ea3a551acb7c132abdc22ed92b33ccf5cc74edc41fe8dac7"
 
 [components]
-"html.lexical" = "src/outbound/syntax/adapters/swc_html_parser/writer/service.rs"
+"html.lexical" = "src/outbound/syntax/adapters/swc_html_parser/writer.rs"
 "fill.source_location" = "src/domain/relations/collections/relations/source_location/item.rs"
 
 [operations]

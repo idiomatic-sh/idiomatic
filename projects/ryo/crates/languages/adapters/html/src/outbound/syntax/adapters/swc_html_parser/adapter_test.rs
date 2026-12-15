@@ -15,7 +15,7 @@ use serde_json::Value as JsonValue;
 
 /// Scenarios exercising `SyntaxSwcHtmlParserAdapter`.
 #[derive(Clone, Copy, Debug)]
-enum Given {
+enum Input {
     /// Empty HTML document yields implied html/head/body elements.
     Empty,
     /// Single character yields both native text node and lexical characters token.
@@ -26,8 +26,8 @@ enum Given {
     EveryReference,
 }
 
-/// Case input type.
-type Input = Given;
+/// Directory of the independent parse5 corpus.
+const STANDARD: &str = "tests/fixtures/standard";
 /// Case value type.
 type Value = String;
 /// Case failure type.
@@ -38,25 +38,25 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("every_pinned_document_including_invalid_html_matches_parse5"),
         word: Word::Succeeds,
-        input: || Given::EveryReference,
+        input: || Input::EveryReference,
         expect: Expect::Value(String::new()),
     },
     Case {
         name: CaseName("a_changed_independent_dom_is_a_difference"),
         word: Word::Succeeds,
-        input: || Given::ChangedReference,
+        input: || Input::ChangedReference,
         expect: Expect::Value(String::new()),
     },
     Case {
         name: CaseName("an_empty_document_contains_its_implied_html_head_and_body"),
         word: Word::Succeeds,
-        input: || Given::Empty,
+        input: || Input::Empty,
         expect: Expect::Value(String::new()),
     },
     Case {
         name: CaseName("native_text_and_lexical_characters_are_both_preserved"),
         word: Word::Succeeds,
-        input: || Given::Text,
+        input: || Input::Text,
         expect: Expect::Value(String::new()),
     },
 ];
@@ -64,7 +64,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs one `swc_html_parser` adapter scenario.
 fn subject(input: Input) -> Result<Value, Failure> {
     let (actual, expected) = match input {
-        Given::Empty => {
+        Input::Empty => {
             let shown = elements_of(&syntax(), QuietKit, "")
                 .map_err(|err| format!("walk failed: {err:?}"))?
                 .iter()
@@ -76,7 +76,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 "source-file document document-mode element name namespace element name namespace element name namespace",
             )
         }
-        Given::Text => {
+        Input::Text => {
             let shown = elements_of(&syntax(), QuietKit, "a")
                 .map_err(|err| format!("walk failed: {err:?}"))?
                 .iter()
@@ -88,8 +88,8 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 "source-file document document-mode element name namespace element name namespace element name namespace text value characters",
             )
         }
-        Given::ChangedReference => (changed_reference()?, "rejected"),
-        Given::EveryReference => (every_reference()?, "135 trees"),
+        Input::ChangedReference => (changed_reference()?, "rejected"),
+        Input::EveryReference => (every_reference()?, "135 trees"),
     };
     assert_eq!(
         actual, expected,
@@ -100,6 +100,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
+    selected_targets();
     parser_uses_the_selected_source_reader();
     check(&syntax());
     run(CASES, Word::Succeeds, subject);
@@ -198,7 +199,7 @@ fn runtime_rows(source: &str) -> Result<OracleRows, String> {
 /// Loads the pinned independent parse5 reference dump.
 fn standard() -> Result<JsonValue, String> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/standard")
+        .join(STANDARD)
         .join("parse5.json");
     let raw = std::fs::read_to_string(&path)
         .map_err(|err| format!("read pinned standard dump {}: {err}", path.display()))?;
@@ -259,7 +260,7 @@ fn every_reference() -> Result<String, String> {
 
 /// Verify the injected reader independently of the parser timer.
 fn parser_uses_the_selected_source_reader() {
-    use crate::domain::bases::{interface::Bases as _, service::BasesService};
+    use crate::domain::bases::service::BasesService;
     use crate::domain::syntax::types::Kind;
     use crate::domain::tokens::types::Token;
     use crate::inbound::use_cases::walk::fixtures::CountingKit;
@@ -271,7 +272,7 @@ fn parser_uses_the_selected_source_reader() {
     };
     let plain = super::factory::new(
         kit.clone(),
-        BasesService.reader(kit.clone()),
+        BasesService,
         ryo_language::LosslessTreesService,
     );
     let input = "<p>café</p>";
@@ -300,7 +301,7 @@ fn parser_uses_the_selected_source_reader() {
 
     let measured = super::factory::new(
         kit.clone(),
-        BasesService.reader(kit.clone()),
+        BasesService,
         ryo_language::SourceTextService::owned(kit.clone()),
     );
     let actual =
@@ -309,4 +310,76 @@ fn parser_uses_the_selected_source_reader() {
     assert_eq!(actual, baseline);
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
+}
+
+/// A caller-selected base policy for a document with no explicit base element.
+struct Outside;
+
+impl crate::domain::bases::interface::ReadBase for Outside {
+    fn based<'a>(
+        &self,
+        file: ryo_language::SourcePath<'a>,
+        href: Option<ryo_language::WrittenTarget<'_>>,
+    ) -> crate::domain::bases::types::Targeting<'a> {
+        assert!(href.is_none());
+        crate::domain::bases::types::Targeting {
+            file,
+            base: crate::domain::bases::types::Base::Outside,
+        }
+    }
+}
+
+impl crate::domain::bases::interface::Bases for Outside {
+    type Reader<I: ryo_language::Instruments> = Self;
+    fn reader<I>(&self, _instruments: I) -> Self::Reader<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        Self
+    }
+
+    fn resolved<'a>(
+        &self,
+        at: &crate::domain::bases::types::Targeting<'_>,
+        written: ryo_language::WrittenTarget<'a>,
+        whose: crate::domain::bases::types::Whose,
+        scratch: &'a mut crate::domain::bases::types::UrlBuffer,
+    ) -> ryo_language::NameText<'a> {
+        assert_eq!(at.base, crate::domain::bases::types::Base::Outside);
+        assert_eq!(whose, crate::domain::bases::types::Whose::Other);
+        scratch.0.clear();
+        scratch.0.push_str("outside/");
+        scratch.0.push_str(<&str>::from(written.0));
+        ryo_language::NameText::from(scratch.0.as_str())
+    }
+}
+
+/// Both nested attributes must use the selected base and resolver on the real writer.
+fn selected_targets() {
+    use crate::domain::nodes::types::Node;
+    use crate::domain::syntax::{constants::TARGET_PROPERTY, types::Kind};
+    use ryo_language::{FileTrees as _, NameText, PropertyText, TreeLookup as _};
+    let parser = super::factory::new(QuietKit, Outside, ryo_language::LosslessTreesService);
+    let trees = ryo_language::testing::trees::factory::new(QuietKit);
+    let mut tree = trees.empty();
+    let builder = tree.writer(Count::from(64_usize));
+    read(
+        &parser,
+        builder,
+        &request("site.html", b"<a href=' link '><img src='image'></a>"),
+    )
+    .expect("parse nested URLs");
+    let published = builder.finished();
+    let table = published.as_ref();
+    let targets = table[kind_bits(Kind::Node(Node::Attribute))]
+        .iter()
+        .map(|&id| trees.lookup().property_of(table, id, TARGET_PROPERTY))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        targets,
+        [
+            PropertyText::Recorded(NameText::from("outside/link")),
+            PropertyText::Recorded(NameText::from("outside/image"))
+        ]
+    );
 }
