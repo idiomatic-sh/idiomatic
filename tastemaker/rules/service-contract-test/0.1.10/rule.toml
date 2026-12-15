@@ -1,5 +1,5 @@
 description = "Every service implementation runs a shared behavioral checker over its ServicePort."
-why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
+why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
 query = '''
 param roles: set<string>;
 param declarations: set<string>;
@@ -1093,7 +1093,176 @@ let paired-reads = select o.id as id,r.file as file from paired-roles as r join 
 let paired-proof = select p.id as id,p.file as file from paired-reads as p join read-ops as o on p.id=o.id;
 let individual-proof = union(left=previous-coverage,right=converted-coverage);
 
-let proven = union(left=individual-proof,right=paired-proof);
+
+let measured-local-tokens = select site,pos from conversion-tokens where pos=1 and text="&" or pos=2 and kind="ident" or pos=3 and kind="r-paren";
+let measured-local-sizes = group-count(from=measured-local-tokens,keys=["site"],count="n",distinct="pos");
+let local-borrow-sizes = select a.owner as owner,a.id as id,s.n as n from groups as a join measured-local-sizes as s on a.id=s.site;
+let local-sites = select l.owner as checker,l.id as site,t.text as product from local-borrow-sizes as l join conversion-tokens as t on l.id=t.site where l.n=3 and t.pos=2;
+let measured-locals = antijoin(left=local-sites,right=qualified-sites,left-on=["site"],right-on=["site"]);
+let local-measure-types = select a.checker as checker,a.site as site,a.product as product,c.text as text,c.pos as pos from measured-locals as a join tokens as c on a.site=c.site;
+let local-answer-tokens = select l.checker as checker,l.site as site,l.product as product,l.text as text,t.text as answer,l.pos as pos,t.pos as answerpos,t.kind as kind from local-measure-types as l join tokens as t on l.site=t.site;
+let local-comparisons = select l.checker as checker,l.site as site,l.product as product,l.text as name,l.answer as answer from local-answer-tokens as l join tokens as e on l.site=e.site where l.pos=1 and l.answerpos=7 and l.kind="ident" and e.pos=8 and e.kind="r-paren";
+let answer-initializers = select u.checker as checker,u.name as name,e.id as id,e.kind as kind from unique-answers as u join edges as e on u.stmt=e.parent;
+let local-constructors = select a.checker as checker,a.name as answer,a.id as call,p.id as callee from answer-initializers as a join edges as p on a.id=p.parent where a.kind="call-expr" and p.kind="path-expr";
+let answer-callees = select c.checker as checker,c.answer as answer,c.callee as callee,t.target as target from local-constructors as c join "static-call" as t on c.callee=t.occurrence;
+let literal-constructors = select p.checker as checker,p.answer as answer,p.callee as callee,p.target as constructor,a.expression as id from answer-callees as p join "call-argument" as a on p.callee=a.call where a.position=0;
+let extra-arguments = select c.callee as id from local-constructors as c join "call-argument" as a on c.callee=a.call where a.position>0;
+let single-constructors = antijoin(left=literal-constructors,right=extra-arguments,left-on=["callee"],right-on=["id"]);
+let literal-inputs = select c.id as id from single-constructors as c join nodes as l on c.id=l.id where l.kind="literal";
+let literal-children = select l.id as id,e.child as child from literal-inputs as l join "syntax-child" as e on l.id=e.parent;
+let integer-values = select l.id as id,t.text as value from literal-children as l join tree as t on l.child=t.id where t.kind="int-number" and matches(t.text,"^(0|[1-9][0-9]*)$");
+let bound-comparisons = select c.checker as checker,c.site as site,c.product as product,c.name as name,c.answer as answer,a.pos as pos from local-comparisons as c join answers-at as a on c.checker=a.checker and c.answer=a.name;
+let ordered-comparisons = select b.checker as checker,b.site as site,b.product as product,b.name as name,b.answer as answer from bound-comparisons as b join site-lines as l on b.site=l.site where b.pos<l.pos;
+let measure-checkers = select c.checker as checker,c.site as site,c.product as product,c.name as name,g.file as file,c.answer as answer from ordered-comparisons as c join generic as g on c.checker=g.id;
+let measure-constants = select m.checker as checker,m.site as site,m.product as product,m.name as name,m.file as file,a.id as id,a.constructor as constructor from measure-checkers as m join single-constructors as a on m.checker=a.checker and m.answer=a.answer;
+let literal-measures = select m.checker as checker,m.site as site,m.product as product,m.name as name,i.value as value,m.file as file from measure-constants as m join integer-values as i on m.id=i.id where m.constructor=concat(m.name,"::from");
+let clear-measures = antijoin(left=literal-measures,right=conversion-shadows,left-on=["file","name"],right-on=["file","name"]);
+let measured-targets = select c.checker as checker,c.site as site,c.product as product,c.value as value,i.target as target,c.file as file from clear-measures as c join imports as i on c.file=i.file and c.name=i.binding where ends_with(i.target,concat("::",c.name));
+let measured-sites = select t.checker as checker,t.product as product,t.value as value,t.target as target,t.file as file,s.related as stmt from measured-targets as t join site-statements as s on t.site=s.id;
+
+let issuer-children = select h.id as id,e.id as child,e.kind as kind from handle-productions as h join edges as e on h.id=e.parent;
+let issuing-params = select i.id as id,p.id as param from issuer-children as i join edges as p on i.child=p.parent where i.kind="param-list" and p.kind="self-param";
+let shared-issuers = antijoin(left=issuing-params,right=mut-borrows,left-on=["param"],right-on=["id"]);
+let issuer-receiver-tokens = select p.id as id,e.child as child from shared-issuers as p join "syntax-child" as e on p.param=e.parent;
+let borrowed-issuers = select i.id as id from issuer-receiver-tokens as i join tree as t on i.child=t.id where t.text="&";
+let shared-productions = select h.id as id,h.spelling as spelling from handle-productions as h join borrowed-issuers as b on h.id=b.id;
+let issuing-checkers = select e.file as file,g.id as id,e.path as path,e.service as service,g.port as port from selected-roles as e join generic as g on e.file=g.file;
+let issuing-methods = select o.path as path,i.file as file,i.id as id,o.id as producer,o.operation as operation,o.service as service,o.port as port from issuing-checkers as i join operations as o on i.path=o.path and i.service=o.service and i.port=o.port;
+let issuing-members = select i.path as path,i.file as file,i.id as id,i.producer as producer,i.operation as operation,i.service as service,i.port as port,h.spelling as spelling from issuing-methods as i join shared-productions as h on i.producer=h.id;
+let issued-roles = select i.path as path,i.file as file,i.id as checker,i.producer as producer,i.operation as operation,m.definition as definition,m.name as writer,m.bound as bound,m.target as target,m.port as port,m.member as member from issuing-members as i join direct-reader-members as m on i.path=m.path and i.service=m.service and i.port=m.port where i.spelling=concat("Self::",m.member);
+let bounded-writers = select r.path as path,r.file as file,r.checker as checker,r.producer as producer,r.operation as operation,r.definition as definition,r.writer as writer,r.bound as bound,r.target as target from issued-roles as r join assoc-targets as a on r.path=a.path and r.target=a.target and r.port=a.port and r.member=a.member;
+let issued-ports = select b.path as path,b.file as file,b.checker as checker,b.producer as producer,b.operation as operation,b.definition as definition,b.writer as writer,b.bound as bound,b.target as target from bounded-writers as b join imports as i on b.file=i.file and b.target=i.target;
+let issued-operations = select i.path as path,i.file as file,i.producer as producer,i.definition as definition,o.id as id,o.operation as method,i.target as target from issued-ports as i join operations as o on i.path=o.path and i.writer=o.service and i.bound=o.port;
+let writer-signatures = select o.path as path,o.id as id,e.id as child,e.kind as kind from issued-operations as o join edges as e on o.id=e.parent;
+let issued-params = select w.path as path,w.id as id,s.id as param from writer-signatures as w join edges as s on w.child=s.parent where w.kind="param-list" and s.kind="self-param";
+let writer-receiver-tokens = select p.path as path,p.id as id,p.param as param,e.child as child from issued-params as p join "syntax-child" as e on p.param=e.parent;
+let issued-references = select w.path as path,w.id as id,w.param as param from writer-receiver-tokens as w join tree as t on w.child=t.id where t.text="&";
+let mutable-writers = select p.path as path,p.id as id from issued-references as p join mut-borrows as b on p.param=b.id;
+let mutable-operations = select m.path as path,m.id as id from mutable-writers as m join commands as c on m.id=c.id;
+let self-annotations = select p.id as id,e.child as child from issued-params as p join "syntax-child" as e on p.param=e.parent;
+let typed-self = select s.id as id from self-annotations as s join tree as t on s.child=t.id where t.kind="colon";
+let implicit-self = antijoin(left=issued-params,right=typed-self,left-on=["id"],right-on=["id"]);
+let consuming-operations = antijoin(left=implicit-self,right=issued-references,left-on=["id"],right-on=["id"]);
+
+
+
+let direct-locals = select b.checker as checker,b.stmt as stmt,b.id as pattern,s.name as name from direct-bindings as b join stores as s on b.stmt=s.stmt;
+let single-locals = antijoin(left=direct-locals,right=duplicate-locals,left-on=["checker","name"],right-on=["checker","name"]);
+let assigned-methods = select b.checker as checker,b.stmt as stmt,b.name as name,b.pattern as pattern,e.id as call from single-locals as b join edges as e on b.stmt=e.parent where e.kind="method-call-expr";
+let local-methods = select call from assigned-methods;
+let statement-methods = select id as call from checked where kind="method-call-expr";
+let writer-methods = union(left=local-methods,right=statement-methods);
+let local-receivers = select c.call as call,r.name as name from writer-methods as c join refs as r on c.call=r.id;
+let direct-methods = select l.call as call,l.name as receiver,n.id as name from local-receivers as l join edges as n on l.call=n.parent where n.kind="name-ref";
+let local-name-tokens = select d.call as call,d.receiver as receiver,e.child as child from direct-methods as d join "syntax-child" as e on d.name=e.parent;
+let method-uses = select l.call as call,l.receiver as receiver,w.text as method from local-name-tokens as l join words as w on l.child=w.id;
+let method-names = select a.stmt as stmt,a.checker as checker,a.name as product,m.receiver as receiver,a.call as call,m.method as method from assigned-methods as a join method-uses as m on a.call=m.call;
+let issuing-subjects = select i.path as path,i.file as file,i.checker as checker,i.producer as producer,g.subject as subject,i.operation as operation from issued-ports as i join generic as g on i.checker=g.id;
+let actual-issued-calls = select i.path as path,i.file as file,i.checker as checker,i.producer as producer,m.call as call from issuing-subjects as i join method-names as m on i.subject=m.receiver and i.operation=m.method and i.checker=m.checker;
+let issued-calls = antijoin(left=actual-issued-calls,right=shadows,left-on=["checker"],right-on=["checker"]);
+let issuance = select i.path as path,i.file as file,i.checker as checker,i.producer as producer,i.call as call,m.stmt as stmt,m.name as handle,m.pattern as pattern from issued-calls as i join assigned-methods as m on i.call=m.call;
+
+let measured-issuers = select i.stmt as stmt from issuance as i;
+let measured-probes = select stmt from measured-sites;
+let issued-methods = select m.stmt as stmt from method-names as m join issuance as i on m.receiver=i.handle and m.checker=i.checker;
+let command-statements = select c.id as stmt from checked as c join issuance as i on c.owner=i.checker where c.kind="expr-stmt";
+let selected-statements = union(left=measured-issuers,right=issued-methods);
+let selected-probes = union(left=measured-probes,right=command-statements);
+let relevant-lines = union(left=selected-statements,right=selected-probes);
+let relevant-statements = select stmt as id from relevant-lines;
+let indirect-syntax = select id from nodes where glob_any(kind,"{attr,generic-arg-list,block-expr,closure-expr,return-expr,break-expr,continue-expr,try-expr,await-expr,bin-expr}");
+let indirect-statements = axis(from=relevant-statements,relation="syntax-child",direction=descendant,domain=indirect-syntax);
+let straight-lines = antijoin(left=relevant-lines,right=indirect-statements,left-on=["stmt"],right-on=["id"]);
+let issued-lines = select l.checker as checker,l.stmt as stmt,l.pos as pos from lines as l join straight-lines as r on l.stmt=r.stmt;
+let ordered-lines = select a.checker as checker,a.stmt as prior,b.stmt as next,a.pos as start,b.pos as end from issued-lines as a join issued-lines as b on a.checker=b.checker where a.pos<b.pos;
+let interrupted-lines = select a.prior as prior,a.next as next from ordered-lines as a join lines as l on a.checker=l.checker where a.start<l.pos and l.pos<a.end;
+let successive = antijoin(left=ordered-lines,right=interrupted-lines,left-on=["prior","next"],right-on=["prior","next"]);
+
+let terminal-children = select a.call as call,e.id as id,e.kind as kind from method-names as a join edges as e on a.call=e.parent;
+let method-inputs = select t.call as call from terminal-children as t join edges as v on t.id=v.parent where t.kind="arg-list";
+let terminal-methods = antijoin(left=method-names,right=method-inputs,left-on=["call"],right-on=["call"]);
+let simple-terminals = select t.stmt as stmt,t.checker as checker,t.receiver as receiver,t.method as method,t.product as product from terminal-methods as t join plain-bindings as p on t.stmt=p.stmt;
+let terminal-successors = select p.stmt as stmt,p.checker as checker,p.receiver as receiver,p.method as method,s.next as next,p.product as product from simple-terminals as p join successive as s on p.stmt=s.prior;
+let immediately-checked = select t.stmt as terminal,t.checker as checker,t.receiver as handle,t.method as method,v.target as target,v.value as value,v.stmt as probe from terminal-successors as t join measured-sites as v on t.next=v.stmt and t.product=v.product;
+let unique-issued = antijoin(left=issued-operations,right=ambiguous-inspections,left-on=["definition","method"],right-on=["definition","method"]);
+let consuming-writers = select o.path as path,o.producer as producer,o.id as id,o.file as file,o.method as method from unique-issued as o join consuming-operations as c on o.id=c.id;
+let terminal-ops = select c.path as path,c.producer as producer,c.id as terminal,c.file as file,c.method as method,h.spelling as source from consuming-writers as c join handle-spellings as h on c.id=h.id;
+let terminal-packages = select t.path as path,t.producer as producer,t.terminal as terminal,t.file as file,t.method as method,s.crate as package,t.source as source from terminal-ops as t join sources as s on t.path=s.path;
+let direct-terminal-types = select t.path as path,t.producer as producer,t.terminal as terminal,t.file as file,t.method as method,p.target as target from terminal-packages as t join conversion-packages as p on t.package=p.package and t.source=p.source where glob_any(t.source,"crate::*");
+let sibling-terminal-types = select t.path as path,t.producer as producer,t.terminal as terminal,t.file as file,t.method as method,p.target as target from terminal-packages as t join sibling-inputs as p on t.package=p.package where t.source=concat("crate::",p.prefix,"::",p.suffix);
+let terminal-types = union(left=direct-terminal-types,right=sibling-terminal-types);
+
+let publication-types = select i.path as path,i.file as file,i.checker as checker,i.call as call,i.producer as producer,i.stmt as stmt,i.pattern as pattern,t.terminal as terminal,i.handle as handle,t.method as method,t.target as target from issuance as i join terminal-types as t on i.producer=t.producer and i.file=t.file;
+let local-observations = select p.path as path,p.file as file,p.checker as checker,p.call as call,p.producer as producer,p.stmt as stmt,p.pattern as pattern,p.terminal as terminal,c.terminal as result,c.probe as probe,c.target as target,c.value as value,p.handle as handle from publication-types as p join immediately-checked as c on p.checker=c.checker and p.handle=c.handle and p.method=c.method and p.target=c.target;
+let empty-publications = select o.path as path,o.file as file,o.call as call,o.producer as producer,o.terminal as terminal,o.probe as probe,o.target as target,o.value as value,o.stmt as stmt from local-observations as o join successive as s on o.stmt=s.prior and o.result=s.next;
+let unmodified-observations = select e.path as path,e.file as file,e.call as call,e.producer as producer,e.terminal as terminal,e.probe as probe,e.target as target,e.value as value from empty-publications as e join plain-bindings as p on e.stmt=p.stmt;
+let first-successors = select o.path as path,o.file as file,o.call as call,o.producer as producer,o.terminal as terminal,o.stmt as stmt,o.target as target,o.value as value,o.handle as handle,a.next as next,o.result as result,o.pattern as pattern from local-observations as o join successive as a on o.stmt=a.prior;
+let isolated-publications = select f.path as path,f.file as file,f.call as call,f.producer as producer,f.terminal as terminal,f.stmt as stmt,f.target as target,f.value as value,f.handle as handle,f.next as next,f.pattern as pattern from first-successors as f join successive as b on f.next=b.prior and f.result=b.next;
+let isolated-observations = select i.path as path,i.file as file,i.call as call,i.producer as producer,i.terminal as terminal,i.stmt as stmt,i.target as target,i.value as value,i.handle as handle,i.next as action from isolated-publications as i join mut-borrows as m on i.pattern=m.id;
+let control-followers = select b.file as file,b.call as control,b.producer as producer,b.terminal as terminal,b.target as target,b.value as value,s.next as next from unmodified-observations as b join successive as s on b.probe=s.prior;
+let contrasting-observations = select o.path as path,o.file as file,o.call as call,c.control as control,o.producer as producer,o.terminal as terminal,o.handle as handle,o.action as action from isolated-observations as o join control-followers as c on o.stmt=c.next and o.producer=c.producer and o.terminal=c.terminal and o.target=c.target where c.value!=o.value;
+
+
+let issuer-arguments = select i.call as call,e.id as id,e.kind as kind from issuance as i join edges as e on i.call=e.parent;
+let argument-slots = select i.call as call,a.id as id,a.kind as kind,a.pos as pos from issuer-arguments as i join edges as a on i.id=a.parent where i.kind="arg-list";
+let plain-arguments = select call,id,kind,pos,id as expr from argument-slots where kind="path-expr";
+let borrowed-arguments = select a.call as call,a.id as id,a.kind as kind,a.pos as pos,e.id as expr from argument-slots as a join edges as e on a.id=e.parent where a.kind="ref-expr" and e.kind="path-expr";
+let stable-borrows = antijoin(left=borrowed-arguments,right=mut-borrows,left-on=["id"],right-on=["id"]);
+let simple-arguments = union(left=plain-arguments,right=stable-borrows);
+let argument-paths = select a.call as call,a.id as id,a.kind as kind,a.pos as pos,e.id as child,e.kind as node from simple-arguments as a join edges as e on a.expr=e.parent;
+let local-arguments = select a.call as call,a.id as id,a.kind as kind,a.pos as pos,t.target as name from argument-paths as a join "reference" as t on a.child=t.occurrence where a.node="path";
+let issuer-locals = select a.call as call,a.id as id,a.kind as kind,a.pos as pos,a.name as name,i.checker as checker from local-arguments as a join issuance as i on a.call=i.call;
+let argument-declarations = select i.call as call,i.id as id,i.kind as kind,i.pos as pos,i.name as name,l.stmt as stmt from issuer-locals as i join single-locals as l on i.checker=l.checker and i.name=l.name;
+let fixed-arguments = select a.call as call,a.id as id,a.kind as kind,a.pos as pos,a.name as name from argument-declarations as a join plain-bindings as b on a.stmt=b.stmt;
+let controlled-inputs = select a.id as id,p.control as control,a.pos as pos,a.kind as kind,a.name as name from fixed-arguments as a join contrasting-observations as p on a.call=p.call;
+let paired-arguments = select c.id as id,b.id as other from controlled-inputs as c join fixed-arguments as b on b.call=c.control and c.pos=b.pos and c.kind=b.kind and c.name=b.name;
+let unmatched-arguments = antijoin(left=argument-slots,right=paired-arguments,left-on=["id"],right-on=["id"]);
+let unmatched-controls = antijoin(left=argument-slots,right=paired-arguments,left-on=["id"],right-on=["other"]);
+let matched-actions = antijoin(left=contrasting-observations,right=unmatched-arguments,left-on=["call"],right-on=["call"]);
+let same-inputs = antijoin(left=matched-actions,right=unmatched-controls,left-on=["control"],right-on=["call"]);
+
+
+let statement-receivers = select e.parent as parent,m.call as call,m.receiver as receiver,m.method as method from method-uses as m join edges as e on m.call=e.id;
+let command-lines = select s.parent as action,s.call as call,s.receiver as receiver,s.method as method from statement-receivers as s join command-statements as c on s.parent=c.stmt;
+let matching-receivers = select p.file as file,p.producer as producer,p.terminal as terminal,p.handle as handle,c.call as call,c.method as method from same-inputs as p join command-lines as c on p.action=c.action and p.handle=c.receiver;
+let matching-commands = select m.file as file,m.producer as producer,m.terminal as terminal,m.handle as handle,m.call as call,o.id as id from matching-receivers as m join unique-issued as o on m.producer=o.producer and m.method=o.method and m.file=o.file;
+let receiver-actions = select p.file as file,p.producer as producer,p.terminal as terminal,p.handle as handle,p.call as call,p.id as command from matching-commands as p join mutable-operations as m on p.id=m.id;
+
+let qualified-statements = select e.parent as parent,c.id as id,c.kind as kind from checked as c join edges as e on c.id=e.id;
+let qualified-commands = select q.parent as parent,q.id as id,q.kind as kind from qualified-statements as q join command-statements as s on q.parent=s.stmt;
+let qualified-lines = select q.parent as action,q.id as call,p.id as callee from qualified-commands as q join edges as p on q.id=p.parent where q.kind="call-expr" and p.kind="path-expr";
+let explicit-arguments = select q.action as action,q.call as call,q.callee as callee,a.expression as expression,a.position as position from qualified-lines as q join "call-argument" as a on q.callee=a.call;
+let explicit-handles = select e.action as action,e.call as call,e.callee as callee,b.name as name,b.id as id,e.position as position from explicit-arguments as e join refs-only as b on e.expression=b.id;
+let exclusive-handles = select e.action as action,e.call as call,e.callee as callee,e.name as name,e.position as position from explicit-handles as e join mut-borrows as m on e.id=m.id;
+let qualified-borrows = select e.action as action,e.call as call,e.callee as callee,e.name as handle,f.target as function from exclusive-handles as e join "static-call" as f on e.callee=f.occurrence where e.position=0;
+let matching-borrows = select p.file as file,p.producer as producer,p.terminal as terminal,p.handle as handle,c.call as call,c.callee as callee,c.function as function from same-inputs as p join qualified-borrows as c on p.action=c.action and p.handle=c.handle;
+let matching-ports = select m.file as file,m.producer as producer,m.terminal as terminal,m.handle as handle,m.call as call,m.callee as callee,o.id as id,o.target as target,m.function as function,o.method as method from matching-borrows as m join issued-operations as o on m.producer=o.producer and m.file=o.file;
+let mutable-ports = select p.file as file,p.producer as producer,p.terminal as terminal,p.handle as handle,p.call as call,p.callee as callee,p.id as id,p.target as target,p.function as function,p.method as method from matching-ports as p join mutable-operations as m on p.id=m.id;
+let qualified-mutations = select m.file as file,m.producer as producer,m.terminal as terminal,m.handle as handle,m.call as call,m.callee as callee,m.id as command,i.binding as name from mutable-ports as m join imports as i on m.file=i.file and m.target=i.target where m.function=concat(i.binding,"::",m.method) and ends_with(i.target,concat("::",i.binding));
+let qualified-actions = antijoin(left=qualified-mutations,right=conversion-shadows,left-on=["file","name"],right-on=["file","name"]);
+let typed-actions = select file,producer,terminal,handle,call,command from qualified-actions;
+let writer-actions = union(left=receiver-actions,right=typed-actions);
+let typed-inputs = select a.call as call,t.expression as id from qualified-actions as a join "call-argument" as t on a.callee=t.call where t.position>0;
+let receiver-inputs = select a.call as call,e.id as id from receiver-actions as a join edges as e on a.call=e.parent where e.kind="arg-list";
+let command-inputs = union(left=receiver-inputs,right=typed-inputs);
+let command-references = axis(from=command-inputs,relation="syntax-child",direction=descendant,domain=words);
+let command-words = select c.call as call,w.text as text from command-references as c join words as w on c.related=w.id;
+let repeated-handle = select a.call as call from command-words as c join writer-actions as a on c.call=a.call and c.text=a.handle;
+let command-macros = select id from nodes where kind="macro-expr";
+let indirect-inputs = axis(from=command-inputs,relation="syntax-child",direction=descendant,domain=command-macros);
+let direct-macros = select c.call as call from command-inputs as c join command-macros as m on c.id=m.id;
+let nested-macros = select call from indirect-inputs;
+let hidden-inputs = union(left=direct-macros,right=nested-macros);
+let rejected-actions = union(left=hidden-inputs,right=repeated-handle);
+let verified-actions = antijoin(left=writer-actions,right=rejected-actions,left-on=["call"],right-on=["call"]);
+
+let verified-commands = select command as id,file from verified-actions;
+let verified-terminals = select terminal as id,file from verified-actions;
+let verified-producers = select producer as id,file from verified-actions;
+let verified-writers = union(left=verified-commands,right=verified-terminals);
+let issued-proof = union(left=verified-writers,right=verified-producers);
+let single-proof = union(left=individual-proof,right=issued-proof);
+let proven = union(left=single-proof,right=paired-proof);
 let coverage = select o.path as path,o.port as port,o.id as id,p.file as file from operations as o join proven as p on o.id=p.id;
 let needed = group-count(from=operations,keys=["path","port"],count="total",distinct="id");
 let checked-count = group-count(from=coverage,keys=["path","port","file"],count="total",distinct="id");
@@ -1113,7 +1282,7 @@ proofs = { type = "list<table>", description = "Alternative test locations presc
 [diagnostic]
 primary = "path"
 message = "The shared checker does not prove {service} implements {port}::{operation}."
-help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(). For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For a borrowing associated reader, name the worker type W in check(worker: &W) with a where bound on the local worker port. Initialize the buffer locally with its default constructor. Compare W::Reader::from((worker, &mut buffer)).method(input) or a direct field with an independent expectation. For Result, check Ok and Err. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
+help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(). For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For a borrowing associated reader, name the worker type W in check(worker: &W) with a where bound on the local worker port. Initialize the buffer locally with its default constructor. Compare W::Reader::from((worker, &mut buffer)).method(input) or a direct field with an independent expectation. For an issued writer, finish an untouched control and assert a declared conversion of its output. Immediately repeat with identical named inputs and one mutable command. Compare both projections against distinct immutable bindings constructed from integer literals. For Result, check Ok and Err. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
 
 [given]
 files.'src/reader/service.rs' = '''
@@ -5542,3 +5711,402 @@ fn check(service: &impl super::interface::ReadServicePort) {
 
 given.files.'src/read/types.rs' = "impl super::service::Cursor<'_> { fn value(&self) -> u32 { 42 } }"
 then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "paired-writer"
+scenario = "Observe an isolated mutation through a declared projection on two independently issued handles."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort { todo!() }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Draft: domain::write::WriterServicePort;
+    fn draft(&self, limit: usize) -> Self::Draft;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::write::WriterServicePort;
+use domain::types::Amount;
+use crate::data::Record;
+struct Host;
+struct Draft;
+impl super::interface::ReadServicePort for Host {
+    type Draft = Draft;
+    fn draft(&self, limit: usize) -> Self::Draft { todo!() }
+}
+impl WriterServicePort for Draft {
+    fn push(&mut self, n: usize) {}
+    fn insert(&mut self, n: usize) {}
+    fn publish(self) -> Record { todo!() }
+}
+impl From<&Record> for Amount { fn from(data: &Record) -> Self { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::write::WriterServicePort;
+use domain::types::Amount;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 8;
+    let zero = Amount::from(0);
+    let one = Amount::from(1);
+    let empty = service.draft(limit);
+    let before = empty.publish();
+    assert_eq!(Amount::from(&before), zero);
+    let mut draft = service.draft(limit);
+    draft.push(7);
+    let record = draft.publish();
+    assert_eq!(Amount::from(&record), one);
+
+    let blank = service.draft(limit);
+    let original = blank.publish();
+    assert_eq!(Amount::from(&original), zero);
+    let mut edited = service.draft(limit);
+    WriterServicePort::insert(&mut edited, 8);
+    let output = edited.publish();
+    assert_eq!(Amount::from(&output), one);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "paired-writer-isolation"
+scenario = "Each invalid pair must leave all three operations unproven. Keep the producer inputs, receiver, action, terminal and output bound to one straight-line comparison with contrasting literals."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort { todo!() }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Draft: domain::write::WriterServicePort;
+    fn draft(&self, limit: usize) -> Self::Draft;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::write::WriterServicePort;
+use domain::types::Amount;
+use crate::data::Record;
+struct Host;
+struct Draft;
+impl super::interface::ReadServicePort for Host {
+    type Draft = Draft;
+    fn draft(&self, limit: usize) -> Self::Draft { todo!() }
+}
+impl WriterServicePort for Draft {
+    fn push(&mut self, n: usize) {}
+    fn publish(self) -> Record { todo!() }
+}
+impl From<&Record> for Amount { fn from(data: &Record) -> Self { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::write::WriterServicePort;
+use domain::types::Amount;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 8;
+    let zero = Amount::from(0);
+    let one = Amount::from(1);
+    let also_zero = Amount::from(0);
+    let different = 9;
+    let mut another = service.draft(limit);
+
+    let empty_same = service.draft(limit);
+    let before_same = empty_same.publish();
+    assert_eq!(Amount::from(&before_same), zero);
+    let mut draft_same = service.draft(limit);
+    draft_same.push(7);
+    let record_same = draft_same.publish();
+    assert_eq!(Amount::from(&record_same), also_zero);
+
+    let empty_changed = service.draft(limit);
+    let before_changed = empty_changed.publish();
+    assert_eq!(Amount::from(&before_changed), zero);
+    let mut draft_changed = service.draft(different);
+    draft_changed.push(7);
+    let record_changed = draft_changed.publish();
+    assert_eq!(Amount::from(&record_changed), one);
+
+    let empty_other = service.draft(limit);
+    let before_other = empty_other.publish();
+    assert_eq!(Amount::from(&before_other), zero);
+    let mut draft_other = service.draft(limit);
+    another.push(7);
+    let record_other = draft_other.publish();
+    assert_eq!(Amount::from(&record_other), one);
+
+    let empty_different = service.draft(limit);
+    let before_different = empty_different.publish();
+    assert_eq!(Amount::from(&before_different), zero);
+    let mut draft_different = service.draft(limit);
+    draft_different.push(7);
+    let record_different = draft_different.publish();
+    assert_eq!(Amount::from(&before_different), one);
+
+    let empty_wrong = service.draft(limit);
+    let before_wrong = empty_wrong.publish();
+    assert_eq!(Amount::from(&before_wrong), zero);
+    let mut draft_wrong = service.draft(limit);
+    OtherServicePort::push(&mut draft_wrong, 7);
+    let record_wrong = draft_wrong.publish();
+    assert_eq!(Amount::from(&record_wrong), one);
+
+    let empty_double = service.draft(limit);
+    let before_double = empty_double.publish();
+    assert_eq!(Amount::from(&before_double), zero);
+    let mut draft_double = service.draft(limit);
+    draft_double.push(7);
+    draft_double.push(8);
+    let record_double = draft_double.publish();
+    assert_eq!(Amount::from(&record_double), one);
+
+    let empty_nested = service.draft(limit);
+    let before_nested = empty_nested.publish();
+    assert_eq!(Amount::from(&before_nested), zero);
+    let mut draft_nested = service.draft(limit);
+    draft_nested.push(draft_nested.length());
+    let record_nested = draft_nested.publish();
+    assert_eq!(Amount::from(&record_nested), one);
+
+    let empty_gated = service.draft(limit);
+    let before_gated = empty_gated.publish();
+    assert_eq!(Amount::from(&before_gated), zero);
+    let mut draft_gated = service.draft(limit);
+    #[cfg(any())] draft_gated.push(7);
+    let record_gated = draft_gated.publish();
+    assert_eq!(Amount::from(&record_gated), one);
+
+    let empty_shadow = service.draft(limit);
+    let before_shadow = empty_shadow.publish();
+    assert_eq!(Amount::from(&before_shadow), zero);
+    let mut draft_shadow = service.draft(limit);
+    let mut draft_shadow = service.draft(limit);
+    draft_shadow.push(7);
+    let record_shadow = draft_shadow.publish();
+    assert_eq!(Amount::from(&record_shadow), one);
+
+    let empty_branch = service.draft(limit);
+    let before_branch = empty_branch.publish();
+    assert_eq!(Amount::from(&before_branch), zero);
+    let mut draft_branch = service.draft(limit);
+    if enabled { draft_branch.push(7); }
+    let record_branch = draft_branch.publish();
+    assert_eq!(Amount::from(&record_branch), one);
+
+    let empty_unrelated = service.draft(limit);
+    let before_unrelated = empty_unrelated.publish();
+    assert_eq!(Amount::from(&before_unrelated), zero);
+    let mut draft_unrelated = service.draft(limit);
+    draft_unrelated.push(7);
+    let record_unrelated = another.publish();
+    assert_eq!(Amount::from(&record_unrelated), one);
+
+    let empty_macro = service.draft(limit);
+    let before_macro = empty_macro.publish();
+    assert_eq!(Amount::from(&before_macro), zero);
+    let mut draft_macro = service.draft(limit);
+    draft_macro.push(alter!());
+    let record_macro = draft_macro.publish();
+    assert_eq!(Amount::from(&record_macro), one);
+
+    let empty_skipped = service.draft(limit);
+    let before_skipped = empty_skipped.publish();
+    assert_eq!(Amount::from(&before_skipped), zero);
+    let mut draft_skipped = service.draft(limit);
+    draft_skipped.push({ return; 7 });
+    let record_skipped = draft_skipped.publish();
+    assert_eq!(Amount::from(&record_skipped), one);
+
+    let mut draft_nocontrol = service.draft(limit);
+    draft_nocontrol.push(7);
+    let record_nocontrol = draft_nocontrol.publish();
+    assert_eq!(Amount::from(&record_nocontrol), one);
+}
+'''
+then.findings = [{path = "src/read/service.rs"}, {path = "src/read/service.rs"}, {path = "src/read/service.rs"}]
+
+[[scenarios]]
+id = "paired-writer-foreign-conversion"
+scenario = "A matching conversion name on an unrelated record cannot prove the terminal output."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort { todo!() }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Draft: domain::write::WriterServicePort;
+    fn draft(&self, limit: usize) -> Self::Draft;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::write::WriterServicePort;
+use domain::types::Amount;
+use crate::data::Record;
+struct Host;
+struct Draft;
+impl super::interface::ReadServicePort for Host {
+    type Draft = Draft;
+    fn draft(&self, limit: usize) -> Self::Draft { todo!() }
+}
+impl WriterServicePort for Draft {
+    fn push(&mut self, n: usize) {}
+    fn publish(self) -> Record { todo!() }
+}
+impl From<&Other> for Amount { fn from(data: &Other) -> Self { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::write::WriterServicePort;
+use domain::types::Amount;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 8;
+    let zero = Amount::from(0);
+    let one = Amount::from(1);
+    let empty = service.draft(limit);
+    let before = empty.publish();
+    assert_eq!(Amount::from(&before), zero);
+    let mut draft = service.draft(limit);
+    draft.push(7);
+    let record = draft.publish();
+    assert_eq!(Amount::from(&record), one);
+}
+'''
+then.findings = [{path = "src/read/service.rs"}, {path = "src/read/service.rs"}, {path = "src/read/service.rs"}]
+
+[[scenarios]]
+id = "paired-writer-unbound"
+scenario = "An imported implementation does not establish a bound on the issued associated type."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort { todo!() }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Draft: domain::other::WriterServicePort;
+    fn draft(&self, limit: usize) -> Self::Draft;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::write::WriterServicePort;
+use domain::types::Amount;
+use crate::data::Record;
+struct Host;
+struct Draft;
+impl super::interface::ReadServicePort for Host {
+    type Draft = Draft;
+    fn draft(&self, limit: usize) -> Self::Draft { todo!() }
+}
+impl WriterServicePort for Draft {
+    fn push(&mut self, n: usize) {}
+    fn publish(self) -> Record { todo!() }
+}
+impl From<&Record> for Amount { fn from(data: &Record) -> Self { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::write::WriterServicePort;
+use domain::types::Amount;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 8;
+    let zero = Amount::from(0);
+    let one = Amount::from(1);
+    let empty = service.draft(limit);
+    let before = empty.publish();
+    assert_eq!(Amount::from(&before), zero);
+    let mut draft = service.draft(limit);
+    draft.push(7);
+    let record = draft.publish();
+    assert_eq!(Amount::from(&record), one);
+}
+'''
+then.findings = [{path = "src/read/service.rs"}, {path = "src/read/service.rs"}, {path = "src/read/service.rs"}]
+
+[[scenarios]]
+id = "paired-writer-nonconsuming"
+scenario = "Require an actual consuming operation, even if the return record has a matching conversion."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort { todo!() }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Draft: domain::write::WriterServicePort;
+    fn draft(&self, limit: usize) -> Self::Draft;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::write::WriterServicePort;
+use domain::types::Amount;
+use crate::data::Record;
+struct Host;
+struct Draft;
+impl super::interface::ReadServicePort for Host {
+    type Draft = Draft;
+    fn draft(&self, limit: usize) -> Self::Draft { todo!() }
+}
+impl WriterServicePort for Draft {
+    fn push(&mut self, n: usize) {}
+    fn publish(&self) -> Record { todo!() }
+}
+impl From<&Record> for Amount { fn from(data: &Record) -> Self { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::write::WriterServicePort;
+use domain::types::Amount;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 8;
+    let zero = Amount::from(0);
+    let one = Amount::from(1);
+    let empty = service.draft(limit);
+    let before = empty.publish();
+    assert_eq!(Amount::from(&before), zero);
+    let mut draft = service.draft(limit);
+    draft.push(7);
+    let record = draft.publish();
+    assert_eq!(Amount::from(&record), one);
+}
+'''
+then.findings = [{path = "src/read/service.rs"}, {path = "src/read/service.rs"}, {path = "src/read/service.rs"}]
+
+[[scenarios]]
+id = "paired-writer-ambiguous"
+scenario = "A method with multiple possible owners on the concrete writer requires the exact declared trait."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort { todo!() }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Draft: domain::write::WriterServicePort;
+    fn draft(&self, limit: usize) -> Self::Draft;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::write::WriterServicePort;
+use domain::types::Amount;
+use crate::data::Record;
+struct Host;
+struct Draft;
+impl super::interface::ReadServicePort for Host {
+    type Draft = Draft;
+    fn draft(&self, limit: usize) -> Self::Draft { todo!() }
+}
+impl WriterServicePort for Draft {
+    fn push(&mut self, n: usize) {}
+    fn publish(self) -> Record { todo!() }
+}
+impl Draft { fn push(&mut self, n: usize) {} }
+impl From<&Record> for Amount { fn from(data: &Record) -> Self { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::write::WriterServicePort;
+use domain::types::Amount;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 8;
+    let zero = Amount::from(0);
+    let one = Amount::from(1);
+    let empty = service.draft(limit);
+    let before = empty.publish();
+    assert_eq!(Amount::from(&before), zero);
+    let mut draft = service.draft(limit);
+    draft.push(7);
+    let record = draft.publish();
+    assert_eq!(Amount::from(&record), one);
+}
+'''
+then.findings = [{path = "src/read/service.rs"}, {path = "src/read/service.rs"}, {path = "src/read/service.rs"}]
