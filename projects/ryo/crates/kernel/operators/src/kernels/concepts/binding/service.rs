@@ -20,6 +20,7 @@ use crate::operator_catalog::collections::operators::interface::{
     OperatorBindings, OperatorRecipeServicePort as _,
 };
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::select_execution::interface::SelectionRecipe as _;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::operator_catalog::service as operator_catalog;
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
@@ -57,7 +58,7 @@ fn all_selected_columns(shapes: &[&Shape]) -> Result<Vec<Scalar>, OperatorFault>
 impl From<(OperatorName, BoundOperation)> for PreparedStep {
     fn from((name, data): (OperatorName, BoundOperation)) -> Self {
         let worker_scoped = matches!(&data, BoundOperation::Pattern(Ok(_)))
-            || matches!(&data, BoundOperation::Select(sel) if crate::operator_catalog::concepts::select_execution::service::matcher(sel).is_some());
+            || matches!(&data, BoundOperation::Select(sel) if sel.matcher().is_some());
         Self(StepRecipe {
             name,
             scope: if worker_scoped {
@@ -88,9 +89,7 @@ fn fork_worker_binding(
         .filter(|step| step.as_ref().as_ref().scope == RecipeScope::Worker)
         .map(|step| &step.as_ref().as_ref().data);
     Ok(match existing {
-        Some(BoundOperation::Select(selection)) => Some(BoundOperation::Select(
-            crate::operator_catalog::concepts::select_execution::service::fork(selection),
-        )),
+        Some(BoundOperation::Select(selection)) => Some(BoundOperation::Select(selection.fork())),
         Some(BoundOperation::Pattern(pattern)) => Some(BoundOperation::Pattern(pattern.clone())),
         None
         | Some(

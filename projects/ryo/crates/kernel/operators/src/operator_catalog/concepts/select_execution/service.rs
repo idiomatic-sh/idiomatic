@@ -1,6 +1,13 @@
 // ignore: idiomatic.arch/file-length - select_execution::service holds candidate planning, postings/pair/cartesian scanners, and projection shape binding as one cohesive select-planning module
 //! Bind projected shapes, scan candidate rows, and recognize closure-seeded selects.
-use super::interface::SelectExecutionServicePort;
+use super::interface::{
+    CandidateCursor, CandidateInputs, ConjunctConstraints, PredicateTerms, ProjectionShape,
+    SeedColumns, SelectExecutionServicePort, SelectionRecipe,
+};
+use super::schema::{
+    CandidateScan, ColumnWordsMatch, Fallibility, KeyPriority, PairDirection, ProbeMode, ScanPhase,
+    ScoredCandidate, SeedProjection, SourceMask,
+};
 use crate::compare::types::{
     AnswerBank, BoundComparison, Comparator, ExpressionColumn, Function, LiteralWord, Membership,
     PlanConstant, PlanExpression, PlanNumber, Scalar, SourceAlias,
@@ -25,35 +32,6 @@ use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use ryo_tree::tree_read::types::Presence;
 use std::sync::Arc;
 
-/// Whether a two-source indexed equijoin drives from source 0 or source 1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PairDirection {
-    /// Source 0 drives source 1.
-    Forward,
-    /// Source 1 drives source 0.
-    Reversed,
-}
-
-/// Whether a hit short-circuits the inner partner loop.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ProbeMode {
-    /// Emit all matching partner rows.
-    Exhaustive,
-    /// Stop scanning the partner for the current driving row after the first hit.
-    StopOnFirst,
-}
-
-/// Lifecycle state of the cartesian odometer scanner.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScanPhase {
-    /// Before yielding the initial zero tuple.
-    Initial,
-    /// Advancing the odometer on subsequent steps.
-    Advancing,
-    /// All combinations have been yielded.
-    Exhausted,
-}
-
 /// Maximum contiguous single-source row count scanned linearly before `rows_of`.
 const SMALL_SINGLE_SCAN_LIMIT: usize = 16;
 
@@ -62,123 +40,6 @@ const SMALL_PAIR_PARTNER_LIMIT: usize = 4;
 
 /// Maximum `driver_rows * partner_rows` product scanned linearly in `CandidateScan::LinearPair`.
 const SMALL_PAIR_PRODUCT_LIMIT: usize = 64;
-
-/// Stateful candidate row scanner shared by select execution and tests without requiring callbacks.
-pub(crate) enum CandidateScan<'a, S: TableRead> {
-    /// Indexed literal lookup on a single source.
-    Literal {
-        /// Matching row ordinals from the postings index.
-        rows: &'a [RowNumber],
-        /// Next unread position in `rows`.
-        index: Count,
-        /// One-element row tuple yielded by reference.
-        current: [RowNumber; 1],
-    },
-    /// Linear literal scan over a tiny single source without building a postings index.
-    LinearLiteral {
-        /// Column cursor scanned linearly.
-        column: S::Cursor<'a>,
-        /// Required non-null literal key.
-        key: CellWord,
-        /// Next unread row ordinal.
-        row: RowNumber,
-        /// Total row count of the source.
-        len: RowCount,
-        /// One-element row tuple yielded by reference.
-        current: [RowNumber; 1],
-    },
-    /// Merged postings from a multi-key literal membership lookup on a single source.
-    OwnedLiteral {
-        /// Sorted, deduplicated matching row ordinals.
-        rows: Vec<RowNumber>,
-        /// Next unread position in `rows`.
-        index: Count,
-        /// One-element row tuple yielded by reference.
-        current: [RowNumber; 1],
-    },
-    /// Indexed equijoin over two sources.
-    Pair {
-        /// Driving table cursor for the join key column.
-        driving_key: S::Cursor<'a>,
-        /// Partner table queried by key postings.
-        partner: &'a S,
-        /// Key column on the partner side.
-        partner_column: ColumnNumber,
-        /// Driving side order.
-        direction: PairDirection,
-        /// Short-circuit policy for probed joins.
-        probe_mode: ProbeMode,
-        /// Next driving row ordinal to open.
-        driver_row: RowNumber,
-        /// Total number of driving rows.
-        driver_len: RowCount,
-        /// Active partner postings for the current driving row.
-        partner_rows: &'a [RowNumber],
-        /// Next unread position in `partner_rows`.
-        partner_index: Count,
-        /// Two-element row tuple yielded by reference.
-        current: [RowNumber; 2],
-    },
-    /// Piece-routed equijoin over two sources using `partner.matching` into a reusable buffer.
-    MatchingPair {
-        /// Driving table cursor for the join key column.
-        driving_key: S::Cursor<'a>,
-        /// Partner table queried by piece-routable `matching`.
-        partner: &'a S,
-        /// Key column on the partner side.
-        partner_column: ColumnNumber,
-        /// Driving side order.
-        direction: PairDirection,
-        /// Short-circuit policy for probed joins.
-        probe_mode: ProbeMode,
-        /// Next driving row ordinal to open.
-        driver_row: RowNumber,
-        /// Total number of driving rows.
-        driver_len: RowCount,
-        /// Reusable buffer populated by `partner.matching` for the current driving row.
-        partner_rows: Vec<RowNumber>,
-        /// Next unread position in `partner_rows`.
-        partner_index: Count,
-        /// Two-element row tuple yielded by reference.
-        current: [RowNumber; 2],
-    },
-    /// Linear nested-loop equijoin over a tiny partner without building a postings index.
-    LinearPair {
-        /// Driving table cursor for the join key column.
-        driving_key: S::Cursor<'a>,
-        /// Partner table cursor for the join key column.
-        partner_key: S::Cursor<'a>,
-        /// Total number of partner rows.
-        partner_len: RowCount,
-        /// Driving side order.
-        direction: PairDirection,
-        /// Short-circuit policy for probed joins.
-        probe_mode: ProbeMode,
-        /// Next driving row ordinal to open (`driver_row - 1` is active when `partner_row < partner_len`).
-        driver_row: RowNumber,
-        /// Total number of driving rows.
-        driver_len: RowCount,
-        /// Next partner row ordinal to inspect for the active driving row.
-        partner_row: RowNumber,
-        /// Non-null join key of the active driving row.
-        active_key: CellWord,
-        /// Two-element row tuple yielded by reference.
-        current: [RowNumber; 2],
-    },
-    /// Cartesian odometer scan over arbitrary inputs.
-    All {
-        /// Input readers in source order.
-        inputs: &'a [S],
-        /// Iteration order with probed partner placed innermost.
-        order: Vec<Count>,
-        /// Short-circuit policy for probed joins.
-        probe_mode: ProbeMode,
-        /// Current row tuple yielded by reference.
-        current: Vec<RowNumber>,
-        /// Odometer lifecycle state.
-        phase: ScanPhase,
-    },
-}
 
 /// Open a single-source multi-key postings scan, scanning linearly on tiny tables, routing through
 /// `find` for `FilePieces` columns, or borrowing directly via `rows_of`.
@@ -438,125 +299,9 @@ where
     None
 }
 
-/// Open a candidate scanner for the bound predicate, probe policy, and source key reach.
-pub(crate) fn open_candidates_with_reach<'a, S>(
-    candidates: &Candidates,
-    probe: &ProbeMark,
-    inputs: &'a [S],
-    reaches: [KeyReach; 2],
-    phase: PairPhase,
-) -> Result<CandidateScan<'a, S>, OperatorFault>
-where
-    S: TableRead,
-{
-    let (probe_mode, probe_reversed) = if inputs.len() == 2
-        && let ProbeMark::Probed(index) = probe
-    {
-        match usize::from(*index) {
-            0 => (ProbeMode::StopOnFirst, true),
-            1 => (ProbeMode::StopOnFirst, false),
-            _ => (ProbeMode::Exhaustive, false),
-        }
-    } else {
-        (ProbeMode::Exhaustive, false)
-    };
-    match candidates {
-        Candidates::Literal { column, key } => {
-            let [source] = inputs else {
-                return Err(OperatorFault::ShapeMismatch);
-            };
-            if usize::from(source.rows()) <= SMALL_SINGLE_SCAN_LIMIT {
-                let col = source.column(*column);
-                if phase == PairPhase::CrossFile
-                    || matches!(col.direct_slice(), DirectSlice::Contiguous(_))
-                {
-                    return Ok(CandidateScan::LinearLiteral {
-                        column: col,
-                        key: *key,
-                        row: RowNumber::from(0),
-                        len: source.rows(),
-                        current: [RowNumber::from(0)],
-                    });
-                }
-            }
-            if reaches[0] == KeyReach::FilePieces {
-                let mut rows = Vec::new();
-                source.matching(*column, *key, &mut rows);
-                return Ok(CandidateScan::OwnedLiteral {
-                    rows,
-                    index: Count::from(0),
-                    current: [RowNumber::from(0)],
-                });
-            }
-            Ok(CandidateScan::Literal {
-                rows: source.rows_of(*column, *key).0,
-                index: Count::from(0),
-                current: [RowNumber::from(0)],
-            })
-        }
-        Candidates::Member { column, keys } => {
-            let [source] = inputs else {
-                return Err(OperatorFault::ShapeMismatch);
-            };
-            Ok(open_member(source, *column, keys, reaches[0], phase))
-        }
-        Candidates::Pair { left, right } => {
-            let [lhs, rhs] = inputs else {
-                return Err(OperatorFault::ShapeMismatch);
-            };
-            let probe_direction = if probe_reversed {
-                PairDirection::Reversed
-            } else {
-                PairDirection::Forward
-            };
-            open_pair_candidates(
-                lhs,
-                rhs,
-                [*left, *right],
-                probe_mode,
-                probe_direction,
-                reaches,
-                phase,
-            )
-        }
-        Candidates::All => {
-            let mut order = (0..inputs.len()).map(Count::from).collect::<Vec<_>>();
-            if probe_reversed && let [first, second] = order.as_mut_slice() {
-                std::mem::swap(first, second);
-            }
-            Ok(CandidateScan::All {
-                inputs,
-                order,
-                probe_mode,
-                current: vec![RowNumber::from(0); inputs.len()],
-                phase: ScanPhase::Initial,
-            })
-        }
-    }
-}
-
-/// Open a candidate scanner assuming default `KeyReach::EveryPiece` inputs (tests & single-file).
-#[cfg(test)]
-pub(crate) fn open_candidates<'a, S>(
-    candidates: &Candidates,
-    probe: &ProbeMark,
-    inputs: &'a [S],
-) -> Result<CandidateScan<'a, S>, OperatorFault>
-where
-    S: TableRead,
-{
-    open_candidates_with_reach(
-        candidates,
-        probe,
-        inputs,
-        [KeyReach::EveryPiece; 2],
-        PairPhase::SingleFile,
-    )
-}
-
 /// Report the driving direction of a `CandidateScan::Pair`, `MatchingPair`, or `LinearPair`.
 #[cfg(test)]
-pub(crate) fn pair_direction<S>(scan: &CandidateScan<'_, S>) -> Option<PairDirection>
+pub(super) fn pair_direction<S>(scan: &CandidateScan<'_, S>) -> Option<PairDirection>
 where
     S: TableRead,
 {
@@ -788,68 +533,6 @@ where
     }
 }
 
-/// Advance to the next candidate tuple, honoring probed early-break on `RowHit::Hit`.
-#[inline]
-pub(crate) fn next_candidate<'s, S>(
-    scan: &'s mut CandidateScan<'_, S>,
-    previous_hit: RowHit,
-) -> Result<Option<&'s [RowNumber]>, OperatorFault>
-where
-    S: TableRead,
-{
-    match scan {
-        CandidateScan::Literal {
-            rows,
-            index,
-            current,
-        } => {
-            let offset = usize::from(*index);
-            let Some(&at) = rows.get(offset) else {
-                return Ok(None);
-            };
-            *index = Count::from(offset + 1);
-            current[0] = at;
-            Ok(Some(current.as_slice()))
-        }
-        CandidateScan::LinearLiteral {
-            column,
-            key,
-            row,
-            len,
-            current,
-        } => {
-            let Some(at) = next_linear_literal(column, *key, row, *len) else {
-                return Ok(None);
-            };
-            current[0] = at;
-            Ok(Some(current.as_slice()))
-        }
-        CandidateScan::OwnedLiteral {
-            rows,
-            index,
-            current,
-        } => {
-            let offset = usize::from(*index);
-            let Some(&at) = rows.get(offset) else {
-                return Ok(None);
-            };
-            *index = Count::from(offset + 1);
-            current[0] = at;
-            Ok(Some(current.as_slice()))
-        }
-        CandidateScan::LinearPair { .. }
-        | CandidateScan::Pair { .. }
-        | CandidateScan::MatchingPair { .. } => Ok(next_pair_candidate(scan, previous_hit)),
-        CandidateScan::All {
-            inputs,
-            order,
-            probe_mode,
-            current,
-            phase,
-        } => advance_all(inputs, order, *probe_mode, current, phase, previous_hit),
-    }
-}
-
 /// Advance a Cartesian product scan over all sources.
 fn advance_all<'s, S>(
     inputs: &[S],
@@ -897,70 +580,6 @@ where
     Ok(Some(current.as_slice()))
 }
 
-/// A direct column list joined to a closure origin with an optional destination equality.
-pub(crate) struct SeedProjection<'selection> {
-    /// Caller-side column supplying the closure root.
-    key: ColumnNumber,
-    /// Optional driving column compared with the reached destination.
-    residual: Option<ColumnNumber>,
-    /// Every term was verified to be a direct column when this projection was constructed.
-    terms: &'selection [Scalar],
-}
-
-/// Read the driving root column of a seed projection.
-pub(crate) fn seed_key(projection: &SeedProjection<'_>) -> ColumnNumber {
-    projection.key
-}
-
-/// Read the optional residual destination column of a seed projection.
-pub(crate) fn seed_residual(projection: &SeedProjection<'_>) -> Option<ColumnNumber> {
-    projection.residual
-}
-
-/// Read the projected column terms of a seed projection.
-pub(crate) fn seed_terms<'selection>(
-    projection: &SeedProjection<'selection>,
-) -> &'selection [Scalar] {
-    projection.terms
-}
-
-/// A seed lookup can supply this select directly when the only predicate is a join to
-/// the unpartitioned closure's origin and every requested output is a column.
-pub(crate) fn seed_projection<'a>(
-    selection: &'a Selection,
-    arguments: &SelectArguments,
-) -> Option<SeedProjection<'a>> {
-    if !matches!(arguments.probe, ProbeMark::Unmarked)
-        || !matches!(arguments.count, CountMark::Unmarked)
-        || !selection
-            .values
-            .iter()
-            .all(|value| matches!(value, Scalar::Column(..)))
-    {
-        return None;
-    }
-    let (key, residual) = if let Scalar::And(first, second) = &selection.condition {
-        let one = equality_columns(first)?;
-        let two = equality_columns(second)?;
-        match (u32::from(one.closure), u32::from(two.closure)) {
-            (0, 1) => (one.driver, Some(two.driver)),
-            (1, 0) => (two.driver, Some(one.driver)),
-            _ => return None,
-        }
-    } else {
-        let pair = equality_columns(&selection.condition)?;
-        if u32::from(pair.closure) != 0 {
-            return None;
-        }
-        (pair.driver, None)
-    };
-    Some(SeedProjection {
-        key,
-        residual,
-        terms: &selection.values,
-    })
-}
-
 /// The two sides of one equality against the closure.
 struct SeedEquality {
     /// Column read from a driving row.
@@ -983,220 +602,8 @@ fn equality_columns(predicate: &Scalar) -> Option<SeedEquality> {
     }
 }
 
-/// Bind the shape of a projection against ordered sources and aliases.
-pub(crate) fn projected(
-    select: &SelectArguments,
-    inputs: &[&Shape],
-) -> Result<Shape, OperatorFault> {
-    if inputs.len() != select.sources.len() {
-        return Err(OperatorFault::MissingInput);
-    }
-    let sources = select.sources.iter().zip(inputs);
-    let bind_column = |reference: &ExpressionColumn| {
-        let mut matched_source = None;
-        for (source, shape) in sources.clone() {
-            if !matches!(reference.alias, SourceAlias::Unwritten)
-                && reference.alias != source.alias
-                && !(inputs.len() == 1 && matches!(source.alias, SourceAlias::Unwritten))
-            {
-                continue;
-            }
-            matched_source = Some(*shape);
-            if let Some(column) = shape
-                .as_ref()
-                .iter()
-                .find(|column| column.name == reference.column)
-            {
-                return Ok(column.kind);
-            }
-        }
-        if matches!(reference.alias, SourceAlias::Unwritten) {
-            return Ok(CellKind::Symbol);
-        }
-        Err(match matched_source {
-            Some(shape) => OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
-                name: reference.column.clone(),
-                shape: shape.clone(),
-            })),
-            None => OperatorFault::MissingInput,
-        })
-    };
-    let projection = match &select.columns {
-        SelectedColumns::All => {
-            let mut output = Vec::new();
-            for column in inputs.iter().flat_map(AsRef::as_ref) {
-                if !output
-                    .iter()
-                    .any(|prior: &ShapeColumn| prior.name == column.name)
-                {
-                    output.push(column.clone());
-                }
-            }
-            output
-        }
-        SelectedColumns::Items(selected) => selected
-            .as_ref()
-            .iter()
-            .map(|item| {
-                let kind = match &item.value {
-                    PlanExpression::Column(reference) => bind_column(reference)?,
-                    PlanExpression::Number(PlanNumber::Whole(_)) => CellKind::Number,
-                    PlanExpression::Literal(PlanConstant::Text(_)) => CellKind::Symbol,
-                    PlanExpression::Literal(_) | PlanExpression::Number(_) => {
-                        return Err(OperatorFault::WrongBinding);
-                    }
-                    PlanExpression::Call(call) => {
-                        match (call.function, call.arguments.as_slice()) {
-                            (Function::IntegerSuccessor, _)
-                            | (
-                                Function::Matches,
-                                [_, PlanExpression::Literal(PlanConstant::Text(_))],
-                            )
-                            | (
-                                Function::GlobAny,
-                                [
-                                    _,
-                                    PlanExpression::Literal(PlanConstant::Text(_))
-                                    | PlanExpression::List(_),
-                                ],
-                            ) => CellKind::Flag,
-                            _ => CellKind::Symbol,
-                        }
-                    }
-                    PlanExpression::And(_)
-                    | PlanExpression::Compare(_)
-                    | PlanExpression::In(_)
-                    | PlanExpression::List(_)
-                    | PlanExpression::Not(_)
-                    | PlanExpression::NotIn(_)
-                    | PlanExpression::Or(_) => CellKind::Flag,
-                };
-                Ok(columns::field(&item.name, kind))
-            })
-            .collect::<Result<_, OperatorFault>>()?,
-    };
-    Ok(Shape::from(projection))
-}
-
-/// Flatten all top-level `Scalar::And` conjuncts left-to-right.
-pub(crate) fn flatten_conjuncts<'a>(expr: &'a Scalar, out: &mut Vec<&'a Scalar>) {
-    match expr {
-        Scalar::And(left, right) => {
-            flatten_conjuncts(left, out);
-            flatten_conjuncts(right, out);
-        }
-        Scalar::Column(..)
-        | Scalar::Value(..)
-        | Scalar::Compare(..)
-        | Scalar::Or(..)
-        | Scalar::Not(_)
-        | Scalar::Member(..)
-        | Scalar::MemberSet(..)
-        | Scalar::Test(..)
-        | Scalar::RejectedPattern(..)
-        | Scalar::Call(..) => out.push(expr),
-    }
-}
-
-/// Bitmask of source ordinals referenced by a scalar expression.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SourceMask(pub u64);
-
-/// Whether a scalar expression contains a fallible pattern term whose lazy error order must hold.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Fallibility {
-    /// No fallible pattern terms occur in the expression.
-    Pure,
-    /// Expression contains at least one fallible pattern term.
-    Fallible,
-}
-
 /// Relative selectivity priority of a cell domain for equality and join keys (`File` is lowest).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct KeyPriority(pub u8);
-
-/// Whether a conjunct yielded a finite literal symbol constraint for a target column.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ColumnWordsMatch {
-    /// Conjunct constrained the column to literal symbol words appended to the buffer.
-    Matched,
-    /// Conjunct did not constrain the column to finite literal symbols.
-    Unmatched,
-}
-
-/// Single-source candidate paired with its cell-domain selectivity priority.
-pub(crate) struct ScoredCandidate {
-    /// Selectivity priority of the constrained column's domain.
-    pub priority: KeyPriority,
-    /// Indexable candidate scan.
-    pub candidate: Candidates,
-}
-
-/// Bitmask of source ordinals referenced by `expr` (`None` if any ordinal exceeds 63).
-pub(crate) fn source_mask(expr: &Scalar) -> Option<SourceMask> {
-    match expr {
-        Scalar::Column(source, _, _) => {
-            let idx = usize::from(*source);
-            (idx < 64).then(|| SourceMask(1_u64 << idx))
-        }
-        Scalar::Value(..) => Some(SourceMask(0)),
-        Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
-            Some(SourceMask(source_mask(left)?.0 | source_mask(right)?.0))
-        }
-        Scalar::Not(inner) | Scalar::Test(_, inner, _) | Scalar::MemberSet(inner, ..) => {
-            source_mask(inner)
-        }
-        Scalar::Member(inner, items, _) => {
-            let mut mask = source_mask(inner)?.0;
-            for item in items {
-                mask |= source_mask(item)?.0;
-            }
-            Some(SourceMask(mask))
-        }
-        Scalar::Call(_, items) | Scalar::RejectedPattern(_, _, items) => {
-            let mut mask = 0_u64;
-            for item in items {
-                mask |= source_mask(item)?.0;
-            }
-            Some(SourceMask(mask))
-        }
-    }
-}
-
-/// Check whether `expr` contains a fallible pattern term whose lazy error order must be preserved.
-pub(crate) fn has_fallible(expr: &Scalar) -> Fallibility {
-    let fallible = match expr {
-        Scalar::RejectedPattern(..) => true,
-        Scalar::Call(function, items) => {
-            *function == Function::Matches
-                || items
-                    .iter()
-                    .any(|item| has_fallible(item) == Fallibility::Fallible)
-        }
-        Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
-            has_fallible(left) == Fallibility::Fallible
-                || has_fallible(right) == Fallibility::Fallible
-        }
-        Scalar::Not(inner) | Scalar::Test(_, inner, _) | Scalar::MemberSet(inner, ..) => {
-            has_fallible(inner) == Fallibility::Fallible
-        }
-        Scalar::Member(inner, items, _) => {
-            has_fallible(inner) == Fallibility::Fallible
-                || items
-                    .iter()
-                    .any(|item| has_fallible(item) == Fallibility::Fallible)
-        }
-        Scalar::Column(..) | Scalar::Value(..) => false,
-    };
-    if fallible {
-        Fallibility::Fallible
-    } else {
-        Fallibility::Pure
-    }
-}
-
-/// Relative selectivity priority of a cell domain for equality and join keys (`File` is lowest).
-pub(crate) const fn key_priority(kind: CellKind) -> KeyPriority {
+const fn key_priority(kind: CellKind) -> KeyPriority {
     KeyPriority(match kind {
         CellKind::Node => 5,
         CellKind::Span => 4,
@@ -1281,43 +688,6 @@ fn column_member_words(
     }
 }
 
-/// Report whether `expr` is a positive symbol-literal constraint on `(source_ordinal, column)`
-/// already enforced by a `select_bucket` scan over that column.
-pub(crate) fn column_symbol_constraint(
-    expr: &Scalar,
-    source_ordinal: SourceOrdinal,
-    column: ColumnNumber,
-) -> ColumnWordsMatch {
-    let mut scratch = Vec::new();
-    column_member_words(expr, source_ordinal, column, &mut scratch)
-}
-
-/// Intersect all positive symbol-literal constraints on `(source_ordinal, column)` across `conjuncts`.
-pub(crate) fn required_column_words(
-    conjuncts: &[&Scalar],
-    source_ordinal: SourceOrdinal,
-    column: ColumnNumber,
-) -> Option<Vec<LiteralWord>> {
-    let mut allowed: Option<Vec<LiteralWord>> = None;
-    let mut scratch = Vec::new();
-    for conjunct in conjuncts {
-        scratch.clear();
-        if column_member_words(conjunct, source_ordinal, column, &mut scratch)
-            != ColumnWordsMatch::Matched
-        {
-            continue;
-        }
-        scratch.sort_unstable();
-        scratch.dedup();
-        if let Some(current) = &mut allowed {
-            current.retain(|word| scratch.binary_search(word).is_ok());
-        } else {
-            allowed = Some(scratch.clone());
-        }
-    }
-    allowed
-}
-
 /// Extract `(column, kind)` and all allowed literal words from a homogeneous `Scalar::Or` chain.
 fn or_candidate(expr: &Scalar, source_ordinal: SourceOrdinal) -> Option<ScoredCandidate> {
     let mut stack = vec![expr];
@@ -1339,7 +709,7 @@ fn or_candidate(expr: &Scalar, source_ordinal: SourceOrdinal) -> Option<ScoredCa
             | Scalar::Test(..)
             | Scalar::RejectedPattern(..)
             | Scalar::Call(..)) => {
-                let scored = single_source_candidate(leaf, source_ordinal)?;
+                let scored = leaf.single_source_candidate(source_ordinal)?;
                 let (col, kind) = match leaf {
                     Scalar::Compare(Comparator::Equal, lhs, rhs) => {
                         match (lhs.as_ref(), rhs.as_ref()) {
@@ -1412,102 +782,6 @@ fn or_candidate(expr: &Scalar, source_ordinal: SourceOrdinal) -> Option<ScoredCa
     })
 }
 
-/// Extract a single-source indexable literal or membership candidate from one conjunct.
-pub(crate) fn single_source_candidate(
-    conjunct: &Scalar,
-    source_ordinal: SourceOrdinal,
-) -> Option<ScoredCandidate> {
-    match conjunct {
-        Scalar::Or(..) => or_candidate(conjunct, source_ordinal),
-        Scalar::Compare(Comparator::Equal, lhs, rhs) => {
-            for (first, second) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())] {
-                if let (Scalar::Column(src, column, col_kind), Scalar::Value(val_kind, key)) =
-                    (first, second)
-                    && *src == source_ordinal
-                    && col_kind == val_kind
-                    && u64::from(*key) != u64::MAX
-                {
-                    return Some(ScoredCandidate {
-                        priority: key_priority(*col_kind),
-                        candidate: Candidates::Literal {
-                            column: *column,
-                            key: *key,
-                        },
-                    });
-                }
-            }
-            None
-        }
-        Scalar::MemberSet(left, val_kind, set, Membership::Inside) => {
-            if let Scalar::Column(src, column, col_kind) = left.as_ref()
-                && *src == source_ordinal
-                && col_kind == val_kind
-            {
-                let priority = key_priority(*col_kind);
-                return Some(ScoredCandidate {
-                    priority,
-                    candidate: match set.words.as_ref() {
-                        [only] => Candidates::Literal {
-                            column: *column,
-                            key: only.0.into(),
-                        },
-                        _ => Candidates::Member {
-                            column: *column,
-                            keys: Arc::clone(&set.words),
-                        },
-                    },
-                });
-            }
-            None
-        }
-        Scalar::Member(left, items, Membership::Inside) => {
-            if let Scalar::Column(src, column, col_kind) = left.as_ref()
-                && *src == source_ordinal
-            {
-                let mut words = Vec::with_capacity(items.len());
-                for item in items {
-                    let Scalar::Value(val_kind, key) = item else {
-                        return None;
-                    };
-                    if val_kind != col_kind {
-                        return None;
-                    }
-                    if u64::from(*key) != u64::MAX {
-                        words.push(LiteralWord(u64::from(*key)));
-                    }
-                }
-                words.sort_unstable();
-                words.dedup();
-                let priority = key_priority(*col_kind);
-                return Some(ScoredCandidate {
-                    priority,
-                    candidate: match words.as_slice() {
-                        [only] => Candidates::Literal {
-                            column: *column,
-                            key: only.0.into(),
-                        },
-                        _ => Candidates::Member {
-                            column: *column,
-                            keys: words.into(),
-                        },
-                    },
-                });
-            }
-            None
-        }
-        Scalar::Column(..)
-        | Scalar::Value(..)
-        | Scalar::Compare(..)
-        | Scalar::And(..)
-        | Scalar::Not(_)
-        | Scalar::Member(..)
-        | Scalar::MemberSet(..)
-        | Scalar::Test(..)
-        | Scalar::RejectedPattern(..)
-        | Scalar::Call(..) => None,
-    }
-}
-
 impl<Owner: ObservationServicePort> SelectExecutionServicePort for Owner {
     fn plan_candidates(&self, condition: &Scalar, sources: Count) -> Candidates {
         let kit = self.operation_observer();
@@ -1527,14 +801,14 @@ impl<Owner: ObservationServicePort> SelectExecutionServicePort for Owner {
 }
 
 /// Choose the highest-selectivity row source across ALL top-level `Scalar::And` conjuncts.
-pub(crate) fn candidates(condition: &Scalar, sources: Count) -> Candidates {
+fn candidates(condition: &Scalar, sources: Count) -> Candidates {
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(condition, &mut conjuncts);
+    condition.flatten_conjuncts(&mut conjuncts);
     match usize::from(sources) {
         1 => {
             let mut best: Option<((u8, u8, u8, usize), Candidates)> = None;
             for conjunct in conjuncts {
-                let Some(scored) = single_source_candidate(conjunct, 0.into()) else {
+                let Some(scored) = conjunct.single_source_candidate(0.into()) else {
                     continue;
                 };
                 // Prefer non-File keys first, then Literal over Member, then higher CellKind priority, then fewer Member keys.
@@ -1588,69 +862,559 @@ pub(crate) fn candidates(condition: &Scalar, sources: Count) -> Candidates {
     }
 }
 
-/// Source and column ordinals of a direct projection term.
-pub(crate) fn projected_column(value: &Scalar) -> Option<ProjectedColumn> {
-    if let Scalar::Column(source, column, _) = value {
-        Some(ProjectedColumn {
-            source: *source,
-            column: *column,
+impl<S: TableRead> CandidateInputs<S> for [S] {
+    fn open_candidates_with_reach(
+        &self,
+        candidates: &Candidates,
+        probe: &ProbeMark,
+        reaches: [KeyReach; 2],
+        phase: PairPhase,
+    ) -> Result<CandidateScan<'_, S>, OperatorFault> {
+        let (probe_mode, probe_reversed) = if self.len() == 2
+            && let ProbeMark::Probed(index) = probe
+        {
+            match usize::from(*index) {
+                0 => (ProbeMode::StopOnFirst, true),
+                1 => (ProbeMode::StopOnFirst, false),
+                _ => (ProbeMode::Exhaustive, false),
+            }
+        } else {
+            (ProbeMode::Exhaustive, false)
+        };
+        match candidates {
+            Candidates::Literal { column, key } => {
+                let [source] = self else {
+                    return Err(OperatorFault::ShapeMismatch);
+                };
+                if usize::from(source.rows()) <= SMALL_SINGLE_SCAN_LIMIT {
+                    let col = source.column(*column);
+                    if phase == PairPhase::CrossFile
+                        || matches!(col.direct_slice(), DirectSlice::Contiguous(_))
+                    {
+                        return Ok(CandidateScan::LinearLiteral {
+                            column: col,
+                            key: *key,
+                            row: RowNumber::from(0),
+                            len: source.rows(),
+                            current: [RowNumber::from(0)],
+                        });
+                    }
+                }
+                if reaches[0] == KeyReach::FilePieces {
+                    let mut rows = Vec::new();
+                    source.matching(*column, *key, &mut rows);
+                    return Ok(CandidateScan::OwnedLiteral {
+                        rows,
+                        index: Count::from(0),
+                        current: [RowNumber::from(0)],
+                    });
+                }
+                Ok(CandidateScan::Literal {
+                    rows: source.rows_of(*column, *key).0,
+                    index: Count::from(0),
+                    current: [RowNumber::from(0)],
+                })
+            }
+            Candidates::Member { column, keys } => {
+                let [source] = self else {
+                    return Err(OperatorFault::ShapeMismatch);
+                };
+                Ok(open_member(source, *column, keys, reaches[0], phase))
+            }
+            Candidates::Pair { left, right } => {
+                let [lhs, rhs] = self else {
+                    return Err(OperatorFault::ShapeMismatch);
+                };
+                let probe_direction = if probe_reversed {
+                    PairDirection::Reversed
+                } else {
+                    PairDirection::Forward
+                };
+                open_pair_candidates(
+                    lhs,
+                    rhs,
+                    [*left, *right],
+                    probe_mode,
+                    probe_direction,
+                    reaches,
+                    phase,
+                )
+            }
+            Candidates::All => {
+                let mut order = (0..self.len()).map(Count::from).collect::<Vec<_>>();
+                if probe_reversed && let [first, second] = order.as_mut_slice() {
+                    std::mem::swap(first, second);
+                }
+                Ok(CandidateScan::All {
+                    inputs: self,
+                    order,
+                    probe_mode,
+                    current: vec![RowNumber::from(0); self.len()],
+                    phase: ScanPhase::Initial,
+                })
+            }
+        }
+    }
+}
+
+impl<S: TableRead> CandidateCursor for CandidateScan<'_, S> {
+    #[inline]
+    fn next_candidate(
+        &mut self,
+        previous_hit: RowHit,
+    ) -> Result<Option<&[RowNumber]>, OperatorFault> {
+        match self {
+            CandidateScan::Literal {
+                rows,
+                index,
+                current,
+            } => {
+                let offset = usize::from(*index);
+                let Some(&at) = rows.get(offset) else {
+                    return Ok(None);
+                };
+                *index = Count::from(offset + 1);
+                current[0] = at;
+                Ok(Some(current.as_slice()))
+            }
+            CandidateScan::LinearLiteral {
+                column,
+                key,
+                row,
+                len,
+                current,
+            } => {
+                let Some(at) = next_linear_literal(column, *key, row, *len) else {
+                    return Ok(None);
+                };
+                current[0] = at;
+                Ok(Some(current.as_slice()))
+            }
+            CandidateScan::OwnedLiteral {
+                rows,
+                index,
+                current,
+            } => {
+                let offset = usize::from(*index);
+                let Some(&at) = rows.get(offset) else {
+                    return Ok(None);
+                };
+                *index = Count::from(offset + 1);
+                current[0] = at;
+                Ok(Some(current.as_slice()))
+            }
+            CandidateScan::LinearPair { .. }
+            | CandidateScan::Pair { .. }
+            | CandidateScan::MatchingPair { .. } => Ok(next_pair_candidate(self, previous_hit)),
+            CandidateScan::All {
+                inputs,
+                order,
+                probe_mode,
+                current,
+                phase,
+            } => advance_all(inputs, order, *probe_mode, current, phase, previous_hit),
+        }
+    }
+}
+
+impl<'selection> SeedColumns<'selection> for SeedProjection<'selection> {
+    fn seed_key(&self) -> ColumnNumber {
+        self.key
+    }
+    fn seed_residual(&self) -> Option<ColumnNumber> {
+        self.residual
+    }
+    fn seed_terms(&self) -> &'selection [Scalar] {
+        self.terms
+    }
+}
+
+impl SelectionRecipe for Selection {
+    fn seed_projection(&self, arguments: &SelectArguments) -> Option<SeedProjection<'_>> {
+        if !matches!(arguments.probe, ProbeMark::Unmarked)
+            || !matches!(arguments.count, CountMark::Unmarked)
+            || !self
+                .values
+                .iter()
+                .all(|value| matches!(value, Scalar::Column(..)))
+        {
+            return None;
+        }
+        let (key, residual) = if let Scalar::And(first, second) = &self.condition {
+            let one = equality_columns(first)?;
+            let two = equality_columns(second)?;
+            match (u32::from(one.closure), u32::from(two.closure)) {
+                (0, 1) => (one.driver, Some(two.driver)),
+                (1, 0) => (two.driver, Some(one.driver)),
+                _ => return None,
+            }
+        } else {
+            let pair = equality_columns(&self.condition)?;
+            if u32::from(pair.closure) != 0 {
+                return None;
+            }
+            (pair.driver, None)
+        };
+        Some(SeedProjection {
+            key,
+            residual,
+            terms: &self.values,
         })
-    } else {
-        None
     }
-}
-
-/// The prepared predicate used for native input and early-stop decisions.
-pub(crate) fn condition(selection: &Selection) -> &Scalar {
-    &selection.condition
-}
-
-/// Matcher-free recipes can be shared as read-only data by the entire compatible graph.
-pub(crate) fn matcher(selection: &Selection) -> Option<&BoundComparison> {
-    crate::compare::service::matcher(&selection.condition).or_else(|| {
-        selection
+    fn condition(&self) -> &Scalar {
+        &self.condition
+    }
+    fn matcher(&self) -> Option<&BoundComparison> {
+        crate::compare::service::matcher(&self.condition).or_else(|| {
+            self.values
+                .iter()
+                .find_map(crate::compare::service::matcher)
+        })
+    }
+    fn retain_answers(&mut self, bank: &mut AnswerBank) {
+        crate::compare::service::retain(&mut self.condition, bank);
+        self.values
+            .iter_mut()
+            .for_each(|value| crate::compare::service::retain(value, bank));
+    }
+    fn fork(&self) -> Selection {
+        Selection {
+            admission: self.admission.clone(),
+            candidates: self.candidates.clone(),
+            multiplicity: self.multiplicity,
+            condition: crate::compare::service::fork(&self.condition),
+            values: self
+                .values
+                .iter()
+                .map(crate::compare::service::fork)
+                .collect(),
+        }
+    }
+    fn mapped(&self, column: ColumnNumber) -> Option<ProjectedColumn> {
+        if !self
             .values
             .iter()
-            .find_map(crate::compare::service::matcher)
-    })
-}
-
-/// Give only the retained worker step private 2-bit answer pages for its literal matchers.
-pub(crate) fn retain_answers(selection: &mut Selection, bank: &mut AnswerBank) {
-    crate::compare::service::retain(&mut selection.condition, bank);
-    selection
-        .values
-        .iter_mut()
-        .for_each(|value| crate::compare::service::retain(value, bank));
-}
-
-/// Fork the regex engines and retain the owner's exact resolved columns and literal IDs.
-pub(crate) fn fork(selection: &Selection) -> Selection {
-    Selection {
-        admission: selection.admission.clone(),
-        candidates: selection.candidates.clone(),
-        multiplicity: selection.multiplicity,
-        condition: crate::compare::service::fork(&selection.condition),
-        values: selection
-            .values
-            .iter()
-            .map(crate::compare::service::fork)
-            .collect(),
+            .all(|value| matches!(value, Scalar::Column(..)))
+        {
+            return None;
+        }
+        let Ok(index) = usize::try_from(u32::from(column)) else {
+            return None;
+        };
+        self.values.get(index)?.projected_column()
     }
 }
 
-/// A keyed select projects only source columns, so its requested output key
-/// can constrain its originating input without changing any predicate.
-pub(crate) fn mapped(select: &Selection, column: ColumnNumber) -> Option<ProjectedColumn> {
-    if !select
-        .values
-        .iter()
-        .all(|value| matches!(value, Scalar::Column(..)))
-    {
-        return None;
+impl ProjectionShape for SelectArguments {
+    fn projected(&self, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
+        if inputs.len() != self.sources.len() {
+            return Err(OperatorFault::MissingInput);
+        }
+        let sources = self.sources.iter().zip(inputs);
+        let bind_column = |reference: &ExpressionColumn| {
+            let mut matched_source = None;
+            for (source, shape) in sources.clone() {
+                if !matches!(reference.alias, SourceAlias::Unwritten)
+                    && reference.alias != source.alias
+                    && !(inputs.len() == 1 && matches!(source.alias, SourceAlias::Unwritten))
+                {
+                    continue;
+                }
+                matched_source = Some(*shape);
+                if let Some(column) = shape
+                    .as_ref()
+                    .iter()
+                    .find(|column| column.name == reference.column)
+                {
+                    return Ok(column.kind);
+                }
+            }
+            if matches!(reference.alias, SourceAlias::Unwritten) {
+                return Ok(CellKind::Symbol);
+            }
+            Err(match matched_source {
+                Some(shape) => OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+                    name: reference.column.clone(),
+                    shape: shape.clone(),
+                })),
+                None => OperatorFault::MissingInput,
+            })
+        };
+        let projection = match &self.columns {
+            SelectedColumns::All => {
+                let mut output = Vec::new();
+                for column in inputs.iter().flat_map(AsRef::as_ref) {
+                    if !output
+                        .iter()
+                        .any(|prior: &ShapeColumn| prior.name == column.name)
+                    {
+                        output.push(column.clone());
+                    }
+                }
+                output
+            }
+            SelectedColumns::Items(selected) => selected
+                .as_ref()
+                .iter()
+                .map(|item| {
+                    let kind = match &item.value {
+                        PlanExpression::Column(reference) => bind_column(reference)?,
+                        PlanExpression::Number(PlanNumber::Whole(_)) => CellKind::Number,
+                        PlanExpression::Literal(PlanConstant::Text(_)) => CellKind::Symbol,
+                        PlanExpression::Literal(_) | PlanExpression::Number(_) => {
+                            return Err(OperatorFault::WrongBinding);
+                        }
+                        PlanExpression::Call(call) => {
+                            match (call.function, call.arguments.as_slice()) {
+                                (Function::IntegerSuccessor, _)
+                                | (
+                                    Function::Matches,
+                                    [_, PlanExpression::Literal(PlanConstant::Text(_))],
+                                )
+                                | (
+                                    Function::GlobAny,
+                                    [
+                                        _,
+                                        PlanExpression::Literal(PlanConstant::Text(_))
+                                        | PlanExpression::List(_),
+                                    ],
+                                ) => CellKind::Flag,
+                                _ => CellKind::Symbol,
+                            }
+                        }
+                        PlanExpression::And(_)
+                        | PlanExpression::Compare(_)
+                        | PlanExpression::In(_)
+                        | PlanExpression::List(_)
+                        | PlanExpression::Not(_)
+                        | PlanExpression::NotIn(_)
+                        | PlanExpression::Or(_) => CellKind::Flag,
+                    };
+                    Ok(columns::field(&item.name, kind))
+                })
+                .collect::<Result<_, OperatorFault>>()?,
+        };
+        Ok(Shape::from(projection))
     }
-    let Ok(index) = usize::try_from(u32::from(column)) else {
-        return None;
-    };
-    projected_column(select.values.get(index)?)
+}
+
+impl PredicateTerms for Scalar {
+    fn flatten_conjuncts<'a>(&'a self, out: &mut Vec<&'a Scalar>) {
+        match self {
+            Scalar::And(left, right) => {
+                left.flatten_conjuncts(out);
+                right.flatten_conjuncts(out);
+            }
+            Scalar::Column(..)
+            | Scalar::Value(..)
+            | Scalar::Compare(..)
+            | Scalar::Or(..)
+            | Scalar::Not(_)
+            | Scalar::Member(..)
+            | Scalar::MemberSet(..)
+            | Scalar::Test(..)
+            | Scalar::RejectedPattern(..)
+            | Scalar::Call(..) => out.push(self),
+        }
+    }
+    fn source_mask(&self) -> Option<SourceMask> {
+        match self {
+            Scalar::Column(source, _, _) => {
+                let idx = usize::from(*source);
+                (idx < 64).then(|| SourceMask(1_u64 << idx))
+            }
+            Scalar::Value(..) => Some(SourceMask(0)),
+            Scalar::Compare(_, left, right)
+            | Scalar::And(left, right)
+            | Scalar::Or(left, right) => {
+                Some(SourceMask(left.source_mask()?.0 | right.source_mask()?.0))
+            }
+            Scalar::Not(inner) | Scalar::Test(_, inner, _) | Scalar::MemberSet(inner, ..) => {
+                inner.source_mask()
+            }
+            Scalar::Member(inner, items, _) => {
+                let mut mask = inner.source_mask()?.0;
+                for item in items {
+                    mask |= item.source_mask()?.0;
+                }
+                Some(SourceMask(mask))
+            }
+            Scalar::Call(_, items) | Scalar::RejectedPattern(_, _, items) => {
+                let mut mask = 0_u64;
+                for item in items {
+                    mask |= item.source_mask()?.0;
+                }
+                Some(SourceMask(mask))
+            }
+        }
+    }
+    fn has_fallible(&self) -> Fallibility {
+        let fallible = match self {
+            Scalar::RejectedPattern(..) => true,
+            Scalar::Call(function, items) => {
+                *function == Function::Matches
+                    || items
+                        .iter()
+                        .any(|item| item.has_fallible() == Fallibility::Fallible)
+            }
+            Scalar::Compare(_, left, right)
+            | Scalar::And(left, right)
+            | Scalar::Or(left, right) => {
+                left.has_fallible() == Fallibility::Fallible
+                    || right.has_fallible() == Fallibility::Fallible
+            }
+            Scalar::Not(inner) | Scalar::Test(_, inner, _) | Scalar::MemberSet(inner, ..) => {
+                inner.has_fallible() == Fallibility::Fallible
+            }
+            Scalar::Member(inner, items, _) => {
+                inner.has_fallible() == Fallibility::Fallible
+                    || items
+                        .iter()
+                        .any(|item| item.has_fallible() == Fallibility::Fallible)
+            }
+            Scalar::Column(..) | Scalar::Value(..) => false,
+        };
+        if fallible {
+            Fallibility::Fallible
+        } else {
+            Fallibility::Pure
+        }
+    }
+    fn column_symbol_constraint(
+        &self,
+        source_ordinal: SourceOrdinal,
+        column: ColumnNumber,
+    ) -> ColumnWordsMatch {
+        let mut scratch = Vec::new();
+        column_member_words(self, source_ordinal, column, &mut scratch)
+    }
+    fn single_source_candidate(&self, source_ordinal: SourceOrdinal) -> Option<ScoredCandidate> {
+        match self {
+            Scalar::Or(..) => or_candidate(self, source_ordinal),
+            Scalar::Compare(Comparator::Equal, lhs, rhs) => {
+                for (first, second) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())]
+                {
+                    if let (Scalar::Column(src, column, col_kind), Scalar::Value(val_kind, key)) =
+                        (first, second)
+                        && *src == source_ordinal
+                        && col_kind == val_kind
+                        && u64::from(*key) != u64::MAX
+                    {
+                        return Some(ScoredCandidate {
+                            priority: key_priority(*col_kind),
+                            candidate: Candidates::Literal {
+                                column: *column,
+                                key: *key,
+                            },
+                        });
+                    }
+                }
+                None
+            }
+            Scalar::MemberSet(left, val_kind, set, Membership::Inside) => {
+                if let Scalar::Column(src, column, col_kind) = left.as_ref()
+                    && *src == source_ordinal
+                    && col_kind == val_kind
+                {
+                    let priority = key_priority(*col_kind);
+                    return Some(ScoredCandidate {
+                        priority,
+                        candidate: match set.words.as_ref() {
+                            [only] => Candidates::Literal {
+                                column: *column,
+                                key: only.0.into(),
+                            },
+                            _ => Candidates::Member {
+                                column: *column,
+                                keys: Arc::clone(&set.words),
+                            },
+                        },
+                    });
+                }
+                None
+            }
+            Scalar::Member(left, items, Membership::Inside) => {
+                if let Scalar::Column(src, column, col_kind) = left.as_ref()
+                    && *src == source_ordinal
+                {
+                    let mut words = Vec::with_capacity(items.len());
+                    for item in items {
+                        let Scalar::Value(val_kind, key) = item else {
+                            return None;
+                        };
+                        if val_kind != col_kind {
+                            return None;
+                        }
+                        if u64::from(*key) != u64::MAX {
+                            words.push(LiteralWord(u64::from(*key)));
+                        }
+                    }
+                    words.sort_unstable();
+                    words.dedup();
+                    let priority = key_priority(*col_kind);
+                    return Some(ScoredCandidate {
+                        priority,
+                        candidate: match words.as_slice() {
+                            [only] => Candidates::Literal {
+                                column: *column,
+                                key: only.0.into(),
+                            },
+                            _ => Candidates::Member {
+                                column: *column,
+                                keys: words.into(),
+                            },
+                        },
+                    });
+                }
+                None
+            }
+            Scalar::Column(..)
+            | Scalar::Value(..)
+            | Scalar::Compare(..)
+            | Scalar::And(..)
+            | Scalar::Not(_)
+            | Scalar::Member(..)
+            | Scalar::MemberSet(..)
+            | Scalar::Test(..)
+            | Scalar::RejectedPattern(..)
+            | Scalar::Call(..) => None,
+        }
+    }
+    fn projected_column(&self) -> Option<ProjectedColumn> {
+        if let Scalar::Column(source, column, _) = self {
+            Some(ProjectedColumn {
+                source: *source,
+                column: *column,
+            })
+        } else {
+            None
+        }
+    }
+}
+
+impl ConjunctConstraints for [&Scalar] {
+    fn required_column_words(
+        &self,
+        source_ordinal: SourceOrdinal,
+        column: ColumnNumber,
+    ) -> Option<Vec<LiteralWord>> {
+        let mut allowed: Option<Vec<LiteralWord>> = None;
+        let mut scratch = Vec::new();
+        for conjunct in self {
+            scratch.clear();
+            if column_member_words(conjunct, source_ordinal, column, &mut scratch)
+                != ColumnWordsMatch::Matched
+            {
+                continue;
+            }
+            scratch.sort_unstable();
+            scratch.dedup();
+            if let Some(current) = &mut allowed {
+                current.retain(|word| scratch.binary_search(word).is_ok());
+            } else {
+                allowed = Some(scratch.clone());
+            }
+        }
+        allowed
+    }
 }

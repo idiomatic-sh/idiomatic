@@ -10,7 +10,7 @@ use crate::compare::types::{
     PlanExpression, PredicateOutcome, RowComparison, Scalar, SourceAlias,
 };
 use crate::operator_catalog::collections::operators::select::types::Candidates;
-use crate::operator_catalog::concepts::select_execution::service as select_execution;
+use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_worker::Context;
 use crate::{
@@ -133,7 +133,8 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
             if usize::from(*src) == 0 && u32::from(*col) == 1
     ));
     assert_eq!(set.words.len(), 28);
-    let cand = select_execution::candidates(&bound, 1.into());
+    let cand = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
+        .plan_candidates(&bound, 1.into());
     let Candidates::Member { column, keys } = cand else {
         panic!("expected Candidates::Member, got {cand:?}");
     };

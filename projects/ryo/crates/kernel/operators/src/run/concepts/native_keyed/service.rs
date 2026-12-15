@@ -4,8 +4,8 @@ use super::schema::{BucketedReader, BucketedScan};
 use crate::compare::types::{Comparator, Scalar};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::Evaluation;
-use crate::operator_catalog::concepts::select_execution::service as select_execution;
-use crate::operator_catalog::concepts::select_execution::service::Fallibility;
+use crate::operator_catalog::concepts::select_execution::interface::PredicateTerms as _;
+use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{
@@ -98,11 +98,11 @@ pub(crate) fn lookup(
     partner: SourceOrdinal,
     projection: &[ColumnNumber],
 ) -> Option<Probe> {
-    if select_execution::has_fallible(condition) == Fallibility::Fallible {
+    if condition.has_fallible() == Fallibility::Fallible {
         return None;
     }
     let mut conjuncts = Vec::new();
-    select_execution::flatten_conjuncts(condition, &mut conjuncts);
+    condition.flatten_conjuncts(&mut conjuncts);
     let mut element = None;
     let mut parent = None;
     let mut span = None;

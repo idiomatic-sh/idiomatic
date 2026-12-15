@@ -14,6 +14,7 @@ use crate::operator_catalog::collections::operators::antijoin::types::AntijoinSh
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::select_execution::interface::SelectionRecipe as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall};
 use crate::prepare::types::PreparedNode;
@@ -48,7 +49,7 @@ fn form<'a>(
                 })
                 && !matches!(node.producers.as_slice(), [Producer::Node(first), Producer::Node(other)] if first == other) =>
         {
-            let term = crate::operator_catalog::concepts::select_execution::service::mapped(bound, column)?;
+            let term = bound.mapped(column)?;
             if let ProbeMark::Probed(probed) = arguments.probe
                 && term.source == probed
             {

@@ -4,6 +4,7 @@ use crate::compare::types::{Comparator, Membership, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, CountedRows, FileDomain};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::select_execution::interface::SelectionRecipe as _;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::constants::{
@@ -234,9 +235,7 @@ fn static_tree_source<'a>(
 fn select_condition(bound: &BoundNode) -> Option<&Scalar> {
     let step = bound.binding.as_ref()?;
     match &step.as_ref().as_ref().data {
-        BoundOperation::Select(selection) => {
-            Some(crate::operator_catalog::concepts::select_execution::service::condition(selection))
-        }
+        BoundOperation::Select(selection) => Some(selection.condition()),
         BoundOperation::Read
         | BoundOperation::Pattern(_)
         | BoundOperation::Ranks(_)

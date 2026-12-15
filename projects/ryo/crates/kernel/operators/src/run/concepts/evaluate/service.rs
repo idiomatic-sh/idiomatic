@@ -4,6 +4,7 @@ use super::interface::{EvaluateServicePort, FrameStorageServicePort};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::recipe::types::RecipeScope;
 use crate::kernels::types::PreparedStep;
+use crate::operator_catalog::concepts::select_execution::interface::SelectionRecipe as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::run::concepts::inputs::service as inputs;
@@ -125,10 +126,7 @@ impl<S: Tables> WorkerRecipeServicePort for S {
     ) -> Result<Arc<PreparedStep>, OperatorFault> {
         let ordinal = crate::prepare::concepts::demands::service::plan_index(id).0;
         if let BoundOperation::Select(selection) = &mut step.0.data {
-            crate::operator_catalog::concepts::select_execution::service::retain_answers(
-                selection,
-                &mut state.answers,
-            );
+            selection.retain_answers(&mut state.answers);
         }
         if state.steps.len() <= ordinal {
             state.steps.resize_with(ordinal + 1, || None);

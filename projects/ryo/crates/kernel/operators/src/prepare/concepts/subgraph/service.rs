@@ -5,6 +5,9 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::select_execution::interface::{
+    PredicateTerms as _, SelectionRecipe as _,
+};
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall, SelectArguments};
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{
@@ -95,10 +98,7 @@ pub(crate) fn equijoin_partner_column(
 ) -> Option<ColumnNumber> {
     let other = other_source(source);
     let mut conjuncts = Vec::new();
-    crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts(
-        &selection.condition,
-        &mut conjuncts,
-    );
+    selection.condition.flatten_conjuncts(&mut conjuncts);
     for conjunct in conjuncts {
         let Scalar::Compare(Comparator::Equal, left, right) = conjunct else {
             continue;
@@ -148,8 +148,7 @@ fn partition_select_inputs(
     let BoundOperation::Select(selection) = &node.binding.as_deref()?.as_ref().data else {
         return None;
     };
-    let mapped =
-        crate::operator_catalog::concepts::select_execution::service::mapped(selection, column)?;
+    let mapped = selection.mapped(column)?;
     let first = PartitionEdge {
         ordinal: mapped.source,
         column: mapped.column,

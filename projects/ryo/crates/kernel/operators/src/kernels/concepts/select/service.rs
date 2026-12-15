@@ -7,11 +7,11 @@ use crate::operands::types::EdgeKeys;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, Selection,
 };
-
-use crate::operator_catalog::concepts::select_execution::service as select_execution;
-use crate::operator_catalog::concepts::select_execution::service::{
-    SeedProjection, projected_column,
+use crate::operator_catalog::concepts::select_execution::interface::{
+    PredicateTerms, SeedColumns as _, SelectionRecipe as _,
 };
+
+use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{EdgeArguments, OperatorCall as Call, SelectArguments};
 use crate::prepare::types::{BoundNode, Consumers, PreparedProgram, Producer};
@@ -49,7 +49,7 @@ pub(crate) fn seeded_target<'a, S>(
 where
     S: Tables,
 {
-    let projection = select_execution::seed_projection(select, arguments)?;
+    let projection = select.seed_projection(arguments)?;
     let [_, Producer::Node(closure_id)] = node.producers.as_slice() else {
         return None;
     };
@@ -121,13 +121,16 @@ pub(crate) fn seeded_closure<S>(
 where
     S: Tables,
 {
-    let mut fields = select_execution::seed_terms(projection)
+    let mut fields = projection
+        .seed_terms()
         .iter()
-        .filter_map(projected_column)
+        .filter_map(PredicateTerms::projected_column)
         .map(|term| (writer.take(), bind_column(driver, term)))
         .collect::<Vec<_>>();
-    let keys = driver.column(select_execution::seed_key(projection));
-    let residuals = select_execution::seed_residual(projection).map(|column| driver.column(column));
+    let keys = driver.column(projection.seed_key());
+    let residuals = projection
+        .seed_residual()
+        .map(|column| driver.column(column));
     let walked = (|| {
         for number in
             crate::operator_catalog::concepts::columns::service::row_numbers(driver.rows())?

@@ -14,7 +14,7 @@ use crate::operands::types::ProbeMark;
 use crate::operands::types::RowCondition;
 use crate::operands::types::SelectSource;
 use crate::operands::types::SelectedColumns;
-use crate::operator_catalog::concepts::select_execution::service as select_execution;
+use crate::operator_catalog::concepts::select_execution::interface::SelectionRecipe as _;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::PlanInput;
@@ -162,10 +162,10 @@ pub(in super::super) fn measured(
     let BoundOperation::Select(selection) = &bound.as_ref().as_ref().data else {
         panic!("expected select")
     };
-    let predicate = if let Scalar::Not(inner) = select_execution::condition(selection) {
+    let predicate = if let Scalar::Not(inner) = selection.condition() {
         inner.as_ref()
     } else {
-        select_execution::condition(selection)
+        selection.condition()
     };
     let Scalar::Test(_, _, AnswerScope::Worker(slot)) = predicate else {
         panic!("expected worker matcher")
@@ -259,7 +259,7 @@ fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() 
     let BoundOperation::Select(select) = &step.as_ref().as_ref().data else {
         panic!("expected select")
     };
-    let Scalar::Test(_, _, AnswerScope::Worker(slot)) = select_execution::condition(select) else {
+    let Scalar::Test(_, _, AnswerScope::Worker(slot)) = select.condition() else {
         panic!("expected worker slot")
     };
     assert_eq!(
@@ -334,7 +334,7 @@ fn answer_pages_store_compact_2bit_verdicts_without_copying_spellings() {
     let BoundOperation::Select(select) = &step.as_ref().as_ref().data else {
         panic!("expected an actual select")
     };
-    let Scalar::Test(_, _, AnswerScope::Worker(slot)) = *select_execution::condition(select) else {
+    let Scalar::Test(_, _, AnswerScope::Worker(slot)) = *select.condition() else {
         panic!("expected retained literal")
     };
     let pages = &work.worker.frame().scratch.answers.matchers[slot.0];

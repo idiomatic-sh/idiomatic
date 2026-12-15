@@ -4,8 +4,10 @@ use super::schema::Projection;
 use crate::compare::types::{LiteralWord, Scalar};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
-use crate::operator_catalog::concepts::select_execution::service as select_execution;
-use crate::operator_catalog::concepts::select_execution::service::Fallibility;
+use crate::operator_catalog::concepts::select_execution::interface::{
+    ConjunctConstraints as _, PredicateTerms as _,
+};
+use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::TreeForm;
@@ -229,7 +231,7 @@ where
         condition,
         max_bucket_rows,
     } = scan;
-    if select_execution::has_fallible(condition) == Fallibility::Fallible {
+    if condition.has_fallible() == Fallibility::Fallible {
         return Ok(BucketMaterialize::Declined);
     }
     let target_physical: ColumnNumber = match projection.form {
@@ -255,10 +257,8 @@ where
         return Ok(BucketMaterialize::Declined);
     };
     let mut conjuncts = Vec::new();
-    select_execution::flatten_conjuncts(condition, &mut conjuncts);
-    let Some(required) =
-        select_execution::required_column_words(&conjuncts, source_ordinal, logical_column)
-    else {
+    condition.flatten_conjuncts(&mut conjuncts);
+    let Some(required) = conjuncts.required_column_words(source_ordinal, logical_column) else {
         return Ok(BucketMaterialize::Declined);
     };
     let Some(slices) = bucket_slices(inputs, resources, projection.form, extent, &required)? else {

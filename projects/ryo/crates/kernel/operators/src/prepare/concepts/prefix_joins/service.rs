@@ -4,7 +4,7 @@ use super::schema::{InnerJoinInputs, PairSelectCtx};
 use crate::compare::types::{Comparator, Scalar};
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
-use crate::operator_catalog::concepts::select_execution::service as select_execution;
+use crate::operator_catalog::concepts::select_execution::interface::PredicateTerms as _;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, PrefixColMap, PrefixCompiler, RegState,
@@ -510,7 +510,7 @@ impl<'a, I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsService
         }
         let mut uf = uf_init(Count::from(total_raw));
         let mut conjuncts = Vec::new();
-        select_execution::flatten_conjuncts(&inputs.selection.condition, &mut conjuncts);
+        inputs.selection.condition.flatten_conjuncts(&mut conjuncts);
         let mut join_unifications = 0_usize;
         let mut residual_conjuncts: Vec<&Scalar> = Vec::with_capacity(conjuncts.len());
         for conjunct in conjuncts {

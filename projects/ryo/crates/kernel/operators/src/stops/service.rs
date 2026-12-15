@@ -10,6 +10,7 @@ use crate::compare::types::{BoundComparison, Comparator, Function, Membership, S
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::select_execution::interface::SelectionRecipe as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -736,9 +737,7 @@ where
 fn condition(bound: &BoundNode) -> Option<&Scalar> {
     let step = bound.binding.as_ref()?;
     match &step.as_ref().as_ref().data {
-        BoundOperation::Select(select) => {
-            Some(crate::operator_catalog::concepts::select_execution::service::condition(select))
-        }
+        BoundOperation::Select(select) => Some(select.condition()),
         BoundOperation::Read
         | BoundOperation::Pattern(_)
         | BoundOperation::Ranks(_)

@@ -1,7 +1,10 @@
 //! Verify select shape derivation, candidate scanning, and seed projection matching.
-use super::interface::SelectExecutionServicePort as _;
+use super::interface::{
+    CandidateCursor as _, CandidateInputs as _, ProjectionShape as _, SelectExecutionServicePort,
+    SelectionRecipe as _,
+};
+use super::schema::PairDirection;
 use super::service;
-use super::service::{PairDirection, pair_direction, seed_projection};
 use crate::compare::types::{
     Comparator, ExpressionColumn, LiteralWord, Membership, PlanExpression, RowComparison, Scalar,
     SourceAlias, SymbolSet,
@@ -14,7 +17,7 @@ use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::types::PlanInput;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::TestTable;
-use crate::{compare::types::FunctionItems, operator_catalog::types::OperatorItems, test_worker};
+use crate::test_worker;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -67,18 +70,13 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     };
-    let shape = service::projected(&args, &[&left_shape, &right_shape]).expect("projected shape");
+    let shape = args
+        .projected(&[&left_shape, &right_shape])
+        .expect("projected shape");
     assert_eq!(shape.as_ref().len(), 3);
 
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let kernels = crate::kernels::service::KernelsService::new(
-        &crate::operator_catalog::factory::new(OperatorItems, Off),
-        crate::compare::factory::new(FunctionItems, Off),
-        ryo_symbols::factory::new(Off),
-        Off,
-        crate::kernels::concepts::select::factory::new(Off),
-        crate::kernels::concepts::select_uniqueness::factory::new(Off),
-    );
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let call = OperatorCall::Select(args.clone());
     let left = TestTable::from_rows(&left_shape, &[&[1], &[2]]);
     let right = TestTable::from_rows(&right_shape, &[&[2, 9]]);
@@ -104,32 +102,28 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
     let BoundOperation::Select(selection) = &step.as_ref().data else {
         panic!("expected select binding");
     };
-    assert!(seed_projection(selection, &args).is_some());
+    assert!(selection.seed_projection(&args).is_some());
 
     let inputs = [left.reader(), right.reader()];
-    let mut scan = service::open_candidates(
-        &Candidates::Pair {
-            left: 0.into(),
-            right: 0.into(),
-        },
-        &ProbeMark::Unmarked,
-        &inputs,
-    )
-    .expect("open scan");
+    let mut scan = inputs
+        .open_candidates(
+            &Candidates::Pair {
+                left: 0.into(),
+                right: 0.into(),
+            },
+            &ProbeMark::Unmarked,
+        )
+        .expect("open scan");
     let mut visited = Vec::new();
     let mut hit = RowHit::Miss;
-    while let Some(rows) = service::next_candidate(&mut scan, hit).expect("candidate scan") {
+    while let Some(rows) = scan.next_candidate(hit).expect("candidate scan") {
         visited.push(rows.to_vec());
         hit = RowHit::Hit;
     }
     assert_eq!(visited, vec![vec![1.into(), 0.into()]]);
 }
 
-#[test]
-fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
-    let kit = Recorder::default();
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
-
+fn check(service: &impl SelectExecutionServicePort) {
     let file_eq = Scalar::Compare(
         Comparator::Equal,
         Box::new(Scalar::Column(0.into(), 0.into(), CellKind::File)),
@@ -154,7 +148,7 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
         Box::new(node_eq),
     );
     assert!(matches!(
-        kernels.plan_candidates(&condition, 2.into()),
+        service.plan_candidates(&condition, 2.into()),
         Candidates::Pair { left, right } if left == 1.into() && right == 2.into()
     ));
 
@@ -175,7 +169,7 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
         Box::new(single_member),
     );
     assert!(matches!(
-        kernels.plan_candidates(&single_cond, 1.into()),
+        service.plan_candidates(&single_cond, 1.into()),
         Candidates::Member { column, keys }
             if column == 1.into()
                 && keys.as_ref()
@@ -186,7 +180,7 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
     ));
 
     assert!(matches!(
-        kernels.plan_candidates(&single_cond, 3.into()),
+        service.plan_candidates(&single_cond, 3.into()),
         Candidates::All
     ));
     let literal = Scalar::Compare(
@@ -195,9 +189,17 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
         Box::new(Scalar::Value(CellKind::Number, 9.into())),
     );
     assert!(matches!(
-        kernels.plan_candidates(&literal, 1.into()),
+        service.plan_candidates(&literal, 1.into()),
         Candidates::Literal { column, key } if column == 0.into() && key == 9.into()
     ));
+}
+
+#[test]
+fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
+    let kit = Recorder::default();
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+
+    check(&kernels);
     let snapshot = kit.snapshot().expect("all candidate decisions closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates"];
     assert_eq!(point.calls, 4);
@@ -218,10 +220,18 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
         left: 0.into(),
         right: 0.into(),
     };
-    let unmarked =
-        service::open_candidates(&pair, &ProbeMark::Unmarked, &inputs).expect("unmarked scan");
-    assert_eq!(pair_direction(&unmarked), Some(PairDirection::Reversed));
-    let probed = service::open_candidates(&pair, &ProbeMark::Probed(1.into()), &inputs)
+    let unmarked = inputs
+        .open_candidates(&pair, &ProbeMark::Unmarked)
+        .expect("unmarked scan");
+    assert_eq!(
+        service::pair_direction(&unmarked),
+        Some(PairDirection::Reversed)
+    );
+    let probed = inputs
+        .open_candidates(&pair, &ProbeMark::Probed(1.into()))
         .expect("probed scan");
-    assert_eq!(pair_direction(&probed), Some(PairDirection::Forward));
+    assert_eq!(
+        service::pair_direction(&probed),
+        Some(PairDirection::Forward)
+    );
 }

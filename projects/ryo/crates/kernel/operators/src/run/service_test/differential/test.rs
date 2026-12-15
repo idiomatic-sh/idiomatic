@@ -498,7 +498,7 @@ fn walk_capture_slots<'a>(
 /// Operator contract citations:
 /// - Single-source projection dedup (`select_uniqueness::service::select_multiplicity`): a 1-source `Select`
 ///   projecting a strict subset of direct columns emits distinct rows.
-/// - `ProbeMark::Probed(p)` (`select_execution::service::open_candidates`): semijoin stopping on the first
+/// - `ProbeMark::Probed(p)` (`select_execution::interface::CandidateInputs::open_candidates`): semijoin stopping on the first
 ///   matching row of side `p` per kept row; generated projections read only kept-side columns.
 /// - `CountMark::Counted` (`binding::service::consumer_multiplicity_view`, `keyed::service::form`): planner
 ///   hint disabling pushdown and multiplicity-blind dedup without altering logical row semantics.

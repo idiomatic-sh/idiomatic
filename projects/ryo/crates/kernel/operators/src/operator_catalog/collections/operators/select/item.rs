@@ -3,6 +3,7 @@ use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::select_execution::interface::ProjectionShape as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SelectArguments;
 use instrumentation::Instruments as _;
@@ -15,7 +16,7 @@ fn inputs(arguments: &SelectArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SelectArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    crate::operator_catalog::concepts::select_execution::service::projected(arguments, shapes)
+    arguments.projected(shapes)
 }
 
 item!(SelectItem, Select, SelectArguments);
