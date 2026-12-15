@@ -37,7 +37,7 @@ calls = 1
 counts = {}
 
 [entry_clocks]
-"toml.events" = "ryo_toml::outbound::syntax::adapters::toml_parser::writer::service::TomlPasses.parse_events"
+"toml.events" = "ryo_toml::outbound::syntax::adapters::toml_parser::writer::TomlWriter.parse_events"
 "walk.comment" = "ryo_toml::inbound::use_cases::walk::readers::fills::service::comment"
 "syntax.read" = "ryo_toml::outbound::syntax::adapters::toml_parser::adapter::SyntaxTomlParserAdapter.read"
 "walk.syntax" = "toml.walk.syntax"
@@ -85,7 +85,7 @@ counts = {}
 
 [[points]]
 operation = "toml.events"
-point = "ryo_toml::outbound::syntax::adapters::toml_parser::writer::service::TomlPasses.parse_events"
+point = "ryo_toml::outbound::syntax::adapters::toml_parser::writer::TomlWriter.parse_events"
 calls = 1
 counts = {}
 

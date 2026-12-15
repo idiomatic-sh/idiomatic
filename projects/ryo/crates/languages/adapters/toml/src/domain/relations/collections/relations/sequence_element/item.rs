@@ -46,7 +46,9 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             let document = self.walked.modelled(file);
-            for entry in self.values.sequence_element_rows(document,words){ rows.write(entry); }
+            for entry in self.values.sequence_element_rows(document, words) {
+                rows.write(entry);
+            }
         }
     }
 }

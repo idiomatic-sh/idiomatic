@@ -187,36 +187,47 @@ fn check_value_writers() -> Result<(), String> {
         "the key has no value TOML reads: it is missing, or the library reads it only as a string it refuses",
     );
     let cases = [
-        ("", 0, 0, 0, complete.clone(), complete.clone()),
+        ("", [0, 0, 0, 0], complete.clone(), complete.clone()),
+        (
+            "# no assignments\n\n",
+            [0, 0, 0, 0],
+            complete.clone(),
+            complete.clone(),
+        ),
+        (
+            "items = [\n  1,\n  2,\n]\n",
+            [1, 0, 1, 2],
+            complete.clone(),
+            complete.clone(),
+        ),
         (
             "title = 'one'\narray = [1, 'two']\n",
-            2,
-            2,
-            2,
+            [2, 2, 2, 2],
             complete.clone(),
             complete.clone(),
         ),
         (
             "empty = \"\"\n",
-            1,
-            1,
-            0,
+            [1, 1, 1, 0],
             complete.clone(),
             complete.clone(),
         ),
-        ("missing =\n", 0, 1, 0, complete.clone(), unreadable.clone()),
+        (
+            "missing =\n",
+            [1, 0, 1, 0],
+            complete.clone(),
+            unreadable.clone(),
+        ),
         (
             "bad = \"\\q\"\n",
-            0,
-            1,
-            0,
+            [1, 0, 1, 0],
             partial(
                 "the library refused the string's escapes, or did not decode this file in this worker",
             ),
             unreadable,
         ),
     ];
-    for (source, strings, entries, elements, string_answer, entry_answer) in cases {
+    for (source, [steps, strings, entries, elements], string_answer, entry_answer) in cases {
         let log = PointLog::default();
         let linked =
             contract::provider(log.clone()).map_err(|err| format!("value writer link: {err}"))?;
@@ -263,13 +274,17 @@ fn check_value_writers() -> Result<(), String> {
         let events = log.snapshot()?;
         // A malformed literal still yields one partial result.
         let literals = strings + usize::from(string_answer != complete);
-        assert_value_order(&events, source, [literals, entries, elements]);
+        assert_value_order(&events, source, [steps, literals, entries, elements]);
     }
     Ok(())
 }
 
 /// The syntax-only writer precedes one model build shared by all modelled batches.
-fn assert_value_order(events: &[Event], source: &str, [strings, entries, elements]: [usize; 3]) {
+fn assert_value_order(
+    events: &[Event],
+    source: &str,
+    [steps, strings, entries, elements]: [usize; 4],
+) {
     const VISIT: &str = "ryo_toml::domain::documents::service::DocumentReader.visit_document";
     const RESET: &str = "ryo_toml::domain::key_slots::service::SlotReset.clear";
     const BUILD: &str = "ryo_toml::domain::walked_documents::service::FileViews.build";
@@ -290,10 +305,10 @@ fn assert_value_order(events: &[Event], source: &str, [strings, entries, element
         .collect();
     let mut order = vec![STRING; 2 * (strings + 1)];
     order.push(BUILD);
-    order.extend(std::iter::repeat_n(VISIT, source.lines().count() + 1));
+    order.extend(std::iter::repeat_n(VISIT, steps + 1));
     order.extend(std::iter::repeat_n(ENTRY, 2 * (entries + 1)));
     order.extend(std::iter::repeat_n(ELEMENT, 2 * (elements + 1)));
-    if source.is_empty() {
+    if entries == 0 {
         assert_eq!(measured, order, "no populated key table to clear");
     } else {
         let expected: Vec<_> = order.into_iter().chain([RESET]).collect();

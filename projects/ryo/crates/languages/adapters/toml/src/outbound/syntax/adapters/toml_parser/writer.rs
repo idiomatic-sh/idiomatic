@@ -1,7 +1,7 @@
 //! The writer of the adapter: converts `toml_parser` events into tree sink operations while reusing scratch buffers.
 
+use super::constants::NOT_UTF8;
 use super::constants::{DIGIT_SEPARATOR, FALSE_TEXT, NESTING, TRUE_TEXT};
-use super::constants::{NOT_UTF8, PARSE_EVENTS_POINT, PUBLISH_POINT};
 use super::schemas;
 use super::types::{DecodeOutcome, Decoding, TableReadPhase, TokenPart};
 use super::types::{ParsedEvents, TomlText};
@@ -616,7 +616,10 @@ impl<'w, Tree: TreeRead, I: Instruments, S: Trees, V: FileViewServicePort<Instru
     }
     /// Populate the numbered tree and preserve the parser's diagnostics.
     pub(super) fn parse_events(&mut self, text: ByteSlice<'_>) -> ParsedEvents {
-        let mark = self.instruments.enter(PointName::from(PARSE_EVENTS_POINT));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            "::TomlWriter.parse_events"
+        )));
         let writer_open = &mut *self.writer_open;
         let held = &mut *self.held;
         let decode_buf = &mut *self.decode_buf;
@@ -686,7 +689,10 @@ impl<'w, Tree: TreeRead, I: Instruments, S: Trees, V: FileViewServicePort<Instru
     }
     /// Record syntax diagnostics and the final acceptance on this same destination.
     pub(super) fn publish(&mut self, parsed: ParsedEvents, bytes: Count) {
-        let mark = self.instruments.enter(PointName::from(PUBLISH_POINT));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            "::TomlWriter.publish"
+        )));
         let ParsedEvents { readable, reports } = parsed;
         let length = offset(bytes);
         let tree_writer = &mut *self.tree.builder;

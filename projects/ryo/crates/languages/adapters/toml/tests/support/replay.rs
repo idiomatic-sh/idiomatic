@@ -1,5 +1,5 @@
 //! Independent component selections for the provider's existing typed conformance fixtures.
-use super::contract::Cell;
+use super::contract::{self, Cell};
 use super::{conformance, relations};
 use crate::support::contract::FixtureLanguage;
 use ryo_language::{PrimaryFileRole, Relation, SourcePath};
@@ -31,7 +31,16 @@ impl RowProvider for Provider {
         bytes: &[u8],
     ) -> Result<Vec<Vec<Cell>>, ReplayError> {
         conformance::read_catalog_fixture(port, selection, shown, bytes, &mut BTreeSet::new())
-            .map(|reading| reading.rows)
+            .and_then(|reading| {
+                if contract::matches_answer(selection, reading.answer.as_ref()) {
+                    Ok(reading.rows)
+                } else {
+                    Err(format!(
+                        "unexpected fill answer for {selection:?}: {:?}",
+                        reading.answer
+                    ))
+                }
+            })
             .map_err(ReplayError::new)
     }
 }
@@ -60,12 +69,12 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Comment at "ryo_toml::inbound::use_cases::walk::readers::fills::service::comment" => ("walk.comment", "comment", "input.toml"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
-        SyntaxError at "ryo_toml::outbound::syntax::adapters::toml_parser::walk::service::TomlPasses.publish" => ("toml.publish", "syntax_error", "input.toml"),
+        SyntaxError at "ryo_toml::outbound::syntax::adapters::toml_parser::writer::TomlWriter.publish" => ("toml.publish", "syntax_error", "input.toml"),
         Mapping at "ryo_toml::domain::model::service::ModelService.clear" => ("model.clear", "mapping", "input.toml"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Mapping at "ryo_toml::domain::walked_documents::service::FileViews.build" => ("document.build", "mapping", "input.toml"),
-        Comment at "ryo_toml::outbound::syntax::adapters::toml_parser::writer::service::TomlPasses.parse_events" => ("toml.events", "comment", "input.toml"),
+        Comment at "ryo_toml::outbound::syntax::adapters::toml_parser::writer::TomlWriter.parse_events" => ("toml.events", "comment", "input.toml"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "ryo_toml::outbound::syntax::adapters::toml_parser::adapter::SyntaxTomlParserAdapter.read" => ("syntax.read", "comment", "input.toml"),

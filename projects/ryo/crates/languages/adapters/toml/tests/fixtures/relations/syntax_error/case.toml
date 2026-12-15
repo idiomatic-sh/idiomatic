@@ -37,11 +37,11 @@ counts = { rows = 1 }
 "fill.syntax_error" = ["decoded-rows"]
 
 [entry_clocks]
-"toml.publish" = "ryo_toml::outbound::syntax::adapters::toml_parser::walk::service::TomlPasses.publish"
+"toml.publish" = "ryo_toml::outbound::syntax::adapters::toml_parser::writer::TomlWriter.publish"
 
 [[points]]
 operation = "toml.publish"
-point = "ryo_toml::outbound::syntax::adapters::toml_parser::walk::service::TomlPasses.publish"
+point = "ryo_toml::outbound::syntax::adapters::toml_parser::writer::TomlWriter.publish"
 calls = 1
 counts = {}
 

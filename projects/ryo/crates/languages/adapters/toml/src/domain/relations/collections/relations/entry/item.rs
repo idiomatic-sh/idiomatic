@@ -51,9 +51,9 @@ where
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             let document = self.walked.modelled(file);
-            for entry in self.values.entry_rows(document,words){
-                if entry.readability==Readability::Unreadable{
-                    rows.partial(ReportText::from(UNREADABLE_VALUE),Missing::Any);
+            for entry in self.values.entry_rows(document, words) {
+                if entry.readability == Readability::Unreadable {
+                    rows.partial(ReportText::from(UNREADABLE_VALUE), Missing::Any);
                 }
                 rows.write(entry.row);
             }

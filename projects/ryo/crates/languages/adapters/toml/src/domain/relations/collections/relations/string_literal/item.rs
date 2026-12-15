@@ -42,10 +42,10 @@ where
             words: &mut Dictionary,
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
-            for entry in self.values.string_literal_rows(file.syntax,words){
-                match entry{
-                    Some(row)=>rows.write(row),
-                    None=>rows.partial(ReportText::from(UNDECODED),Missing::Any),
+            for entry in self.values.string_literal_rows(file.syntax, words) {
+                match entry {
+                    Some(row) => rows.write(row),
+                    None => rows.partial(ReportText::from(UNDECODED), Missing::Any),
                 }
             }
         }

@@ -194,11 +194,16 @@ fn check_writer_rounds() -> Result<(), String> {
         (Relation::Scope, SCOPES),
     ];
     let cases = [
-        ("# Title\n\nA `code` word.\n\n## Sub\n", [1, 2, 3, 3]),
-        ("<a id=left></a> and <span id=right></span>", [0, 2, 1, 1]),
-        ("", [0, 0, 0, 1]),
+        ("# Title\n\nA `code` word.\n\n## Sub\n", [1, 2, 3, 3], 0),
+        (
+            "<a id=left></a> and <span id=right></span>",
+            [0, 2, 1, 1],
+            6,
+        ),
+        ("<span>plain</span>", [0, 0, 1, 1], 2),
+        ("", [0, 0, 0, 1], 0),
     ];
-    for (source, expected) in cases {
+    for (source, expected, anchor_pulls) in cases {
         let log = PointLog::default();
         let linked =
             contract::provider(log.clone()).map_err(|err| format!("writer link: {err}"))?;
@@ -241,7 +246,7 @@ fn check_writer_rounds() -> Result<(), String> {
                 }
             })
             .map_err(|err| format!("writer walk failed: {err:?}"))?;
-        assert_writer_order(&log.snapshot()?, source, &writers, expected);
+        assert_writer_order(&log.snapshot()?, source, &writers, expected, anchor_pulls);
     }
     Ok(())
 }
@@ -252,6 +257,7 @@ fn assert_writer_order(
     source: &str,
     writers: &[(Relation, &str); 4],
     [strings, names, runs, owners]: [usize; 4],
+    anchor_pulls: usize,
 ) {
     const SETTLE: &str = "ryo_markdown::domain::walked_model::service::FileViews.settle";
     const RUNS: &str = "ryo_markdown::domain::inline_prose::service::InlineProseService.visit_runs";
@@ -262,8 +268,8 @@ fn assert_writer_order(
             .iter()
             .filter(|event| matches!(event, Event::Enter(ANCHORS)))
             .count(),
-        if source.contains("<a") { 12 } else { 0 },
-        "two anchor names and four tag endings per definitions request with HTML"
+        2 * anchor_pulls,
+        "each request pulls every anchor and exhausts every HTML span in {source}"
     );
     let actual: Vec<_> = events
         .iter()

@@ -1,6 +1,6 @@
 //! Independent component selections for the provider's existing typed conformance fixtures.
 use super::conformance::FixtureReader;
-use super::contract::Cell;
+use super::contract::{self, Cell};
 use super::relations;
 use crate::support::contract::FixtureLanguage;
 use ryo_language::{PrimaryFileRole, Relation, SourcePath};
@@ -33,7 +33,16 @@ impl RowProvider for Provider {
     ) -> Result<Vec<Vec<Cell>>, ReplayError> {
         FixtureReader::new(port)
             .read(port, selection, shown, bytes, &mut BTreeSet::new())
-            .map(|reading| reading.rows)
+            .and_then(|reading| {
+                if contract::matches_answer(selection, reading.answer.as_ref()) {
+                    Ok(reading.rows)
+                } else {
+                    Err(format!(
+                        "unexpected fill answer for {selection:?}: {:?}",
+                        reading.answer
+                    ))
+                }
+            })
             .map_err(ReplayError::new)
     }
 }

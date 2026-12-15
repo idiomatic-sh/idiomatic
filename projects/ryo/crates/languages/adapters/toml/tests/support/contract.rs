@@ -6,9 +6,9 @@ use ryo_language::{
     DiagnosticRowsService, Dictionary, Element, FactAnswer, FileColumns, FileId, FileSummary,
     FileTrees, FillExtent, FixedNamesError, Flag, Instruments, Integer, KindBits,
     LanguageConnection, MeasurementCount, NameText, Offset, OrdinaryRegistration, OutcomeName,
-    PointName, Position, ProjectDependencies, ProjectInputsServicePort as _, SourceTextService,
-    Symbol, SymbolTableService, Terms as _, TermsService, TextBytes, TextCarriage, TextId,
-    TextRoles, UnknownName, Value, WalkSelection,
+    PointName, Position, ProjectDependencies, ProjectInputsServicePort as _, Relation,
+    SourceTextService, Symbol, SymbolTableService, Terms as _, TermsService, TextBytes,
+    TextCarriage, TextId, TextRoles, UnknownName, Value, WalkSelection,
 };
 use std::collections::BTreeSet;
 
@@ -212,6 +212,9 @@ pub(crate) trait ExpectedRow {
     /// Relation folder name.
     const FOLDER: &'static str;
 
+    /// Expected coverage for this relation, independent of the provider's fill result.
+    fn expected_answer() -> Option<FactAnswer>;
+
     /// Converts this expected row into cells.
     fn cells(&self) -> Vec<Cell>;
 }
@@ -224,10 +227,7 @@ where
 {
     let mut out: Vec<Vec<Cell>> = rows.iter().map(ExpectedRow::cells).collect();
     out.sort();
-    let answer = match Row::FOLDER {
-        "syntax_tree" | "syntax_child" | "semantic_syntax" | "semantic_child" => None,
-        _ => Some(FactAnswer::Answered(FillExtent::Asked)),
-    };
+    let answer = Row::expected_answer();
     Expected {
         relation: Row::FOLDER,
         reading: Reading { rows: out, answer },
@@ -282,7 +282,7 @@ macro_rules! expected_cell {
 macro_rules! define_expected_rows {
     (
         $(
-            $name:ident ($folder:literal) {
+            $name:ident ($folder:literal, $relation:ident, $answer:expr) {
                 $( $field:ident : $kind:ident ),+ $(,)?
             }
         )*
@@ -300,37 +300,52 @@ macro_rules! define_expected_rows {
             impl ExpectedRow for $name {
                 const FOLDER: &'static str = $folder;
 
+                fn expected_answer() -> Option<FactAnswer> {
+                    $answer
+                }
+
                 fn cells(&self) -> Vec<Cell> {
                     vec![ $( expected_cell!($kind, self.$field) ),+ ]
                 }
             }
         )*
+
+        /// Check coverage independently even when a replay returns the correct rows.
+        pub(crate) fn matches_answer(relation: Relation, answer: Option<&FactAnswer>) -> bool {
+            match relation {
+                $( Relation::$relation => $name::expected_answer().as_ref() == answer, )*
+                _ => false,
+            }
+        }
     };
 }
 
+/// A complete fill must have answered exactly the requested columns.
+const COMPLETE: Option<FactAnswer> = Some(FactAnswer::Answered(FillExtent::Asked));
+
 define_expected_rows! {
-    CommentExpectedRow("comment") { id: Node, text: Symbol, file: File, span: Span, doc: Flag }
-    EntryExpectedRow("entry") {
+    CommentExpectedRow("comment", Comment, COMPLETE) { id: Node, text: Symbol, file: File, span: Span, doc: Flag }
+    EntryExpectedRow("entry", Entry, COMPLETE) {
         decoded: Symbol, key: Symbol, kind: Symbol, occurrence: Node, ordinal: Number, owner: Node,
         file: File, span: Span, text: Symbol, boolean: Flag, integer: Number, float: Symbol,
         datetime: Symbol, radix: Number
     }
-    MappingExpectedRow("mapping") { id: Node, kind: Symbol, ordinal: Number, owner: Node, file: File }
-    SemanticChildExpectedRow("semantic_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
-    SemanticSyntaxExpectedRow("semantic_syntax") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
-    SequenceElementExpectedRow("sequence_element") {
+    MappingExpectedRow("mapping", Mapping, COMPLETE) { id: Node, kind: Symbol, ordinal: Number, owner: Node, file: File }
+    SemanticChildExpectedRow("semantic_child", SemanticChild, None) { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
+    SemanticSyntaxExpectedRow("semantic_syntax", SemanticSyntax, None) { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
+    SequenceElementExpectedRow("sequence_element", SequenceElement, COMPLETE) {
         decoded: Symbol, kind: Symbol, occurrence: Node, ordinal: Number, owner: Node, file: File,
         span: Span, text: Symbol, boolean: Flag, integer: Number, float: Symbol, datetime: Symbol,
         radix: Number
     }
-    SourceLocationExpectedRow("source_location") {
+    SourceLocationExpectedRow("source_location", SourceLocation, COMPLETE) {
         id: Node, file: File, span: Span, start_line: Number, end_line: Number,
         start_byte: Number, end_byte: Number, start_column: Number, end_column: Number
     }
-    StringLiteralExpectedRow("string_literal") { occurrence: Node, owner: Node, value: Symbol, file: File, span: Span, import: Flag }
-    SyntaxChildExpectedRow("syntax_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
-    SyntaxErrorExpectedRow("syntax_error") { id: Node, message: Symbol, phase: Symbol, impact: Symbol, code: Symbol, file: File, span: Span }
-    SyntaxTreeExpectedRow("syntax_tree") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
+    StringLiteralExpectedRow("string_literal", StringLiteral, COMPLETE) { occurrence: Node, owner: Node, value: Symbol, file: File, span: Span, import: Flag }
+    SyntaxChildExpectedRow("syntax_child", SyntaxChild, None) { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
+    SyntaxErrorExpectedRow("syntax_error", SyntaxError, COMPLETE) { id: Node, message: Symbol, phase: Symbol, impact: Symbol, code: Symbol, file: File, span: Span }
+    SyntaxTreeExpectedRow("syntax_tree", SyntaxTree, None) { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
 }
 
 /// Converts a byte offset into one-based `(line, column)`.
