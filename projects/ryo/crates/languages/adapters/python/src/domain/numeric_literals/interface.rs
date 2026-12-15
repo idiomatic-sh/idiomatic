@@ -30,7 +30,7 @@ pub(crate) trait WriteNumericLiterals {
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         memo: &mut FixedWords,
         value: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
     );
 }

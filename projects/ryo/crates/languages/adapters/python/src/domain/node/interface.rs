@@ -11,7 +11,6 @@ use ruff_python_ast::{AnyNodeRef, InterpolatedStringElement, Mod, ModExpression}
 
 use ryo_language::{
     ByteSpan, CellWord, Count, Dictionary, FieldCode, FileId, NameText, NodeId, Offset, Position,
-    Symbol,
 };
 
 /// Convert syntax positions and field names to the coordinates used by the file tree.
@@ -27,14 +26,6 @@ pub(crate) trait NodeIndexServicePort {
 
 /// Read a walked syntax tree and its typed nodes.
 pub(crate) trait NodeServicePort: NodeIndexServicePort {
-    /// Batch writer bound to the requesting worker.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNode;
-
-    /// Borrow the kit once for a complete file request.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// The id the walk gave a typed node; none for a node the walk did not open.
     #[must_use = "returns a value that should be used by the caller"]
     fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position>;
@@ -148,13 +139,6 @@ pub(crate) trait NodeServicePort: NodeIndexServicePort {
         id: Position,
     ) -> NameText<'f>;
 
-    /// A text as a row's text cell: a word of the file.
-    fn word(
-        &self,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    ) -> Symbol;
-
     /// The field a token fills under the node that holds it: a name's identifier, an operation's operator, a constant's literal, an
     /// interpolation's conversion, the dots of a relative import and the `async` of a comprehension. Every other token fills none.
     #[must_use = "returns a value that should be used by the caller"]
@@ -192,7 +176,7 @@ pub(crate) trait WriteNode {
     fn identifier_rows(
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
     );
 }

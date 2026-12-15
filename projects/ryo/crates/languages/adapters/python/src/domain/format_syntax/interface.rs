@@ -15,7 +15,7 @@ pub(crate) trait FormatSyntaxServicePort {
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         outcomes: impl Iterator<Item = PercentOutcome>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatParseRow>,
     );
@@ -24,7 +24,7 @@ pub(crate) trait FormatSyntaxServicePort {
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         outcomes: impl Iterator<Item = PercentOutcome>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatFieldRow>,
     );

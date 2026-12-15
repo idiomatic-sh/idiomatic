@@ -33,7 +33,7 @@ pub(crate) trait BindingFactsServicePort {
     fn read_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FactWords,
         each: &FlowRead,
     ) -> BindingReadRow;
@@ -42,7 +42,7 @@ pub(crate) trait BindingFactsServicePort {
     fn shadow_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FactWords,
         each: &FlowShadow,
     ) -> BindingShadowRow;
@@ -51,7 +51,7 @@ pub(crate) trait BindingFactsServicePort {
     fn binding_event_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<BindingEventRow>,
     ) where
         V: SemanticsAccess;
@@ -60,7 +60,7 @@ pub(crate) trait BindingFactsServicePort {
     fn binding_read_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<BindingReadRow>,
     ) where
         V: SemanticsAccess;
@@ -69,7 +69,7 @@ pub(crate) trait BindingFactsServicePort {
     fn binding_use_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<BindingUseRow>,
     ) where
         V: SemanticsAccess;
@@ -78,7 +78,7 @@ pub(crate) trait BindingFactsServicePort {
     fn binding_shadow_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<BindingShadowRow>,
     ) where
         V: SemanticsAccess;
@@ -87,7 +87,7 @@ pub(crate) trait BindingFactsServicePort {
     fn lookup_scope_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<LookupScopeRow>,
     ) where
         V: SemanticsAccess;
@@ -99,7 +99,7 @@ pub(crate) trait BindingFactsServicePort {
     fn binding_resolution_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<BindingResolutionRow>,
     ) where
         V: SemanticsAccess;

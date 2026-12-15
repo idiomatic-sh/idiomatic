@@ -66,7 +66,7 @@ pub(crate) trait WriteLiteralFacts {
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         owned: &[Position],
         hex: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::BytesLiteralRow>,
     );
     /// Write all string literal rows for this syntax tree.
@@ -75,14 +75,14 @@ pub(crate) trait WriteLiteralFacts {
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         owned: &[Position],
         joined: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
     );
     /// Write all interpolated string literal rows for this syntax tree.
     fn interpolated_string_literal_rows(
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::InterpolatedStringLiteralRow>,
     );
     /// Write all literal properties rows for this syntax tree.
@@ -90,7 +90,7 @@ pub(crate) trait WriteLiteralFacts {
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         memo: &mut crate::domain::model_names::types::FixedWords,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::LiteralPropertiesRow>,
     );
 }

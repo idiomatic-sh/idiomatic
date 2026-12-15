@@ -16,7 +16,7 @@ pub(crate) trait Rendering {
         &self,
         syntax: &SyntaxFile<'_, Self::Instruments>,
         request: &RenderRequest<'_>,
-        words: &mut Dictionary<Self::Instruments>,
+        words: &mut Dictionary,
     ) -> RenderOutcome;
 
     /// Whether an expression is stored to: of the six kinds with a load or store context, the stored one.
