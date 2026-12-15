@@ -354,6 +354,7 @@ counts = {}
 outcomes = { Succeeded = 1 }
 
 [expected_outputs]
+"kernel.active" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel_prepare.shape" = ["ordered-output-names"]
 "worker.pack" = ["packed-column-words", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.driver" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
