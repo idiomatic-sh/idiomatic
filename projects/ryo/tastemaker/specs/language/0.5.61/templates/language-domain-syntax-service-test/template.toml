@@ -1,0 +1,247 @@
+description = "The service_test.rs of the `syntax` concept: the kind of an element of a tree, its number and its name: the proof of its service, in the one test shape."
+why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
+content = '''
+{% if scaffold | default(false) -%}
+//! Check syntax reads with an injected cell encoder.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::{ByteSlice, FileId, FileColumns, NameText, NodeId, Position, WalkVocabulary};
+
+type Input = (FileId, Position);
+type Value = NodeId;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("the_node_identity_preserves_file_and_position"),
+    word: Word::Succeeds,
+    input: || (FileId::from(3_u32), Position::from(7_u32)),
+    expect: Expect::Value(compile_error!("TM: specify the independent node identity for file 3 position 7")),
+}];
+
+fn check(service: &impl SyntaxServicePort) {
+    let expected: WalkVocabulary = compile_error!("TM: supply the independently ordered kind, field and fixed names");
+    assert_eq!(service.vocabulary(), expected);
+    let table: &FileColumns = compile_error!("TM: borrow a fixture tree with a root and a token");
+    let source: ByteSlice<'_> = compile_error!("TM: supply the fixture source bytes");
+    let root: Position = compile_error!("TM: supply the root position");
+    let token: Position = compile_error!("TM: supply the token position");
+    let identity: NodeId = compile_error!("TM: supply the independent root identity for file 1");
+    let root_name: NameText<'static> = compile_error!("TM: supply the root name from the standard");
+    let spelling: ByteSlice<'_> = compile_error!("TM: supply the independent token spelling");
+    assert_eq!(service.node(FileId::from(1_u32), root), identity);
+    assert_eq!(service.kind(table, root), root_name);
+    assert_eq!(service.token_text(table, source, token), spelling);
+}
+
+fn subject((file, at): Input) -> Result<Value, Failure> {
+    let service = super::factory::new(QuietKit, compile_error!("TM: inject the cell encoder"));
+    Ok(service.node(file, at))
+}
+
+#[test]
+fn succeeds() {
+    check(&super::factory::new(QuietKit, compile_error!("TM: inject the cell encoder")));
+    run(CASES, Word::Succeeds, subject);
+}
+{% else -%}
+//! The `syntax` service's cases.
+
+use super::types::{kind_bits, kind_name, kind_of, kinds};
+use super::types::Kind;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::extras::types::Extra;
+
+/// What a row asks.
+type Input = Question;
+/// The answer, as text.
+type Value = &'static str;
+type Failure = ();
+
+/// The rows of this part's cases.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("every_kind_is_found_by_its_number_and_has_a_name"),
+        word: Word::Succeeds,
+        input: || Question::Every,
+        expect: Expect::Value("true 3"),
+    },
+    Case {
+        name: CaseName("text_the_parser_could_not_read_is_an_error"),
+        word: Word::Succeeds,
+        input: || Question::Extra(Extra::Error),
+        expect: Expect::Value("error"),
+    },
+    Case {
+        name: CaseName("there_is_one_extra"),
+        word: Word::Succeeds,
+        input: || Question::Extras,
+        expect: Expect::Value("1"),
+    },
+];
+
+fn subject(question: Input) -> Value {
+    let answer = match question {
+        Question::Every => {
+            let round = kinds()
+                .all(|kind| kind_of(kind_bits(kind)) == kind && !kind_name(kind).0.is_empty());
+            format!("{round} {}", kinds().count())
+        }
+        Question::Extra(extra) => kind_name(Kind::Extra(extra)).0.to_owned(),
+        Question::Extras => kinds()
+            .filter(|kind| matches!(kind, Kind::Extra(_)))
+            .count()
+            .to_string(),
+    };
+    Box::leak(answer.into_boxed_str())
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| {
+        Ok::<Value, Failure>(subject(input))
+    });
+}
+{% endif -%}
+'''
+
+[given]
+file = 'src/domain/syntax/service_test.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/domain/syntax/service_test.rs' = '''
+//! The `syntax` service's cases.
+
+use super::types::{kind_bits, kind_name, kind_of, kinds};
+use super::types::Kind;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::extras::types::Extra;
+
+
+/// What a row asks.
+type Input = Question;
+/// The answer, as text.
+type Value = &'static str;
+type Failure = ();
+
+/// The rows of this part's cases.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("every_kind_is_found_by_its_number_and_has_a_name"),
+        word: Word::Succeeds,
+        input: || Question::Every,
+        expect: Expect::Value("true 3"),
+    },
+    Case {
+        name: CaseName("text_the_parser_could_not_read_is_an_error"),
+        word: Word::Succeeds,
+        input: || Question::Extra(Extra::Error),
+        expect: Expect::Value("error"),
+    },
+    Case {
+        name: CaseName("there_is_one_extra"),
+        word: Word::Succeeds,
+        input: || Question::Extras,
+        expect: Expect::Value("1"),
+    },
+];
+
+fn subject(question: Input) -> Value {
+    let answer = match question {
+        Question::Every => {
+            let round = kinds()
+                .all(|kind| kind_of(kind_bits(kind)) == kind && !kind_name(kind).0.is_empty());
+            format!("{round} {}", kinds().count())
+        }
+        Question::Extra(extra) => kind_name(Kind::Extra(extra)).0.to_owned(),
+        Question::Extras => kinds()
+            .filter(|kind| matches!(kind, Kind::Extra(_)))
+            .count()
+            .to_string(),
+    };
+    Box::leak(answer.into_boxed_str())
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| {
+        Ok::<Value, Failure>(subject(input))
+    });
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/domain/syntax/service_test.rs' = '''
+//! The `syntax` service's cases.
+
+use super::types::{kind_bits, kind_name, kind_of, kinds};
+use super::types::Kind;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::extras::types::Extra;
+
+
+/// What a row asks.
+type Input = Question;
+/// The answer, as text.
+type Value = &'static str;
+type Failure = ();
+
+/// The rows of this part's cases.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("every_kind_is_found_by_its_number_and_has_a_name"),
+        word: Word::Succeeds,
+        input: || Question::Every,
+        expect: Expect::Value("true 3"),
+    },
+    Case {
+        name: CaseName("text_the_parser_could_not_read_is_an_error"),
+        word: Word::Succeeds,
+        input: || Question::Extra(Extra::Error),
+        expect: Expect::Value("error"),
+    },
+    Case {
+        name: CaseName("there_is_one_extra"),
+        word: Word::Succeeds,
+        input: || Question::Extras,
+        expect: Expect::Value("1"),
+    },
+];
+
+fn subject(question: Input) -> Value {
+    let answer = match question {
+        Question::Every => {
+            let round = kinds()
+                .all(|kind| kind_of(kind_bits(kind)) == kind && !kind_name(kind).0.is_empty());
+            format!("{round} {}", kinds().count())
+        }
+        Question::Extra(extra) => kind_name(Kind::Extra(extra)).0.to_owned(),
+        Question::Extras => kinds()
+            .filter(|kind| matches!(kind, Kind::Extra(_)))
+            .count()
+            .to_string(),
+    };
+    Box::leak(answer.into_boxed_str())
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| {
+        Ok::<Value, Failure>(subject(input))
+    });
+}
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-domain-syntax-service-test#count', path = '.' },
+]

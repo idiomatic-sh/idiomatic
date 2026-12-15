@@ -1,0 +1,131 @@
+description = "The syntax types define kind conversions with @codes and the service measures the ordered vocabulary with @names."
+why = "The shared macro emits conversion functions beside Kind. Its measured collector belongs to the service so the point retains its service path. Check the written, qualified, unconditional module-level invocation and its leading selector. The Rust macro and compiler check the provider's own kind families, visibility and unknown value."
+
+query = '''
+let files = select path as file from "filesystem.file";
+let required = select file from files where glob_any(file, "**/syntax/{types,service}.rs");
+let roots = select id from "syntax-tree" where kind = "source-file";
+let children = select e.parent as parent, c.id as id, c.file as file, c.kind as kind, c.text as text, e.ordinal as ord from "syntax-child" as e join "syntax-tree" as c on e.child = c.id where c.kind != "whitespace" and c.kind != "comment";
+let top = select c.id as id, c.file as file from roots as r join children as c on r.id = c.parent where c.kind = "macro-call";
+let paths = select occurrence as id from "reference" where target = "ryo_language::kinds";
+let owners = select c.parent as id from paths as p join children as c on p.id = c.id where c.kind = "path";
+let calls = select c.id as id, c.file as file from top as c join owners as o on c.id = o.id;
+let guarded = select a.parent as id from children as a join children as m on a.id = m.parent where a.kind = "attr" and m.kind = "cfg-meta";
+let unconditional = antijoin(left=calls, right=guarded, left-on=["id"], right-on=["id"]);
+let groups = select c.id as call, c.file as file, g.id as id from unconditional as c join children as g on c.id = g.parent where g.kind = "token-tree";
+let tokens = select g.call as call, g.file as file, t.id as id, t.ord as ord, t.kind as kind, t.text as text from groups as g join children as t on g.id = t.parent;
+let pairs = ordered-match(left=tokens, right=tokens, left-on=[call], right-on=[call], left-order="ord", right-order="ord", output={call: [left,call], file: [left,file], before: [left,id], after: [right,id], first: [left,text], second: [right,text], kind: [right,kind]});
+let starts = select after as at from pairs where (first = "(" or first = "[" or first = "{") and second = "@";
+let arms = select p.call as call, p.file as file, p.second as arm from starts as s join pairs as p on s.at = p.before;
+let names = select call, file from arms where arm = "names" and glob_any(file, "**/syntax/service.rs");
+let codes = select call, file from arms where arm = "codes" and glob_any(file, "**/syntax/types.rs");
+let variants = select after as id from pairs where first = "Kind" and kind = "token-tree";
+let markers = select p.after as id from variants as v join pairs as p on v.id = p.before where p.second = "unknown";
+let defaults = select p.call as call from markers as m join pairs as p on m.id = p.before where p.second != ")" and p.second != "]" and p.second != "}";
+let conversions = select c.call as call, c.file as file from codes as c join defaults as d on c.call = d.call;
+let valid = union(left=names, right=conversions);
+let misplaced = antijoin(left=calls, right=valid, left-on=["id"], right-on=["call"]);
+let missing = antijoin(left=required, right=valid, left-on=["file"], right-on=["file"]);
+let bad-files = project(from=misplaced, columns=["file"]);
+let problems = union(left=missing, right=bad-files);
+emit problems subject file key(file);
+'''
+
+[diagnostic]
+primary = "file"
+message = "the syntax vocabulary needs separate conversion and measurement roles"
+help = "Write ryo_language::kinds!(@codes … Kind { … } unknown …) in syntax/types.rs and ryo_language::kinds!(@names …) in syntax/service.rs. Remove combined calls and keep syntax.rs for module declarations."
+
+[given]
+include = ["src/domain/syntax.rs", "src/domain/syntax/types.rs", "src/domain/syntax/service.rs"]
+
+[[scenarios]]
+id = "split"
+scenario = "The provider chooses its own unknown kind."
+given.files."src/domain/syntax/types.rs" = 'ryo_language::kinds!(@codes pub(super) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Token(Token::Illegal));'
+given.files."src/domain/syntax/service.rs" = 'ryo_language::kinds!(@names pub(super));'
+given.files."src/domain/syntax.rs" = 'mod service; mod types;'
+
+[[scenarios]]
+id = "extra-family"
+scenario = "A fourth kind family and comments are legal."
+given.files."src/domain/syntax/types.rs" = 'ryo_language::kinds!( /* details */ @ codes pub(crate) Kind { Node(Node), Token(Token), Extra(Extra), Pattern(PatternNode) } unknown Kind::Token(Token::Illegal));'
+given.files."src/domain/syntax/service.rs" = 'ryo_language::kinds!(@ /* details */ names pub(super));'
+
+[[scenarios]]
+id = "legacy"
+scenario = "A combined call in the service cannot provide both roles."
+given.files."src/domain/syntax/types.rs" = 'enum Kind {}'
+given.files."src/domain/syntax/service.rs" = 'ryo_language::kinds!(pub(super) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Token(Token::Illegal));'
+then.findings = [{ path = "src/domain/syntax/types.rs" }, { path = "src/domain/syntax/service.rs" }]
+
+[[scenarios]]
+id = "module"
+scenario = "The module only declares the roles."
+given.files."src/domain/syntax.rs" = 'ryo_language::kinds!(pub(super) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Token(Token::Illegal));'
+then.findings = [{ path = "src/domain/syntax.rs" }]
+
+[[scenarios]]
+id = "swapped"
+scenario = "Each arm must be in the right role."
+given.files."src/domain/syntax/types.rs" = 'ryo_language::kinds!(@names pub(super));'
+given.files."src/domain/syntax/service.rs" = 'ryo_language::kinds!(@codes pub(super) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Token(Token::Illegal));'
+then.findings = [{ path = "src/domain/syntax/types.rs" }, { path = "src/domain/syntax/service.rs" }]
+
+[[scenarios]]
+id = "other-macro"
+scenario = "An unrelated macro with identical arguments proves neither facility."
+given.files."src/domain/syntax/types.rs" = 'other::kinds!(@codes pub(super) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Token(Token::Illegal));'
+given.files."src/domain/syntax/service.rs" = 'ryo_language::names!(@names pub(super));'
+then.findings = [{ path = "src/domain/syntax/types.rs" }, { path = "src/domain/syntax/service.rs" }]
+
+[[scenarios]]
+id = "nested"
+scenario = "A local invocation cannot define module-level facilities."
+given.files."src/domain/syntax/types.rs" = 'fn f() { ryo_language::kinds!(@codes pub(super) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Token(Token::Illegal)); }'
+given.files."src/domain/syntax/service.rs" = 'mod nested { ryo_language::kinds!(@names pub(super)); }'
+then.findings = [{ path = "src/domain/syntax/types.rs" }, { path = "src/domain/syntax/service.rs" }]
+
+[[scenarios]]
+id = "decoys"
+scenario = "A string, a comment or nested macro tokens are not calls."
+given.files."src/domain/syntax/types.rs" = 'const TEXT: &str = "ryo_language::kinds!(@codes pub(super) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Token(Token::Illegal));";'
+given.files."src/domain/syntax/service.rs" = 'other!(ryo_language::kinds!(@names pub(super));); // ryo_language::kinds!(@names pub(super));'
+then.findings = [{ path = "src/domain/syntax/types.rs" }, { path = "src/domain/syntax/service.rs" }]
+
+[[scenarios]]
+id = "wrong-arm"
+scenario = "The selector must open the direct argument list."
+given.files."src/domain/syntax/service.rs" = 'ryo_language::kinds!(pub names { @names });'
+given.files."src/domain/syntax/types.rs" = 'ryo_language::kinds!(codes);'
+then.findings = [{ path = "src/domain/syntax/types.rs" }, { path = "src/domain/syntax/service.rs" }]
+
+[[scenarios]]
+id = "wrong-type"
+scenario = "The conversion arm must describe Kind and an explicit fallback."
+given.files."src/domain/syntax/types.rs" = 'ryo_language::kinds!(@codes pub(super) Other { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Token(Token::Illegal));'
+then.findings = [{ path = "src/domain/syntax/types.rs" }]
+
+[[scenarios]]
+id = "no-fallback"
+scenario = "A codes invocation without a fallback is incomplete."
+given.files."src/domain/syntax/types.rs" = 'ryo_language::kinds!(@codes pub(super) Kind { Node(Node), Token(Token), Extra(Extra) });'
+then.findings = [{ path = "src/domain/syntax/types.rs" }]
+
+[[scenarios]]
+id = "two-layouts"
+scenario = "An extra combined macro is invalid even beside the split form."
+given.files."src/domain/syntax/service.rs" = 'ryo_language::kinds!(@names pub(super)); ryo_language::kinds!(pub(super) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Token(Token::Illegal));'
+then.findings = [{ path = "src/domain/syntax/service.rs" }]
+
+[[scenarios]]
+id = 'test-only'
+scenario = 'A conditionally compiled helper cannot establish the production vocabulary.'
+given.files."src/domain/syntax/service.rs" = '#[cfg(test)] ryo_language::kinds!(@names pub(super));'
+then.findings = [{ path = "src/domain/syntax/service.rs" }]
+
+[[scenarios]]
+id = 'empty-default'
+scenario = 'The unknown keyword alone does not choose a fallback.'
+given.files."src/domain/syntax/types.rs" = 'ryo_language::kinds!(@codes pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown);'
+then.findings = [{ path = "src/domain/syntax/types.rs" }]
