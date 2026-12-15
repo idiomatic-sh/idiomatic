@@ -15,7 +15,7 @@ pub(crate) const POINT_PREPARE_ROWS_AND_SKIPS: &[u8] = b"screen.prepare.rows_and
 /// Wire name for witness root compilation during preparation.
 pub(crate) const POINT_PREPARE_ROOTS: &[u8] = b"screen.prepare.roots";
 
-/// Wire name for witness test-pricing arrangement (`PriceService::arrange`).
+/// Wire name for witness test-pricing arrangement (`CostServicePort::arrange`).
 pub(crate) const POINT_PREPARE_ARRANGE: &[u8] = b"screen.prepare.arrange";
 
 /// Wire name for content-clause requirement derivation during preparation.

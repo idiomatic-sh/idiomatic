@@ -471,7 +471,7 @@ pub(crate) struct CompileInput<'a> {
     pub target: &'a CompileTarget,
 }
 
-/// Pure per-compilation mutable state passed into [`crate::screen::concepts::compile::service::WitnessCompiler`] methods.
+/// Pure per-compilation mutable state passed into [`crate::screen::concepts::compile::interface::CompileServicePort`] methods.
 #[derive(Debug)]
 pub(crate) struct CompileState {
     /// Program being built.

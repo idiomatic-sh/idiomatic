@@ -1,4 +1,6 @@
 //! Tests for `ScreenService`, shared preparation, two-pass screening, and outcome recording.
+#[cfg(test)]
+mod preparation;
 
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::compile::types::{
@@ -3005,24 +3007,27 @@ fn selected_analysis_can_withhold_a_valid_root_certificate() {
 
 #[test]
 fn screen_service_contract() {
-    check(&super::factory::new(ScreenParts {
-        dictionaries: ryo_symbols::factory::new(Off),
-        price: super::concepts::cost::factory::new(
+    let patterns = super::concepts::patterns::factory::new(
+        CompareService::new(ryo_operators::FunctionItems::all(), Off),
+        Off,
+    );
+    check(&super::factory::new(
+        super::concepts::cost::factory::new(
             super::concepts::compact::factory::new(Off),
             Count::from,
             Off,
         ),
-        clauses: crate::factory::new(Off).clauses(),
-        witness_run: crate::factory::new(crate::selection::types::WitnessRunInputs {
+        ryo_symbols::factory::new(Off),
+        crate::factory::new(Off).clauses(),
+        crate::factory::new(crate::selection::types::WitnessRunInputs {
             guards: crate::factory::new(Off).probe(),
             instruments: Off,
         })
         .witness_run(),
-        compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        exact: catalog_exact(),
-        description: DescriptionService,
-        instruments: Off,
-    }));
+        super::concepts::compile::factory::new(patterns, catalog_exact(), DescriptionService, Off),
+        super::concepts::roots::factory::new(Off),
+        Off,
+    ));
 }
 
 fn check(service: &impl ScreenServicePort) {

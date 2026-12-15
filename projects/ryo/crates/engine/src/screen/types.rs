@@ -40,7 +40,7 @@ pub(crate) enum ScreenPoint {
     PrepareRowsAndSkips,
     /// Witness root compilation during preparation.
     PrepareRoots,
-    /// Witness test-pricing arrangement (`PriceService::arrange`).
+    /// Witness test-pricing arrangement (`CostServicePort::arrange`).
     PrepareArrange,
     /// Reachability compaction after scheduling.
     PrepareCompact,

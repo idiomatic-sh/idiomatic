@@ -71,7 +71,34 @@ impl<T> SelectionServicePort for SelectionService<T> {
         R: Description + Send + Sync,
         I: Instruments,
     {
-        crate::screen::factory::new(self.inputs.into())
+        let ScreenParts {
+            price,
+            dictionaries,
+            clauses,
+            witness_run,
+            compare,
+            exact,
+            description,
+            instruments,
+        } = self.inputs.into();
+        let patterns =
+            crate::screen::concepts::patterns::factory::new(compare, instruments.clone());
+        let compiler = crate::screen::concepts::compile::factory::new(
+            patterns,
+            exact,
+            description,
+            instruments.clone(),
+        );
+        let certificates = crate::screen::concepts::roots::factory::new(instruments.clone());
+        crate::screen::factory::new(
+            price,
+            dictionaries,
+            clauses,
+            witness_run,
+            compiler,
+            certificates,
+            instruments,
+        )
     }
     fn clauses(self) -> impl ClausesServicePort
     where

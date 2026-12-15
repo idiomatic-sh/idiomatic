@@ -9,6 +9,11 @@
 //! the compactor, price policy and recorder for `.cost()`. `Count::from` maps each
 //! `WitnessFamily` to its build 139 rank. Select `.compact()` for the engine's
 //! reachable-instruction compaction and syntax metadata.
+//!
+//! Pattern memoization, witness compilation and root finalization consume private
+//! engine state. Their contracts are selectable inside the engine at its composition
+//! root. Callers supply comparison, exact analysis and description policies through
+//! `ScreenParts`. Use `.exact()` with `ExactInputs` for catalog-backed analysis.
 
 use crate::ProbeServicePort;
 use crate::cross_file::interface::RuleBudgetServicePort;
