@@ -43,7 +43,7 @@ impl<I: Instruments> ObservationInputs for ObservationInputsService<I> {
     ) -> Result<(), ObservationInputsError> {
         let point = concat!(module_path!(), stringify!(::validate_local_input)).into();
         self.instruments.measure(point, || {
-            let name = crate::program::service::spelling(&input.name);
+            let name = input.name.as_ref();
             if name.trim().is_empty() {
                 return Err(ObservationInputsError::BlankName);
             }

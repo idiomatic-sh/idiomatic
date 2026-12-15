@@ -163,52 +163,52 @@ pub(super) fn standalone(text: QueryView<'_>) -> Result<RyoQlQuery, QueryBundleE
 /// Borrow the original spelling.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
 pub fn query_text_text(value: &QueryText) -> QueryView<'_> {
-    crate::program::service::spelling(value).into()
+    value.as_ref().into()
 }
 /// Borrow the original spelling.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
 pub fn step_spelling_text(value: &StepSpelling) -> QueryView<'_> {
-    crate::program::service::spelling(value).into()
+    value.as_ref().into()
 }
 /// Borrow the original spelling.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
 pub fn written_relation_text(value: &WrittenRelation) -> QueryView<'_> {
-    crate::program::service::spelling(value).into()
+    value.as_ref().into()
 }
 /// Borrow the original spelling.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
 pub fn operation_name_text(value: &OperationName) -> QueryView<'_> {
-    crate::program::service::spelling(value).into()
+    value.as_ref().into()
 }
 /// Borrow the original spelling.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
 pub fn argument_name_text(value: &ArgumentName) -> QueryView<'_> {
-    crate::program::service::spelling(value).into()
+    value.as_ref().into()
 }
 /// Borrow the original spelling.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
 pub fn written_literal_text(value: &WrittenLiteral) -> QueryView<'_> {
-    crate::program::service::spelling(value).into()
+    value.as_ref().into()
 }
 /// Borrow the original spelling.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
 pub fn word_text_text(value: &WordText) -> QueryView<'_> {
-    crate::program::service::spelling(value).into()
+    value.as_ref().into()
 }
 /// Borrow the original spelling.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
 pub fn written_name_text(value: &WrittenName) -> QueryView<'_> {
-    crate::program::service::spelling(value).into()
+    value.as_ref().into()
 }
 /// Borrow the original spelling.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
 pub fn written_parameter_text(value: &WrittenParameter) -> QueryView<'_> {
-    crate::program::service::spelling(value).into()
+    value.as_ref().into()
 }
 /// Borrow the original spelling.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
 pub fn type_name_text(value: &TypeName) -> QueryView<'_> {
-    crate::program::service::spelling(value).into()
+    value.as_ref().into()
 }
 
 /// Attach `source_id` to an unlocated syntax refusal so root and fragment readers report
@@ -298,11 +298,9 @@ impl<E: RyoQlSyntaxEnv> Syntax for RyoQlSyntaxService<E> {
     }
 }
 
-use crate::query_tokens::types::OwnedSpelling;
-
 impl std::fmt::Display for StepSpelling {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.as_ref().0)
+        f.write_str(self.as_ref())
     }
 }
 
@@ -310,10 +308,10 @@ impl std::fmt::Display for StepSpelling {
 macro_rules! owned_strings {
     ($($name:ty),+ $(,)?) => {$(
         impl From<String> for $name {
-            fn from(value: String) -> Self { Self::from(OwnedSpelling(value.into_boxed_str())) }
+            fn from(value: String) -> Self { Self(value.into_boxed_str()) }
         }
         impl From<$name> for String {
-            fn from(value: $name) -> Self { OwnedSpelling::from(value).0.into_string() }
+            fn from(value: $name) -> Self { value.0.into_string() }
         }
     )+};
 }

@@ -11,7 +11,7 @@ use ryo_relations::description::types::RelationName;
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ValidationError {
     /// A parameter declares an unsupported type.
-    #[error("no parameter type `{}`", crate::program::service::spelling(.kind))]
+    #[error("no parameter type `{}`", .kind.as_ref())]
     UnknownParameterType {
         /// Unknown type spelling.
         kind: crate::query_tokens::types::TypeName,
@@ -57,7 +57,7 @@ pub enum ValidationError {
         span: QuerySpan,
     },
     /// A query reads a parameter it did not declare.
-    #[error("no parameter named `{name}`", name = crate::program::service::spelling(.name))]
+    #[error("no parameter named `{name}`", name = .name.as_ref())]
     UnknownParameter {
         /// The parameter's name.
         name: WrittenParameter,
@@ -65,7 +65,7 @@ pub enum ValidationError {
         span: QuerySpan,
     },
     /// A query calls an operation the language does not have.
-    #[error("no operation named `{name}`", name = crate::program::service::spelling(.name))]
+    #[error("no operation named `{name}`", name = .name.as_ref())]
     UnknownOperation {
         /// The operation's name.
         name: OperationName,
@@ -73,7 +73,7 @@ pub enum ValidationError {
         span: QuerySpan,
     },
     /// A call leaves out an argument its operation requires.
-    #[error("`{operation}` needs the argument `{argument}`", operation=crate::program::service::spelling(.operation), argument=crate::operation_shapes::constants::slot_name(*.argument))]
+    #[error("`{operation}` needs the argument `{argument}`", operation=.operation.as_ref(), argument=crate::operation_shapes::constants::slot_name(*.argument))]
     MissingArgument {
         /// The operation as written.
         operation: OperationName,
@@ -83,7 +83,7 @@ pub enum ValidationError {
         span: QuerySpan,
     },
     /// Two explicit exports have one public name.
-    #[error("the observation `{name}` is exported twice", name = crate::program::service::spelling(.name))]
+    #[error("the observation `{name}` is exported twice", name = .name.as_ref())]
     DuplicateObservation {
         /// The repeated public output name.
         name: ObservationName,

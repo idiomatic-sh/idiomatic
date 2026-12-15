@@ -95,7 +95,7 @@ pub(crate) enum SyntaxPathFault {
     #[error("`syntax_path` `kinds` elements must not be empty")]
     BlankKind,
     /// An unrecognized argument name was supplied.
-    #[error("unknown argument `{}` in `syntax_path`", crate::program::service::spelling(.name))]
+    #[error("unknown argument `{}` in `syntax_path`", .name.as_ref())]
     UnknownArgument {
         /// The unexpected argument name.
         name: crate::query_tokens::types::ArgumentName,

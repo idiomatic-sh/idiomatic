@@ -47,16 +47,16 @@ fn call_reader_accepts_trailing_commas_and_rejects_incomplete_arguments() {
     let [source, key] = call.arguments.as_slice() else {
         panic!("expected two ordered arguments");
     };
-    assert_eq!(crate::program::service::spelling(&source.name), "from");
+    assert_eq!(source.name.as_ref(), "from");
     let crate::ArgumentValue::Word(rows) = &source.value else {
         panic!("expected a bare input name");
     };
-    assert_eq!(crate::program::service::spelling(rows), "rows");
-    assert_eq!(crate::program::service::spelling(&key.name), "by");
+    assert_eq!(rows.as_ref(), "rows");
+    assert_eq!(key.name.as_ref(), "by");
     let crate::ArgumentValue::Text(kind) = &key.value else {
         panic!("expected a quoted key");
     };
-    assert_eq!(crate::program::service::spelling(kind), "kind");
+    assert_eq!(kind.as_ref(), "kind");
     assert_eq!(call.span, crate::cases::span(0, text.len()));
     assert!(matches!(
         reader.call(&mut LocatingSlice::new("keep(from=)")),
@@ -153,7 +153,7 @@ fn statement_and_expression_readers_use_the_selected_tokens() {
     let crate::Expression::Call(call) = step.expression else {
         panic!("expected selected call");
     };
-    assert_eq!(crate::program::service::spelling(&call.name), "selected");
+    assert_eq!(call.name.as_ref(), "selected");
 }
 
 #[test]

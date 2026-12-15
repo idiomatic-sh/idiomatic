@@ -2,7 +2,6 @@
 use crate::parse::types::ParsedModules;
 use crate::program::types::WrittenProgram;
 use crate::query_tokens::types::Attribution;
-use crate::query_tokens::types::OwnedSpelling;
 use crate::ryo_ql_syntax::types::{ParameterType, QuerySourceId, QuerySpan, RyoQlQuery};
 /// Checked Query.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,20 +91,10 @@ pub struct RefusedQuery {
 }
 /// The external source to bind in this request.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ObservationBindingName(OwnedSpelling);
-impl AsRef<OwnedSpelling> for ObservationBindingName {
-    fn as_ref(&self) -> &OwnedSpelling {
+pub struct ObservationBindingName(pub(crate) Box<str>);
+impl AsRef<str> for ObservationBindingName {
+    fn as_ref(&self) -> &str {
         &self.0
-    }
-}
-impl From<OwnedSpelling> for ObservationBindingName {
-    fn from(value: OwnedSpelling) -> Self {
-        Self(value)
-    }
-}
-impl From<ObservationBindingName> for OwnedSpelling {
-    fn from(value: ObservationBindingName) -> Self {
-        value.0
     }
 }
 

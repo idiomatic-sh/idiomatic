@@ -26,29 +26,19 @@ fn alternatives(condition: &Condition) -> Vec<usize> {
 fn a_parameter_and_a_where_filter_are_read() {
     let program = parser().read("param max-lines: integer;\nlet long = select * from \"filesystem.line-count\" where lines > $max-lines;\nemit long subject path key(path);".into()).expect("original grammar accepts this input");
     assert_eq!(program.steps.len(), 1);
-    assert_eq!(
-        crate::program::service::spelling(&program.parameters[0].parameter),
-        "max-lines"
-    );
-    assert_eq!(
-        crate::program::service::spelling(&program.parameters[0].kind),
-        "integer"
-    );
+    assert_eq!(program.parameters[0].parameter.as_ref(), "max-lines");
+    assert_eq!(program.parameters[0].kind.as_ref(), "integer");
     let Expression::Select(select) = &program.steps[0].expression else {
         panic!("the step is a select");
     };
     assert_eq!(
         select.from.reference,
-        SourceReference::Relation(crate::program::service::owned::<crate::WrittenRelation>(
-            "filesystem.line-count".into()
-        ))
+        SourceReference::Relation(crate::WrittenRelation("filesystem.line-count".into()))
     );
     assert_eq!(test_at(select, 0).test, WrittenTest::GreaterThan);
     assert_eq!(
         test_at(select, 0).right,
-        WrittenOperand::Parameter(crate::program::service::owned::<crate::WrittenParameter>(
-            "max-lines".into()
-        ))
+        WrittenOperand::Parameter(crate::WrittenParameter("max-lines".into()))
     );
     assert_eq!(program.emit.key, vec![ColumnName::from("path".to_owned())]);
 }
@@ -66,9 +56,7 @@ fn a_float_text_filter_is_read() {
     );
     assert_eq!(
         test_at(select, 0).right,
-        WrittenOperand::Parameter(crate::program::service::owned::<crate::WrittenParameter>(
-            "limit".into()
-        ))
+        WrittenOperand::Parameter(crate::WrittenParameter("limit".into()))
     );
 }
 
@@ -93,9 +81,7 @@ fn affix_filters_and_nested_functions_are_read() {
     );
     assert_eq!(
         concat.arguments[1],
-        WrittenOperand::Text(crate::program::service::owned::<crate::WrittenLiteral>(
-            "Service".into()
-        ))
+        WrittenOperand::Text(crate::WrittenLiteral("Service".into()))
     );
     let WrittenOperand::Function(kebab) = &test_at(select, 2).right else {
         panic!("the right side is a function");
@@ -119,12 +105,10 @@ fn a_call_and_a_join_are_read() {
     let Expression::Call(call) = &program.steps[1].expression else {
         panic!("the step is a call");
     };
-    assert_eq!(crate::program::service::spelling(&call.name), "axis");
+    assert_eq!(call.name.as_ref(), "axis");
     assert_eq!(
         call.arguments[2].value,
-        Argument::Word(crate::program::service::owned::<crate::WordText>(
-            "descendant".into()
-        ))
+        Argument::Word(crate::WordText("descendant".into()))
     );
     let Expression::Select(select) = &program.steps[2].expression else {
         panic!("the step is a select");
@@ -142,9 +126,7 @@ fn lists_of_strings_are_read() {
     };
     assert_eq!(
         call.arguments[1].value,
-        Argument::List(vec![Argument::Text(crate::program::service::owned::<
-            crate::WrittenLiteral,
-        >("path".into()))])
+        Argument::List(vec![Argument::Text(crate::WrittenLiteral("path".into()))])
     );
 }
 
@@ -269,9 +251,7 @@ fn numeric_gte_reads_literal_and_parameter_operands_in_both_positions() {
     );
     assert_eq!(
         test_at(select, 0).right,
-        WrittenOperand::Parameter(crate::program::service::owned::<crate::WrittenParameter>(
-            "limit".into()
-        ))
+        WrittenOperand::Parameter(crate::WrittenParameter("limit".into()))
     );
     assert!(matches!(test_at(select, 1).left, WrittenOperand::Number(_)));
 }
@@ -301,9 +281,7 @@ fn natural_lt_reads_text_and_parameter_operands() {
     assert_eq!(test_at(select, 1).test, WrittenTest::NaturalLessThan);
     assert_eq!(
         test_at(select, 0).right,
-        WrittenOperand::Parameter(crate::program::service::owned::<crate::WrittenParameter>(
-            "limit".into()
-        ))
+        WrittenOperand::Parameter(crate::WrittenParameter("limit".into()))
     );
 }
 

@@ -128,9 +128,7 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
                 .with_span()
                 .parse_next(input)?;
             Ok(Call {
-                name: crate::program::service::owned::<crate::ryo_ql_syntax::types::OperationName>(
-                    Box::from(name.0),
-                ),
+                name: crate::ryo_ql_syntax::types::OperationName(Box::from(name.0)),
                 arguments,
                 span: SourceExtent(span).into(),
             })
@@ -155,7 +153,7 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
     fn string(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenLiteral> {
         let parse_quoted = |cursor: &mut LocatingSlice<_>| self.quoted(cursor);
         parse_quoted
-            .map(|value| crate::program::service::owned::<WrittenLiteral>(Box::from(value.0)))
+            .map(|value| WrittenLiteral(Box::from(value.0)))
             .parse_next(input)
     }
     fn word(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
@@ -209,9 +207,7 @@ impl<'i, I: Instruments> CallArgumentGrammar<'i, LocatingSlice<&'i str>, ErrMode
         )
             .parse_next(input)?;
         Ok(Argument {
-            name: crate::program::service::owned::<crate::ryo_ql_syntax::types::ArgumentName>(
-                Box::from(name.0),
-            ),
+            name: crate::ryo_ql_syntax::types::ArgumentName(Box::from(name.0)),
             value,
         })
     }
@@ -239,9 +235,7 @@ impl<'i, I: Instruments> CallArgumentGrammar<'i, LocatingSlice<&'i str>, ErrMode
             )
             .map(ArgumentValue::Map),
             parse_word.map(|word| {
-                ArgumentValue::Word(crate::program::service::owned::<
-                    crate::ryo_ql_syntax::types::WordText,
-                >(Box::from(word.0)))
+                ArgumentValue::Word(crate::ryo_ql_syntax::types::WordText(Box::from(word.0)))
             }),
         ))
         .parse_next(input)
@@ -249,7 +243,7 @@ impl<'i, I: Instruments> CallArgumentGrammar<'i, LocatingSlice<&'i str>, ErrMode
     fn parameter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenParameter> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.word(cursor);
         preceded('$', parse_word)
-            .map(|name| crate::program::service::owned::<WrittenParameter>(Box::from(name.0)))
+            .map(|name| WrittenParameter(Box::from(name.0)))
             .parse_next(input)
     }
 }

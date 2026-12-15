@@ -101,7 +101,7 @@ fn binding_keeps_the_scalar_type_and_refuses_a_missing_actual() {
     let crate::WrittenOperand::Text(value) = &filter.right else {
         panic!("the bound argument must be a string");
     };
-    assert_eq!(crate::program::service::spelling(value), "node");
+    assert_eq!(value.as_ref(), "node");
 
     for (args, expected) in [
         ("", "missing scalar parameter `wanted`"),

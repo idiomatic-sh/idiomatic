@@ -22,17 +22,14 @@ fn source_names_keep_written_spelling_separate_from_definition_identity() {
     assert_eq!(points["ryo_ryoql::program::service::assign_root"].calls, 1);
     assert_eq!(u64::from(first), 0);
     assert_eq!(u64::from(second), 1);
-    assert_eq!(
-        crate::program::service::spelling(&parsed.steps[0].name.0),
-        "rows"
-    );
+    assert_eq!(parsed.steps[0].name.0.as_ref(), "rows");
     let Expression::Select(select) = &parsed.steps[1].expression else {
         panic!("the second step is a select");
     };
     let SourceReference::Step(reference) = &select.from.reference else {
         panic!("the second step reads the first step");
     };
-    assert_eq!(crate::program::service::spelling(&reference.0), "rows");
+    assert_eq!(reference.0.as_ref(), "rows");
     assert_eq!(Option::<StepIdentity>::from(reference.1), Some(first));
     assert_eq!(
         Option::<StepIdentity>::from(parsed.emit.step.1),

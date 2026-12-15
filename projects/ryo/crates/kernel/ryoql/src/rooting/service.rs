@@ -149,11 +149,8 @@ pub(crate) fn check_declared_step_conflicts(
     source: &QuerySourceId,
 ) -> Result<(), LinkingError> {
     for step in &root.steps {
-        let step_name = crate::program::service::spelling(&step.name.0);
-        if names
-            .iter()
-            .any(|declared| crate::program::service::spelling(declared) == step_name)
-        {
+        let step_name = step.name.0.as_ref();
+        if names.iter().any(|declared| declared.as_ref() == step_name) {
             return Err(located(
                 source,
                 step.span,
@@ -180,16 +177,13 @@ pub(crate) fn rewrite_select_declared_sources(
     for input in std::iter::once(&mut select.from).chain(joined) {
         if let SourceReference::Step(name) = &input.reference
             && name.1 == StepIdentified::Unassigned
-            && names.iter().any(|declared| {
-                crate::program::service::spelling(declared)
-                    == crate::program::service::spelling(&name.0)
-            })
+            && names
+                .iter()
+                .any(|declared| declared.as_ref() == name.0.as_ref())
         {
-            input.reference = SourceReference::Relation(crate::program::service::owned::<
-                crate::ryo_ql_syntax::types::WrittenRelation,
-            >(
-                crate::program::service::spelling(&name.0).into(),
-            ));
+            input.reference = SourceReference::Relation(
+                crate::ryo_ql_syntax::types::WrittenRelation(name.0.as_ref().into()),
+            );
         }
     }
 }
@@ -206,31 +200,29 @@ pub(crate) fn rewrite_call_declared_arguments(
             crate::operation_shapes::service::is_input(shape.inputs, &argument.name)
                 == crate::operation_shapes::types::ArgumentRole::Input
         }) || fragment.is_some_and(|fragment| {
-            fragment.inputs.iter().any(|input| {
-                crate::program::service::spelling(&input.name)
-                    == crate::program::service::spelling(&argument.name)
-            })
+            fragment
+                .inputs
+                .iter()
+                .any(|input| input.name.as_ref() == argument.name.as_ref())
         });
         if !relation_input {
             continue;
         }
         let external = match &argument.value {
             ArgumentValue::Word(name)
-                if names.iter().any(|declared| {
-                    crate::program::service::spelling(declared)
-                        == crate::program::service::spelling(name)
-                }) =>
+                if names
+                    .iter()
+                    .any(|declared| declared.as_ref() == name.as_ref()) =>
             {
-                Some(crate::program::service::spelling(name).into())
+                Some(name.as_ref().into())
             }
             ArgumentValue::Step(name)
                 if name.1 == StepIdentified::Unassigned
-                    && names.iter().any(|declared| {
-                        crate::program::service::spelling(declared)
-                            == crate::program::service::spelling(&name.0)
-                    }) =>
+                    && names
+                        .iter()
+                        .any(|declared| declared.as_ref() == name.0.as_ref()) =>
             {
-                Some(crate::program::service::spelling(&name.0).into())
+                Some(name.0.as_ref().into())
             }
             ArgumentValue::Word(_)
             | ArgumentValue::Step(_)
@@ -241,9 +233,7 @@ pub(crate) fn rewrite_call_declared_arguments(
             | ArgumentValue::Map(_) => None,
         };
         if let Some(name) = external {
-            argument.value = ArgumentValue::Text(crate::program::service::owned::<
-                crate::ryo_ql_syntax::types::WrittenLiteral,
-            >(name));
+            argument.value = ArgumentValue::Text(crate::ryo_ql_syntax::types::WrittenLiteral(name));
         }
     }
 }

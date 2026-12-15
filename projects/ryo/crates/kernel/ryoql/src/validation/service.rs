@@ -10,7 +10,6 @@ use crate::operation_shapes::{
     types::{ArgumentRole, OperationShape},
 };
 use crate::parse::types::RyoqlPoint;
-use crate::program::service::spelling;
 use crate::program::types::{ParameterDeclaration, WrittenProgram};
 use crate::query_syntax::types::{
     ArgumentValue, Call, Columns, Condition, Expression, Filter, Joining, QuerySource, Select,
@@ -144,7 +143,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> 
     fn check_source(&self, source: &QuerySource, known: &Known<'_>) -> Result<(), ValidationError> {
         match &source.reference {
             SourceReference::Relation(text) => {
-                self.check_relation(QueryView::from(spelling(text)), source.span, known)
+                self.check_relation(QueryView::from(text.as_ref()), source.span, known)
             }
             SourceReference::Step(text) => check_step_reference(text, source.span, known),
         }
@@ -176,7 +175,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> 
         known: &Known<'_>,
         parameters: &[ParameterDeclaration],
     ) -> Result<(), ValidationError> {
-        let shape = match self.operators.find(spelling(&call.name).into()) {
+        let shape = match self.operators.find(call.name.as_ref().into()) {
             OperatorLookup::Named(operator) => shape_for(operator),
             OperatorLookup::Unknown => None,
         };
@@ -191,7 +190,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> 
             check_value(&argument.value, parameters, call)?;
             if is_input(shape.inputs, &argument.name) == ArgumentRole::Input {
                 if let ArgumentValue::Text(text) = &argument.value {
-                    self.check_relation(QueryView::from(spelling(text)), call.span, known)?;
+                    self.check_relation(QueryView::from(text.as_ref()), call.span, known)?;
                 } else {
                     check_call_step_argument(&argument.value, call.span, known)?;
                 }
@@ -210,7 +209,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> 
         self.instruments.measure(point, || {
             let mut exports = BTreeSet::new();
             for output in &program.observations {
-                let error = if spelling(&output.name).trim().is_empty() {
+                let error = if output.name.as_ref().trim().is_empty() {
                     Some(ValidationError::BlankObservation { span: output.span })
                 } else if !exports.insert(&output.name) {
                     Some(ValidationError::DuplicateObservation {
@@ -287,9 +286,9 @@ fn resolve_parameters(
     parameters
         .iter()
         .map(|decl| {
-            crate::operation_shapes::constants::parameter_kind_named(spelling(&decl.kind))
+            crate::operation_shapes::constants::parameter_kind_named(decl.kind.as_ref())
                 .map(|kind| PlanParameter {
-                    name: spelling(&decl.parameter).to_owned().into(),
+                    name: decl.parameter.as_ref().to_owned().into(),
                     kind,
                 })
                 .ok_or_else(|| ValidationError::UnknownParameterType {
@@ -314,7 +313,7 @@ fn check_step_reference(
         None if known
             .observations
             .iter()
-            .any(|bound| spelling(&bound.name) == spelling(&text.0)) =>
+            .any(|bound| bound.name.as_ref() == text.0.as_ref()) =>
         {
             true
         }
@@ -356,7 +355,7 @@ fn check_declared_relation(
         || known
             .observations
             .iter()
-            .any(|bound| spelling(&bound.name) == <&str>::from(text))
+            .any(|bound| bound.name.as_ref() == <&str>::from(text))
     {
         return Ok(DeclaredRelationStatus::Declared);
     }
@@ -374,15 +373,15 @@ fn check_call_step_argument(
             if known
                 .observations
                 .iter()
-                .any(|bound| spelling(&bound.name) == spelling(text)) =>
+                .any(|bound| bound.name.as_ref() == text.as_ref()) =>
         {
             Ok(())
         }
         ArgumentValue::Word(text) if known.linking == Linking::Unlinked => {
-            check_step(QueryView::from(spelling(text)), span, known)
+            check_step(QueryView::from(text.as_ref()), span, known)
         }
         ArgumentValue::Word(text) => Err(ValidationError::UnknownStep {
-            name: spelling(text).to_owned().into(),
+            name: text.as_ref().to_owned().into(),
             span,
         }),
         ArgumentValue::Step(step) => {
@@ -394,7 +393,7 @@ fn check_call_step_argument(
                 None => known
                     .observations
                     .iter()
-                    .any(|bound| spelling(&bound.name) == spelling(&step.0)),
+                    .any(|bound| bound.name.as_ref() == step.0.as_ref()),
             };
             if visible {
                 Ok(())
@@ -419,7 +418,7 @@ fn check_required_arguments(call: &Call, shape: &OperationShape) -> Result<(), V
         let given = call
             .arguments
             .iter()
-            .any(|argument| spelling(&argument.name) == slot_name(*required));
+            .any(|argument| argument.name.as_ref() == slot_name(*required));
         if !given {
             return Err(ValidationError::MissingArgument {
                 operation: call.name.clone(),
@@ -458,7 +457,7 @@ fn check_value(
 ) -> Result<(), ValidationError> {
     match value {
         ArgumentValue::Parameter(name) => {
-            check_parameter(QueryView::from(spelling(name)), call.span, parameters)
+            check_parameter(QueryView::from(name.as_ref()), call.span, parameters)
         }
         ArgumentValue::List(values) => values
             .iter()
@@ -482,11 +481,11 @@ fn check_step(
     if known
         .steps
         .iter()
-        .any(|step| spelling(&step.0) == <&str>::from(text))
+        .any(|step| step.0.as_ref() == <&str>::from(text))
         || known
             .observations
             .iter()
-            .any(|bound| spelling(&bound.name) == <&str>::from(text))
+            .any(|bound| bound.name.as_ref() == <&str>::from(text))
     {
         return Ok(());
     }
@@ -504,7 +503,7 @@ fn check_parameter(
 ) -> Result<(), ValidationError> {
     if parameters
         .iter()
-        .any(|parameter| spelling(&parameter.parameter) == <&str>::from(name))
+        .any(|parameter| parameter.parameter.as_ref() == <&str>::from(name))
     {
         return Ok(());
     }
@@ -533,7 +532,7 @@ fn check_operand(
 ) -> Result<(), ValidationError> {
     match operand {
         WrittenOperand::Parameter(name) => {
-            check_parameter(QueryView::from(spelling(name)), span, parameters)
+            check_parameter(QueryView::from(name.as_ref()), span, parameters)
         }
         WrittenOperand::Function(applied) => {
             for argument in &applied.arguments {

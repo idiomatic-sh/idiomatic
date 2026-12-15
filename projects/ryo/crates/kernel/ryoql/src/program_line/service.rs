@@ -108,9 +108,7 @@ impl<
         .with_span()
         .parse_next(input)?;
         Ok(FragmentInput {
-            name: crate::program::service::owned::<crate::ryo_ql_syntax::types::WrittenName>(
-                Box::from(name.0),
-            ),
+            name: crate::ryo_ql_syntax::types::WrittenName(Box::from(name.0)),
             relation,
             span: SourceExtent(span).into(),
         })
@@ -138,34 +136,31 @@ impl<
         input: &mut LocatingSlice<&'i str>,
     ) -> ModalResult<RelationSignature> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.tokens.word(cursor);
-        let (columns, span) =
-            delimited(
+        let (columns, span) = delimited(
+            (
+                self.tokens.keyword(Keyword::Relation),
+                multispace0,
+                '<',
+                multispace0,
+            ),
+            separated(
+                1..,
                 (
-                    self.tokens.keyword(Keyword::Relation),
-                    multispace0,
-                    '<',
-                    multispace0,
-                ),
-                separated(
-                    1..,
-                    (
-                        terminated(parse_word, (multispace0, ':', multispace0)),
-                        parse_word,
-                    )
-                        .with_span()
-                        .map(|((name, kind), span)| SignatureColumn {
-                            name: ColumnName::from(name.0.to_owned()),
-                            kind: crate::program::service::owned::<
-                                crate::ryo_ql_syntax::types::TypeName,
-                            >(Box::from(kind.0)),
-                            span: SourceExtent(span).into(),
-                        }),
-                    (multispace0, ',', multispace0),
-                ),
-                (multispace0, '>'),
-            )
-            .with_span()
-            .parse_next(input)?;
+                    terminated(parse_word, (multispace0, ':', multispace0)),
+                    parse_word,
+                )
+                    .with_span()
+                    .map(|((name, kind), span)| SignatureColumn {
+                        name: ColumnName::from(name.0.to_owned()),
+                        kind: crate::ryo_ql_syntax::types::TypeName(Box::from(kind.0)),
+                        span: SourceExtent(span).into(),
+                    }),
+                (multispace0, ',', multispace0),
+            ),
+            (multispace0, '>'),
+        )
+        .with_span()
+        .parse_next(input)?;
         Ok(RelationSignature {
             columns,
             span: SourceExtent(span).into(),
@@ -180,9 +175,7 @@ impl<
             (self.tokens.keyword(Keyword::Return), multispace1),
             parse_word.map(|name| {
                 StepName(
-                    crate::program::service::owned::<crate::ryo_ql_syntax::types::StepSpelling>(
-                        name.0.into(),
-                    ),
+                    crate::ryo_ql_syntax::types::StepSpelling(name.0.into()),
                     StepIdentified::Unassigned,
                 )
             }),
@@ -214,14 +207,10 @@ impl<
         .parse_next(input)?;
         Ok(WrittenObservation {
             step: StepName(
-                crate::program::service::owned::<crate::ryo_ql_syntax::types::StepSpelling>(
-                    step.0.into(),
-                ),
+                crate::ryo_ql_syntax::types::StepSpelling(step.0.into()),
                 StepIdentified::Unassigned,
             ),
-            name: crate::program::service::owned::<crate::check::types::ObservationName>(
-                Box::from(name.0),
-            ),
+            name: crate::check::types::ObservationName(Box::from(name.0)),
             span: SourceExtent(span).into(),
             origin: Attribution::Unlocated,
         })
@@ -243,9 +232,7 @@ impl<
         .with_span()
         .parse_next(input)?;
         Ok(ImportDeclaration {
-            alias: crate::program::service::owned::<crate::ryo_ql_syntax::types::WrittenName>(
-                Box::from(alias.0),
-            ),
+            alias: crate::ryo_ql_syntax::types::WrittenName(Box::from(alias.0)),
             module,
             span: SourceExtent(span).into(),
         })
@@ -266,12 +253,8 @@ impl<
         .with_span()
         .parse_next(input)?;
         Ok(ParameterDeclaration {
-            parameter: crate::program::service::owned::<
-                crate::ryo_ql_syntax::types::WrittenParameter,
-            >(Box::from(name.0)),
-            kind: crate::program::service::owned::<crate::ryo_ql_syntax::types::TypeName>(
-                Box::from(kind),
-            ),
+            parameter: crate::ryo_ql_syntax::types::WrittenParameter(Box::from(name.0)),
+            kind: crate::ryo_ql_syntax::types::TypeName(Box::from(kind)),
             span: SourceExtent(span).into(),
         })
     }
@@ -313,9 +296,7 @@ impl<
             let key: Vec<ColumnName> = key;
             Ok(WrittenEmit {
                 step: StepName(
-                    crate::program::service::owned::<crate::ryo_ql_syntax::types::StepSpelling>(
-                        step.0.into(),
-                    ),
+                    crate::ryo_ql_syntax::types::StepSpelling(step.0.into()),
                     StepIdentified::Unassigned,
                 ),
                 subject,
@@ -338,9 +319,7 @@ impl<
         .parse_next(input)?;
         Ok(LetStep {
             name: StepName(
-                crate::program::service::owned::<crate::ryo_ql_syntax::types::StepSpelling>(
-                    name.0.into(),
-                ),
+                crate::ryo_ql_syntax::types::StepSpelling(name.0.into()),
                 StepIdentified::Unassigned,
             ),
             expression,

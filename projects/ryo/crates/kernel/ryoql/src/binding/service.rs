@@ -53,9 +53,7 @@ impl<'i, I: Instruments> ArgumentBinder<'i, I> {
             for argument in &call.arguments {
                 if given
                     .insert(
-                        super::types::SuppliedName(crate::program::service::spelling(
-                            &argument.name,
-                        )),
+                        super::types::SuppliedName(argument.name.as_ref()),
                         &argument.value,
                     )
                     .is_some()
@@ -66,7 +64,7 @@ impl<'i, I: Instruments> ArgumentBinder<'i, I> {
                         trace,
                         format!(
                             "argument `{}` is given more than once",
-                            crate::program::service::spelling(&argument.name)
+                            argument.name.as_ref()
                         ),
                     ));
                 }
@@ -74,19 +72,14 @@ impl<'i, I: Instruments> ArgumentBinder<'i, I> {
             validate_names(source, fragment, call, &given, trace)?;
             let mut inputs = Bindings::default();
             for input in &fragment.inputs {
-                let value = given
-                    .get(crate::program::service::spelling(&input.name))
-                    .ok_or_else(|| {
-                        located(
-                            source,
-                            call.span,
-                            trace,
-                            format!(
-                                "missing relation input `{}`",
-                                crate::program::service::spelling(&input.name)
-                            ),
-                        )
-                    })?;
+                let value = given.get(input.name.as_ref()).ok_or_else(|| {
+                    located(
+                        source,
+                        call.span,
+                        trace,
+                        format!("missing relation input `{}`", input.name.as_ref()),
+                    )
+                })?;
                 let value = bind_relation_argument(value, &inherited.inputs, preceding);
                 if !matches!(
                     value,
@@ -98,30 +91,27 @@ impl<'i, I: Instruments> ArgumentBinder<'i, I> {
                         trace,
                         format!(
                             "relation input `{}` must name a relation or step",
-                            crate::program::service::spelling(&input.name)
+                            input.name.as_ref()
                         ),
                     ));
                 }
-                let _previous_input = inputs.0.insert(
-                    FragmentBindingKey(crate::program::service::spelling(&input.name).into()),
-                    value,
-                );
+                let _previous_input = inputs
+                    .0
+                    .insert(FragmentBindingKey(input.name.as_ref().into()), value);
             }
             let mut parameters = Bindings::default();
             for parameter in &fragment.parameters {
-                let value = given
-                    .get(crate::program::service::spelling(&parameter.parameter))
-                    .ok_or_else(|| {
-                        located(
-                            source,
-                            call.span,
-                            trace,
-                            format!(
-                                "missing scalar parameter `{}`",
-                                crate::program::service::spelling(&parameter.parameter)
-                            ),
-                        )
-                    })?;
+                let value = given.get(parameter.parameter.as_ref()).ok_or_else(|| {
+                    located(
+                        source,
+                        call.span,
+                        trace,
+                        format!(
+                            "missing scalar parameter `{}`",
+                            parameter.parameter.as_ref()
+                        ),
+                    )
+                })?;
                 let value = substitute_value(value, &inherited.parameters);
                 if scalar_matches(&parameter.kind, &value, self.root_parameters)
                     == ScalarMatch::Differs
@@ -132,14 +122,12 @@ impl<'i, I: Instruments> ArgumentBinder<'i, I> {
                         trace,
                         format!(
                             "parameter `{}` has a value of the wrong type",
-                            crate::program::service::spelling(&parameter.parameter)
+                            parameter.parameter.as_ref()
                         ),
                     ));
                 }
                 let _previous_parameter = parameters.0.insert(
-                    FragmentBindingKey(
-                        crate::program::service::spelling(&parameter.parameter).into(),
-                    ),
+                    FragmentBindingKey(parameter.parameter.as_ref().into()),
                     value,
                 );
             }
@@ -155,20 +143,13 @@ pub(crate) fn bind_relation_argument(
     preceding: &[StepName],
 ) -> ArgumentValue {
     match value {
-        ArgumentValue::Word(word) => inherited
-            .0
-            .get(crate::program::service::spelling(word))
-            .cloned()
-            .unwrap_or_else(|| {
-                preceding
-                    .iter()
-                    .rev()
-                    .find(|name| {
-                        crate::program::service::spelling(&name.0)
-                            == crate::program::service::spelling(word)
-                    })
-                    .map_or_else(|| value.clone(), |name| ArgumentValue::Step(name.clone()))
-            }),
+        ArgumentValue::Word(word) => inherited.0.get(word.as_ref()).cloned().unwrap_or_else(|| {
+            preceding
+                .iter()
+                .rev()
+                .find(|name| name.0.as_ref() == word.as_ref())
+                .map_or_else(|| value.clone(), |name| ArgumentValue::Step(name.clone()))
+        }),
         ArgumentValue::Text(_)
         | ArgumentValue::Number(_)
         | ArgumentValue::Step(_)
@@ -184,26 +165,19 @@ pub(crate) fn scalar_matches(
     value: &ArgumentValue,
     root_parameters: &[crate::program::types::ParameterDeclaration],
 ) -> ScalarMatch {
-    let Some(expected) = fragment_scalar_kind_named(crate::program::service::spelling(kind)) else {
+    let Some(expected) = fragment_scalar_kind_named(kind.as_ref()) else {
         return ScalarMatch::Differs;
     };
     let actual = match value {
         ArgumentValue::Text(_) => Some(ParameterType::Text),
         ArgumentValue::Number(_) => Some(ParameterType::Number),
-        ArgumentValue::Word(word)
-            if BOOLEAN_WORDS.contains(&crate::program::service::spelling(word)) =>
-        {
+        ArgumentValue::Word(word) if BOOLEAN_WORDS.contains(&word.as_ref()) => {
             Some(ParameterType::Flag)
         }
         ArgumentValue::Parameter(parameter) => root_parameters
             .iter()
-            .find(|declared| {
-                crate::program::service::spelling(&declared.parameter)
-                    == crate::program::service::spelling(parameter)
-            })
-            .and_then(|declared| {
-                fragment_scalar_kind_named(crate::program::service::spelling(&declared.kind))
-            }),
+            .find(|declared| declared.parameter.as_ref() == parameter.as_ref())
+            .and_then(|declared| fragment_scalar_kind_named(declared.kind.as_ref())),
         ArgumentValue::Word(_)
         | ArgumentValue::Step(_)
         | ArgumentValue::List(_)
@@ -221,7 +195,7 @@ pub(crate) fn substitute_value(value: &ArgumentValue, bindings: &Bindings) -> Ar
     match value {
         ArgumentValue::Parameter(parameter) => bindings
             .0
-            .get(crate::program::service::spelling(parameter))
+            .get(parameter.as_ref())
             .cloned()
             .unwrap_or_else(|| value.clone()),
         ArgumentValue::List(values) => ArgumentValue::List(
@@ -258,10 +232,9 @@ pub(crate) fn unbound_parameter<'a>(
     bindings: &Bindings,
 ) -> Option<&'a crate::ryo_ql_syntax::types::WrittenParameter> {
     match value {
-        ArgumentValue::Parameter(parameter) => (!bindings
-            .0
-            .contains_key(crate::program::service::spelling(parameter)))
-        .then_some(parameter),
+        ArgumentValue::Parameter(parameter) => {
+            (!bindings.0.contains_key(parameter.as_ref())).then_some(parameter)
+        }
         ArgumentValue::List(values) => values
             .iter()
             .find_map(|nested_value| unbound_parameter(nested_value, bindings)),
@@ -286,12 +259,12 @@ fn validate_names(
     let expected = fragment
         .inputs
         .iter()
-        .map(|input| crate::program::service::spelling(&input.name))
+        .map(|input| input.name.as_ref())
         .chain(
             fragment
                 .parameters
                 .iter()
-                .map(|parameter| crate::program::service::spelling(&parameter.parameter)),
+                .map(|parameter| parameter.parameter.as_ref()),
         )
         .collect::<BTreeSet<_>>();
     if let Some(unexpected) = given.keys().find(|name| !expected.contains(name.0)) {

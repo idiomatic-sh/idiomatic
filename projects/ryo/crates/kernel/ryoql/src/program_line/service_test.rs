@@ -9,11 +9,11 @@ fn ordered_dfs_uses_generic_call_and_key_list_grammar() {
     let Expression::Call(call) = &program.steps[0].expression else {
         panic!("DFS is a generic call");
     };
-    assert_eq!(crate::program::service::spelling(&call.name), "ordered-dfs");
+    assert_eq!(call.name.as_ref(), "ordered-dfs");
     let keys = &call
         .arguments
         .iter()
-        .find(|argument| crate::program::service::spelling(&argument.name) == "keys")
+        .find(|argument| argument.name.as_ref() == "keys")
         .unwrap()
         .value;
     assert!(matches!(keys,Argument::List(values) if values.len()==2));

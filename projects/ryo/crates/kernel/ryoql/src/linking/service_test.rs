@@ -61,7 +61,7 @@ fn an_import_of_a_blank_module_id_is_refused_at_the_import() {
     assert!(matches!(error, LinkingError::Located { origin, message }
         if origin.span == fixture_span()
         && origin.trace.as_ref().is_empty()
-        && crate::program::service::spelling(message) == "invalid module id: query source id is blank"
+        && message.as_ref() == "invalid module id: query source id is blank"
     ));
 }
 
@@ -69,7 +69,7 @@ fn an_import_of_a_blank_module_id_is_refused_at_the_import() {
 fn a_located_refusal_keeps_its_source_span_and_message() {
     let error = &subject(Scenario::LocatedRefusal).expect_err("original case is refused");
     assert!(
-        matches!(error, LinkingError::Located { origin, message } if origin.span == fixture_span() && <&str>::from(crate::ryo_ql_syntax::service::query_source_id_text(&origin.source_id)) == "root" && crate::program::service::spelling(message) == "refused")
+        matches!(error, LinkingError::Located { origin, message } if origin.span == fixture_span() && <&str>::from(crate::ryo_ql_syntax::service::query_source_id_text(&origin.source_id)) == "root" && message.as_ref() == "refused")
     );
 }
 

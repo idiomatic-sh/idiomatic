@@ -25,7 +25,7 @@ pub(crate) fn validate_step_names(
 ) -> Result<(), LinkingError> {
     let mut names = BTreeSet::new();
     for step in steps {
-        if !names.insert(crate::program::service::spelling(&step.name.0)) {
+        if !names.insert(step.name.0.as_ref()) {
             return Err(located(
                 source,
                 step.span,
@@ -47,40 +47,39 @@ pub(crate) fn validate_fragment_signature(
 ) -> Result<(), LinkingError> {
     let mut names = BTreeSet::new();
     for input in &fragment.inputs {
-        if !names.insert(crate::program::service::spelling(&input.name)) {
+        if !names.insert(input.name.as_ref()) {
             return Err(located(
                 source,
                 input.span,
                 &[],
                 format!(
                     "fragment input `{}` is declared more than once",
-                    crate::program::service::spelling(&input.name)
+                    input.name.as_ref()
                 ),
             ));
         }
         validate_relation_signature(source, &input.relation)?;
     }
     for parameter in &fragment.parameters {
-        if !names.insert(crate::program::service::spelling(&parameter.parameter)) {
+        if !names.insert(parameter.parameter.as_ref()) {
             return Err(located(
                 source,
                 parameter.span,
                 &[],
                 format!(
                     "fragment parameter `{}` is declared more than once",
-                    crate::program::service::spelling(&parameter.parameter)
+                    parameter.parameter.as_ref()
                 ),
             ));
         }
-        if fragment_scalar_kind_named(crate::program::service::spelling(&parameter.kind)).is_none()
-        {
+        if fragment_scalar_kind_named(parameter.kind.as_ref()).is_none() {
             return Err(located(
                 source,
                 parameter.span,
                 &[],
                 format!(
                     "unsupported fragment parameter type `{}`",
-                    crate::program::service::spelling(&parameter.kind)
+                    parameter.kind.as_ref()
                 ),
             ));
         }
@@ -95,15 +94,12 @@ pub(crate) fn validate_relation_signature(
 ) -> Result<(), LinkingError> {
     let mut names = BTreeSet::new();
     for column in &signature.columns {
-        if relation_cell_kind_named(crate::program::service::spelling(&column.kind)).is_none() {
+        if relation_cell_kind_named(column.kind.as_ref()).is_none() {
             return Err(located(
                 source,
                 column.span,
                 &[],
-                format!(
-                    "unknown relation cell type `{}`",
-                    crate::program::service::spelling(&column.kind)
-                ),
+                format!("unknown relation cell type `{}`", column.kind.as_ref()),
             ));
         }
         if !names.insert(column.name.as_ref()) {
@@ -130,10 +126,7 @@ pub(crate) fn imports_for(
     for import in imports {
         if indexed
             .0
-            .insert(
-                ImportAlias(crate::program::service::spelling(&import.alias).into()),
-                import.clone(),
-            )
+            .insert(ImportAlias(import.alias.as_ref().into()), import.clone())
             .is_some()
         {
             return Err(located(

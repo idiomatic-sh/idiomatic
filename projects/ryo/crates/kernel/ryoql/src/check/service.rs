@@ -23,7 +23,6 @@ use crate::observation_inputs::interface::ObservationInputs;
 use crate::operation_shapes::service::{OperatorUses, is_input, record_unique_relation, shape_for};
 use crate::operation_shapes::types::{ArgumentRole, OperationShape};
 use crate::parse::types::{ParsedModules, RyoqlOutcome, RyoqlPoint};
-use crate::program::service::spelling;
 use crate::program::types::{FragmentProgram, LetStep, WrittenProgram};
 use crate::query_syntax::types::{ArgumentValue, Call, Expression, Joining, SourceReference};
 use crate::query_tokens::types::QueryTrace;
@@ -114,7 +113,7 @@ impl<E: CheckEnv> CheckService<E> {
 
     /// Resolve the operation shape of a written operator call name via `&self.operators`.
     fn shape_named(&self, name: &OperationName) -> Option<&'static OperationShape> {
-        let OperatorLookup::Named(operator) = self.operators.find(spelling(name).into()) else {
+        let OperatorLookup::Named(operator) = self.operators.find(name.as_ref().into()) else {
             return None;
         };
         shape_for(operator)
@@ -156,12 +155,12 @@ impl<E: CheckEnv> CheckService<E> {
             match &step.expression {
                 Expression::Select(select) => {
                     if let SourceReference::Relation(text) = &select.from.reference {
-                        self.record_relation(&mut relations, named, spelling(text).into());
+                        self.record_relation(&mut relations, named, text.as_ref().into());
                     }
                     if let Joining::Joined(join) = &select.join
                         && let SourceReference::Relation(text) = &join.source.reference
                     {
-                        self.record_relation(&mut relations, named, spelling(text).into());
+                        self.record_relation(&mut relations, named, text.as_ref().into());
                     }
                 }
                 Expression::Call(call) => {
@@ -172,7 +171,7 @@ impl<E: CheckEnv> CheckService<E> {
                         if let (ArgumentRole::Input, ArgumentValue::Text(text)) =
                             (is_input(inputs, &argument.name), &argument.value)
                         {
-                            self.record_relation(&mut relations, named, spelling(text).into());
+                            self.record_relation(&mut relations, named, text.as_ref().into());
                         }
                     }
                 }
@@ -190,7 +189,7 @@ impl<E: CheckEnv> CheckService<E> {
     ) -> Result<(), ObservationInputsError> {
         let mut seen_bindings = BTreeSet::new();
         for input in inputs {
-            let name = spelling(&input.name);
+            let name = input.name.as_ref();
             if matches!(
                 self.catalog.relation_named(name.into()),
                 RelationLookup::Found(_)
@@ -226,7 +225,7 @@ impl<E: CheckEnv> CheckService<E> {
                     let shape = self.shape_named(&call.name);
                     let fragment = imports
                         .0
-                        .get(spelling(&call.name))
+                        .get(call.name.as_ref())
                         .map(|import| source_id(source, import))
                         .transpose()?
                         .and_then(|id| fragments.get(&id));
@@ -342,7 +341,7 @@ impl<E: CheckEnv> CheckService<E> {
         let unbound = BoundArguments::default();
         for original in root.steps.clone() {
             if let Expression::Call(call) = &original.expression
-                && let Some(import) = root_imports.0.get(spelling(&call.name))
+                && let Some(import) = root_imports.0.get(call.name.as_ref())
             {
                 let LinkedCall { target, trace } = CallLinks::new(&self.instruments).link_call(
                     &root_id,
@@ -445,7 +444,7 @@ impl<E: CheckEnv> CheckService<E> {
                 && let Some(import) = state
                     .imports
                     .get(source)
-                    .and_then(|found| found.0.get(spelling(&inner.name)))
+                    .and_then(|found| found.0.get(inner.name.as_ref()))
             {
                 let LinkedCall {
                     target,
@@ -608,11 +607,11 @@ impl<E: CheckEnv> Check for CheckService<E> {
 /// Borrow the name of an input binding.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
 pub fn observation_binding_name_text(name: &ObservationBindingName) -> QueryView<'_> {
-    spelling(name).into()
+    name.as_ref().into()
 }
 
 /// Borrow the name of a written observation.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
 pub fn observation_name_text(name: &ObservationName) -> QueryView<'_> {
-    spelling(name).into()
+    name.as_ref().into()
 }

@@ -9,7 +9,7 @@ use crate::program::types::{
 };
 use crate::program::types::{LetStep, WrittenObservation};
 use crate::query_syntax::types::{Expression, Joining, QuerySource, SourceReference};
-use crate::query_tokens::types::{Attribution, OwnedSpelling, QuerySpan};
+use crate::query_tokens::types::{Attribution, QuerySpan};
 use crate::query_tokens::types::{
     QuerySourceId, QueryTrace, QueryTraceSite, QueryView, StepIdentity,
 };
@@ -18,22 +18,6 @@ use crate::ryo_ql_syntax::types::{CatalogDigest, ModuleIndex, QueryModuleSource,
 use instrumentation::Instruments;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
-/// Exact borrowed UTF-8 slice lent from the private lexeme storage.
-type BorrowedSpelling<'a> = &'a str;
-/// Unshared token bytes handed directly to the nominal owner by the lexer.
-type TokenBytes = Box<str>;
-/// Borrow a nominal query spelling without exposing its owned representation to callers.
-pub(crate) fn spelling(value: &impl AsRef<OwnedSpelling>) -> BorrowedSpelling<'_> {
-    &value.as_ref().0
-}
-/// Transfer already owned source bytes into their final nominal query field.
-pub(crate) fn owned<T>(bytes: TokenBytes) -> T
-where
-    T: From<OwnedSpelling>,
-{
-    T::from(OwnedSpelling(bytes))
-}
 
 impl From<Vec<QueryTraceSite>> for QueryTrace {
     fn from(sites: Vec<QueryTraceSite>) -> Self {
@@ -373,37 +357,37 @@ impl From<BTreeMap<QuerySourceId, QueryModuleSource>> for ModuleIndex {
 
 impl std::fmt::Display for RefusalMessage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.as_ref().0)
+        f.write_str(self.as_ref())
     }
 }
 impl From<String> for ObservationBindingName {
     fn from(value: String) -> Self {
-        Self::from(OwnedSpelling(value.into_boxed_str()))
+        Self(value.into_boxed_str())
     }
 }
 impl From<ObservationBindingName> for String {
     fn from(value: ObservationBindingName) -> Self {
-        OwnedSpelling::from(value).0.into_string()
+        value.0.into_string()
     }
 }
 impl From<String> for RefusalMessage {
     fn from(value: String) -> Self {
-        Self::from(OwnedSpelling(value.into_boxed_str()))
+        Self(value.into_boxed_str())
     }
 }
 impl From<RefusalMessage> for String {
     fn from(value: RefusalMessage) -> Self {
-        OwnedSpelling::from(value).0.into_string()
+        value.0.into_string()
     }
 }
 impl From<String> for ObservationName {
     fn from(value: String) -> Self {
-        Self::from(OwnedSpelling(value.into_boxed_str()))
+        Self(value.into_boxed_str())
     }
 }
 impl From<ObservationName> for String {
     fn from(value: ObservationName) -> Self {
-        OwnedSpelling::from(value).0.into_string()
+        value.0.into_string()
     }
 }
 impl From<CheckError> for RefusedQuery {

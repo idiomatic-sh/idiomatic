@@ -64,22 +64,13 @@ fn fragment_document_reads_typed_signature_nested_import_and_return() {
     .parse(LocatingSlice::new(FRAGMENT_DOCUMENT))
     .expect("fragment has a signature and result");
     assert_eq!(parsed.imports.len(), 1);
-    assert_eq!(
-        crate::program::service::spelling(&parsed.imports[0].alias),
-        "nested"
-    );
-    assert_eq!(
-        crate::program::service::spelling(&parsed.imports[0].module),
-        "shared/predicate"
-    );
+    assert_eq!(parsed.imports[0].alias.as_ref(), "nested");
+    assert_eq!(parsed.imports[0].module.as_ref(), "shared/predicate");
     assert_eq!(parsed.inputs.len(), 1);
     assert_eq!(parsed.inputs[0].relation.columns.len(), 4);
     assert_eq!(parsed.parameters.len(), 2);
     assert_eq!(parsed.output.columns.len(), 3);
-    assert_eq!(
-        crate::program::service::spelling(&parsed.result.step.0),
-        "violations"
-    );
+    assert_eq!(parsed.result.step.0.as_ref(), "violations");
 
     let root = parser()
         .read(include_str!("../../tests/fixtures/check/django/rule.ryoql").into())
@@ -91,14 +82,8 @@ fn fragment_document_reads_typed_signature_nested_import_and_return() {
         .expect("the independently captured module is present")
         .0;
     assert_eq!(root.imports.len(), 1);
-    assert_eq!(
-        crate::program::service::spelling(&root.imports[0].alias),
-        "observation_matches"
-    );
-    assert_eq!(
-        crate::program::service::spelling(&root.imports[0].module),
-        expected_module
-    );
+    assert_eq!(root.imports[0].alias.as_ref(), "observation_matches");
+    assert_eq!(root.imports[0].module.as_ref(), expected_module);
 }
 
 #[test]
@@ -115,7 +100,7 @@ fn syntax_path_single_step_desugars_into_syntax_child_and_syntax_tree_steps() {
     let step_names: Vec<&str> = parsed
         .steps
         .iter()
-        .map(|step| crate::program::service::spelling(&step.name.0))
+        .map(|step| step.name.0.as_ref())
         .collect();
     assert_eq!(
         step_names,
@@ -133,7 +118,7 @@ fn syntax_path_single_step_desugars_into_syntax_child_and_syntax_tree_steps() {
     assert!(matches!(
         &edge.join,
         Joining::Joined(join)
-            if matches!(&join.source.reference, SourceReference::Relation(rel) if crate::program::service::spelling(rel) == "syntax-child")
+            if matches!(&join.source.reference, SourceReference::Relation(rel) if rel.as_ref() == "syntax-child")
     ));
 
     let Expression::Select(kind_step) = &parsed.steps[2].expression else {
@@ -141,14 +126,14 @@ fn syntax_path_single_step_desugars_into_syntax_child_and_syntax_tree_steps() {
     };
     assert!(matches!(
         &kind_step.from.reference,
-        SourceReference::Relation(rel) if crate::program::service::spelling(rel) == "syntax-tree"
+        SourceReference::Relation(rel) if rel.as_ref() == "syntax-tree"
     ));
     assert!(matches!(
         kind_step.filters.as_slice(),
         [Condition::Test(filter)]
             if filter.test == WrittenTest::Equal
                 && matches!(&filter.left, WrittenOperand::Column(col) if col.column.as_ref() == "kind")
-                && matches!(&filter.right, WrittenOperand::Text(lit) if crate::program::service::spelling(lit) == "fn")
+                && matches!(&filter.right, WrittenOperand::Text(lit) if lit.as_ref() == "fn")
     ));
 
     let Expression::Select(final_step) = &parsed.steps[3].expression else {
@@ -186,7 +171,7 @@ fn syntax_path_multi_step_and_custom_id_desugar_deterministically_without_name_c
     let step_names: Vec<&str> = first
         .steps
         .iter()
-        .map(|step| crate::program::service::spelling(&step.name.0))
+        .map(|step| step.name.0.as_ref())
         .collect();
     assert_eq!(
         step_names,
@@ -283,7 +268,7 @@ fn syntax_path_deduplicates_repeated_kinds_within_one_expansion() {
     let step_names: Vec<&str> = parsed
         .steps
         .iter()
-        .map(|step| crate::program::service::spelling(&step.name.0))
+        .map(|step| step.name.0.as_ref())
         .collect();
     assert_eq!(
         step_names,
@@ -316,7 +301,7 @@ fn syntax_path_deduplicates_repeated_kinds_within_one_expansion() {
     assert!(matches!(
         &final_join.join,
         crate::Joining::Joined(join)
-            if matches!(&join.source.reference, SourceReference::Step(step) if crate::program::service::spelling(&step.0) == "__syntax_path_out_0_kind")
+            if matches!(&join.source.reference, SourceReference::Step(step) if step.0.as_ref() == "__syntax_path_out_0_kind")
     ));
 }
 
@@ -333,7 +318,7 @@ fn syntax_path_supports_text_relation_from_self_shadowing_and_import_shadowing()
     };
     assert!(matches!(
         &edge.from.reference,
-        SourceReference::Relation(rel) if crate::program::service::spelling(rel) == "syntax-tree"
+        SourceReference::Relation(rel) if rel.as_ref() == "syntax-tree"
     ));
 
     let self_shadow = concat!(
@@ -372,7 +357,7 @@ fn syntax_path_supports_text_relation_from_self_shadowing_and_import_shadowing()
     assert_eq!(parsed_import.steps.len(), 1);
     assert!(matches!(
         &parsed_import.steps[0].expression,
-        Expression::Call(call) if crate::program::service::spelling(&call.name) == "syntax_path"
+        Expression::Call(call) if call.name.as_ref() == "syntax_path"
     ));
 }
 
@@ -395,7 +380,7 @@ fn syntax_path_desugars_in_fragments_including_parameter_from_and_located_errors
     };
     assert!(matches!(
         &edge.from.reference,
-        SourceReference::Step(step) if crate::program::service::spelling(&step.0) == "roots"
+        SourceReference::Step(step) if step.0.as_ref() == "roots"
     ));
 
     let bad_fragment = concat!(

@@ -1,7 +1,6 @@
 //! Read queries, projections, joins and filter expressions.
 use super::interface::QueryExpressions;
 use super::interface::SelectGrammar;
-use crate::program::service::owned;
 use crate::query_syntax::types::{
     Columns, Condition, Expression, Filter, Join, JoinKey, Joining, QuerySource, Renaming, Select,
     SelectColumn, SelectedValue, SourceReference, WrittenOperand, WrittenTest,
@@ -118,13 +117,13 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
         let ((reference, alias), span) = (
             alt((
                 parse_quoted.map(|name| {
-                    SourceReference::Relation(
-                        owned::<crate::ryo_ql_syntax::types::WrittenRelation>(Box::from(name.0)),
-                    )
+                    SourceReference::Relation(crate::ryo_ql_syntax::types::WrittenRelation(
+                        Box::from(name.0),
+                    ))
                 }),
                 parse_word.map(|name| {
                     SourceReference::Step(StepName(
-                        owned::<crate::ryo_ql_syntax::types::StepSpelling>(name.0.into()),
+                        crate::ryo_ql_syntax::types::StepSpelling(name.0.into()),
                         StepIdentified::Unassigned,
                     ))
                 }),

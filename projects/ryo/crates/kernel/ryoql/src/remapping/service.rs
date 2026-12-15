@@ -48,7 +48,7 @@ pub(crate) fn remap_call_with_inputs(
             trace,
             format!(
                 "fragment parameter `${}` is not declared",
-                crate::program::service::spelling(parameter)
+                parameter.as_ref()
             ),
         ));
     }
@@ -62,23 +62,16 @@ pub(crate) fn remap_call_with_inputs(
             continue;
         }
         if let ArgumentValue::Word(word) = &argument.value {
-            argument.value = inputs
-                .0
-                .get(crate::program::service::spelling(word))
-                .cloned()
-                .unwrap_or_else(|| {
-                    preceding
-                        .iter()
-                        .rev()
-                        .find(|name| {
-                            crate::program::service::spelling(&name.0)
-                                == crate::program::service::spelling(word)
-                        })
-                        .map_or_else(
-                            || argument.value.clone(),
-                            |name| ArgumentValue::Step(name.clone()),
-                        )
-                });
+            argument.value = inputs.0.get(word.as_ref()).cloned().unwrap_or_else(|| {
+                preceding
+                    .iter()
+                    .rev()
+                    .find(|name| name.0.as_ref() == word.as_ref())
+                    .map_or_else(
+                        || argument.value.clone(),
+                        |name| ArgumentValue::Step(name.clone()),
+                    )
+            });
         }
         if !matches!(
             argument.value,
@@ -90,7 +83,7 @@ pub(crate) fn remap_call_with_inputs(
                 trace,
                 format!(
                     "relation input `{}` must name a relation or step",
-                    crate::program::service::spelling(&argument.name)
+                    argument.name.as_ref()
                 ),
             ));
         }
@@ -136,27 +129,18 @@ impl<'i, I: Instruments> SelectRemap<'i, I> {
                         ))
                     })
                 } else {
-                    let key = crate::binding::types::FragmentBindingKey(
-                        crate::program::service::spelling(&reference.0).into(),
-                    );
+                    let key =
+                        crate::binding::types::FragmentBindingKey(reference.0.as_ref().into());
                     inputs
                         .0
                         .get(&key)
                         .and_then(|input| match input {
-                            ArgumentValue::Text(name) => {
-                                Some(SourceReference::Relation(crate::program::service::owned::<
-                                    crate::ryo_ql_syntax::types::WrittenRelation,
-                                >(
-                                    crate::program::service::spelling(name).into(),
-                                )))
-                            }
+                            ArgumentValue::Text(name) => Some(SourceReference::Relation(
+                                crate::ryo_ql_syntax::types::WrittenRelation(name.as_ref().into()),
+                            )),
                             ArgumentValue::Step(step) => Some(SourceReference::Step(step.clone())),
                             ArgumentValue::Word(word) => Some(SourceReference::Step(StepName(
-                                crate::program::service::owned::<
-                                    crate::ryo_ql_syntax::types::StepSpelling,
-                                >(
-                                    crate::program::service::spelling(word).into()
-                                ),
+                                crate::ryo_ql_syntax::types::StepSpelling(word.as_ref().into()),
                                 StepIdentified::Unassigned,
                             ))),
                             ArgumentValue::Number(_)
@@ -165,13 +149,9 @@ impl<'i, I: Instruments> SelectRemap<'i, I> {
                             | ArgumentValue::Map(_) => None,
                         })
                         .or_else(|| match parameters.0.get(&key) {
-                            Some(ArgumentValue::Text(name)) => {
-                                Some(SourceReference::Relation(crate::program::service::owned::<
-                                    crate::ryo_ql_syntax::types::WrittenRelation,
-                                >(
-                                    crate::program::service::spelling(name).into(),
-                                )))
-                            }
+                            Some(ArgumentValue::Text(name)) => Some(SourceReference::Relation(
+                                crate::ryo_ql_syntax::types::WrittenRelation(name.as_ref().into()),
+                            )),
                             _ => None,
                         })
                 };
@@ -234,20 +214,14 @@ pub(crate) fn remap_operand(
 ) -> Result<(), LinkingError> {
     match operand {
         WrittenOperand::Parameter(parameter) => {
-            let value = parameters
-                .0
-                .get(crate::program::service::spelling(parameter))
-                .ok_or_else(|| {
-                    located(
-                        source,
-                        span,
-                        trace,
-                        format!(
-                            "fragment parameter `${}` was not bound",
-                            crate::program::service::spelling(parameter)
-                        ),
-                    )
-                })?;
+            let value = parameters.0.get(parameter.as_ref()).ok_or_else(|| {
+                located(
+                    source,
+                    span,
+                    trace,
+                    format!("fragment parameter `${}` was not bound", parameter.as_ref()),
+                )
+            })?;
             *operand = match value {
                 ArgumentValue::Text(value) => WrittenOperand::Text(value.clone()),
                 ArgumentValue::Number(value) => WrittenOperand::Number(*value),

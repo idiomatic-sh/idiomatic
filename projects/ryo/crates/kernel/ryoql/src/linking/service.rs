@@ -15,7 +15,7 @@ pub(crate) fn source_id(
     source: &QuerySourceId,
     import: &ImportDeclaration,
 ) -> Result<QuerySourceId, LinkingError> {
-    let module = crate::program::service::spelling(&import.module);
+    let module = import.module.as_ref();
     if module.trim().is_empty() {
         let error = crate::ryo_ql_syntax::errors::QueryBundleError::BlankSourceId;
         return Err(located(

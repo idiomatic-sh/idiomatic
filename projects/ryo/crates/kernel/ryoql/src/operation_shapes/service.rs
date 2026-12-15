@@ -1,6 +1,5 @@
 //! Argument positions and ordered names actually read by a program.
 use super::types::{ArgumentRole, ArgumentSlot, OperationShape};
-use crate::program::service::spelling;
 use crate::program::types::WrittenProgram;
 use crate::query_syntax::types::{Expression, Joining};
 use crate::query_tokens::types::ArgumentName;
@@ -36,7 +35,7 @@ impl<'a, O: OperatorCatalog, I: Instruments> OperatorUses<'a, O, I> {
                     }
                     Expression::Select(_) => Some(OperatorName::Select),
                     Expression::Call(call) => {
-                        match self.operators.find(spelling(&call.name).into()) {
+                        match self.operators.find(call.name.as_ref().into()) {
                             OperatorLookup::Named(name) => Some(name),
                             OperatorLookup::Unknown => None,
                         }
@@ -348,7 +347,7 @@ pub(crate) fn shape_for(operator: OperatorName) -> Option<&'static OperationShap
 pub(crate) fn is_input(inputs: &[ArgumentSlot], name: &ArgumentName) -> ArgumentRole {
     if inputs
         .iter()
-        .any(|slot| super::constants::slot_name(*slot) == spelling(name))
+        .any(|slot| super::constants::slot_name(*slot) == name.as_ref())
     {
         ArgumentRole::Input
     } else {

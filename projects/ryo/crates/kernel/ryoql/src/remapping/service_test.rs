@@ -78,7 +78,7 @@ fn one_fragment_select_records_one_remap_with_the_bound_literal() {
     let WrittenOperand::Text(literal) = &filter.right else {
         panic!("substitution must resolve the parameter")
     };
-    assert_eq!(crate::program::service::spelling(literal), "node");
+    assert_eq!(literal.as_ref(), "node");
     let snapshot = kit.snapshot().expect("balanced remap");
     let thread = &snapshot.threads[&std::thread::current().id()];
     let point = &thread.points["ryo_ryoql::remapping::service::remap_select"];

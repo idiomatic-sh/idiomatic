@@ -1,7 +1,6 @@
 //! Locate the unique comparison between a kind column and the requested spelling.
 use super::interface::Conditions;
 use crate::parse::types::RyoqlPoint;
-use crate::program::service::spelling;
 use crate::program::types::{LetStep, WrittenProgram};
 use crate::query_syntax::types::{Condition, Expression, WrittenOperand};
 use crate::query_tokens::types::StepIdentity;
@@ -19,7 +18,7 @@ fn visit(
         match condition {
             Condition::Test(filter) => {
                 let kind = |operand: &WrittenOperand| matches!(operand, WrittenOperand::Column(read) if read.column.as_ref() == crate::ryo_ql_syntax::constants::KIND_COLUMN);
-                let text = |operand: &WrittenOperand| matches!(operand, WrittenOperand::Text(literal) if spelling(literal) == <&str>::from(word));
+                let text = |operand: &WrittenOperand| matches!(operand, WrittenOperand::Text(literal) if literal.as_ref() == <&str>::from(word));
                 if (kind(&filter.left) && text(&filter.right))
                     || (kind(&filter.right) && text(&filter.left))
                 {

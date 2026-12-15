@@ -216,21 +216,14 @@ pub(crate) fn contract(
         .inputs
         .iter()
         .map(|input| {
-            let value = inputs
-                .0
-                .get(crate::program::service::spelling(&input.name))
-                .cloned()
-                .ok_or_else(|| {
-                    located(
-                        source,
-                        input.span,
-                        trace,
-                        format!(
-                            "relation input `{}` was not bound",
-                            crate::program::service::spelling(&input.name)
-                        ),
-                    )
-                })?;
+            let value = inputs.0.get(input.name.as_ref()).cloned().ok_or_else(|| {
+                located(
+                    source,
+                    input.span,
+                    trace,
+                    format!("relation input `{}` was not bound", input.name.as_ref()),
+                )
+            })?;
             Ok(FragmentContractInput {
                 name: input.name.clone(),
                 value,

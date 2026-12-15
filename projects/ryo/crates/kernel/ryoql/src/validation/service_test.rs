@@ -114,7 +114,7 @@ fn missing_emit_step_keeps_name_and_span() {
     let point = &thread.points["ryo_ryoql::validation::service::check_program_outputs"];
     assert_eq!(point.calls, 1);
     assert!(
-        matches!(error, ValidationError::UnknownStep { name, span } if crate::program::service::spelling(&name) == "rows" && span == fixture_span())
+        matches!(error, ValidationError::UnknownStep { name, span } if name.as_ref() == "rows" && span == fixture_span())
     );
 }
 
@@ -154,7 +154,7 @@ fn duplicate_observation_keeps_name_and_span() {
         .validate(&program, &request(SOURCE, &catalog(&[])))
         .expect_err("duplicate observation is refused");
     assert!(
-        matches!(error, ValidationError::DuplicateObservation { name, span } if crate::program::service::spelling(&name) == "exported" && span == fixture_span())
+        matches!(error, ValidationError::DuplicateObservation { name, span } if name.as_ref() == "exported" && span == fixture_span())
     );
 }
 
@@ -298,7 +298,7 @@ fn invalid_parameter_type_keeps_the_written_type_and_declaration_span() {
         .expect_err("unsupported parameter type");
     assert!(
         matches!(error, ValidationError::UnknownParameterType { kind, span }
-        if crate::program::service::spelling(&kind) == "set<>" && span == program.parameters[0].span)
+        if kind.as_ref() == "set<>" && span == program.parameters[0].span)
     );
     assert!(matches!(
         checker(Off).check(request(&source, &catalog(&[]))).expect_err("invalid declaration"),

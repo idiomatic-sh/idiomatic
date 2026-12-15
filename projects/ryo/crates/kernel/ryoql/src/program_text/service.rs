@@ -2,7 +2,6 @@
 use super::interface::ProgramGrammar;
 use super::interface::ReadDocuments;
 use crate::program::interface::StepIdentities;
-use crate::program::service::{owned, spelling};
 use crate::program::types::{FragmentProgram, ImportDeclaration, LetStep, WrittenProgram};
 use crate::program_line::interface::ProgramLines;
 use crate::program_line::types::{FragmentLine, ProgramLine};
@@ -90,14 +89,14 @@ enum SyntaxPathPresence {
 fn has_syntax_path_call(steps: &[LetStep], imports: &[ImportDeclaration]) -> SyntaxPathPresence {
     if imports
         .iter()
-        .any(|import| spelling(&import.alias) == crate::ryo_ql_syntax::constants::SYNTAX_PATH_OP)
+        .any(|import| import.alias.as_ref() == crate::ryo_ql_syntax::constants::SYNTAX_PATH_OP)
     {
         return SyntaxPathPresence::Absent;
     }
     if steps.iter().any(|step| {
         matches!(
             &step.expression,
-            Expression::Call(call) if spelling(&call.name) == crate::ryo_ql_syntax::constants::SYNTAX_PATH_OP
+            Expression::Call(call) if call.name.as_ref() == crate::ryo_ql_syntax::constants::SYNTAX_PATH_OP
         )
     }) {
         SyntaxPathPresence::Present
@@ -118,7 +117,7 @@ fn desugar_steps(
     for step in steps {
         match &step.expression {
             Expression::Call(call)
-                if spelling(&call.name) == crate::ryo_ql_syntax::constants::SYNTAX_PATH_OP =>
+                if call.name.as_ref() == crate::ryo_ql_syntax::constants::SYNTAX_PATH_OP =>
             {
                 let args = parse_syntax_path_args(call, from_parameter_mode)?;
                 let out_spelling = step.name.0.clone();
@@ -214,27 +213,25 @@ fn parse_syntax_path_args(
     let mut id_column: Option<ColumnName> = None;
     let mut kinds: Option<Vec<WrittenLiteral>> = None;
     for argument in &call.arguments {
-        match syntax_path_arg(spelling(&argument.name).into()) {
+        match syntax_path_arg(argument.name.as_ref().into()) {
             Some(SyntaxPathArg::From) => {
                 if from.is_some() {
                     return Err(fail(SyntaxPathFault::DuplicateFrom));
                 }
                 from = Some(match &argument.value {
                     ArgumentValue::Word(word) => SourceReference::Step(StepName(
-                        owned::<StepSpelling>(spelling(word).into()),
+                        StepSpelling(word.as_ref().into()),
                         StepIdentified::Unassigned,
                     )),
                     ArgumentValue::Step(step) => SourceReference::Step(step.clone()),
-                    ArgumentValue::Text(relation) if !spelling(relation).trim().is_empty() => {
-                        SourceReference::Relation(owned::<WrittenRelation>(
-                            spelling(relation).into(),
-                        ))
+                    ArgumentValue::Text(relation) if !relation.as_ref().trim().is_empty() => {
+                        SourceReference::Relation(WrittenRelation(relation.as_ref().into()))
                     }
                     ArgumentValue::Parameter(param)
                         if from_parameter_mode == FromParameterMode::Allow =>
                     {
                         SourceReference::Step(StepName(
-                            owned::<StepSpelling>(spelling(param).into()),
+                            StepSpelling(param.as_ref().into()),
                             StepIdentified::Unassigned,
                         ))
                     }
@@ -250,8 +247,8 @@ fn parse_syntax_path_args(
                     return Err(fail(SyntaxPathFault::DuplicateId));
                 }
                 let column = match &argument.value {
-                    ArgumentValue::Text(text) => spelling(text),
-                    ArgumentValue::Word(word) => spelling(word),
+                    ArgumentValue::Text(text) => text.as_ref(),
+                    ArgumentValue::Word(word) => word.as_ref(),
                     ArgumentValue::Number(_)
                     | ArgumentValue::Step(_)
                     | ArgumentValue::Parameter(_)
@@ -278,7 +275,7 @@ fn parse_syntax_path_args(
                     let ArgumentValue::Text(literal) = item else {
                         return Err(fail(SyntaxPathFault::KindNotString));
                     };
-                    if spelling(literal).trim().is_empty() {
+                    if literal.as_ref().trim().is_empty() {
                         return Err(fail(SyntaxPathFault::BlankKind));
                     }
                     parsed.push(literal.clone());
@@ -313,12 +310,12 @@ fn fresh_step_name(
     };
     let mut base = String::new();
     base.push_str(SYNTAX_PATH_STEP_PREFIX);
-    base.push_str(spelling(output));
+    base.push_str(output.as_ref());
     base.push_str(SYNTAX_PATH_STEP_SEP);
     base.push_str(&hop.0.to_string());
     base.push_str(SYNTAX_PATH_STEP_SEP);
     base.push_str(syntax_path_role_text(role));
-    let first = owned::<StepSpelling>(base.as_str().into());
+    let first = StepSpelling(base.as_str().into());
     if used_names.insert(first.clone()) {
         return first;
     }
@@ -327,7 +324,7 @@ fn fresh_step_name(
         let mut candidate = base.clone();
         candidate.push_str(SYNTAX_PATH_STEP_SEP);
         candidate.push_str(&suffix.to_string());
-        let spelled = owned::<StepSpelling>(candidate.into_boxed_str());
+        let spelled = StepSpelling(candidate.into_boxed_str());
         if used_names.insert(spelled.clone()) {
             return spelled;
         }
@@ -429,7 +426,7 @@ fn build_edge_step(
             },
             join: Joining::Joined(Join {
                 source: QuerySource {
-                    reference: SourceReference::Relation(owned::<WrittenRelation>(
+                    reference: SourceReference::Relation(WrittenRelation(
                         SYNTAX_CHILD_RELATION.into(),
                     )),
                     alias: written_alias(SyntaxPathAlias::Edge),
@@ -472,9 +469,7 @@ fn build_kind_step(
         expression: Expression::Select(Select {
             columns: Columns::Listed(columns),
             from: QuerySource {
-                reference: SourceReference::Relation(owned::<WrittenRelation>(
-                    SYNTAX_TREE_RELATION.into(),
-                )),
+                reference: SourceReference::Relation(WrittenRelation(SYNTAX_TREE_RELATION.into())),
                 alias: SourceAlias::Unwritten,
                 span: call_span,
             },

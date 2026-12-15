@@ -21,6 +21,6 @@ impl TryFrom<QueryView<'_>> for RyoQlQuery {
 impl TryFrom<QueryText> for RyoQlQuery {
     type Error = QueryBundleError;
     fn try_from(value: QueryText) -> Result<Self, Self::Error> {
-        standalone(crate::program::service::spelling(&value).into())
+        standalone(value.as_ref().into())
     }
 }
