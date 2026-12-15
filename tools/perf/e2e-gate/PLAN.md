@@ -27,6 +27,63 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Check CSS references, application contracts and grammar tables · 2026-12-15
+
+| Evidence | Result |
+|---|---|
+| Stack | [5cebd2ec9](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9). Compare this batch with [#984](https://github.com/idiomatic-sh/idiomatic/pull/984). [#985](https://github.com/idiomatic-sh/idiomatic/pull/985) moves the CSS projection into the test, [#986](https://github.com/idiomatic-sh/idiomatic/pull/986) tries a borrowed parser state, [#987](https://github.com/idiomatic-sh/idiomatic/pull/987) adds contract proofs. The Python follow-up corrects eight case table findings with the same three case tables. |
+| Local | The integrated CSS, query and validation suites passed, including 22, 157 and 24 units respectively and 27 query and validation scenarios. Formatting and strict Clippy passed for these crates and both edges. Strict Python Clippy and four grammar cases passed. The intermediate Asymptote run on 1d7cb2f6a reported 12 held metrics and no new regressions. It predates the final wiring, so it cannot certify this stack. |
+| Review | Opus identified missing-source failures without paths. Permanent CSS checks cover missing and empty directories, a missing source and an invalid dump. All 37 real pairs were read. Query checks now observe denied publication, warm reuse after publication, exact shard failures and zero extra budget lookups. The engine owns the spread inputs. Its indirect behavior test still lacks a direct TM proof. |
+| Workspace | TM found 8,289 violations (11 net cleared since #984, 6,962 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 18 findings and added 7. Suppressions moved from 30 to 30. |
+| CSS decision | The parser state experiment cleared four construction findings in isolation. The full scan found five template mismatches, a naming conflict and one worker-state diagnostic. Keep the original distinct reader shape in the eventual repair. The production migration is paused while the rules are checked. |
+| Next | Address confirmed TM rule bugs separately. Track the cached incremental defect in [#943](https://github.com/idiomatic-sh/idiomatic/pull/943) and [#944](https://github.com/idiomatic-sh/idiomatic/pull/944). No performance tuning, no rule suppressions and no release claim. |
+| Remote | [#987 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49433427104) was in progress at this checkpoint. The Python follow-up has a separate CI run. |
+
+### Hide query construction and translate wiring at the boundary · 2026-12-15
+
+| Evidence | Result |
+|---|---|
+| Stack | [ee367b01b](https://github.com/idiomatic-sh/idiomatic/commit/ee367b01b) on [#983](https://github.com/idiomatic-sh/idiomatic/pull/983). One opaque constructor replaces the public builder. Findings reuse pipeline inputs including the recorder. The application takes ownership of a private record. The same operation runs with an externally supplied pipeline. |
+| Local | Strict all-target Clippy on query, CLI and SDK. The query suite passed 154 units, 14 scenarios, allocation, point and documentation tests. Verified 24 outbound implementations, five workflows, 49 component operations and 165 capture audits including wrong answers. |
+| Review | Opus identified an application import of inbound types. The factory now translates at construction, moving all 11 values. Send and Sync are supertraits of the budget, spread and pipeline contracts. Instruments already requires Clone. Maintaining duplicate input fields across that boundary triggers mirrored-types. Budget replays now prepare the raw inputs and construct the private wrapper in the sample. No timing claim. |
+| Boundary | Relative to #980, consumer violations fell from 2,792 to 2,769, factory violations from 27 to 14 and signature references outside the contract from 2,776 to 2,698. Default and all-feature scans agree for all 24 libraries. All three counts are still failures. |
+| Workspace | TM found 8,300 violations (21 net added since #983, 6,951 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 24 findings and added 45. Suppressions moved from 30 to 30. |
+| Remaining | The factory selector trait in the query inbound interface conflicts with the single-operation rule and imports another use case. Five test imports point inward from application tests. The shared name Query triggers unrelated role diagnostics. Resolve ownership before using this construction pattern elsewhere. |
+| Remote | [#983 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49431826828) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
+### Construct validation collaborators behind a single factory · 2026-12-15
+
+| Evidence | Result |
+|---|---|
+| Stack | [dbcd691bf](https://github.com/idiomatic-sh/idiomatic/commit/dbcd691bf) on [#982](https://github.com/idiomatic-sh/idiomatic/pull/982). The CLI and SDK bind the checker, judge, resolver and validator via the same opaque factory. Its consuming methods take no dependencies. The public contracts move to their owners. The concrete resolver is private and callers can substitute it. |
+| Migration | The validation README shows the contract paths and the new tuple inputs. Construction of the validator can no longer be used in a const context. The factory trait and public visibility of internal contracts still need boundary verification. |
+| Local | Formatting and strict all-target Clippy passed for validation, SDK and CLI. The validation suite passed 24 units, 13 scenarios, one allocation test, two points tests and both doctests. Replay passed 295 assertions. |
+| Review | Opus queried inference and lifetimes. Consumers compile with the selected ports and the actual adapter bounds. Restored unused-result warnings on each of the four construction methods and reran strict validation Clippy. |
+| Follow-up | The private factory state name Bound caused 18 role findings in unrelated files plus one in validation itself. The rule matches by final identifier across crates. The domain resolver has a validate.declarations replay pointing to its new source. TM still rejects its placement. Inspect the bench layout and direct proofs and correct the constant mapping. The public factory trait, SDK exports and composition sites also remain flagged. |
+| Workspace | TM found 8,279 violations (11 net added since #982, 6,972 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 29 findings and added 40. Suppressions moved from 30 to 30. |
+| Remote | [#982 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49431808460) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
+### Inject Python brace and percent grammars · 2026-12-15
+
+| Evidence | Result |
+|---|---|
+| Stack | [cca1fe7dd](https://github.com/idiomatic-sh/idiomatic/commit/cca1fe7dd) on [#981](https://github.com/idiomatic-sh/idiomatic/pull/981). The Python root now supplies the two format adapters with worker-owned domain services. The adapter contracts can run against refusing and unavailable grammars. |
+| Local | Formatting, strict all-target Clippy and the all-feature Python package suite passed, including 153 units. Replay verified all 2,640 assertions with the same point names, dispatch checks and wrong-answer controls. Two component source paths changed. |
+| Review | Opus asked about derives, stale imports, capture hashes and measurement names. Strict compilation and the real capture audit passed. The existing points are explicitly named so moving parsing between modules does not rename a recorded operation. |
+| Placement | Removed 17 findings including four module cycles. The eight new findings require the canonical case table aliases in the two new domain service tests. Keep the negative cases when correcting their layout. |
+| Workspace | TM found 8,268 violations (9 net cleared since #981, 6,983 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 17 findings and added 8. Suppressions moved from 30 to 30. |
+| Remote | [#981 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49431794747) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
+### Disambiguate local Postcard adapters · 2026-12-15
+
+| Evidence | Result |
+|---|---|
+| Stack | [22bbd6dfe](https://github.com/idiomatic-sh/idiomatic/commit/22bbd6dfe) on [#980](https://github.com/idiomatic-sh/idiomatic/pull/980). Four Go and Python constructor calls now name the local adapter module explicitly. This distinguishes it from the external Postcard crate in the Rust client rule. No change to adapter selection or recorder ownership. |
+| Local | Formatting, strict all-target and all-feature Clippy, 227 unit tests, seven point tests and both provider conformance runs passed. |
+| Review | Opus checked the wiring and asked about stale imports and consistency. Both providers compile. The change is limited to paths that collide with a client library name. The existing client rule remains in force. |
+| Workspace | TM found 8,277 violations (4 net cleared since #980, 6,974 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 4 findings and added 0. Suppressions moved from 30 to 30. |
+| Remote | [#980 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49429537175) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
 ### Resolve selector variables in the compiled collection gate · 2026-12-15
 
 | Evidence | Result |
