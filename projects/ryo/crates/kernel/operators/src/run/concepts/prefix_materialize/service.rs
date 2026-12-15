@@ -2,7 +2,7 @@
 
 use super::types::WriteSpec;
 use crate::compare::types::LiteralWord;
-use crate::operator_catalog::collections::operators::interface::ProjectKernelServicePort as _;
+use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
 use crate::prepare::concepts::demands::service::plan_index;

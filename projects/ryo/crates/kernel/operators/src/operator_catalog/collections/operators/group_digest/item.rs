@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the group-digest operator.
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
-use crate::run::concepts::resources::interface::Resources;
+use crate::run::concepts::resources::interface::Resources as _;
 use crate::run::concepts::resources::service as groups;
 
 use crate::operator_catalog::types::GroupDigestArguments;
@@ -30,23 +31,34 @@ fn shape(arguments: &GroupDigestArguments, shapes: &[&Shape]) -> Result<Shape, O
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
 struct ValueDigest(u64);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::GroupDigestKernelServicePort for Owner
+impl<'scan, Session>
+    crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
 {
     type Arguments = GroupDigestArguments;
     /// Hash typed values, sort the distinct hashes, then fold them in deterministic order.
     fn group_digest(
-        &self,
-        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        &mut self,
         shape: &Shape,
         arguments: &GroupDigestArguments,
-        resources: &mut impl Resources,
         file: ryo_table::table::types::CellWord,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
+        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+        let owner = self.worker();
+        let UnaryIo {
+            source,
+            resources,
+            writer,
+        } = self.active_io();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 use crate::operator_catalog::concepts::columns::service::{
                     cursors, ordinal, ordinals, row_numbers,
                 };
@@ -113,7 +125,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                     );
                 }
                 Ok(())
-            })
+            },
+        )
     }
 }
 

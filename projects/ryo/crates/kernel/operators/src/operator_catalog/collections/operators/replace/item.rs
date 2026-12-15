@@ -1,5 +1,6 @@
 //! Catalog and execution behavior for the replace operator.
 use crate::compare::types::LiteralText;
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
 
 use crate::operator_catalog::types::ReplaceArguments;
@@ -31,25 +32,38 @@ enum Rewrite {
 
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
-> super::super::interface::ReplaceKernelServicePort for Owner
+impl<'scan, Session> crate::kernels::concepts::replace_kernel::interface::ReplaceKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
+    Session::Writer: ryo_table::table_write::interface::TableWriteServicePort,
 {
     type Arguments = ReplaceArguments;
     /// Append rewritten text IDs through the current worker dictionary.
     fn replace(
-        &self,
+        &mut self,
         arguments: &ReplaceArguments,
         pattern: &Result<regex::bytes::Regex, OperatorFault>,
-        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault> {
+        use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+        use crate::run::concepts::resources::interface::Resources as _;
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
+        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+        use ryo_table::table_write::interface::TableWriteServicePort as _;
+        let owner = self.worker();
+        let UnaryIo {
+            source: input,
+            resources,
+            writer,
+        } = self.active_io();
+        let symbols = resources.symbols();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 use crate::operator_catalog::concepts::columns::service::{ordinal, row_numbers};
 
                 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -76,21 +90,26 @@ impl<
                     let rewritten_text =
                         replace(regex, bytes.into(), &arguments.replacement, &mut changed);
                     let value = if rewritten_text == Rewrite::Replaced {
-                        self.literals().intern(symbols, changed.0.as_slice().into())
+                        owner
+                            .literals()
+                            .intern(symbols, changed.0.as_slice().into())
                     } else if let ryo_symbols::lookup::types::TextLookup::Found(ordinary) =
-                        self.literals().find(&*symbols, bytes.into())
+                        owner.literals().find(&*symbols, bytes.into())
                     {
                         ordinary
                     } else {
                         // The source can be a reserved slot with no ordinary peer.
                         changed.0.extend_from_slice(bytes);
-                        self.literals().intern(symbols, changed.0.as_slice().into())
+                        owner
+                            .literals()
+                            .intern(symbols, changed.0.as_slice().into())
                     };
                     rewritten.push(u64::from(u32::from(value)).into());
                 }
                 writer.column(rewritten);
                 Ok(())
-            })
+            },
+        )
     }
 }
 

@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the closure operator.
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::EdgeKeys;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::service::{first, named, pick};
@@ -28,25 +29,35 @@ fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, Operator
 
 item!(ClosureItem, Closure, EdgeArguments);
 
-impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + super::super::interface::GraphTraversalServicePort,
-> super::super::interface::ClosureKernelServicePort for Owner
+impl<'scan, Session> crate::kernels::concepts::closure_kernel::interface::ClosureKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
 {
     type Arguments = EdgeArguments;
     /// Emit all reachable endpoints per graph partition.
     fn closure(
-        &self,
+        &mut self,
         arguments: &EdgeArguments,
         scratch: &mut crate::kernels::schema::GraphScratch,
-        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
+        use super::super::interface::GraphTraversalServicePort as _;
+
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+
         use crate::operator_catalog::concepts::columns::schema::ShapedInput;
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        let owner = self.worker();
+        let UnaryIo {
+            source,
+            writer: out,
+            ..
+        } = self.active_io();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 let endpoints = crate::kernels::schema::Endpoints {
                     start: &arguments.source,
                     end: &arguments.destination,
@@ -55,7 +66,7 @@ impl<
                     EdgeKeys::Written(names) => names.as_slice(),
                     EdgeKeys::Unwritten => &[],
                 };
-                self.reach(
+                owner.reach(
                     scratch,
                     endpoints,
                     partitions,
@@ -66,6 +77,7 @@ impl<
                     out,
                     crate::kernels::schema::Destinations::Reachable,
                 )
-            })
+            },
+        )
     }
 }

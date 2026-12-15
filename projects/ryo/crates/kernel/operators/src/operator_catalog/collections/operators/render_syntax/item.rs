@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the render-syntax operator.
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
-use crate::run::concepts::resources::interface::Resources;
+use crate::run::concepts::resources::interface::Resources as _;
 
 use crate::operator_catalog::types::RenderSyntaxArguments;
 
@@ -20,22 +21,34 @@ fn shape(arguments: &RenderSyntaxArguments, shapes: &[&Shape]) -> Result<Shape, 
     ))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::RenderSyntaxKernelServicePort for Owner
+impl<'scan, Session>
+    crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
+    Session::Writer: ryo_table::table_write::interface::TableWriteServicePort,
 {
     type Arguments = RenderSyntaxArguments;
     /// Request syntax renderings as a batch, keeping their input row order.
     fn render_syntax(
-        &self,
+        &mut self,
         arguments: &RenderSyntaxArguments,
-        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        resources: &mut impl Resources,
-        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault> {
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
+        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+        let owner = self.worker();
+        let UnaryIo {
+            source: input,
+            resources,
+            writer,
+        } = self.active_io();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 use crate::operator_catalog::concepts::columns::service::{
                     all_columns, ordinal, row_numbers,
                 };
@@ -87,7 +100,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                     return Err(OperatorFault::MissingInput);
                 }
                 Ok(())
-            })
+            },
+        )
     }
 }
 

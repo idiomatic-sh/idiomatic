@@ -1,8 +1,10 @@
 //! Catalog and execution behavior for the capture operator.
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+
 use crate::operands::types::CaptureSeparator;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::collections::operators::interface::CaptureKernelServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
@@ -178,21 +180,26 @@ fn match_groups(
 
 item!(CaptureItem, Capture, CaptureArguments);
 
-impl<Owner: ObservationServicePort> CaptureKernelServicePort for Owner {
+impl<'scan, Session> crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
+{
     type Arguments = CaptureArguments;
     type Phase<'a> = RunPhase<'a>;
     /// Enumerate capture slots and intern the matching spellings for this file.
     fn capture(
-        &self,
+        &mut self,
         arguments: &CaptureArguments,
-        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         phase: &RunPhase<'_>,
-        resources: &mut impl Resources,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        let owner = self.worker();
+        let io = self.active_io();
+        let source = io.source;
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 let captures = columns(arguments);
                 let sep = match &arguments.separator {
                     CaptureSeparator::Unwritten => PathFragment::default(),
@@ -218,17 +225,17 @@ impl<Owner: ObservationServicePort> CaptureKernelServicePort for Owner {
                     if !cache.contains_key(&key) {
                         spelling.clear();
                         if file {
-                            let frozen = resources.capture_path(key)?;
+                            let frozen = io.resources.capture_path(key)?;
                             spelling.extend_from_slice(
                                 crate::run::concepts::resources::service::bytes(&frozen).into(),
                             );
                         } else {
                             let identifier = u32::try_from(u64::from(key))
                                 .map_err(|_cause| OperatorFault::UnboundCaptureText)?;
-                            if identifier == u32::from(resources.absent_word()) {
+                            if identifier == u32::from(io.resources.absent_word()) {
                                 continue;
                             }
-                            let symbols = resources.symbols();
+                            let symbols = io.resources.symbols();
                             if u64::from(identifier) >= u64::from(TextCount::from(&*symbols)) {
                                 return Err(OperatorFault::UnboundCaptureText);
                             }
@@ -245,7 +252,7 @@ impl<Owner: ObservationServicePort> CaptureKernelServicePort for Owner {
                             PathFragment(text),
                             &captures,
                             &mut slots,
-                            resources,
+                            io.resources,
                         );
                         if !project {
                             if recent.len() == 2
@@ -260,12 +267,12 @@ impl<Owner: ObservationServicePort> CaptureKernelServicePort for Owner {
                     if let Some(captured) = cache.get(&key) {
                         if captures.is_empty() {
                             for _ in 0..usize::from(captured.matches) {
-                                selected(writer, source, &output_columns, at);
+                                selected(io.writer, source, &output_columns, at);
                             }
                         } else {
                             for capture in captured.ids.chunks_exact(captures.len()) {
                                 with_fields(
-                                    writer,
+                                    io.writer,
                                     source,
                                     &output_columns,
                                     at,
@@ -284,7 +291,8 @@ impl<Owner: ObservationServicePort> CaptureKernelServicePort for Owner {
                     }
                 }
                 Ok(())
-            })
+            },
+        )
     }
 }
 

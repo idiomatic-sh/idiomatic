@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the span-between operator.
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
 
 use crate::operator_catalog::types::SpanBetweenArguments;
@@ -19,22 +20,36 @@ fn shape(arguments: &SpanBetweenArguments, shapes: &[&Shape]) -> Result<Shape, O
     ))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::SpanBetweenKernelServicePort for Owner
+impl<'scan, Session>
+    crate::kernels::concepts::span_between_kernel::interface::SpanBetweenKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
+    Session::Writer: ryo_table::table_write::interface::TableWriteServicePort,
 {
     type Arguments = SpanBetweenArguments;
     /// Append the interval between the two spans in the caller’s written order.
     fn span_between(
-        &self,
+        &mut self,
         arguments: &SpanBetweenArguments,
-        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        source_len: ryo_table::table::types::Count,
-        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault> {
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+        use crate::run::concepts::resources::interface::Resources as _;
+
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        let owner = self.worker();
+        let UnaryIo {
+            source: input,
+            resources,
+            writer,
+        } = self.active_io();
+        let source_len: ryo_table::table::types::Count =
+            <&[u8]>::from(resources.source()).len().into();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 use crate::operator_catalog::concepts::columns::service::ordinal;
                 write(
                     input,
@@ -45,7 +60,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                     source_len,
                     writer,
                 )
-            })
+            },
+        )
     }
 }
 

@@ -1,7 +1,8 @@
 //! Original Unicode width, tab stop, newline and invalid-source cases.
-use super::super::interface::FitsRenderedKernelServicePort as _;
 use super::item::{LineFit, LineWidth, fits};
 use crate::OperatorFault;
+use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort as _;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort as _;
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/fits_rendered/service_test.rs";
 
@@ -85,14 +86,15 @@ fn source_not_text_before_rows() {
     let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
     let symbols = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let worker = crate::test_worker::kernels(dictionaries, instrumentation::Off);
-    let actual = worker.fits_rendered(
-        &arguments,
-        &source.reader(),
-        &shape,
-        &symbols,
-        [0xff_u8].as_slice().into(),
-        &mut writer,
-    );
+    let mut file = crate::test_worker::Context {
+        dictionaries: ryo_symbols::factory::new(instrumentation::Off),
+        dictionary: symbols,
+        rendered: std::collections::BTreeMap::new(),
+        bytes: vec![0xff],
+    };
+    let actual = worker
+        .unary(&source.reader(), &mut file, &mut writer)
+        .fits_rendered(&arguments, &shape);
     assert_eq!(actual, Err(OperatorFault::SourceNotText));
     assert_eq!(writer.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     assert_eq!(

@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the prefixes operator.
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
 
 use crate::operator_catalog::types::PrefixesArguments;
@@ -20,24 +21,36 @@ fn shape(arguments: &PrefixesArguments, shapes: &[&Shape]) -> Result<Shape, Oper
 }
 
 use ryo_symbols::intern::interface::InternServicePort as _;
-impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
-> super::super::interface::PrefixesKernelServicePort for Owner
+impl<'scan, Session> crate::kernels::concepts::prefixes_kernel::interface::PrefixesKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
 {
     type Arguments = PrefixesArguments;
     /// Write each segment prefix in the order it occurs in the spelling.
     fn prefixes(
-        &self,
+        &mut self,
         arguments: &PrefixesArguments,
-        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
+        use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
+
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+        use crate::run::concepts::resources::interface::Resources as _;
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
+        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+        let owner = self.worker();
+        let UnaryIo {
+            source: input,
+            resources,
+            writer,
+        } = self.active_io();
+        let symbols = resources.symbols();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 use crate::operator_catalog::concepts::columns::service::{
                     all_columns, ordinal, row_numbers,
                 };
@@ -74,7 +87,7 @@ impl<
                         .chain(std::iter::once(text.as_slice()))
                     {
                         let word_id =
-                            u64::from(u32::from(self.literals().intern(symbols, prefix.into())))
+                            u64::from(u32::from(owner.literals().intern(symbols, prefix.into())))
                                 .into();
                         crate::operator_catalog::concepts::columns::service::with_field(
                             writer,
@@ -87,7 +100,8 @@ impl<
                     }
                 }
                 Ok(())
-            })
+            },
+        )
     }
 }
 

@@ -1,8 +1,15 @@
 //! Catalog and execution behavior for the order operator.
 use crate::operands::types::StepInputs;
 use crate::operands::types::{OrderKind, SortDirection};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::service as groups;
+use crate::run::concepts::row_groups::schema::{Group, Groups};
+use instrumentation::Instruments as _;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 use crate::operator_catalog::types::OrderArguments;
 
@@ -132,37 +139,34 @@ struct Entry<'a> {
     ranking: &'a Ranking,
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::OrderKernelServicePort for Owner
+impl<'scan, Session> crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
+    Session::Writer: ryo_table::table_write::interface::TableWriteServicePort,
 {
     type Arguments = OrderArguments;
     /// Compute per-partition rank and change in positional order, then emit rows in source order.
-    fn order(
-        &self,
-        arguments: &OrderArguments,
-        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
-        shape: &Shape,
-        resources: &mut impl Resources,
-        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
-    ) -> Result<(), OperatorFault> {
-        use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                use crate::run::concepts::row_groups::schema::Groups;
-                use ryo_table::column_read::interface::ColumnReadServicePort as _;
-                let keys = cursors(input, &ordinals(shape, &arguments.keys)?);
-                let position = input.column(ordinal(shape, &arguments.position)?);
+    fn order(&mut self, arguments: &OrderArguments, shape: &Shape) -> Result<(), OperatorFault> {
+        let owner = self.worker();
+        let io = self.active_io();
+        let resources = io.resources;
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
+                let keys = cursors(io.source, &ordinals(shape, &arguments.keys)?);
+                let position = io.source.column(ordinal(shape, &arguments.position)?);
                 let mut comparisons = Vec::with_capacity(arguments.by.len());
                 for comparison in &arguments.by {
                     let id = ordinal(shape, &comparison.column)?;
                     comparisons.push((
-                        input.column(id),
-                        input.kind(id),
+                        io.source.column(id),
+                        io.source.kind(id),
                         comparison.kind,
                         comparison.direction,
                     ));
                 }
-                let length = usize::from(input.rows());
+                let length = usize::from(io.source.rows());
                 let cache_size = length
                     .checked_mul(comparisons.len())
                     .ok_or(OperatorFault::ShapeMismatch)?;
@@ -177,7 +181,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                 .take(length)
                 .collect::<Vec<_>>();
                 let mut partitions = Groups::<Vec<Entry<'_>>>::default();
-                for (row, ranking) in row_numbers(input.rows())?.zip(&rankings) {
+                for (row, ranking) in row_numbers(io.source.rows())?.zip(&rankings) {
                     let ordinal = groups::position(&mut partitions, &keys, row);
                     groups::data(&mut partitions, ordinal)?.push(Entry {
                         row,
@@ -209,21 +213,19 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                     }
                     Ordering::Equal
                 };
-                for crate::run::concepts::row_groups::schema::Group {
+                for Group {
                     value: mut partition,
                     ..
                 } in groups::ordered(partitions)
                 {
                     partition.sort_by_key(|entry| u64::from(position.at(entry.row)).cast_signed());
                     for [previous, current] in partition.array_windows() {
-                        current
-                            .ranking
-                            .step
-                            .set(match compare_rows(current, previous) {
-                                Ordering::Less => 0_u64.into(),
-                                Ordering::Equal => 1_u64.into(),
-                                Ordering::Greater => 2_u64.into(),
-                            });
+                        let step = match compare_rows(current, previous) {
+                            Ordering::Less => 0_u64.into(),
+                            Ordering::Equal => 1_u64.into(),
+                            Ordering::Greater => 2_u64.into(),
+                        };
+                        current.ranking.step.set(step);
                     }
                     partition.sort_by(&mut compare_rows);
                     for (rank, entry) in partition.iter().enumerate() {
@@ -234,16 +236,17 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                         );
                     }
                 }
-                RowWriteServicePort::append(writer, input);
-                writer.column(rankings.iter().map(|result| result.rank.get()).collect());
-                writer.column(
-                    rankings
-                        .into_iter()
-                        .map(|result| result.step.get())
-                        .collect(),
-                );
+                RowWriteServicePort::append(io.writer, io.source);
+                let ranks = rankings.iter().map(|result| result.rank.get()).collect();
+                io.writer.column(ranks);
+                let steps = rankings
+                    .into_iter()
+                    .map(|result| result.step.get())
+                    .collect();
+                io.writer.column(steps);
                 Ok(())
-            })
+            },
+        )
     }
 }
 
