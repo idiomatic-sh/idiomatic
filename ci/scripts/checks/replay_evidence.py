@@ -58,6 +58,12 @@ def recording_contract(capture, operation, outputs):
         receipts["component-clock"] = "matched"
     optional_dispatch = False
     count = capture["operations"][operation]
+    batch = capture.get("batch_clocks", {}).get(operation)
+    if batch is not None:
+        if not component or entry is not None or count < 2 or calls != {batch: count}:
+            raise ValueError(f"{operation}: invalid batch clock {batch}")
+        receipts["component-batch-clock"] = "matched"
+        receipts["component-dispatch-count"] = "matched"
     if component:
         if not any(calls.values()):
             raise ValueError(f"{operation}: component has no recorded calls")

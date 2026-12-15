@@ -307,3 +307,22 @@ def test_explicit_multi_point_clock_requires_its_dispatch_receipt():
     assert not check_recording(contract, required)
     del required["component-dispatch-count"]
     assert check_recording(contract, required)
+
+
+def test_batch_clock_requires_exactly_one_point_per_operation_and_both_receipts():
+    capture = capture_with_points(2, {"point": "item", "calls": 2, "counts": {}})
+    capture["batch_clocks"] = {"read": "item"}
+    contract = recording_contract(capture, "read", OUTPUTS)
+    assert not check_recording(contract, contract.receipts)
+    for check in ("component-batch-clock", "component-dispatch-count"):
+        receipts = dict(contract.receipts)
+        del receipts[check]
+        assert check_recording(contract, receipts)
+    for invalid in (
+        {"operations": {"read": 1}},
+        {"operations": {"read": 3}},
+        {"components": {}},
+        {"batch_clocks": {"read": "wrong"}},
+    ):
+        with pytest.raises(ValueError, match="invalid batch clock"):
+            recording_contract({**capture, **invalid}, "read", OUTPUTS)
