@@ -55,6 +55,13 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · comparison and catalog boundaries** · 2026-12-15
+
+- The full workspace scan at [1f2dfeec7](https://github.com/idiomatic-sh/idiomatic/commit/1f2dfeec70f0686f8b7db9c15988ee5e81cfefd4) returned 7,462 findings and 28 suppressions, including 1,877 Operators findings and zero Relations findings. That is up from 7,099 at the Relations checkpoint. The largest net increases by rule were 169 role-construction and 163 collaborator-parameter findings. They remain open. The Ryo check on #1121 includes a stale Operators import of Catalog, handled here in the caller.
+- At [08487eedb](https://github.com/idiomatic-sh/idiomatic/commit/08487eedb4dac5095b7f403084a49b09680363f5), callers choose the comparison and operator vocabularies, factories return ports for comparisons, catalog, preparation, kernels and stops, and public types live under their owners. Shared capture paths lend native bytes without copying. No calling crate changed.
+- Opus identified a direct comparison helper in the external example. CompareServicePort now requires holds. The row, file and cached evaluator paths use the supplied binding port. Restoring the direct spelling call alone made the new substitution test return true instead of the requested false. The fixed path passes. The test does not separately challenge every cache branch.
+- Local proof includes strict all-target Clippy, 2,443 replay checks, 733 unit tests, 12 allocation cases, 21 contracts and 35 documentation tests. Remote CI for this revision and the next workspace count are pending. Keep addressing remaining Operators contracts, constructor wiring, behavioral checks and replay coverage in #1122 before starting consumer PRs.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · caller-selected worker graphs** · 2026-12-15
 
 - At [7e8d49ff7](https://github.com/idiomatic-sh/idiomatic/commit/7e8d49ff75d12790c21bfc06a18ad599d39c3e7f) the crate entry forwards the recorder and both lazy constructors unchanged. The worker supplies its recorder to the selected constructor. Opus identified the risk of constructors capturing a separate recorder. The external contract checks both paths and the allocation test observes zero blocks for either selection.
