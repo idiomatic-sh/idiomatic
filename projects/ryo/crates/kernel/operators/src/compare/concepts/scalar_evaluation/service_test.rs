@@ -35,7 +35,9 @@ mod values;
 fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
     let dictionaries = ryo_symbols::factory::new(Off);
     let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
+    let mixed = dictionaries.intern(&mut dictionary, b"Django/Input.py".as_slice().into());
     let path = dictionaries.intern(&mut dictionary, b"django/input.py".as_slice().into());
+    assert_ne!(mixed, path);
     let mut words = Context {
         dictionaries,
         dictionary,
@@ -57,6 +59,7 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
         ),
         &kit,
         &compiled,
+        ScalarCell(CellKind::Symbol, u64::from(u32::from(mixed)).into()),
         ScalarCell(CellKind::Symbol, u64::from(u32::from(path)).into()),
     );
 }
@@ -80,6 +83,7 @@ fn check(
          ),
     kit: &Recorder,
     predicate: &BoundComparison,
+    mixed: ScalarCell,
     path: ScalarCell,
 ) {
     assert_eq!(
@@ -98,13 +102,15 @@ fn check(
         service.matched(file.0, file.1, predicate),
         PredicateOutcome::Holds
     );
-    let lower = Scalar::Call(Function::Lower, vec![Scalar::Value(file.0, file.1)]);
-    assert_eq!(service.evaluate_file(&lower, file.1), Ok(path));
+    let lower =
+        |cell: ScalarCell| Scalar::Call(Function::Lower, vec![Scalar::Value(cell.0, cell.1)]);
+    assert_eq!(service.evaluate_file(&lower(mixed), file.1), Ok(path));
+    assert_eq!(service.evaluate_file(&lower(file), file.1), Ok(path));
     assert_eq!(
         service.operation_observer(),
         &Calls(
             "ryo_operators::compare::collections::functions::lower::item::write",
-            1
+            2
         )
     );
     let one = Scalar::Value(low.0, low.1);

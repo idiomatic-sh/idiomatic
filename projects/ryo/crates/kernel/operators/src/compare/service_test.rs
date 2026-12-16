@@ -81,8 +81,8 @@ impl PartialEq<Calls> for Recorder {
             .threads
             .get(&std::thread::current().id())
             .and_then(|thread| thread.points.get(other.0))
-            .map(|point| point.calls)
-            == Some(other.1)
+            .map_or(0, |point| point.calls)
+            == other.1
     }
 }
 
@@ -113,10 +113,11 @@ impl ScalarSelectionServicePort for GlobChoice<'_> {
 #[test]
 fn comparison_checks_the_selected_predicate_and_writer_contracts() {
     let choice = Cell::new(Function::GlobAny);
+    let kit = Recorder::default();
     check(
         &super::factory::new(
-            crate::builder::evaluation(GlobChoice(&choice), &Off),
-            Recorder::default(),
+            crate::builder::evaluation(GlobChoice(&choice), &kit),
+            kit.clone(),
         ),
         &choice,
     );
@@ -348,9 +349,10 @@ fn rejected_calls_preserve_the_output_buffer_for_the_next_writer() {
 #[test]
 fn a_single_pattern_selection_cannot_bind_a_glob_list() {
     let choice = Cell::new(Function::StartsWith);
+    let kit = Recorder::default();
     let service = super::factory::new(
-        crate::builder::evaluation(GlobChoice(&choice), &Off),
-        Recorder::default(),
+        crate::builder::evaluation(GlobChoice(&choice), &kit),
+        kit.clone(),
     );
     let patterns = ["a*".to_owned().into(), "b*".to_owned().into()];
     assert_eq!(
@@ -363,6 +365,7 @@ fn a_single_pattern_selection_cannot_bind_a_glob_list() {
             .map(|value| Function::from(&value)),
         Err(OperatorFault::WrongBinding)
     );
+    assert_eq!(kit, Calls("operators.compare.bind.glob_any", 0));
 }
 
 #[test]

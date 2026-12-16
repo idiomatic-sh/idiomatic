@@ -1,9 +1,9 @@
 //! Verify scalar expression binding resolves columns, literals, and patterns.
 use self::literals::fixtures::CompilerRequest;
 use super::interface::BindingServicePort;
-use super::schema::{BoundColumns, BoundSelect, SelectBinder};
-use crate::compare::concepts::binding::schema::SelectBindStep;
+use super::schema::{BoundColumns, BoundSelect, SelectBindStep, SelectBinder};
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort as _;
+use crate::compare::service_test::Calls;
 
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{
@@ -247,14 +247,13 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     );
 }
 
-impl From<&SelectBindStep> for CompilerRequest {
-    fn from(step: &SelectBindStep) -> Self {
+impl TryFrom<SelectBindStep> for CompilerRequest {
+    type Error = BoundSelect;
+    fn try_from(step: SelectBindStep) -> Result<Self, Self::Error> {
         match step {
-            SelectBindStep::Done(_) => Self::Finished,
-            SelectBindStep::NeedGlobs(patterns) => Self::Globs(patterns.clone()),
-            SelectBindStep::NeedLiteral(function, literal) => {
-                Self::Literal(*function, literal.clone())
-            }
+            SelectBindStep::Done(bound) => Err(bound),
+            SelectBindStep::NeedGlobs(patterns) => Ok(Self::Globs(patterns)),
+            SelectBindStep::NeedLiteral(function, literal) => Ok(Self::Literal(function, literal)),
         }
     }
 }
@@ -262,10 +261,11 @@ impl From<&SelectBindStep> for CompilerRequest {
 #[test]
 fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
     let kit = Recorder::default();
-    check(&super::factory::new(
-        kit.clone(),
-        ryo_symbols::factory::new(Off),
-    ));
+    let words = Recorder::default();
+    check(
+        &super::factory::new(kit.clone(), ryo_symbols::factory::new(words.clone())),
+        &words,
+    );
     let snapshot = kit.snapshot().expect("binding faults close their own call");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::compare::concepts::binding::service::bind_select_step"];
     assert_eq!(point.calls, 6);
@@ -274,13 +274,16 @@ fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
     assert_eq!(point.outcomes["Failed"], 3);
 }
 
-fn check(service: &impl BindingServicePort) {
-    let mut symbols = service.literals().layer(&FrozenDictionary::default());
+fn check(service: &impl BindingServicePort, words: &Recorder) {
+    let seed = ryo_symbols::factory::new(Off);
+    let mut base = seed.layer(&FrozenDictionary::default());
+    let inherited = b"beta".as_slice().into();
+    let known = seed.intern(&mut base, inherited);
+    let mut symbols = service.literals().layer(&seed.freeze(base));
     let text = b"alpha".as_slice().into();
-    assert_eq!(service.literals().intern(&mut symbols, text), 0.into());
-    let other = b"beta".as_slice().into();
-    assert_eq!(service.literals().intern(&mut symbols, other), 1.into());
-    assert_eq!(service.literals().intern(&mut symbols, text), 0.into());
+    assert_eq!(service.literals().intern(&mut symbols, text), 1.into());
+    assert_eq!(service.literals().intern(&mut symbols, inherited), known);
+    assert_eq!(words, &Calls("symbols.intern", 2));
     let literal =
         |value: &str| PlanExpression::Literal(PlanConstant::Text(value.to_owned().into()));
     let args = SelectArguments {
@@ -308,14 +311,14 @@ fn check(service: &impl BindingServicePort) {
                 &[],
                 &mut symbols
             )
-            .map(|step| CompilerRequest::from(&step)),
+            .map(|step| CompilerRequest::try_from(step).expect("pending compilation")),
         Err(OperatorFault::WrongBinding)
     );
     let mut active = SelectBinder::from(&args);
     assert_eq!(
         service
             .bind_select_step(&mut active, None.into(), &[], &mut symbols)
-            .map(|step| CompilerRequest::from(&step)),
+            .map(|step| CompilerRequest::try_from(step).expect("pending compilation")),
         Ok(CompilerRequest::Globs(vec![
             "a*".to_owned().into(),
             "*ha".to_owned().into()
@@ -329,7 +332,7 @@ fn check(service: &impl BindingServicePort) {
                 &[],
                 &mut symbols
             )
-            .map(|step| CompilerRequest::from(&step)),
+            .map(|step| CompilerRequest::try_from(step).expect("pending compilation")),
         Err(OperatorFault::NotRun)
     );
     assert!(active.admission.is_none());
@@ -338,7 +341,7 @@ fn check(service: &impl BindingServicePort) {
     assert_eq!(
         service
             .bind_select_step(&mut deferred, None.into(), &[], &mut symbols)
-            .map(|step| CompilerRequest::from(&step)),
+            .map(|step| CompilerRequest::try_from(step).expect("pending compilation")),
         Ok(CompilerRequest::Globs(vec![
             "a*".to_owned().into(),
             "*ha".to_owned().into()
@@ -352,7 +355,7 @@ fn check(service: &impl BindingServicePort) {
                 &[],
                 &mut symbols
             )
-            .map(|step| CompilerRequest::from(&step)),
+            .map(|step| CompilerRequest::try_from(step).expect("pending compilation")),
         Err(OperatorFault::SourceNotText)
     );
     assert!(deferred.admission.is_none());
