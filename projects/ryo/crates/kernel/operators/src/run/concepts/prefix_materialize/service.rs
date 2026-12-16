@@ -6,7 +6,7 @@ use crate::file_resources::types::OpenFileBytes;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixResolution;

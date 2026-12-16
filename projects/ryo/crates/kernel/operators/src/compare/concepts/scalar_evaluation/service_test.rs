@@ -9,8 +9,8 @@ use crate::compare::service_test::Remap;
 use crate::compare::types::{
     AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundComparison, Comparator, Scalar,
 };
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault::WrongBinding;
 use crate::run::service_test::Calls;
 use crate::run::service_test::ScanRecorder;

@@ -3,9 +3,9 @@ use super::types::ProjectWriter;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::paired_columns::schema::{
     DeclaredFieldIndices, SelectedFields,
 };

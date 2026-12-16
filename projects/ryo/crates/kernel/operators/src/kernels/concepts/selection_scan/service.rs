@@ -6,8 +6,8 @@ use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
 

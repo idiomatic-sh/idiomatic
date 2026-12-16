@@ -15,8 +15,8 @@ use crate::kernels::concepts::restricted::{
 };
 use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::collections::operators::union::types::UnionColumns;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;

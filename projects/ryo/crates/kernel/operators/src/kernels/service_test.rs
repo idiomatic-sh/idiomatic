@@ -848,3 +848,76 @@ where
 {
     B::Session::from((worker.propagation_policy(), loan))
 }
+
+#[test]
+fn successive_loans_on_one_frame_report_only_to_the_selected_worker() {
+    let (shape, project, _) = unary();
+    let input = TestTable::from_rows(&shape, &[&[43], &[41], &[43]]);
+    let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &project,
+        [PlanInput::Relation(0.into())],
+        std::slice::from_ref(&shape),
+        vec![input],
+        Off,
+    )
+    .unwrap();
+    let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
+    let slots = [const { OnceCell::new() }; 2];
+    let run = || KernelRun {
+        program: &work.plan,
+        node: work.node,
+        excluded: None,
+        frame_slots: &slots,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let first = Recorder::default();
+    let second = Recorder::default();
+    let before = worker(ryo_symbols::factory::new(Off), first.clone());
+    let after = worker(ryo_symbols::factory::new(Off), second.clone());
+    let refused = open(
+        &before,
+        driver,
+        &mut work.input,
+        &mut work.context,
+        buffers,
+        run(),
+    )
+    .kernel(step);
+    assert_eq!(refused.answer, Err(OperatorFault::NotRun));
+    assert!(matches!(refused.output, NodeTable::Absent));
+    let _slot = <Store as WriterStoreServicePort>::Session::from((
+        &mut buffers.store,
+        &mut buffers.scratch,
+    ))
+    .ensure_output_slot(WriterSlot::Output(work.node), &shape);
+    let published = open(
+        &after,
+        driver,
+        &mut work.input,
+        &mut work.context,
+        buffers,
+        run(),
+    )
+    .kernel(step);
+    assert_eq!(published.answer, Ok(()));
+    assert_eq!(u64::from(published.rows_in), 3);
+    let NodeTable::Materialized(TableHandle::Owned(result)) = published.output else {
+        panic!("the second worker must publish its projection")
+    };
+    assert_eq!(result.rows_as_words(), [vec![43], vec![41]]);
+    for (kit, outcome) in [(first, "Failed"), (second, "Succeeded")] {
+        let snapshot = kit.snapshot().expect("loan closed");
+        let points = &snapshot.threads[&std::thread::current().id()].points;
+        for path in [
+            "ryo_operators::active_kernel::service::kernel",
+            "ryo_operators::kernels::concepts::kernel_execution::service::execute",
+        ] {
+            assert_eq!(points[path].calls, 1);
+            assert_eq!(points[path].outcomes[outcome], 1);
+        }
+    }
+}

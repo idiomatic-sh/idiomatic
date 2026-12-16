@@ -13,13 +13,13 @@ use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
 use crate::kernels::concepts::flat_eval::service_test as flat_tests;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort as _;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::types::PlanInput;

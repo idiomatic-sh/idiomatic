@@ -31,11 +31,11 @@ use ryo_operators::kernels::concepts::unary_binding::types::{
     UnaryContext, UnaryScratch, UnaryStep,
 };
 use ryo_operators::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
+use ryo_operators::observation::interface::ObservationServicePort;
 use ryo_operators::operands::types::OutputColumn;
 use ryo_operators::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
-use ryo_operators::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use ryo_operators::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use ryo_operators::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use ryo_operators::operator_catalog::concepts::paired_columns::interface::{

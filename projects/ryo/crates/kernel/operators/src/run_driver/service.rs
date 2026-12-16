@@ -7,7 +7,7 @@ use crate::file_run::interface::FileRunServicePort;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;

@@ -8,8 +8,8 @@ use crate::compare::service_test::registration::test::{self, ScalarCase};
 use crate::compare::types::MadeText;
 use crate::kernels::concepts::recipe::interface::RecipeServicePort as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::{
     compare::types::{Function, PredicateOutcome},
     operands::types::StepInputs,

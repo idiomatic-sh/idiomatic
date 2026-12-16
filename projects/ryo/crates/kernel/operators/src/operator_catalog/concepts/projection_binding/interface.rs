@@ -1,7 +1,7 @@
 //! Select a projection independently of the operator's observation policy.
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 

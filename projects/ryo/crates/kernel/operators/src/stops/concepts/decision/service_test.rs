@@ -4,7 +4,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::frame_owner::types::FrameLoan;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::plan_inputs::interface::PlanInputsServicePort;

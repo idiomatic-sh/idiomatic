@@ -21,13 +21,13 @@ use crate::kernels::concepts::{axis, band, select_uniqueness, selection_access, 
 use crate::kernels::schema::SelectScratch;
 use crate::kernels::service::KernelsService;
 use crate::kernels::types::SelectionPolicies;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
 use crate::operator_catalog::concepts::candidate_cursor;
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SelectArguments};

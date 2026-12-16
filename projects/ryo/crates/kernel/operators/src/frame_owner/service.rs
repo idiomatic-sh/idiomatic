@@ -2,7 +2,7 @@
 
 use super::interface::FrameOwnerServicePort;
 use super::types::{FrameLoan, FrameView};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort;
 use crate::run::concepts::request_seed::interface::RequestSeedServicePort;

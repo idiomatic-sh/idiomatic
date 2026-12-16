@@ -3,7 +3,7 @@ use super::interface::NodePublicationServicePort;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;

@@ -1,7 +1,7 @@
 //! Group rows by projected keys, preserving encounter order.
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;

@@ -4,7 +4,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 

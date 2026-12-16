@@ -2,9 +2,9 @@
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::schema::{
     DeclaredFieldIndex, ExtendedFields,
 };

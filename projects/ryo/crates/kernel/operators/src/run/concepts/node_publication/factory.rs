@@ -1,7 +1,7 @@
 //! Select the worker's frame installation policy.
 use super::interface::NodePublicationServicePort;
 use super::service::NodePublicationService;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use instrumentation::Instruments;
 

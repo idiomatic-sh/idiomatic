@@ -49,8 +49,8 @@ use crate::kernels::concepts::selection_access::interface::SelectionAccessServic
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::types::Evaluation;
 use crate::kernels::types::SelectionPolicies;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
 use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
 use crate::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;

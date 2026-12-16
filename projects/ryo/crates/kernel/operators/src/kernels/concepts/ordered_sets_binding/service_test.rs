@@ -10,9 +10,9 @@ use crate::kernels::concepts::ordered_sets::interface::{
 };
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::types::Evaluation;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::concepts::output_binding::{
     interface::OutputBindingServicePort, interface_test as outputs,

@@ -24,7 +24,7 @@ use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;

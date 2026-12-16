@@ -2,7 +2,7 @@
 use super::service::PairedColumnsService;
 use crate::kernels::concepts::composite_probe_binding::interface::CompositeProbeBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use instrumentation::Instruments;

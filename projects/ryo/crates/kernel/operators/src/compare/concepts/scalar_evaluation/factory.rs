@@ -4,7 +4,7 @@ use super::service::ScalarEvaluationService;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use instrumentation::Instruments;

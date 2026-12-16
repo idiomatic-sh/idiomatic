@@ -27,7 +27,7 @@ use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServiceP
 use crate::compare::interface::CompareServicePort;
 use crate::compare::types::{BoundComparison, Function, LiteralText, PredicateOutcome};
 use crate::match_binding::interface::{MatchBindingServicePort, MatcherConstructorServicePort};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::scalar_selection::interface::ScalarSelectionServicePort;
 

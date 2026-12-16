@@ -2,7 +2,7 @@
 use super::constants::LAZY_STOP_ANCHOR_LIMIT;
 use super::interface::PrefixServicePort;
 use super::service::PrefixService;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::run::concepts::prefix_eval::interface::PrefixEvalServicePort;
 use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;

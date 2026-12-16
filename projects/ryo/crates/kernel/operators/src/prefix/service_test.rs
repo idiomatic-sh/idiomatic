@@ -7,7 +7,7 @@ use super::types::{
 use crate::file_resources::types::OpenFileBytes;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix_file::interface::PrefixFileServicePort as _;

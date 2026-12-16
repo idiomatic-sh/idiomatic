@@ -1,9 +1,9 @@
 //! Catalog and execution behavior for the span-bounds operator.
 use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::schema::{
     DeclaredFieldIndex, ExtendedFields,
 };

@@ -3,7 +3,7 @@ use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem, Pred
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
 use crate::compare::concepts::glob_pattern::types::GlobText;
 use crate::compare::types::{BoundComparison, Function};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
 

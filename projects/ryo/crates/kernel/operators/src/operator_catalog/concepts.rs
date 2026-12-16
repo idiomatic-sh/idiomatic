@@ -3,8 +3,6 @@ pub(crate) mod capture_dictionary;
 pub(crate) mod capture_walk;
 pub(crate) mod column_access;
 pub(crate) mod line_fit;
-/// Recorder ownership for measured operations.
-pub mod observation;
 pub(crate) mod occurrence_sink;
 /// Built-in operator behavior and the contract for replacement collections.
 pub mod operator_bindings;

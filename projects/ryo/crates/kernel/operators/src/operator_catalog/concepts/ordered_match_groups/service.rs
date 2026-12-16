@@ -1,13 +1,13 @@
 //! Group spellings by their interned identities and read fixed-width numeric keys once.
 use super::interface::OrderedMatchGroupsServicePort;
 use crate::kernels::concepts::columns::schema::{OpenedColumns, Pick, ProjectedColumn};
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::{AsOfBound, OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Matches, NumericKey, OrderedKey, OrderedMatchRows, OrderedRow, Pairing,
     SignedWord,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::schema::{
     Key, KeyCell, KeyFields, OrderedKeyPart, SemanticKey,

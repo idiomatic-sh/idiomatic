@@ -1,7 +1,7 @@
 //! The natural lt comparison.
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem, PredicateInput};
 use crate::compare::types::{BoundComparison, BoundPredicate, Function, NaturalKey};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
 use std::cmp::Ordering;

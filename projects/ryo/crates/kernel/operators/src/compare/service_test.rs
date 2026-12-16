@@ -24,8 +24,8 @@ use crate::compare::types::{
     PlanExpression, PlanNumber, Scalar, SourceAlias, SymbolSet, WholeNumber,
 };
 use crate::match_binding::interface::MatchBindingServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;

@@ -1,7 +1,7 @@
 //! Select ordered group matching before any readers are opened.
 use super::interface::OrderedMatchGroupsServicePort;
 use super::service::OrderedMatchGroupsService;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use instrumentation::Instruments;
 

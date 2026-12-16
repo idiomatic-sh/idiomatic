@@ -11,7 +11,7 @@ use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePor
 use crate::kernels::concepts::unary_loan::interface::{
     UnaryInputs, UnaryInputsServicePort, UnaryLoanServicePort,
 };
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;

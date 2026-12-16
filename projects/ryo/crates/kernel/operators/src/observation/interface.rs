@@ -1,4 +1,4 @@
-//! Composition contract shared by the scalar and physical operation implementations.
+//! Borrow the recorder chosen at composition across operator services.
 use instrumentation::Instruments;
 /// The recorder installed when constructing an operation owner for this worker.
 pub trait ObservationServicePort {

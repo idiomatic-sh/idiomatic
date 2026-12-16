@@ -3,7 +3,7 @@ use super::super::test_worker;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::frame_owner::interface::FrameOwnerServicePort;
 use crate::frame_owner::types::{FrameLoan, FrameView};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::node_publication::factory;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;

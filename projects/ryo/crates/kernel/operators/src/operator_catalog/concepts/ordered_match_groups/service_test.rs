@@ -1,6 +1,7 @@
 //! Compare distinct spelling identities and the full signed range of compound keys.
 use super::interface::OrderedMatchGroupsServicePort;
 use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::item_test::outcomes;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
@@ -9,7 +10,6 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, OrderedMatchRows,
 };
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;

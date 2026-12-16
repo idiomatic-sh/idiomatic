@@ -2,7 +2,7 @@
 use super::interface::RestrictedServicePort;
 use super::service::RestrictedService;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::run::types::FileBuffers;
 use instrumentation::Instruments;

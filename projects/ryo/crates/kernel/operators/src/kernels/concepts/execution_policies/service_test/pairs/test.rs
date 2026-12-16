@@ -5,11 +5,11 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::OutputColumn;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;

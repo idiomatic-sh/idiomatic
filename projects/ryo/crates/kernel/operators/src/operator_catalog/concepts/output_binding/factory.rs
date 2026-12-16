@@ -1,7 +1,7 @@
 //! Select the native table, literal and union writers.
 use super::interface::OutputBindingServicePort;
 use super::service::OutputBindingService;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use instrumentation::Instruments;
 
 /// Reuse the caller's recorder for each borrowed output.

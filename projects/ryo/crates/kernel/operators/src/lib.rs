@@ -33,6 +33,8 @@ pub mod kernel_prepare;
 pub mod kernels;
 /// Bind scalar cell matching to one worker file.
 pub mod match_binding;
+/// Recorder ownership for measured operations.
+pub mod observation;
 /// Shared operands of authored calls.
 pub mod operands;
 /// Query vocabulary and per-operation output schemas.

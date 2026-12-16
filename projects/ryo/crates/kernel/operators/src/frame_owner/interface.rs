@@ -1,6 +1,6 @@
 //! Bind the worker frame and lend its storage to the kernel.
 use super::types::{FrameLoan, FrameView};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::worker_frame::interface::WorkerFrameServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 

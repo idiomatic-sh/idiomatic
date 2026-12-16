@@ -1,6 +1,6 @@
 //! Retain the first row for each distinct projected key.
 use super::schema::{DistinctRows, GroupIndex, Groups, Occurrence};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort;
 use ryo_table::table::schema::ColumnNumber;

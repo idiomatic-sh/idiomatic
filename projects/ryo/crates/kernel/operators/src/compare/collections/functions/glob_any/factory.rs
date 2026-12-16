@@ -2,7 +2,7 @@
 use super::super::interface::FunctionsItem;
 use super::item::GlobAnyItem;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 
 /// Bind a scalar observer and the caller's glob compiler.
 ///

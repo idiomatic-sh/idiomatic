@@ -1,6 +1,6 @@
 //! Worker recipe caching and installation of completed results.
 use super::interface::NodePublicationServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort;

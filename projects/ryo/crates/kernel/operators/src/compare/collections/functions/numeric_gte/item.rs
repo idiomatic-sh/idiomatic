@@ -3,7 +3,7 @@ use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem, Pred
 use crate::compare::types::{
     BoundComparison, BoundNumeric, BoundPredicate, Function, NumericValue,
 };
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
 use ryo_symbols::lookup::types::TextBytes;

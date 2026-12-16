@@ -2,7 +2,7 @@
 use super::super::super::concepts::demand::interface::DemandServicePort;
 use super::super::super::service::{DemandChainService, RunDriverService};
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::types::{EmissionMode, PlanInput, PreparedProgram, StepScope};

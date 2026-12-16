@@ -3,8 +3,8 @@ use super::service::SelectionScanService;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use instrumentation::Instruments;
 
 /// Select paired-first dispatch and the nested band strategy for this worker.

@@ -23,8 +23,8 @@ use crate::compare::types::{
     DynamicPatternKey, FileVerdict, Function, Membership, PageBits, PageSlab, PageSlot,
     PredicateOutcome, Scalar, SymbolSet, TestedPage,
 };
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::scalar_match::interface::ScalarMatchServicePort;

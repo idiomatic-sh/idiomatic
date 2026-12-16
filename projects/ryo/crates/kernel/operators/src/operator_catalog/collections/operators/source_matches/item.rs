@@ -4,10 +4,10 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::recipe_binding::schema::ByteMatcher;
 use crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::OptionalColumn::{Unwritten, Written};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::occurrence_sink::interface::{
     OccurrenceSinkService, OccurrenceSinkServicePort,
 };

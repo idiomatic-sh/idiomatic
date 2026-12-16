@@ -1,7 +1,7 @@
 //! A writer binding must retain the observer supplied by the caller.
 use super::interface::OutputBindingServicePort;
 use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::run::service_test::{Calls, ScanRecorder};
 use crate::test_tables::TestWriter;
 use instrumentation::recording::Recorder;

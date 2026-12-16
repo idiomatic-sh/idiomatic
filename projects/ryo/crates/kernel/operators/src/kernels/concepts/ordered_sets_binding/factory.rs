@@ -2,7 +2,7 @@
 use super::interface::OrderedSetsBindingServicePort;
 use super::service::OrderedSetsBindingService;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::run::concepts::writers::interface::WritersServicePort;
 use instrumentation::Instruments;
