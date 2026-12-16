@@ -29,6 +29,7 @@ use crate::run::types::{
 use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
+use rustc_hash::FxHashSet;
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
@@ -71,17 +72,6 @@ fn mark_matcher_active_fields(
     }
 }
 
-/// Mark one [`PrefixMatcherId`] active in `scratch` for the current file.
-#[inline]
-fn mark_matcher_active(scratch: &mut PrefixScratch, mid: PrefixMatcherId) {
-    mark_matcher_active_fields(
-        &mut scratch.active_marks,
-        &mut scratch.active_list,
-        scratch.active_epoch,
-        mid,
-    );
-}
-
 /// Collect `mid` and any nested `TreePattern` seed or `Union` branch matchers into `found`.
 fn collect_matcher_deps(
     prefix: &SyntaxPrefixProgram,
@@ -120,15 +110,16 @@ fn collect_matcher_deps(
 fn discover_root_matchers(
     program: &PreparedProgram,
     root: PlanNodeId,
-    scratch: &mut PrefixScratch,
+    stack: &mut Vec<PlanNodeId>,
+    visited: &mut FxHashSet<PlanNodeId>,
 ) -> Box<[PrefixMatcherId]> {
     let prefix = &program.as_ref().prefix;
-    scratch.walk_stack.clear();
-    scratch.walk_visited.clear();
-    scratch.walk_stack.push(root);
+    stack.clear();
+    visited.clear();
+    stack.push(root);
     let mut found: Vec<PrefixMatcherId> = Vec::new();
-    while let Some(node_id) = scratch.walk_stack.pop() {
-        if !scratch.walk_visited.insert(node_id) {
+    while let Some(node_id) = stack.pop() {
+        if !visited.insert(node_id) {
             continue;
         }
         let idx = NodeAddress::from(node_id).0;
@@ -143,15 +134,15 @@ fn discover_root_matchers(
             Gate::AllOf(inputs) | Gate::AnyOf(inputs) => {
                 for &input in &inputs.0 {
                     if let Some(Producer::Node(prior)) = bound.producers.get(usize::from(input)) {
-                        scratch.walk_stack.push(*prior);
+                        stack.push(*prior);
                     }
                 }
             }
             Gate::Always => {}
         }
     }
-    scratch.walk_stack.clear();
-    scratch.walk_visited.clear();
+    stack.clear();
+    visited.clear();
     found.into_boxed_slice()
 }
 
@@ -338,9 +329,19 @@ impl<
             }
             return;
         }
-        let discovered = discover_root_matchers(program, root, scratch);
+        let discovered = discover_root_matchers(
+            program,
+            root,
+            &mut scratch.walk_stack,
+            &mut scratch.walk_visited,
+        );
         for &mid in &discovered {
-            mark_matcher_active(scratch, mid);
+            mark_matcher_active_fields(
+                &mut scratch.active_marks,
+                &mut scratch.active_list,
+                scratch.active_epoch,
+                mid,
+            );
         }
         let _old = scratch.root_matchers.insert(root, discovered);
     }
@@ -367,7 +368,12 @@ impl<
                 .copied()
                 .flatten()
             {
-                mark_matcher_active(scratch, mid);
+                mark_matcher_active_fields(
+                    &mut scratch.active_marks,
+                    &mut scratch.active_list,
+                    scratch.active_epoch,
+                    mid,
+                );
             }
         }
     }
