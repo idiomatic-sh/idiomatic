@@ -20,7 +20,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 pub(crate) fn new<'scope, 'r, I, O, D, Store, P, R>(
     owner: &'scope O,
     run: &'scope mut Evaluation<'r, D, Store, P, R>,
-) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store>
+) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store, Worker = O>
 + KernelProjectionServicePort<Store>
 + 'scope
 where

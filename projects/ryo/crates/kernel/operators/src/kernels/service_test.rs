@@ -66,6 +66,7 @@ use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::cell::OnceCell;
 use std::ops::Index;
+use std::ptr;
 
 /// Assemble a worker for unit checks of its private execution and binding operations.
 pub(crate) fn worker<I, Words>(
@@ -625,6 +626,8 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
     let (result, calls) = {
         let mut execution = super::concepts::kernel_execution::factory::new(&owner, &mut frame);
         let result = execution.finish_restricted_select(probe, &[reader], &[OnceCell::new()]);
+        // The failed loan must still belong to the worker selected by the caller.
+        assert!(ptr::eq(execution.worker(), &owner));
         (result, PORTS.take().expect("traced gather"))
     };
     assert_eq!(result.unwrap_err(), OperatorFault::SourceNotText);

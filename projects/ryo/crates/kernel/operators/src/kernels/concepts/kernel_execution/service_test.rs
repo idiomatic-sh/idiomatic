@@ -1,6 +1,5 @@
 //! A step can publish only to the execution frame with a prepared output.
 use super::interface::KernelExecutionServicePort;
-use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort as _;
 use crate::kernels::service_test;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
@@ -14,7 +13,6 @@ use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
-use std::ptr;
 
 fn projection(
     values: &[&[u64]],
@@ -71,12 +69,10 @@ fn only_the_prepared_worker_publishes_its_rows() {
     };
     let words = ryo_symbols::factory::new(Off);
     let owner = service_test::worker(words, Off);
-    let retained = owner.policies();
     check(
         super::factory::new(&owner, &mut first),
         super::factory::new(&owner, &mut second),
     );
-    assert!(ptr::eq(retained, owner.policies()));
     let NodeTable::Materialized(TableHandle::Owned(rows)) = first.output else {
         panic!("the prepared worker must publish the selected rows")
     };
