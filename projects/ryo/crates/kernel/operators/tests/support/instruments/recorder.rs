@@ -177,6 +177,7 @@ fn original_function_file_points() {
         names
             .lines()
             .chain([
+                "operators.stop.bind",
                 "operators.worker.run",
                 "ryo_operators::active_kernel::service::kernel",
                 "ryo_operators::compare::concepts::binding::service::bind_select_step",
@@ -200,6 +201,7 @@ fn original_function_file_points() {
             ])
             .collect::<Vec<_>>()
     );
+    assert_eq!(points["operators.stop.bind"].calls, 1);
     assert_eq!(points["operators.worker.run"].calls, 1);
     assert_eq!(points["ryo_operators::worker::service::prefix"].calls, 1);
     let active = &points["ryo_operators::active_kernel::service::kernel"];

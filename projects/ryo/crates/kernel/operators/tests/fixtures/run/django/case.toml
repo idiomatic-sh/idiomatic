@@ -397,7 +397,7 @@ outcomes = { Succeeded = 1 }
 "item.union" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "catalog-project-shape" = ["ordered-output-names"]
 "prepare-union" = ["ordered-output-names"]
-"stop-bind-project" = ["original-nonempty-source-proceeds"]
+"stop-bind-project" = ["bound-frame-seeded-empty-stops"]
 "stop-project" = ["original-nonempty-source-proceeds"]
 "project" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "union" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

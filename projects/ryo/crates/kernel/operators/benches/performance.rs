@@ -35,7 +35,7 @@ use suites::run::{
 };
 use suites::run_driver::RunDriverReplay;
 use suites::snapshot::SnapshotReplay;
-use suites::stops::StopsReplay;
+use suites::stops::{StopBindingReplay, StopsReplay};
 use suites::worker::WorkerReplay;
 use suites::{compare, kernels, operator_catalog, prepare, run, stops};
 use tables::Store;
@@ -63,8 +63,8 @@ mod suites;
 
 /// Replay file binding and admission separately over the same restored projection.
 fn stop_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
-    let stop = |kit: RecordingKit, point| {
-        let recorder = kit.at_point(point);
+    suite.run_corpus_matrix_with::<StopBindingReplay, _>(run_dir, |kit| {
+        let recorder = kit.at_point("operators.stop.bind");
         let (kit, words) = fixtures::bind_words(kit);
         let tree = builder::empty_tree();
         let policy = ryo_operators::stops::factory::new::<Store, _, _, _>(
@@ -79,12 +79,6 @@ fn stop_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
             (tree, fixtures::services::<RecordingKit, _, _>),
             policy,
         )
-    };
-    suite.run_corpus_matrix_with::<StopsReplay<true>, _>(run_dir, |kit| {
-        stop(kit, "operators.stop.bind")
-    })?;
-    suite.run_corpus_matrix_with::<StopsReplay<false>, _>(run_dir, |kit| {
-        stop(kit, "operators.stop")
     })?;
     Ok(())
 }
@@ -167,6 +161,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<BindingReplay<Graph>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<BindingReplay<Project>, _>(&run_dir, bind_scan)?;
     stop_replays(&mut suite, &run_dir)?;
+    suite.run_corpus_matrix_with::<StopsReplay, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<ProjectReplay, _>(&run_dir, bind_worker)?;
     suite.run_corpus_matrix_with::<ActiveKernelReplay, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<RunDriverReplay, _>(&run_dir, bind_scan)?;

@@ -6,16 +6,19 @@ use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
+use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::FileBuffers;
 use ryo_operators::stops::concepts::decision::interface::DecisionServicePort as _;
 use ryo_operators::stops::interface::StopsServicePort;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
     compare::types::FunctionItems, operator_catalog::types::OperatorCall,
     operator_catalog::types::ProjectArguments, prepare::types::PlanInput, stops::types::StopAnswer,
 };
 use ryo_replay::{
-    Capture, Counterexample, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError,
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
 };
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -98,7 +101,87 @@ pub(crate) fn stops_proceed(bencher: Bencher<'_, '_>, size: u32) {
 }
 
 /// The original projection produced fifteen rows, so its source must pass admission.
-pub(crate) struct StopsReplay<const BIND: bool>;
+pub(crate) struct StopsReplay;
+impl<
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
+    K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
+> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for StopsReplay
+{
+    const OPERATION: OperationId = OperationId::new("stop-project");
+    type Prepared = Work<Tree, Words, D>;
+    type Expected = StopAnswer;
+    type Output<'a>
+        = StopAnswer
+    where
+        Self::Prepared: 'a;
+    fn prepare(
+        capture: &Capture,
+        kit: (RecordingKit, Words, (Tree, Bind)),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (kit, dictionaries, (tree, bind)) = kit;
+        let kit = kit.at_point("operators.stop");
+        let services = bind(kit.clone(), &tree, dictionaries.clone());
+        let file_tree = (tree, services);
+        let result = crate::fixtures::prepare(
+            file_tree,
+            dictionaries,
+            capture,
+            kit,
+            true,
+            <Self as ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))>>::OPERATION,
+        )?;
+        let answer = if result.expected.rows == 0 {
+            return Err(crate::fixtures::err(
+                "the reference projection must have emitted rows",
+            ));
+        } else {
+            StopAnswer::Proceed
+        };
+        Ok(Preparation {
+            prepared: result.prepared,
+            expected: answer,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.worker.stopped(
+            &state.plan,
+            state.node,
+            &mut state.input,
+            &mut state.context,
+        )
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "original-nonempty-source-proceeds",
+            if &actual == expected {
+                Ok(())
+            } else {
+                Err(crate::fixtures::err("nonempty original was stopped"))
+            },
+        );
+    }
+}
+
+impl Counterexample<StopsReplay> for StopAnswer {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = match self {
+            Self::Empty => Self::Proceed,
+            Self::Proceed => Self::Empty,
+        };
+        Ok(())
+    }
+}
+
+/// A derived empty result is installed before binding. Only the selected frame
+/// contains that result. An unbound frame would admit the nonempty original.
+pub(crate) struct StopBindingReplay;
 impl<
     Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
@@ -108,14 +191,9 @@ impl<
     Words: InternServicePort,
     I: Instruments,
     Policy: StopsServicePort<Store> + 'static,
-    const BIND: bool,
-> ReplayCase<I, (I, Words, (Tree, Bind), Policy)> for StopsReplay<BIND>
+> ReplayCase<I, (I, Words, (Tree, Bind), Policy)> for StopBindingReplay
 {
-    const OPERATION: OperationId = OperationId::new(if BIND {
-        "stop-bind-project"
-    } else {
-        "stop-project"
-    });
+    const OPERATION: OperationId = OperationId::new("stop-bind-project");
     type Prepared = (Work<Tree, Words, D>, Policy, FileBuffers<Store>);
     type Expected = StopAnswer;
     type Output<'a>
@@ -137,16 +215,18 @@ impl<
             true,
             <Self as ReplayCase<I, (I, Words, (Tree, Bind), Policy)>>::OPERATION,
         )?;
-        let answer = if result.expected.rows == 0 {
+        if result.expected.rows == 0 {
             return Err(crate::fixtures::err(
-                "the reference projection must have emitted rows",
+                "the unseeded projection must admit rows",
             ));
-        } else {
-            StopAnswer::Proceed
-        };
+        }
+        let work = result.prepared;
+        let shape = PreparedNode::from((&work.plan, work.node)).shape;
+        let mut buffers = FileBuffers::from(Store::default());
+        buffers.seed(work.node, TestTable::from_rows(shape, &[]));
         Ok(Preparation {
-            prepared: (result.prepared, policy, FileBuffers::from(Store::default())),
-            expected: answer,
+            prepared: (work, policy, buffers),
+            expected: StopAnswer::Empty,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -160,17 +240,19 @@ impl<
         Self::Prepared: 'a,
     {
         checks.check(
-            "original-nonempty-source-proceeds",
+            "bound-frame-seeded-empty-stops",
             if &actual == expected {
                 Ok(())
             } else {
-                Err(crate::fixtures::err("nonempty original was stopped"))
+                Err(crate::fixtures::err(
+                    "binding lost the installed empty projection",
+                ))
             },
         );
     }
 }
 
-impl<const BIND: bool> Counterexample<StopsReplay<BIND>> for StopAnswer {
+impl Counterexample<StopBindingReplay> for StopAnswer {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = match self {
             Self::Empty => Self::Proceed,
