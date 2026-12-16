@@ -427,11 +427,10 @@ fn clear_local(bank: &mut AnswerBank) {
             entry.last_file = None;
         }
     }
-    if !bank.dynamic_local.is_empty() {
-        bank.dynamic_local.clear();
-        if bank.dynamic_local.capacity() > SOFT_CAP_DYNAMIC_LOCAL {
-            bank.dynamic_local.shrink_to(SOFT_CAP_DYNAMIC_LOCAL);
-        }
+    // A dictionary switch can already have drained the file-local entries.
+    bank.dynamic_local.clear();
+    if bank.dynamic_local.capacity() > SOFT_CAP_DYNAMIC_LOCAL {
+        bank.dynamic_local.shrink_to(SOFT_CAP_DYNAMIC_LOCAL);
     }
 }
 

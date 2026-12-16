@@ -1018,6 +1018,50 @@ fn sparse_membership_deduplicates_literals_and_excludes_missing_cells() {
 }
 
 #[test]
+fn a_changed_dictionary_cannot_leave_an_oversized_empty_pattern_cache_after_file_end() {
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let mut words = DynamicTestWords {
+        dict: dictionaries.layer(&FrozenDictionary::default()),
+        dictionaries,
+        path: b"target/file".to_vec(),
+    };
+    let compare = PureComparison(crate::compare::factory::new(
+        crate::builder::evaluation(FunctionItems, &Off),
+        Off,
+    ));
+    let mut frame = FileBuffers::from(Store::<false>::default());
+    let bank = &mut frame.scratch.answers;
+    let file = ScalarCell(CellKind::File, 0_u64.into());
+    for i in 0..256_usize {
+        let id = words.intern_word(format!("other/{i}").as_bytes().into());
+        let local = ScalarCell(CellKind::Symbol, u64::from(u32::from(id)).into());
+        let found = compare
+            .evaluate_dynamic_pattern(Function::StartsWith, file, local, bank, &mut words)
+            .expect("local prefix");
+        assert_eq!(PredicateOutcome::from(found), Fails);
+    }
+    let peak = bank.dynamic_local.capacity();
+    let mut base = words.dictionaries.layer(&FrozenDictionary::default());
+    let id = words
+        .dictionaries
+        .intern(&mut base, b"target/".as_slice().into());
+    words.dict = words.dictionaries.layer(&words.dictionaries.freeze(base));
+    let shared = ScalarCell(CellKind::Symbol, u64::from(u32::from(id)).into());
+    let found = compare
+        .evaluate_dynamic_pattern(Function::StartsWith, file, shared, bank, &mut words)
+        .expect("new base prefix");
+    assert_eq!(PredicateOutcome::from(found), Holds);
+    assert!(bank.dynamic_local.is_empty());
+    frame.ended();
+    let retained = frame.scratch.answers.dynamic_local.capacity();
+    assert!(
+        retained < peak,
+        "empty cache retained {retained} of {peak} slots"
+    );
+    assert_eq!(frame.scratch.answers.dynamic_base.len(), 1);
+}
+
+#[test]
 fn a_full_local_pattern_cache_retains_the_new_key_without_rebinding() {
     let dictionaries = ryo_symbols::factory::new(Off);
     let mut words = DynamicTestWords {
