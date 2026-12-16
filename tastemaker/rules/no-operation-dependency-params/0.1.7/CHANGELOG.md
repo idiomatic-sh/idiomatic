@@ -2,6 +2,8 @@
 
 Recognize a reader constructed from an unbound worker and a shared slice. Require a direct borrow of the chosen field and the supplied slice. Keep reporting substitutions and operations on an already bound reader.
 
+Allow an observer and slice to be borrowed from a worker that retains a caller-selected policy. Verify its generic associated type and reject a family implemented by the reader itself, a blanket implementation, or an unresolved alias.
+
 ## 0.1.6
 
 Identify local interfaces by receiver methods in interface.rs, including shared loans through aliases and generic bounds. Follow directly retained state records when parameters use a different label. Exclude unrelated imports and shadowing generic parameters.

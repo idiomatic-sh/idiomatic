@@ -317,7 +317,31 @@ let worker-unit = select ty,kit,state from two-types where first-kind="path-type
 let non-unit = select l.ty as ty from worker-unit as l join children as r on l.state=r.parent;
 let units = antijoin(left=worker-unit,right=non-unit,left-on=["ty"],right-on=["ty"]);
 let idle-workers = select l.ty as ty,r.target as kit from units as l join paths as r on l.kit=r.ty;
-let slice-inputs = select l.id as id,l.impl as impl,l.slot as slot,l.name as name,l.buffer as buffer,r.kit as kit from input-pairs as l join idle-workers as r on l.worker=r.ty where starts_with(l.buffer,"slice:");
+let unit-slices = select l.id as id,l.impl as impl,l.slot as slot,l.name as name,l.buffer as buffer,r.kit as kit from input-pairs as l join idle-workers as r on l.worker=r.ty where starts_with(l.buffer,"slice:");
+let policy-families = select t.owner as owner from trait-items as t join generic-lists as g on t.id=g.owner;
+let family-traits = select f.owner as owner from policy-families as f join trait-ids as t on f.owner=t.id;
+let family-types = select t.ty as ty,t.owner as trait from selected as t join family-traits as f on t.owner=f.owner;
+let family-impls = select i.impl as impl,t.trait as trait from trait-paths as i join family-types as t on i.ty=t.ty;
+let family-targets = select i.impl as impl,i.trait as trait,s.ty as ty from family-impls as i join right-sides as s on i.impl=s.impl;
+let role-records = select t.ty as ty,t.owner as role from selected as t join records as r on t.owner=r.id;
+let family-services = select t.impl as impl,t.trait as trait,r.role as role from family-targets as t join role-records as r on t.ty=r.ty;
+let uncertain-families = antijoin(left=family-impls,right=family-services,left-on=["impl"],right-on=["impl"]);
+let concrete-families = antijoin(left=family-types,right=uncertain-families,left-on=["trait"],right-on=["trait"]);
+let optional-modifiers = select t.parent as bound from "syntax-child" as t join tree as r on t.child=r.id where r.text="?";
+let required-bounds = antijoin(left=bounds,right=optional-modifiers,left-on=["bound"],right-on=["bound"]);
+let policy-restrictions = select b.subject as subject,p.ty as ty from required-bounds as b join paths as p on b.bound=p.owner;
+let family-bounds = select b.subject as subject,t.trait as trait from policy-restrictions as b join concrete-families as t on b.ty=t.ty;
+let family-parameters = select s.owner as owner,s.name as name,b.trait as trait from subjects as s join family-bounds as b on s.subject=b.subject;
+let role-targets = select s.impl as impl,r.role as role from right-sides as s join role-records as r on s.ty=r.ty;
+let family-owners = select p.owner as owner,p.name as name,p.trait as trait,t.role as role from family-parameters as p join role-targets as t on p.owner=t.impl;
+let policy-parameters = antijoin(left=family-owners,right=family-services,left-on=["trait","role"],right-on=["trait","role"]);
+let declared-policies = select p.owner as owner,p.name as name from policy-parameters as p join generics as g on p.owner=g.owner and p.name=g.name;
+let policy-args = select l.ty as ty,r.target as name,r.ty as arg from two-types as l join paths as r on l.state=r.ty where l.first-kind="path-type" and l.second-kind="path-type";
+let plain-policies = antijoin(left=policy-args,right=arg-lists,left-on=["arg"],right-on=["ty"]);
+let policy-workers = select w.ty as ty,w.kit as kit,p.name as name from owned-pairs as w join plain-policies as p on w.ty=p.ty where w.kit!=p.name;
+let policy-loans = select l.id as id,l.impl as impl,l.slot as slot,l.name as name,l.buffer as buffer,r.kit as kit,r.name as policy from input-pairs as l join policy-workers as r on l.worker=r.ty where starts_with(l.buffer,"slice:");
+let policy-slices = select l.id as id,l.impl as impl,l.slot as slot,l.name as name,l.buffer as buffer,l.kit as kit from policy-loans as l join declared-policies as p on l.impl=p.owner and l.policy=p.name;
+let slice-inputs = union(left=unit-slices,right=policy-slices);
 let scratch-inputs = select l.id as id, l.impl as impl, l.slot as slot, l.name as name, l.buffer as buffer, r.kit as kit from input-pairs as l join owned-pairs as r on l.worker = r.ty where not glob_any(l.buffer,"slice:*");
 let worker-inputs = union(left=scratch-inputs,right=slice-inputs);
 let bound-types = select l.impl as impl, l.ty as ty, r.kit as kit, r.state as state from right-sides as l join two-types as r on l.ty = r.ty where r.first-kind = "ref-type" and r.second-kind = "ref-type";
@@ -1647,3 +1671,230 @@ impl<'a, I> From<(&'a BufferedService<I>, &'a [u8])> for BufferedService<&'a I, 
 }
 """
 then.findings = [{ path = "src/service.rs", line = 13 }, { path = "src/service.rs", line = 18 }, { path = "src/service.rs", line = 23 }, { path = "src/service.rs", line = 28 }]
+
+[[scenarios]]
+id = "reader-with-selected-policy"
+scenario = "A policy configured on the worker can stay behind while its observer and the caller's exact slice are lent to a reader."
+given.files.'src/service.rs' = '''
+trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LookupService<I, State> { clock: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<I, P>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where P: SortServicePort {
+    fn from((worker, columns): (&'a LookupService<I, P>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows: columns }
+    }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "reader-policy-unconstrained"
+scenario = "An unconstrained state might already be a bound reader."
+given.files.'src/service.rs' = '''
+trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LookupService<I, State> { clock: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<I, P>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where P: Clone {
+    fn from((worker, columns): (&'a LookupService<I, P>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows: columns }
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "reader-policy-other"
+scenario = "A bound on some other parameter does not designate the selected policy."
+given.files.'src/service.rs' = '''
+trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LookupService<I, State> { clock: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<I, P>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where C: SortServicePort {
+    fn from((worker, columns): (&'a LookupService<I, P>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows: columns }
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "reader-policy-replacement"
+scenario = "Substituting another slice is still a violation."
+given.files.'src/service.rs' = '''
+trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LookupService<I, State> { clock: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<I, P>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where P: SortServicePort {
+    fn from((worker, columns): (&'a LookupService<I, P>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows: &[] }
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "reader-policy-stored"
+scenario = "A stored container of choices is not a single policy."
+given.files.'src/service.rs' = '''
+trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LookupService<I, State> { clock: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<I, Vec<P>>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where P: SortServicePort {
+    fn from((worker, columns): (&'a LookupService<I, Vec<P>>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows: columns }
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "reader-policy-qualified"
+scenario = "A qualified concrete type is not the declared parameter."
+given.files.'src/service.rs' = '''
+trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LookupService<I, State> { clock: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<I, crate::P>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where P: SortServicePort {
+    fn from((worker, columns): (&'a LookupService<I, crate::P>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows: columns }
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "reader-policy-same"
+scenario = "The observer cannot also occupy the policy slot."
+given.files.'src/service.rs' = '''
+trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LookupService<I, State> { clock: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<P, P>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where P: SortServicePort {
+    fn from((worker, columns): (&'a LookupService<P, P>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows: columns }
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "reader-policy-reader"
+scenario = "A reader cannot serve as its own policy."
+given.files.'src/service.rs' = '''
+impl<'s,I,C> SortServicePort for LookupService<&'s I,&'s [C]> { type Reader<'a> = () where Self: 'a; } trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LookupService<I, State> { clock: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<I, P>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where P: SortServicePort {
+    fn from((worker, columns): (&'a LookupService<I, P>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows: columns }
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "reader-policy-optional"
+scenario = "A relaxed trait bound does not establish a configured policy."
+given.files.'src/service.rs' = '''
+trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LookupService<I, State> { clock: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<I, P>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where P: ?SortServicePort {
+    fn from((worker, columns): (&'a LookupService<I, P>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows: columns }
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "reader-policy-blanket"
+scenario = "A blanket implementation could select an already bound reader."
+given.files.'src/service.rs' = '''
+impl<X> SortServicePort for X { type Reader<'a> = () where Self: 'a; } trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LookupService<I, State> { clock: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<I, P>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where P: SortServicePort {
+    fn from((worker, columns): (&'a LookupService<I, P>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows: columns }
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "reader-policy-alias"
+scenario = "A type alias must not disguise a bound reader."
+given.files.'src/service.rs' = '''
+type Bound<'a, I, C> = LookupService<&'a I, &'a [C]>; impl<'s,I,C> SortServicePort for Bound<'s,I,C> { type Reader<'a> = () where Self: 'a; } trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LookupService<I, State> { clock: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<I, P>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where P: SortServicePort {
+    fn from((worker, columns): (&'a LookupService<I, P>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows: columns }
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "reader-policy-wrong-field"
+scenario = "A different field on the same worker cannot supply the observer."
+given.files.'src/service.rs' = '''
+trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LookupService<I, State> { clock: I, other: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<I, P>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where P: SortServicePort {
+    fn from((worker, columns): (&'a LookupService<I, P>, &'a [C])) -> Self {
+        Self { clock: &worker.other, rows: columns }
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "reader-with-concrete-policy"
+scenario = "The policy family may be implemented on an independent concrete writer."
+given.files.'src/service.rs' = '''
+trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LocalWriter;
+impl SortServicePort for LocalWriter { type Reader<'a> = &'a u8; }
+struct LookupService<I, State> { clock: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<I, P>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where P: SortServicePort {
+    fn from((worker, columns): (&'a LookupService<I, P>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows: columns }
+    }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "reader-policy-imported"
+scenario = "An imported blanket implementation could select an already bound reader."
+given.files.'src/service.rs' = '''
+use crate::service::SortServicePort as Family; impl<X> Family for X { type Reader<'a> = () where Self: 'a; } trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LookupService<I, State> { clock: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<I, P>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where P: SortServicePort {
+    fn from((worker, columns): (&'a LookupService<I, P>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows: columns }
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "reader-policy-qualified-blanket"
+scenario = "A qualified blanket implementation could select an already bound reader."
+given.files.'src/service.rs' = '''
+impl<X> crate::service::SortServicePort for X { type Reader<'a> = () where Self: 'a; } trait SortServicePort { type Reader<'a> where Self: 'a; }
+struct LookupService<I, State> { clock: I, rows: State }
+impl<'a, I, P, C> From<(&'a LookupService<I, P>, &'a [C])> for LookupService<&'a I, &'a [C]>
+where P: SortServicePort {
+    fn from((worker, columns): (&'a LookupService<I, P>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows: columns }
+    }
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 5 }]

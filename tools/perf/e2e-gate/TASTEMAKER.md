@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 1 | 14 |
-| [Asset bugs](#asset-bugs) | 124 | 20 |
+| [Asset bugs](#asset-bugs) | 125 | 21 |
 | [Asset updates](#asset-updates) | 4 | 10 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -41,6 +41,8 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [ ] **Projection handles receive contradictory placement advice** · In a temporary Operators copy, following interface-shape's advice to move the associated-type contract to types.rs cleared one finding but introduced six from domain-operations, role-definition, hollow-types and transparent-types. Keep the contract in interface.rs while resolving the disagreement.
+- [x] **Configured slice readers were classified as dependencies** · [Operation parameters 0.1.7](../../../tastemaker/rules/no-operation-dependency-params/0.1.7/rule.toml) now checks the configured policy family, retained observer and original slice on a same-worker loan. Fifteen cases cover valid and adversarial declarations. The syntax check cannot resolve macro-generated implementations.
 - [x] **Worker and session share one generic implementation** · Verified with TM 0.1.9. The selected associated type, conversion and port implementation must match the ordered observer and resource borrows. Reversed, extra, mismatched and unchecked cases fail. A second port retains its own obligation. Operators gains one verified contract without changing the worker.
 - [x] **Borrowed slice readers were classified as operations** · [Operation parameters 0.1.7](../../../tastemaker/rules/no-operation-dependency-params/0.1.7/rule.toml) recognizes a conversion from a worker with explicit unit state to a reader that borrows the same field and the supplied slice. Native scenarios reject a substituted slice, a previously bound reader, unspecified state and a port supplied per call. Verified on the published TM 0.1.9 binary.
 - [x] **Borrowed implementations escaped factory ownership** · Open PR [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126). [Construction 0.3.12](../../../tastemaker/rules/role-construction-at-root/0.3.12/rule.toml) follows references and parentheses to the implementing type, stopping before its generic arguments. In Operators the check now reaches the [internal frame selection](https://github.com/idiomatic-sh/idiomatic/blob/37d6aed0b/projects/ryo/crates/kernel/operators/src/run/service.rs#L543).
