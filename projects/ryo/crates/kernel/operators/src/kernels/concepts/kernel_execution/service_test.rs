@@ -8,7 +8,9 @@ use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PlanInput;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::interface::RunServicePort;
 use crate::run::types::TestFrame;
 use crate::run::types::{NodeTable, TableHandle, WriterSlot};
@@ -66,8 +68,11 @@ fn only_the_prepared_worker_publishes_its_rows() {
     let mut missing = projection(&[&[42]]);
     let ready_slots = [const { OnceCell::new() }; 2];
     let mut first = evaluation(&mut ready, &ready_slots);
-    let _slot = first.buffers.store.ensure_output_slot(
+    let _slot = <Store as WriterStoreServicePort>::Session::from((
+        &mut first.buffers.store,
         &mut first.buffers.scratch,
+    ))
+    .ensure_output_slot(
         WriterSlot::Output(first.node),
         &first.program.as_ref()[first.node].shape,
     );
@@ -151,8 +156,11 @@ fn prepare_output<'a, 'r>(
     assert!(frame.frame_slots.iter().all(|slot| slot.get().is_none()));
     assert_eq!(frame.rows_in, 0_u64.into());
     frame.node = owner;
-    let _slot = frame.buffers.store.ensure_output_slot(
+    let _slot = <Store as WriterStoreServicePort>::Session::from((
+        &mut frame.buffers.store,
         &mut frame.buffers.scratch,
+    ))
+    .ensure_output_slot(
         WriterSlot::Output(owner),
         &frame.program.as_ref()[owner].shape,
     );

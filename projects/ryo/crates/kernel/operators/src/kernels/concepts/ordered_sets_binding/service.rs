@@ -31,7 +31,9 @@ use crate::operator_catalog::types::OrderedMatchArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    PreparedOutput, WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::concepts::writers::interface::WritersServicePort;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments;
@@ -242,16 +244,16 @@ where
                     return Err(OperatorFault::ShapeMismatch);
                 };
                 let result = {
-                    let prepared = run
-                        .buffers
-                        .store
-                        .prepared_shape(&run.buffers.scratch, run.node)?;
-                    let mut out = W::Writer::from((
-                        &self.policy.writers,
+                    let PreparedOutput {
+                        store,
+                        shape: prepared,
+                    } = <S as WriterStoreServicePort>::Session::from((
                         &mut run.buffers.store,
-                        prepared,
-                        0.into(),
-                    ));
+                        &mut run.buffers.scratch,
+                    ))
+                    .prepared_shape(run.node)?;
+                    let mut out =
+                        W::Writer::from((&self.policy.writers, store, prepared, 0.into()));
                     let outcome = B::Pair::from((
                         self.policy.paired.pair_policy(),
                         left,
@@ -285,16 +287,15 @@ where
             return Err(OperatorFault::ShapeMismatch);
         };
         let result = {
-            let prepared = run
-                .buffers
-                .store
-                .prepared_shape(&run.buffers.scratch, run.node)?;
-            let mut out = W::Writer::from((
-                &self.policy.writers,
+            let PreparedOutput {
+                store,
+                shape: prepared,
+            } = <S as WriterStoreServicePort>::Session::from((
                 &mut run.buffers.store,
-                prepared,
-                0.into(),
-            ));
+                &mut run.buffers.scratch,
+            ))
+            .prepared_shape(run.node)?;
+            let mut out = W::Writer::from((&self.policy.writers, store, prepared, 0.into()));
             let outcome =
                 B::Pair::from((self.policy.paired.pair_policy(), left, right, [], &mut out))
                     .write_ordered_match(
@@ -317,10 +318,11 @@ where
             let BoundOperation::Rows(rows) = &step.as_ref().data else {
                 return Err(OperatorFault::Unbound);
             };
-            let mut out =
-                run.buffers
-                    .store
-                    .writer(&mut run.buffers.scratch, run.node, rows.len().into())?;
+            let mut out = <S as WriterStoreServicePort>::Session::from((
+                &mut run.buffers.store,
+                &mut run.buffers.scratch,
+            ))
+            .writer(run.node, rows.len().into())?;
             O::Rows::from((worker.output_policy(), &mut out)).write_rows(rows);
             out.finish()
         };
@@ -341,16 +343,15 @@ where
             return Err(OperatorFault::Unbound);
         };
         let result = {
-            let prepared = run
-                .buffers
-                .store
-                .prepared_shape(&run.buffers.scratch, run.node)?;
-            let mut out = W::Writer::from((
-                &self.policy.writers,
+            let PreparedOutput {
+                store,
+                shape: prepared,
+            } = <S as WriterStoreServicePort>::Session::from((
                 &mut run.buffers.store,
-                prepared,
-                0.into(),
-            ));
+                &mut run.buffers.scratch,
+            ))
+            .prepared_shape(run.node)?;
+            let mut out = W::Writer::from((&self.policy.writers, store, prepared, 0.into()));
             let outcome = {
                 let mut pair =
                     B::Pair::from((self.policy.paired.pair_policy(), left, right, [], &mut out));
@@ -402,16 +403,15 @@ where
         } else {
             Vec::new()
         };
-        let prepared = run
-            .buffers
-            .store
-            .prepared_shape(&run.buffers.scratch, run.node)?;
-        let mut out = W::Writer::from((
-            &self.policy.writers,
+        let PreparedOutput {
+            store,
+            shape: prepared,
+        } = <S as WriterStoreServicePort>::Session::from((
             &mut run.buffers.store,
-            prepared,
-            0.into(),
-        ));
+            &mut run.buffers.scratch,
+        ))
+        .prepared_shape(run.node)?;
+        let mut out = W::Writer::from((&self.policy.writers, store, prepared, 0.into()));
         let answer = B::Pair::from((self.policy.paired.pair_policy(), left, right, [], &mut out))
             .antijoin(
                 arguments,

@@ -4,7 +4,9 @@ use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::TestFrame;
 use crate::run::types::WriterSlot;
@@ -130,11 +132,11 @@ fn check(service: &impl KernelsServicePort<Store>) {
     assert_eq!(refused.answer, Err(OperatorFault::NotRun));
     assert!(matches!(refused.output, NodeTable::Absent));
     let output = &Index::index(work.plan.as_ref(), work.node).shape;
-    let _slot = buffers.store.ensure_output_slot(
+    let _slot = <Store as WriterStoreServicePort>::Session::from((
+        &mut buffers.store,
         &mut buffers.scratch,
-        WriterSlot::Output(work.node),
-        output,
-    );
+    ))
+    .ensure_output_slot(WriterSlot::Output(work.node), output);
     let ready = KernelRun {
         program: &work.plan,
         node: work.node,

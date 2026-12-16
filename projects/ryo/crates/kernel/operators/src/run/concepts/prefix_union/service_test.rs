@@ -1,11 +1,12 @@
 //! Unit tests for `run::concepts::prefix_union::service` prescreening and short-circuiting.
 use super::interface::{
-    PrefixExtentServicePort as _, PrefixUnionServicePort, PrefixUnionWriterServicePort,
+    PrefixExtentServicePort as _, PrefixUnionServicePort, PrefixUnionWriterServicePort as _,
 };
 use super::types::{UnionMaterialize, UnionState};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort as _;
@@ -30,8 +31,7 @@ use crate::run::types::NodeTable;
 use crate::run::types::PrefixPassInput;
 use crate::run::types::TextCarriage;
 use crate::run::types::TraversalFieldWords;
-use crate::run::types::WorkerStorage;
-use crate::test_tables::{Store, TestTable};
+use crate::test_tables::Store;
 use crate::test_worker::Context;
 use instrumentation::Off;
 use instrumentation::recording::{Recorder, Snapshot};
@@ -44,14 +44,14 @@ use ryo_tree::tree_read::types::Presence;
 
 fn writer<'a, W, R>(
     owner: &'a W,
-    store: &'a mut Store,
+    frame: &'a mut FileBuffers<Store>,
     resources: &'a mut R,
 ) -> W::Writer<'a, Store, R>
 where
     W: PrefixUnionServicePort,
     R: FileResourcesServicePort,
 {
-    W::Writer::from((owner, store, resources))
+    W::Writer::from((owner, FrameLoan::from(frame), resources))
 }
 
 #[test]
@@ -183,30 +183,17 @@ fn check_materialization(
         file: 0.into(),
     };
     let worker = work.worker.frame_mut();
-    check_writer(
-        &mut writer(service, &mut worker.store, &mut work.context),
-        &mut worker.scratch,
-        &ctx,
-        &HitColumns {
-            tree: input.tree,
-            kind_words: &[],
-            field_words: &[],
-            text_kinds: &[],
-        },
-    );
-}
-
-fn check_writer(
-    service: &mut impl PrefixUnionWriterServicePort<Store>,
-    buffers: &mut WorkerStorage<TestTable, Shape>,
-    ctx: &UnionMaterialize<'_>,
-    columns: &HitColumns<'_>,
-) {
+    let columns = HitColumns {
+        tree: input.tree,
+        kind_words: &[],
+        field_words: &[],
+        text_kinds: &[],
+    };
     assert!(matches!(
-        service.materialize_union(ctx, buffers, columns),
+        writer(service, worker, &mut work.context).materialize_union(&ctx, &columns),
         Ok(PrefixResolution::Fallback)
     ));
-    let scratch = buffers.prefix.get_or_insert_default().as_mut();
+    let scratch = worker.scratch.prefix.get_or_insert_default().as_mut();
     scratch.evaluated_fingerprint = ctx.program.as_ref().prefix.fingerprint;
     scratch.states = vec![
         MatcherFileState {
@@ -217,7 +204,7 @@ fn check_writer(
         2
     ];
     assert!(matches!(
-        service.materialize_union(ctx, buffers, columns),
+        writer(service, worker, &mut work.context).materialize_union(&ctx, &columns),
         Ok(PrefixResolution::Ready(NodeTable::Empty))
     ));
 }
@@ -289,7 +276,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
             )]),
             dedup: PrefixDedup::None,
         }];
-        writer(&owner, &mut worker.store, context).materialize_union(
+        writer(&owner, worker, context).materialize_union(
             &UnionMaterialize {
                 program: &work.plan,
                 node: work.node,
@@ -297,7 +284,6 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
                 extent: NativeExtent::Own,
                 file: 0.into(),
             },
-            &mut worker.scratch,
             &columns,
         )
     };
@@ -403,8 +389,8 @@ fn hits_own_text_uses_the_active_file_dictionary_for_the_union_cell() {
         crate::run::concepts::row_groups::factory::new(Off),
     );
     let owner = super::factory::new(Off, patterns, tables);
-    let result = writer(&owner, &mut worker.store, &mut work.context)
-        .materialize_union(&ctx, &mut worker.scratch, &columns)
+    let result = writer(&owner, worker, &mut work.context)
+        .materialize_union(&ctx, &columns)
         .unwrap();
     let PrefixResolution::Ready(NodeTable::Materialized(table)) = result else {
         panic!("expected the matched token's spelling")
@@ -528,8 +514,8 @@ fn overlapping_all_kind_branches_emit_one_row_per_distinct_position() {
         crate::run::concepts::row_groups::factory::new(Off),
     );
     let owner = super::factory::new(Off, patterns, tables);
-    let result = writer(&owner, &mut worker.store, &mut work.context)
-        .materialize_union(&ctx, &mut worker.scratch, &columns)
+    let result = writer(&owner, worker, &mut work.context)
+        .materialize_union(&ctx, &columns)
         .expect("valid union");
     let PrefixResolution::Ready(NodeTable::Materialized(table)) = result else {
         panic!("the overlapping branches have three distinct hits");

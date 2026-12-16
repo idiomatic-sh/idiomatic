@@ -11,7 +11,9 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::prepare::types::{BoundNode, StepScope};
 use crate::prepare::types_test as prepared;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::interface::RunServicePort;
 use crate::run::types::TestFrame;
 use crate::run::types::WriterSlot;
@@ -314,11 +316,11 @@ where
 {
     let node = &work.plan.as_ref().nodes[NodeAddress::from(work.node).0];
     let TestFrame { driver, buffers } = work.worker.split_frame();
-    let _slot = buffers.store.ensure_output_slot(
+    let _slot = <Store as WriterStoreServicePort>::Session::from((
+        &mut buffers.store,
         &mut buffers.scratch,
-        WriterSlot::Output(work.node),
-        &node.shape,
-    );
+    ))
+    .ensure_output_slot(WriterSlot::Output(work.node), &node.shape);
     Evaluation {
         driver,
         program: &work.plan,

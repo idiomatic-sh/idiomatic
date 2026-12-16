@@ -47,7 +47,9 @@ use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{FaultRisk, InputNumber, InputSet, LogicalNode, RowFailure};
 use crate::prepare::types_test as prepared;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::TestFrame;
 use crate::run::types::{FileBuffers, NodeTable};
@@ -485,11 +487,11 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
             let expected = if count == 2 {
                 OperatorFault::NotRun
             } else {
-                let _slot = buffers.store.ensure_output_slot(
+                let _slot = <Store as WriterStoreServicePort>::Session::from((
+                    &mut buffers.store,
                     &mut buffers.scratch,
-                    WriterSlot::Output(work.node),
-                    &bound.shape,
-                );
+                ))
+                .ensure_output_slot(WriterSlot::Output(work.node), &bound.shape);
                 shape_fault.clone()
             };
             let left = work.input.tables[0].clone();
@@ -582,11 +584,11 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
         &Err(OperatorFault::NotRun),
     );
     assert!(matches!(frame.output, NodeTable::Absent));
-    let _slot = frame.buffers.store.ensure_output_slot(
+    let _slot = <Store as WriterStoreServicePort>::Session::from((
+        &mut frame.buffers.store,
         &mut frame.buffers.scratch,
-        WriterSlot::Output(frame.node),
-        &shape,
-    );
+    ))
+    .ensure_output_slot(WriterSlot::Output(frame.node), &shape);
     check(worker.execution(&mut frame), step, &Ok(()));
     let NodeTable::Materialized(TableHandle::Owned(result)) = frame.output else {
         panic!("the projection must own its prepared output")

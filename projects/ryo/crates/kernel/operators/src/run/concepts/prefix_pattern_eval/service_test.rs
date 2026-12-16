@@ -6,6 +6,7 @@ use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prefix::types::{
@@ -28,6 +29,7 @@ use crate::run::concepts::prefix_union::types::UnionMaterialize;
 use crate::run::concepts::{prefix_match, prefix_materialize, prefix_union, row_groups};
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::Recording;
+use crate::run::types::FileBuffers;
 use crate::run::types::NativeExtent;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use instrumentation::Off;
@@ -99,7 +101,7 @@ fn build_parent_child_pattern() -> TreePattern {
 
 fn union_writer<'a, W, S, R>(
     owner: &'a W,
-    store: &'a mut S,
+    frame: &'a mut FileBuffers<S>,
     resources: &'a mut R,
 ) -> W::Writer<'a, S, R>
 where
@@ -107,7 +109,7 @@ where
     R: FileResourcesServicePort,
     S: WorkerTablesServicePort,
 {
-    W::Writer::from((owner, store, resources))
+    W::Writer::from((owner, FrameLoan::from(frame), resources))
 }
 
 #[test]
@@ -532,11 +534,7 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
         file: 0.into(),
     };
     assert!(matches!(
-        union_writer(&unions, &mut buffers.store, &mut work.context).materialize_union(
-            &ctx,
-            &mut buffers.scratch,
-            &columns
-        ),
+        union_writer(&unions, buffers, &mut work.context).materialize_union(&ctx, &columns),
         Err(OperatorFault::WrongBinding)
     ));
     let restored = buffers.scratch.prefix.as_ref().unwrap();

@@ -1,6 +1,7 @@
 //! Operations that combine matching syntax alternatives.
 use super::types::{UnionMaterialize, UnionState};
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixResolution;
 use crate::prepare::concepts::prefix::types::{
@@ -8,7 +9,7 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::prefix_pattern_eval::types::PatternState;
-use crate::run::types::{NativeExtent, NodeTable, PrefixPassInput, WorkerStorage};
+use crate::run::types::{NativeExtent, NodeTable, PrefixPassInput};
 use crate::steps::types::RelationInput;
 use instrumentation::Instruments;
 use ryo_table::table::types::Count;
@@ -28,9 +29,9 @@ pub trait PrefixUnionServicePort {
     /// Propagate settled branch outcomes to their active unions.
     fn prescreen_union_matchers(&self, program: &SyntaxPrefixProgram, outcomes: UnionState<'_>);
 
-    /// Select a writer bound to this file's dictionary and table store.
+    /// Select a writer bound to this file's dictionary and worker frame.
     type Writer<'a, S, R>: PrefixUnionWriterServicePort<S>
-        + From<(&'a Self, &'a mut S, &'a mut R)>
+        + From<(&'a Self, FrameLoan<'a, S>, &'a mut R)>
         + 'a
     where
         Self: 'a,
@@ -60,7 +61,6 @@ pub trait PrefixUnionWriterServicePort<S: Tables> {
     fn materialize_union(
         &mut self,
         ctx: &UnionMaterialize<'_>,
-        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &HitColumns<'_>,
     ) -> Result<PrefixResolution<NodeTable<S::Table>>, OperatorFault>;
 }

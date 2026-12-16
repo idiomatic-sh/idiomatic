@@ -13,7 +13,9 @@ use crate::operands::types::NullKeyPolicy;
 
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::types::{NodeTable, TableHandle, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
@@ -108,11 +110,11 @@ fn check<'scope, 'r>(
     assert_eq!(service.frame().rows_in, 3_u64.into());
     service.frame().node = owner;
     let active = service.frame();
-    let slot = active.buffers.store.ensure_output_slot(
+    let slot = <Store as WriterStoreServicePort>::Session::from((
+        &mut active.buffers.store,
         &mut active.buffers.scratch,
-        WriterSlot::Output(owner),
-        &node.shape,
-    );
+    ))
+    .ensure_output_slot(WriterSlot::Output(owner), &node.shape);
     assert_eq!(active.buffers.scratch.prepared.get(&owner), Some(&slot));
     assert_eq!(
         service.finish_select_readers(select, args, &readers, [None; 2], [KeyReach::EveryPiece; 2]),

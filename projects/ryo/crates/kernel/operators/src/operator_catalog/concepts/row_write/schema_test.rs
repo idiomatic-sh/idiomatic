@@ -32,6 +32,25 @@ fn concatenation_keeps_the_schema_and_values_aligned() {
     assert_eq!(row.values.map(u64::from).collect::<Vec<_>>(), [7, 1, 11]);
 }
 
+#[test]
+fn consuming_a_partial_projection_resumes_at_the_first_unread_field() {
+    let left = ProjectedRow {
+        kinds: [CellKind::Node, CellKind::Number].into_iter(),
+        values: [CellWord::from(9), 2.into()].into_iter(),
+    };
+    let right = ProjectedRow {
+        kinds: [CellKind::Number, CellKind::Flag].into_iter(),
+        values: [CellWord::from(3), 1.into()].into_iter(),
+    };
+    let mut joined = ProjectedRow::from((left, right));
+    assert_eq!(joined.values.next(), Some(9.into()));
+    assert_eq!(joined.values.len(), 3);
+    let digits = joined
+        .values
+        .fold(0_u64, |acc, word| acc * 10 + u64::from(word));
+    assert_eq!(digits, 231);
+}
+
 fn malformed()
 -> ProjectedRow<impl ExactSizeIterator<Item = CellKind>, impl ExactSizeIterator<Item = CellWord>> {
     ProjectedRow {

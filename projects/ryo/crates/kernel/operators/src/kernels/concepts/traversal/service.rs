@@ -20,7 +20,9 @@ use crate::operator_catalog::types::SubtreeClassArguments;
 use crate::operator_catalog::types::WorklistArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use instrumentation::Instruments;
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as _,
@@ -108,10 +110,11 @@ where
         let run = self.frame;
         let shapes = &node.source_shapes;
         let result = {
-            let mut out =
-                run.buffers
-                    .store
-                    .writer(&mut run.buffers.scratch, run.node, input.rows())?;
+            let mut out = <S as WriterStoreServicePort>::Session::from((
+                &mut run.buffers.store,
+                &mut run.buffers.scratch,
+            ))
+            .writer(run.node, input.rows())?;
             if let Some([edges, nodes, leaves]) = rest {
                 T::Pair::from((
                     worker.pair_policy(),
@@ -144,11 +147,11 @@ where
             || {
                 let shapes = &node.source_shapes;
                 let result = {
-                    let mut out = run.buffers.store.writer(
+                    let mut out = <S as WriterStoreServicePort>::Session::from((
+                        &mut run.buffers.store,
                         &mut run.buffers.scratch,
-                        run.node,
-                        roots.rows(),
-                    )?;
+                    ))
+                    .writer(run.node, roots.rows())?;
                     let columns = T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
                     T::Ordered::from((columns, &mut run.buffers.scratch.ordered_walk))
                         .ordered()
@@ -183,10 +186,11 @@ where
             return Err(OperatorFault::MissingInput);
         };
         let result = {
-            let mut out =
-                run.buffers
-                    .store
-                    .writer(&mut run.buffers.scratch, run.node, roots.rows())?;
+            let mut out = <S as WriterStoreServicePort>::Session::from((
+                &mut run.buffers.store,
+                &mut run.buffers.scratch,
+            ))
+            .writer(run.node, roots.rows())?;
             let queue = &mut run.buffers.scratch.worklist;
             let columns = T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
             <T::Worklist as WorklistKernelServicePort>::Session::from((

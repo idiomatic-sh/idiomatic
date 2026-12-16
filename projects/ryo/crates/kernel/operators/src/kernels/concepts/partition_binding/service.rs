@@ -9,7 +9,9 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::constants::SHARED_PROBE_MAX_DRIVER_ROWS;
 
 use crate::prepare::types::{Consumers, PartitionTarget, PreparedProgram};
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::types::FrameSlot;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase};
 use crate::steps::schema::NodeAddress;
@@ -183,14 +185,11 @@ impl<I: Instruments, S: Tables> PartitionFilterServicePort<S>
                 .source_shapes
                 .get(usize::from(entry.keyed_source))
                 .ok_or(OperatorFault::MissingInput)?;
-            let selected = buffers.store.gather_keys_ordered(
+            let selected = <S as WriterStoreServicePort>::Session::from((
+                &mut buffers.store,
                 &mut buffers.scratch,
-                shape,
-                source,
-                entry.keyed_col,
-                keys,
-                policy,
-            )?;
+            ))
+            .gather_keys_ordered(shape, source, entry.keyed_col, keys, policy)?;
             selected_rows = usize::from(buffers.store.read(&selected).rows());
             if selected_rows == 0 {
                 buffers.store.release(selected);

@@ -14,7 +14,9 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::types::{FileBuffers, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
@@ -88,13 +90,11 @@ impl<
         let [left_shape, _] = node.source_shapes.as_slice() else {
             return Err(OperatorFault::MissingInput);
         };
-        let left = self.buffers.store.gather_keys(
+        let left = <S as WriterStoreServicePort>::Session::from((
+            &mut self.buffers.store,
             &mut self.buffers.scratch,
-            left_shape,
-            whole,
-            column,
-            keys,
-        )?;
+        ))
+        .gather_keys(left_shape, whole, column, keys)?;
         if usize::from(self.buffers.store.read(&left).rows()) == 0 {
             self.buffers.count_run(id);
             return Ok(AntiPhase::Unwind {
@@ -117,16 +117,12 @@ impl<
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::empty_table_of)).into(),
             || {
-                Ok(self
-                    .buffers
-                    .store
-                    .temporary_writer(
-                        &mut self.buffers.scratch,
-                        WriterSlot::Output(id),
-                        shape,
-                        0.into(),
-                    )?
-                    .finish())
+                Ok(<S as WriterStoreServicePort>::Session::from((
+                    &mut self.buffers.store,
+                    &mut self.buffers.scratch,
+                ))
+                .temporary_writer(WriterSlot::Output(id), shape, 0.into())?
+                .finish())
             },
         )
     }
@@ -173,27 +169,24 @@ impl<
         ) else {
             return Err(OperatorFault::ShapeMismatch);
         };
-        let left = self.buffers.store.gather_keys(
+        let left = <S as WriterStoreServicePort>::Session::from((
+            &mut self.buffers.store,
             &mut self.buffers.scratch,
-            left_shape,
-            lhs,
-            column,
-            keys.clone(),
-        )?;
-        let result = match self.buffers.store.gather_keys(
+        ))
+        .gather_keys(left_shape, lhs, column, keys.clone())?;
+        let result = match <S as WriterStoreServicePort>::Session::from((
+            &mut self.buffers.store,
             &mut self.buffers.scratch,
-            right_shape,
-            rhs,
-            right_column,
-            keys,
-        ) {
+        ))
+        .gather_keys(right_shape, rhs, right_column, keys)
+        {
             Ok(right) => {
                 let state = &mut self.buffers.scratch;
-                let slot = self.buffers.store.ensure_output_slot(
-                    state,
-                    WriterSlot::Output(id),
-                    &node.shape,
-                );
+                let slot = <S as WriterStoreServicePort>::Session::from((
+                    &mut self.buffers.store,
+                    &mut *state,
+                ))
+                .ensure_output_slot(WriterSlot::Output(id), &node.shape);
                 let combined = state
                     .prepared_shapes
                     .get(slot.0)
@@ -254,12 +247,11 @@ impl<
             let left_read = self.buffers.store.read(left);
             let rows = left_read.rows();
             rows_in = u64::try_from(usize::from(rows)).unwrap_or(u64::MAX);
-            let mut writer = self.buffers.store.temporary_writer(
+            let mut writer = <S as WriterStoreServicePort>::Session::from((
+                &mut self.buffers.store,
                 &mut self.buffers.scratch,
-                WriterSlot::Output(id),
-                &node.shape,
-                rows,
-            )?;
+            ))
+            .temporary_writer(WriterSlot::Output(id), &node.shape, rows)?;
             let outcome =
                 O::Pair::from((self.owner.pair_policy(), &left_read, right, [], &mut writer))
                     .antijoin(

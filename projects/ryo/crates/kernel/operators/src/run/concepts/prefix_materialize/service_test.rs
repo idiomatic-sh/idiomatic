@@ -3,8 +3,7 @@
 use super::types::{KindPositions, MatchSource, PendingMatcher, WriteSpec};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -19,12 +18,10 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::prefix_materialize::interface::{
     PrefixMaterializeServicePort, PrefixWriterServicePort,
 };
 use crate::run::concepts::prefix_materialize::types::HitColumns;
-use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::Calls;
@@ -32,7 +29,6 @@ use crate::run::service_test::Recording;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::run::types::TextCarriage;
-use crate::run::types::WorkerStorage;
 use crate::run::types::{NativeExtent, TraversalFieldWords};
 use crate::steps::types::PlanNodeId;
 use crate::test_dispatch;
@@ -46,26 +42,23 @@ use std::borrow::Cow;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellWord, Position};
-use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText, FileColumns, Presence};
 use std::collections::BTreeMap;
-use std::ptr;
 use std::sync::atomic::Ordering;
 
 fn writer<'a, W, R>(
     owner: &'a W,
-    store: &'a mut Store,
+    frame: &'a mut FileBuffers<Store>,
     resources: &'a mut R,
 ) -> W::Writer<'a, Store, R>
 where
     W: PrefixMaterializeServicePort,
     R: FileResourcesServicePort,
 {
-    W::Writer::from((owner, store, resources))
+    W::Writer::from((owner, FrameLoan::from(frame), resources))
 }
 
 #[test]
@@ -176,12 +169,7 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
     let positions = [1.into(), 2.into()];
     let mut write = |context: &mut Context<_>| {
         let buffers = work.worker.frame_mut();
-        writer(&owner, &mut buffers.store, context).write_hit_tuples(
-            &mut buffers.scratch,
-            &columns,
-            &spec,
-            &positions,
-        )
+        writer(&owner, buffers, context).write_hit_tuples(&columns, &spec, &positions)
     };
     assert!(matches!(
         write(&mut work.context),
@@ -245,13 +233,9 @@ fn check(service: &impl PrefixMaterializeServicePort<Kit = Recorder>) {
     assert_eq!(buffers.store.pooled_tables(), 0);
     let projection =
         "ryo_operators::operator_catalog::collections::operators::project::item::project";
-    assert_eq!(
-        writer(service, &mut buffers.store, &mut work.context).operation_observer(),
-        &Calls(projection, 0)
-    );
+    assert_eq!(service.observer(), &Calls(projection, 0));
     let projected = check_writer(
-        &mut writer(service, &mut buffers.store, &mut work.context),
-        &mut buffers.scratch,
+        &mut writer(service, buffers, &mut work.context),
         work.input.tree(),
         work.node,
     );
@@ -262,19 +246,15 @@ fn check(service: &impl PrefixMaterializeServicePort<Kit = Recorder>) {
     };
     assert_eq!(u64::from(projected), u64::from(u32::from(id)));
     check_deduplication(
-        &mut writer(service, &mut buffers.store, &mut work.context),
-        &mut buffers.scratch,
+        &mut writer(service, buffers, &mut work.context),
         work.node,
+        &[vec![4], vec![2], vec![3], vec![1]],
     );
-    assert_eq!(
-        writer(service, &mut buffers.store, &mut work.context).operation_observer(),
-        &Calls(projection, 2)
-    );
+    assert_eq!(service.observer(), &Calls(projection, 2));
 }
 
 fn check_writer(
     service: &mut impl PrefixWriterServicePort<Store>,
-    scratch: &mut WorkerStorage<TestTable, Shape>,
     tree: &FileColumns,
     node: PlanNodeId,
 ) -> CellWord {
@@ -308,7 +288,6 @@ fn check_writer(
             },
             spec.extent,
             initial,
-            scratch,
             &columns
         ),
         Ok(PrefixResolution::Fallback)
@@ -320,11 +299,10 @@ fn check_writer(
             PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Text),
             &[1.into()],
             &columns,
-            &mut scratch.spelling,
         )
         .unwrap();
     let Ok(NodeTable::Materialized(distinct)) =
-        service.write_hit_tuples(scratch, &columns, &spec, &[1.into(), 1.into()])
+        service.write_hit_tuples(&columns, &spec, &[1.into(), 1.into()])
     else {
         panic!("expected the distinct projection of two identical hits")
     };
@@ -333,7 +311,6 @@ fn check_writer(
         service.materialize_prefix(
             &PreparedProgram::default(),
             node,
-            scratch,
             MatchSource {
                 file: spec.file,
                 extent: spec.extent,
@@ -349,8 +326,8 @@ fn check_writer(
 /// The union finisher also calls deduplication directly on a prebuilt source table.
 fn check_deduplication(
     service: &mut impl PrefixWriterServicePort<Store>,
-    scratch: &mut WorkerStorage<TestTable, Shape>,
     node: PlanNodeId,
+    expected: &[Vec<u64>],
 ) {
     let spec = WriteSpec {
         program: &SyntaxPrefixProgram::default(),
@@ -364,14 +341,16 @@ fn check_deduplication(
         extent: NativeExtent::Own,
         file: 0.into(),
     };
-    let raw = TestTable::from_rows(spec.shape, &[&[2], &[1], &[2]]);
-    assert_eq!(raw.rows_as_words(), [vec![2], vec![1], vec![2]]);
-    let Ok(NodeTable::Materialized(distinct)) =
-        service.deduplicate_table(scratch, &spec, raw, 3.into())
+    let raw = TestTable::from_rows(spec.shape, &[&[4], &[2], &[4], &[3], &[1]]);
+    assert_eq!(
+        raw.rows_as_words(),
+        [vec![4], vec![2], vec![4], vec![3], vec![1]]
+    );
+    let Ok(NodeTable::Materialized(distinct)) = service.deduplicate_table(&spec, raw, 5.into())
     else {
-        panic!("expected a distinct hit for each position")
+        panic!("expected materialized rows from the selected projection")
     };
-    assert_eq!(distinct.rows_as_words(), [vec![2], vec![1]]);
+    assert_eq!(distinct.rows_as_words(), expected);
 }
 
 #[test]
@@ -381,11 +360,11 @@ fn bound_prefix_writer_retains_the_observer_and_distinct_policy() {
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
     let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
     for (choice, expected) in [
-        (Projection::All, &[0_u32, 1, 3, 4][..]),
-        (Projection::FirstTwo, &[0_u32, 1][..]),
+        (Projection::All, &[vec![4], vec![2], vec![3], vec![1]][..]),
+        (Projection::FirstTwo, &[vec![4], vec![2]][..]),
     ] {
         let kit = Recorder::default();
-        let mut store = Store::<false>::default();
+        let mut frame = FileBuffers::from(Store::<false>::default());
         let mut file = Context {
             dictionaries: ryo_symbols::factory::new(Off),
             rendered: BTreeMap::new(),
@@ -394,31 +373,18 @@ fn bound_prefix_writer_retains_the_observer_and_distinct_policy() {
         };
         let (groups, calls) = grouping::traced(choice);
         let worker = super::factory::new(kit.clone(), pass.clone(), patterns.clone(), groups);
-        let bound = writer(&worker, &mut store, &mut file);
-        check_projection(&bound, worker.observer(), expected);
+        let point =
+            "ryo_operators::operator_catalog::collections::operators::project::item::project";
+        assert_eq!(&kit, &Calls(point, 0));
+        check_deduplication(
+            &mut writer(&worker, &mut frame, &mut file),
+            0.into(),
+            expected,
+        );
+        assert_eq!(&kit, &Calls(point, 1));
+        assert_eq!(calls.projections.load(Ordering::Relaxed), 1);
         assert_eq!(calls.first_rows.load(Ordering::Relaxed), 1);
     }
-}
-fn check_projection(
-    writer: &(impl GroupWorkerServicePort + ObservationServicePort<Kit = Recorder>),
-    kit: &Recorder,
-    expected: &[u32],
-) {
-    assert!(ptr::eq(writer.operation_observer(), kit));
-    let shape = test_dispatch::numeric_shape(1);
-    let table = TestTable::from_rows(&shape, &[&[4], &[2], &[4], &[3], &[1]]);
-    let reader = table.reader();
-    let mut output = Vec::new();
-    let selected = grouping::project_keys(writer.row_groups(), &[reader.column(0.into())])
-        .first_rows(
-            &mut DistinctRows::default(),
-            (0_u32..5).map(Into::into),
-            &mut output,
-        );
-    assert_eq!(
-        selected.iter().copied().map(u32::from).collect::<Vec<_>>(),
-        expected
-    );
 }
 
 #[test]
@@ -522,8 +488,8 @@ fn refusing_projection_releases_the_source_and_unpublished_destination() {
         file: 0.into(),
     };
     let raw = TestTable::from_rows(spec.shape, &[&[3], &[3]]);
-    let fault = writer(&worker, &mut buffers.store, &mut file)
-        .deduplicate_table(&mut buffers.scratch, &spec, raw, 2.into())
+    let fault = writer(&worker, &mut buffers, &mut file)
+        .deduplicate_table(&spec, raw, 2.into())
         .err();
     assert_eq!(fault, Some(OperatorFault::WrongBinding));
     assert_eq!(calls.projections.load(Ordering::Relaxed), 1);

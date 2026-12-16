@@ -3,6 +3,7 @@ use super::types::{MatchSource, PendingMatcher, WriteSpec};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -29,8 +30,9 @@ use crate::run::concepts::prefix_pattern_eval::interface::{
 use crate::run::concepts::prefix_pattern_eval::types::{AnchorBudget, PatternState};
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::AggregateCount;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
-use crate::run::types::WorkerStorage;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::types::{
     NativeExtent, NodeTable, PrefixPassInput, SourceSpelling, TextCarriage, WriterSlot,
 };
@@ -109,7 +111,7 @@ impl<
 {
     type Kit = I;
     fn observer(&self) -> &I {
-        &self.instruments
+        self.operation_observer()
     }
     type Writer<'a, S, R>
         = PrefixWriterService<'a, I, Self, S, R>
@@ -119,53 +121,53 @@ impl<
         R: FileResourcesServicePort + 'a;
 }
 
-impl<'a, I: Instruments, A: PrefixMaterializeServicePort<Kit = I>, S, R>
-    From<(&'a A, &'a mut S, &'a mut R)> for PrefixWriterService<'a, I, A, S, R>
+impl<'a, I: Instruments, A: PrefixMaterializeServicePort<Kit = I>, S: Tables, R>
+    From<(&'a A, FrameLoan<'a, S>, &'a mut R)> for PrefixWriterService<'a, I, A, S, R>
 {
-    fn from((owner, store, resources): (&'a A, &'a mut S, &'a mut R)) -> Self {
-        Self::new(owner.observer(), owner, store, resources)
+    fn from((owner, frame, resources): (&'a A, FrameLoan<'a, S>, &'a mut R)) -> Self {
+        Self::new(owner.observer(), owner, frame, resources)
     }
 }
 
 /// A worker loan scoped to a single file dictionary and table store.
-pub(super) struct PrefixWriterService<'a, I, A, S, R> {
+pub(super) struct PrefixWriterService<'a, I, A, S: Tables, R> {
     /// Observer already selected for the request.
     instruments: &'a I,
     /// Projection, grouping and pattern policies chosen together by the worker.
     owner: &'a A,
-    /// Table store borrowed from the running worker.
-    store: &'a mut S,
+    /// Store and scratch borrowed from the running worker.
+    frame: FrameLoan<'a, S>,
     /// Open file and its dictionary.
     resources: &'a mut R,
 }
-impl<'a, I: Instruments, A, S, R> PrefixWriterService<'a, I, A, S, R> {
+impl<'a, I: Instruments, A, S: Tables, R> PrefixWriterService<'a, I, A, S, R> {
     /// Bind the caller's store without taking any retained allocations.
     pub(super) const fn new(
         instruments: &'a I,
         owner: &'a A,
-        store: &'a mut S,
+        frame: FrameLoan<'a, S>,
         resources: &'a mut R,
     ) -> Self {
         Self {
             instruments,
             owner,
-            store,
+            frame,
             resources,
         }
     }
 }
-impl<I: Instruments, A, S, R> ObservationServicePort for PrefixWriterService<'_, I, A, S, R> {
+impl<I: Instruments, M, P, G> ObservationServicePort for PrefixMaterializeService<I, M, P, G> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
-        self.instruments
+        &self.instruments
     }
 }
-impl<I, M, P, G: RowGroupsServicePort, S, R> GroupWorkerServicePort
-    for PrefixWriterService<'_, I, PrefixMaterializeService<I, M, P, G>, S, R>
+impl<I, M, P, G: RowGroupsServicePort> GroupWorkerServicePort
+    for PrefixMaterializeService<I, M, P, G>
 {
     type Groups = G;
-    fn row_groups(&self) -> &Self::Groups {
-        &self.owner.groups
+    fn row_groups(&self) -> &G {
+        &self.groups
     }
 }
 impl<
@@ -203,12 +205,15 @@ impl<
         col: PrefixOutCol,
         tuple: &[Position],
         columns: &HitColumns<'a>,
-        spelling: &'a mut SourceSpelling,
     ) -> Result<CellWord, OperatorFault> {
-        match self
-            .owner
-            .decode_hit(spec, col, tuple, columns, self.resources.source(), spelling)?
-        {
+        match self.owner.decode_hit(
+            spec,
+            col,
+            tuple,
+            columns,
+            self.resources.source(),
+            &mut self.frame.0.scratch.spelling,
+        )? {
             ProjectedWord::Ready(word) => Ok(word),
             ProjectedWord::Text(text) => {
                 Ok(u64::from(u32::from(self.resources.intern_word(text))).into())
@@ -221,7 +226,6 @@ impl<
         matcher: PendingMatcher<'_>,
         extent: NativeExtent,
         mut state: MatcherFileState,
-        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &HitColumns<'_>,
     ) -> Result<PrefixResolution<MatcherFileState>, OperatorFault> {
         let PendingMatcher {
@@ -241,22 +245,11 @@ impl<
                 field_words,
                 text_kinds: inputs.text_kinds,
             };
-            P::File::from((
-                &self.owner.patterns,
-                &mut PatternState::from(buffers.prefix.get_or_insert_default().as_mut()),
-            ))
-            .eval_pending_matcher(
-                program,
-                matcher_id,
-                &pass_in,
-                AnchorBudget::Unbounded,
-            )?;
+            let scratch = self.frame.0.scratch.prefix.get_or_insert_default().as_mut();
+            P::File::from((&self.owner.patterns, &mut PatternState::from(&mut *scratch)))
+                .eval_pending_matcher(program, matcher_id, &pass_in, AnchorBudget::Unbounded)?;
             let mid = usize::try_from(matcher_id.0).unwrap_or(usize::MAX);
-            let Some(&resolved) = buffers
-                .prefix
-                .as_deref()
-                .and_then(|scratch| scratch.states.get(mid))
-            else {
+            let Some(&resolved) = scratch.states.get(mid) else {
                 return Ok(PrefixResolution::Fallback);
             };
             state = resolved;
@@ -267,7 +260,6 @@ impl<
     /// Deduplicate `raw_table` into `spec.node`'s output writer and release `raw_table`.
     fn deduplicate_table(
         &mut self,
-        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         spec: &WriteSpec<'_>,
         raw_table: S::Table,
         room: RowCount,
@@ -276,29 +268,27 @@ impl<
             .map(|idx| u32::try_from(idx).map(ColumnNumber::from))
             .collect::<Result<_, _>>()
             .map_err(|_ovf| OperatorFault::ShapeMismatch)?;
-        let mut dedup_out = self.store.temporary_writer(
-            buffers,
-            WriterSlot::Output(spec.node),
-            spec.shape,
-            room,
-        )?;
+        let frame = &mut *self.frame.0;
+        let mut dedup_out =
+            <S as WriterStoreServicePort>::Session::from((&mut frame.store, &mut frame.scratch))
+                .temporary_writer(WriterSlot::Output(spec.node), spec.shape, room)?;
         let dedup_res = {
-            let state = &mut *buffers;
-            let reader = self.store.read(&raw_table);
-            G::Projection::from((&*self, &reader, &mut dedup_out)).project(
+            let state = &mut frame.scratch;
+            let reader = frame.store.read(&raw_table);
+            G::Projection::from((self.owner, &reader, &mut dedup_out)).project(
                 &selected,
                 &mut state.projected,
                 &mut state.numbers,
             )
         };
-        self.store.release(raw_table);
+        frame.store.release(raw_table);
         let dedup_table = dedup_out.finish();
         if let Err(fault) = dedup_res {
-            self.store.release(dedup_table);
+            frame.store.release(dedup_table);
             return Err(fault);
         }
-        if usize::from(self.store.read(&dedup_table).rows()) == 0 {
-            self.store.release(dedup_table);
+        if usize::from(frame.store.read(&dedup_table).rows()) == 0 {
+            frame.store.release(dedup_table);
             return Ok(NodeTable::Empty);
         }
         Ok(NodeTable::Materialized(dedup_table))
@@ -306,7 +296,6 @@ impl<
     /// Write packed hit tuples (`stride` positions per row) into a new `S::Table`, optionally deduplicating.
     fn write_hit_tuples(
         &mut self,
-        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &HitColumns<'_>,
         spec: &WriteSpec<'_>,
         positions: &[Position],
@@ -329,9 +318,11 @@ impl<
                 } else {
                     WriterSlot::Output(spec.node)
                 };
-                let mut out =
-                    self.store
-                        .temporary_writer(buffers, slot, spec.shape, row_count.into())?;
+                let mut out = <S as WriterStoreServicePort>::Session::from((
+                    &mut self.frame.0.store,
+                    &mut self.frame.0.scratch,
+                ))
+                .temporary_writer(slot, spec.shape, row_count.into())?;
                 let mut fields: Vec<_> =
                     std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
                         .take(spec.output.len())
@@ -344,8 +335,7 @@ impl<
                             continue;
                         }
                         for (field, &col) in fields.iter_mut().zip(spec.output) {
-                            let word =
-                                self.project_hit(spec, col, tuple, inputs, &mut buffers.spelling)?;
+                            let word = self.project_hit(spec, col, tuple, inputs)?;
                             field.push(word);
                         }
                     }
@@ -359,11 +349,11 @@ impl<
                 }
                 let raw_table = out.finish();
                 if let Err(fault) = written {
-                    self.store.release(raw_table);
+                    self.frame.0.store.release(raw_table);
                     return Err(fault);
                 }
                 if needs_dedup {
-                    return self.deduplicate_table(buffers, spec, raw_table, row_count.into());
+                    return self.deduplicate_table(spec, raw_table, row_count.into());
                 }
                 Ok(NodeTable::Materialized(raw_table))
             },
@@ -374,7 +364,6 @@ impl<
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
-        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         source: MatchSource<'_>,
     ) -> Result<PrefixResolution<NodeTable<S::Table>>, OperatorFault> {
         let MatchSource {
@@ -406,7 +395,6 @@ impl<
             },
             extent,
             initial,
-            buffers,
             inputs,
         )?
         else {
@@ -428,23 +416,18 @@ impl<
             | (MatcherEvalStatus::HitsWhole, NativeExtent::Whole) => {
                 let start = usize::try_from(state.hit_start.0).unwrap_or(0);
                 let end = usize::try_from(state.hit_end.0).unwrap_or(0);
-                let hit_positions = std::mem::take(
-                    &mut buffers
-                        .prefix
-                        .get_or_insert_default()
-                        .as_mut()
-                        .hit_positions,
-                );
+                let scratch = self.frame.0.scratch.prefix.get_or_insert_default();
+                let hit_positions = std::mem::take(&mut scratch.hit_positions);
                 let result = self.write_hit_tuples(
-                    buffers,
                     inputs,
                     &spec,
                     hit_positions.get(start..end).unwrap_or_default(),
                 );
-                buffers
+                self.frame
+                    .0
+                    .scratch
                     .prefix
                     .get_or_insert_default()
-                    .as_mut()
                     .hit_positions = hit_positions;
                 Ok(PrefixResolution::Ready(result?))
             }
@@ -457,7 +440,7 @@ impl<
                 if positions.0.is_empty() {
                     return Ok(PrefixResolution::Ready(NodeTable::Empty));
                 }
-                self.write_hit_tuples(buffers, inputs, &spec, &positions.0)
+                self.write_hit_tuples(inputs, &spec, &positions.0)
                     .map(PrefixResolution::Ready)
             }
             (

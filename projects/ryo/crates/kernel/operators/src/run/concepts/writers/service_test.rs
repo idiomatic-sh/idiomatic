@@ -7,7 +7,9 @@ use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
 use crate::run::concepts::worker_output::types::WrittenTable;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::types::{NodeTable, PreparedShapeId, TableHandle, WorkerStorage, WriterSlot};
 use crate::test_dispatch;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
@@ -45,23 +47,22 @@ fn allocates_temporary_and_empty_tables() {
         name: String::from("id").into(),
         kind: CellKind::Node,
     }]);
-    let mut writer = buffers
-        .store
-        .temporary_writer(
-            &mut buffers.scratch,
-            WriterSlot::Output(0.into()),
-            &shape,
-            1.into(),
-        )
-        .expect("temporary writer");
+    let mut writer = <Store as WriterStoreServicePort>::Session::from((
+        &mut buffers.store,
+        &mut buffers.scratch,
+    ))
+    .temporary_writer(WriterSlot::Output(0.into()), &shape, 1.into())
+    .expect("temporary writer");
     TableWriteServicePort::row(&mut writer, &[42.into()]);
     let table = writer.finish();
     assert_eq!(table.rows_as_words(), vec![vec![42]]);
 
-    let empty = buffers
-        .store
-        .empty_source(&mut buffers.scratch, 0.into(), &shape)
-        .expect("empty source");
+    let empty = <Store as WriterStoreServicePort>::Session::from((
+        &mut buffers.store,
+        &mut buffers.scratch,
+    ))
+    .empty_source(0.into(), &shape)
+    .expect("empty source");
     assert_eq!(usize::from(empty.rows()), 0);
 }
 
@@ -84,19 +85,18 @@ fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
     ]);
     for idx in 0_u32..32_u32 {
         let shape = if idx % 2 == 0 { &shape_a } else { &shape_b };
-        let _w = buffers
-            .store
-            .temporary_writer(
-                &mut buffers.scratch,
-                WriterSlot::Output(idx.into()),
-                shape,
-                0.into(),
-            )
-            .expect("output writer");
-        let _s = buffers
-            .store
-            .temporary_writer(&mut buffers.scratch, WriterSlot::Source, shape, 0.into())
-            .expect("source writer");
+        let _w = <Store as WriterStoreServicePort>::Session::from((
+            &mut buffers.store,
+            &mut buffers.scratch,
+        ))
+        .temporary_writer(WriterSlot::Output(idx.into()), shape, 0.into())
+        .expect("output writer");
+        let _s = <Store as WriterStoreServicePort>::Session::from((
+            &mut buffers.store,
+            &mut buffers.scratch,
+        ))
+        .temporary_writer(WriterSlot::Source, shape, 0.into())
+        .expect("source writer");
     }
     assert_eq!(
         buffers.scratch.prepared_shapes.len(),
@@ -211,31 +211,41 @@ fn prepared_outputs_require_a_slot_and_reuse_it_for_gathered_keys() {
     check_store(&mut direct.store, &mut direct.scratch);
 }
 
-fn check_store(
-    store: &mut impl WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
-    scratch: &mut WorkerStorage<TestTable, Shape>,
-) {
+fn check_store<S>(store: &mut S, scratch: &mut WorkerStorage<TestTable, Shape>)
+where
+    S: WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
+{
     let shape = test_dispatch::numeric_shape(2);
     let node = 2.into();
     assert!(matches!(
-        store.writer(scratch, node, 1.into()),
+        S::Session::from((&mut *store, &mut *scratch)).writer(node, 1.into()),
         Err(OperatorFault::NotRun)
     ));
     assert_eq!(
-        store.prepared_shape(scratch, node),
+        S::Session::from((&mut *store, &mut *scratch))
+            .prepared_shape(node)
+            .map(|output| output.shape),
         Err(OperatorFault::NotRun)
     );
-    let slot = store.ensure_output_slot(scratch, WriterSlot::Output(node), &shape);
+    let selected = std::ptr::from_ref(&*store);
+    let mut session = S::Session::from((&mut *store, &mut *scratch));
+    let slot = session.ensure_output_slot(WriterSlot::Output(node), &shape);
     assert_eq!(slot, PreparedShapeId(0));
     assert_eq!(
-        store.ensure_output_slot(scratch, WriterSlot::Source, &shape),
+        session.ensure_output_slot(WriterSlot::Source, &shape),
         PreparedShapeId(0)
     );
-    assert_eq!(
-        store.prepared_shape(scratch, node).unwrap().as_ref(),
-        shape.as_ref()
-    );
-    let mut writer = store.writer(scratch, node, 5.into()).unwrap();
+    let output = session.prepared_shape(node).unwrap();
+    assert!(std::ptr::eq(selected, output.store));
+    assert_eq!(output.shape.as_ref(), shape.as_ref());
+    let cached = std::ptr::from_ref(output.shape);
+    assert!(std::ptr::eq(
+        cached,
+        std::ptr::from_ref(&scratch.prepared_shapes[0])
+    ));
+    let mut writer = S::Session::from((&mut *store, &mut *scratch))
+        .writer(node, 5.into())
+        .unwrap();
     // Distinct payloads expose reordering inside one key. Key 6 is not requested.
     TableWriteServicePort::row(&mut writer, &[11.into(), 8.into()]);
     TableWriteServicePort::row(&mut writer, &[12.into(), 4.into()]);
@@ -251,53 +261,44 @@ fn check_store(
     check_store_publication(store, scratch, &shape);
 }
 
-fn check_gathered_rows(
-    store: &mut impl WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
+fn check_gathered_rows<S>(
+    store: &mut S,
     scratch: &mut WorkerStorage<TestTable, Shape>,
     shape: &Shape,
     source: &TestTable,
-) {
+) where
+    S: WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
+{
     let reader = store.read(source);
     let probe = TestTable::from_rows(shape, &[&[0, 8], &[0, 4], &[0, 9], &[0, 8], &[0, u64::MAX]]);
     let column = 1.into();
-    let grouped = store.each_key(&probe, column);
-    assert_eq!(
-        store
-            .gather_keys(scratch, shape, &reader, column, grouped)
-            .unwrap()
-            .rows_as_words(),
-        [[12, 4], [11, 8], [14, 8], [15, u64::MAX]]
-    );
-    let kept = store.each_key(&probe, column);
-    assert_eq!(
-        store
-            .gather_keys_ordered(
-                scratch,
-                shape,
-                &reader,
-                column,
-                kept,
-                NullKeyPolicy::KeepNull
-            )
-            .unwrap()
-            .rows_as_words(),
-        [[11, 8], [12, 4], [14, 8], [15, u64::MAX]]
-    );
-    let filtered = store.each_key(&probe, column);
-    assert_eq!(
-        store
-            .gather_keys_ordered(
-                scratch,
-                shape,
-                &reader,
-                column,
-                filtered,
-                NullKeyPolicy::SkipNull
-            )
-            .unwrap()
-            .rows_as_words(),
-        [[11, 8], [12, 4], [14, 8]]
-    );
+    {
+        let grouped = store.each_key(&probe, column);
+        let kept = store.each_key(&probe, column);
+        let filtered = store.each_key(&probe, column);
+        let mut session = S::Session::from((&mut *store, &mut *scratch));
+        assert_eq!(
+            session
+                .gather_keys(shape, &reader, column, grouped)
+                .unwrap()
+                .rows_as_words(),
+            [[12, 4], [11, 8], [14, 8], [15, u64::MAX]]
+        );
+        assert_eq!(
+            session
+                .gather_keys_ordered(shape, &reader, column, kept, NullKeyPolicy::KeepNull)
+                .unwrap()
+                .rows_as_words(),
+            [[11, 8], [12, 4], [14, 8], [15, u64::MAX]]
+        );
+        assert_eq!(
+            session
+                .gather_keys_ordered(shape, &reader, column, filtered, NullKeyPolicy::SkipNull)
+                .unwrap()
+                .rows_as_words(),
+            [[11, 8], [12, 4], [14, 8]]
+        );
+    }
 
     // A stale source slot must refuse both gather paths, even after successful reads.
     // Only the source lookup is stale. The node still points at its prepared shape.
@@ -308,19 +309,18 @@ fn check_gathered_rows(
     let prior = PORTS.replace(Some(Vec::new()));
     let stale = store.each_key(&probe, column);
     assert!(matches!(
-        store.gather_keys(scratch, shape, &reader, column, stale),
+        S::Session::from((&mut *store, &mut *scratch)).gather_keys(shape, &reader, column, stale),
         Err(OperatorFault::NotRun)
     ));
     assert_eq!(scratch.temporaries.len(), retained);
     let ordered = store.each_key(&probe, column);
     assert!(matches!(
-        store.gather_keys_ordered(
-            scratch,
+        S::Session::from((&mut *store, &mut *scratch)).gather_keys_ordered(
             shape,
             &reader,
             column,
             ordered,
-            NullKeyPolicy::KeepNull,
+            NullKeyPolicy::KeepNull
         ),
         Err(OperatorFault::NotRun)
     ));
@@ -329,17 +329,21 @@ fn check_gathered_rows(
     *scratch.shape_index.get_mut(shape.as_ref()).unwrap() = valid;
 }
 
-fn check_store_publication(
-    store: &mut impl WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
+fn check_store_publication<S>(
+    store: &mut S,
     scratch: &mut WorkerStorage<TestTable, Shape>,
     shape: &Shape,
-) {
+) where
+    S: WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
+{
     let node = 2.into();
     // Seed the only recyclable buffer so the failed writer's allocation is identifiable.
     let seed = TestTable::from_rows(shape, &[]);
     let recycled = Arc::as_ptr(seed.as_ref()).addr();
     store.release(seed);
-    let mut failed = store.writer(scratch, node, 1.into()).unwrap();
+    let mut failed = S::Session::from((&mut *store, &mut *scratch))
+        .writer(node, 1.into())
+        .unwrap();
     TableWriteServicePort::row(&mut failed, &[93.into(), 8.into()]);
     let prior = PORTS.replace(Some(Vec::new()));
     assert_eq!(
@@ -349,7 +353,9 @@ fn check_store_publication(
         Err(OperatorFault::DuplicateOrder)
     );
     assert_eq!(PORTS.replace(prior).unwrap(), [PortCall::Release(recycled)]);
-    let mut retry = store.writer(scratch, node, 1.into()).unwrap();
+    let mut retry = S::Session::from((&mut *store, &mut *scratch))
+        .writer(node, 1.into())
+        .unwrap();
     TableWriteServicePort::row(&mut retry, &[17.into(), 4.into()]);
     let completed = store.finish_output(retry, Ok(())).unwrap();
     let NodeTable::Materialized(TableHandle::Owned(published)) =
@@ -359,8 +365,8 @@ fn check_store_publication(
     };
     assert_eq!(Arc::as_ptr(published.as_ref()).addr(), recycled);
     assert_eq!(published.rows_as_words(), [[17, 4]]);
-    let temp = store
-        .temporary_writer(scratch, WriterSlot::Source, shape, 0.into())
+    let temp = S::Session::from((&mut *store, &mut *scratch))
+        .temporary_writer(WriterSlot::Source, shape, 0.into())
         .unwrap();
     let unused = temp.finish();
     let address = Arc::as_ptr(unused.as_ref()).addr();
@@ -374,7 +380,9 @@ fn check_store_publication(
         PORTS.replace(before_publish).unwrap(),
         [PortCall::Read(address), PortCall::Release(address)]
     );
-    let empty = store.empty_source(scratch, node, shape).unwrap();
+    let empty = S::Session::from((&mut *store, &mut *scratch))
+        .empty_source(node, shape)
+        .unwrap();
     assert_eq!(usize::from(empty.rows()), 0);
     assert_eq!(usize::from(empty.width()), 2);
     assert_eq!(scratch.temporaries.len(), 1);
@@ -384,19 +392,25 @@ fn check_store_publication(
     let stale = 3.into();
     assert_eq!(scratch.prepared.insert(stale, PreparedShapeId(1)), None);
     assert_eq!(
-        store.prepared_shape(scratch, stale),
+        S::Session::from((&mut *store, &mut *scratch))
+            .prepared_shape(stale)
+            .map(|output| output.shape),
         Err(OperatorFault::NotRun)
     );
     assert!(matches!(
-        store.writer(scratch, stale, 1.into()),
+        S::Session::from((&mut *store, &mut *scratch)).writer(stale, 1.into()),
         Err(OperatorFault::NotRun)
     ));
     assert!(matches!(
-        store.temporary_writer(scratch, WriterSlot::Output(stale), shape, 1.into()),
+        S::Session::from((&mut *store, &mut *scratch)).temporary_writer(
+            WriterSlot::Output(stale),
+            shape,
+            1.into()
+        ),
         Err(OperatorFault::NotRun)
     ));
     assert!(matches!(
-        store.empty_source(scratch, stale, shape),
+        S::Session::from((&mut *store, &mut *scratch)).empty_source(stale, shape),
         Err(OperatorFault::NotRun)
     ));
     assert_eq!(scratch.temporaries.len(), 1);

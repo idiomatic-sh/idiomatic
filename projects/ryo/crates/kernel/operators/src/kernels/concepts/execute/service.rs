@@ -27,7 +27,9 @@ use crate::operator_catalog::types::{
 use crate::plan_inputs::interface::PlanInputsServicePort as _;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    PreparedOutput, WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::concepts::writers::interface::WritersServicePort as Writers;
 use crate::run::types::RunPhase;
 use crate::steps::schema::NodeAddress;
@@ -313,10 +315,11 @@ impl<
             return Err(OperatorFault::MissingInput);
         };
         let result = {
-            let mut out =
-                run.buffers
-                    .store
-                    .writer(&mut run.buffers.scratch, run.node, source.rows())?;
+            let mut out = <S as WriterStoreServicePort>::Session::from((
+                &mut run.buffers.store,
+                &mut run.buffers.scratch,
+            ))
+            .writer(run.node, source.rows())?;
             UnaryDispatch::<T::Worker, _, _, _>::from((
                 worker.policies().scans().single_source(),
                 source,
@@ -347,14 +350,18 @@ impl<
         let worker = self.execution.worker();
         let run = self.execution.frame();
         let result = {
-            let prepared = run
-                .buffers
-                .store
-                .prepared_shape(&run.buffers.scratch, run.node)?;
+            let PreparedOutput {
+                store,
+                shape: prepared,
+            } = <S as WriterStoreServicePort>::Session::from((
+                &mut run.buffers.store,
+                &mut run.buffers.scratch,
+            ))
+            .prepared_shape(run.node)?;
             let mut out =
                 <<T::Worker as WorkerPoliciesServicePort>::Writers as Writers>::Writer::from((
                     worker.policies().writers(),
-                    &mut run.buffers.store,
+                    store,
                     prepared,
                     0.into(),
                 ));
@@ -423,7 +430,7 @@ impl<
                         RowWriteServicePort::append(&mut writer, source.batches(), source.rows());
                         writer
                     } else {
-                        run.buffers.store.writer(state, run.node, source.rows())?
+                        <S as WriterStoreServicePort>::Session::from((&mut run.buffers.store, &mut *state)).writer(run.node, source.rows())?
                     };
                     UnaryDispatch::<T::Worker, _, _, _>::from((
                         worker.policies().scans().single_source(),

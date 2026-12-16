@@ -55,6 +55,10 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**Operators · [#1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · writer ownership.** A focused comparison against the same pre-rollout assets went from 464 to 442 Operators findings. Direct and union prefix execution borrow a single worker frame. Output writers retain the selected store and scratch for the session. Two grouping policies now assert the published rows. The partial projection test keeps the specialized iterator fold after Opus review. Its required callback still trips the parameter check.
+
+Local checks passed with 1,053 library, 22 allocation, 38 contract, six behavior and 44 documentation tests, all 44 expected compiler diagnostics, 3,820 replay audit checks, strict Clippy, documentation and Asymptote formatting. This is crate evidence only. The previous remote failure in downstream language code remains separate. Next address 276 contract findings and 112 construction findings, including the frame storage owner. No caller crates changed.
+
 **Operators · [#1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · contract follow-up.** The focused scan against the same assets moved from 467 to 464 findings. TM credited frame view, exclusive loan and observer. The factory preserves the caller's instrument type so the compiler can reject a different recorder type and the test can verify the supplied instance. Kernel literals now resolve against differently ordered dictionaries. Preparation tests cover independent recorders, byte regexes, topology and exact partition membership. Private publication and kernel obligations remain open. The public kernel contract was kept narrow.
 
 Local results were 1,052 unit tests, 22 allocation tests, 38 contracts, 6 behavior tests, 44 negative doctests with exact diagnostics, 3,820 replay checks, strict Clippy, rustdoc and Asymptote formatting. No downstream crates changed. Remote CI is separate.

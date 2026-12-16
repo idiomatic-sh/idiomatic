@@ -5,6 +5,7 @@ use super::types::{
     SpanEpochs,
 };
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -210,27 +211,6 @@ impl<I: Instruments, A, P, U, B> ObservationServicePort for PrefixService<I, A, 
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
-}
-
-/// Resolve `node`'s active per-file [`PrefixMatcherId`] when prefix evaluation is live and unsuspended.
-fn active_node_matcher<T, P>(
-    program: &PreparedProgram,
-    node: PlanNodeId,
-    buffers: &WorkerStorage<T, P>,
-) -> Option<PrefixMatcherId> {
-    let scratch = buffers.prefix.as_deref()?;
-    let prefix = &program.as_ref().prefix;
-    if scratch.suspended_depth.0 > 0 || scratch.evaluated_fingerprint != prefix.fingerprint {
-        return None;
-    }
-    let mid = prefix
-        .node_to_matcher
-        .get(NodeAddress::from(node).0)
-        .copied()??;
-    let state = scratch
-        .states
-        .get(usize::try_from(mid.0).unwrap_or(usize::MAX))?;
-    (state.epoch == scratch.file_epoch).then_some(mid)
 }
 
 impl<
@@ -495,6 +475,26 @@ impl<'a, I: Instruments, W, S: Tables, D, R> PrefixFileService<'a, I, W, S, D, R
             resources,
         }
     }
+    /// Resolve `node`'s active per-file [`PrefixMatcherId`] when prefix evaluation is live and unsuspended.
+    fn active_node_matcher(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+    ) -> Option<PrefixMatcherId> {
+        let scratch = self.buffers.scratch.prefix.as_deref()?;
+        let prefix = &program.as_ref().prefix;
+        if scratch.suspended_depth.0 > 0 || scratch.evaluated_fingerprint != prefix.fingerprint {
+            return None;
+        }
+        let mid = prefix
+            .node_to_matcher
+            .get(NodeAddress::from(node).0)
+            .copied()??;
+        let state = scratch
+            .states
+            .get(usize::try_from(mid.0).unwrap_or(usize::MAX))?;
+        (state.epoch == scratch.file_epoch).then_some(mid)
+    }
 }
 impl<'a, I: Instruments, W: ObservationServicePort<Kit = I>, S: Tables, D, R>
     From<(&'a W, &'a mut FileBuffers<S>, &'a D, &'a mut R)>
@@ -527,12 +527,12 @@ impl<
     type Table = S::Table;
     /// A speculative fault leaves the matcher pending for demand.
     fn probe_active_matcher(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence {
+        let Some(mid) = self.active_node_matcher(program, node) else {
+            return Presence::Absent;
+        };
         let buffers = &mut self.buffers.scratch;
         let inputs = self.inputs;
         let resources = &mut *self.resources;
-        let Some(mid) = active_node_matcher(program, node, buffers) else {
-            return Presence::Absent;
-        };
         let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
         let prefix = &program.as_ref().prefix;
         let Some(matcher) = prefix.matchers.get(idx) else {
@@ -668,6 +668,7 @@ impl<
                     TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
                 },
             };
+            let frame = FrameLoan::from(buffers);
             if let MatcherPlan::Union(branches) = &matcher.plan {
                 if matches!(
                     (entry.status, extent),
@@ -688,8 +689,8 @@ impl<
                     extent,
                     file,
                 };
-                return B::Writer::from((&self.owner.unions, &mut buffers.store, resources))
-                    .materialize_union(&ctx, &mut buffers.scratch, &columns);
+                return B::Writer::from((&self.owner.unions, frame, resources))
+                    .materialize_union(&ctx, &columns);
             }
             let source = MatchSource {
                 file,
@@ -697,12 +698,8 @@ impl<
                 columns,
                 initial: entry,
             };
-            U::Writer::from((&self.owner.tables, &mut buffers.store, resources)).materialize_prefix(
-                program,
-                node,
-                &mut buffers.scratch,
-                source,
-            )
+            U::Writer::from((&self.owner.tables, frame, resources))
+                .materialize_prefix(program, node, source)
         })();
         let outcome = match &answer {
             Ok(PrefixResolution::Fallback) => stringify!(Fallback),

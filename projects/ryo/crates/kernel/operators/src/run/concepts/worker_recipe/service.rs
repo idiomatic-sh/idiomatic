@@ -9,7 +9,9 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort;
 use crate::run::concepts::recipe_session::schema::{RecipeHandle, RecipeLookup};
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::types::{FileBuffers, NodeTable, Publication, WriterSlot};
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
@@ -87,7 +89,8 @@ impl<I: Instruments, S: Tables> RecipeSessionServicePort<S>
                 };
                 if found.is_some() {
                     let _slot =
-                        store.ensure_output_slot(state, WriterSlot::Output(id), &node.shape);
+                        <S as WriterStoreServicePort>::Session::from((&mut *store, &mut *state))
+                            .ensure_output_slot(WriterSlot::Output(id), &node.shape);
                 }
                 match found {
                     Some(step) => RecipeLookup::Hit(RecipeHandle(step)),
@@ -124,7 +127,9 @@ impl<I: Instruments, S: Tables> RecipeSessionServicePort<S>
                 };
                 let bound = Arc::new(step);
                 *slot = Some(Arc::clone(&bound));
-                let _slot = store.ensure_output_slot(state, WriterSlot::Output(id), &node.shape);
+                let _slot =
+                    <S as WriterStoreServicePort>::Session::from((&mut *store, &mut *state))
+                        .ensure_output_slot(WriterSlot::Output(id), &node.shape);
                 Ok(RecipeHandle(bound))
             },
         )

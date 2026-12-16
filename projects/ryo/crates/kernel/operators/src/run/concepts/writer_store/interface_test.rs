@@ -1,5 +1,5 @@
 //! Probe ordering and null handling must agree with the caller's join policy.
-use super::interface::WriterStoreServicePort as _;
+use super::interface::{WriterSessionServicePort as _, WriterStoreServicePort};
 use crate::operands::types::NullKeyPolicy;
 use crate::run::types::{FileBuffers, NodeTable, TableHandle};
 use crate::test_dispatch;
@@ -45,14 +45,14 @@ fn ordered_gather_restores_source_order_and_applies_the_null_policy() {
     let column = 0.into();
     let reader = store.read(&source);
     let keys = store.each_key(&probe, column);
-    let grouped = store
-        .gather_keys(&mut scratch, &shape, &reader, column, keys)
-        .unwrap();
+    let grouped =
+        <Store<true> as WriterStoreServicePort>::Session::from((&mut store, &mut scratch))
+            .gather_keys(&shape, &reader, column, keys)
+            .unwrap();
     assert_eq!(grouped.rows_as_words(), [[2], [4], [4], [u64::MAX]]);
     let ordered_keys = store.each_key(&probe, column);
-    let kept = store
+    let kept = <Store<true> as WriterStoreServicePort>::Session::from((&mut store, &mut scratch))
         .gather_keys_ordered(
-            &mut scratch,
             &shape,
             &reader,
             column,
@@ -62,15 +62,15 @@ fn ordered_gather_restores_source_order_and_applies_the_null_policy() {
         .unwrap();
     assert_eq!(kept.rows_as_words(), [[4], [u64::MAX], [2], [4]]);
     let skip_null_probe = store.each_key(&probe, column);
-    let skipped = store
-        .gather_keys_ordered(
-            &mut scratch,
-            &shape,
-            &reader,
-            column,
-            skip_null_probe,
-            NullKeyPolicy::SkipNull,
-        )
-        .unwrap();
+    let skipped =
+        <Store<true> as WriterStoreServicePort>::Session::from((&mut store, &mut scratch))
+            .gather_keys_ordered(
+                &shape,
+                &reader,
+                column,
+                skip_null_probe,
+                NullKeyPolicy::SkipNull,
+            )
+            .unwrap();
     assert_eq!(skipped.rows_as_words(), [[4], [2], [4]]);
 }

@@ -13,11 +13,13 @@ use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::TestFrame;
 use crate::run::types::{TableHandle, WriterSlot};
-use crate::test_tables::{TestTable, TestWriter};
+use crate::test_tables::{Store, TestTable, TestWriter};
 use crate::{
     operator_catalog::types::OperatorName, run::types::NodeTable, test_operations, test_worker,
 };
@@ -135,11 +137,11 @@ fn publishes_from_the_bound_physical_readers() {
         let kernels = crate::kernels::service_test::worker(ryo_symbols::factory::new(Off), Off);
         let TestFrame { driver, buffers } = work.worker.split_frame();
         let node = Index::index(work.plan.as_ref(), work.node);
-        let _slot = buffers.store.ensure_output_slot(
+        let _slot = <Store as WriterStoreServicePort>::Session::from((
+            &mut buffers.store,
             &mut buffers.scratch,
-            WriterSlot::Output(work.node),
-            &node.shape,
-        );
+        ))
+        .ensure_output_slot(WriterSlot::Output(work.node), &node.shape);
         let tables = work.input.tables.clone();
         let primary = tables[0].reader();
         let extras = if kind == OperatorName::Worklist {

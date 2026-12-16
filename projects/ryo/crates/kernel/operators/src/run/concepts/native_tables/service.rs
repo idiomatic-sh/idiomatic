@@ -11,7 +11,9 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::TreeForm;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::types::{FileBuffers, NativeExtent, TextCarriage, TraversalFieldWords};
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
@@ -353,12 +355,11 @@ where
         } = projection;
         let NativeWidth(width) = NativeWidth::try_from(projection)?;
         let tree = self.inputs.tree();
-        let mut out = self.buffers.store.temporary_writer(
+        let mut out = <S as WriterStoreServicePort>::Session::from((
+            &mut self.buffers.store,
             &mut self.buffers.scratch,
-            writer,
-            shape,
-            positions.len().into(),
-        )?;
+        ))
+        .temporary_writer(writer, shape, positions.len().into())?;
         let mut fields = std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
             .take(width)
             .collect::<Vec<_>>();

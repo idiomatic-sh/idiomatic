@@ -33,7 +33,9 @@ use crate::run::concepts::inputs::schema::ProducerLoan;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::recipe_session::schema::RecipeLookup;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::types::Publication;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::schema::NodeAddress;
@@ -539,10 +541,11 @@ where
             .get(source)
             .ok_or(OperatorFault::MissingInput)?;
         let buffers = &mut *self.run.buffers;
-        let filtered =
-            buffers
-                .store
-                .gather_keys(&mut buffers.scratch, shape, selected, term.column, keys)?;
+        let filtered = <Store as WriterStoreServicePort>::Session::from((
+            &mut buffers.store,
+            &mut buffers.scratch,
+        ))
+        .gather_keys(shape, selected, term.column, keys)?;
         // Preparation and projection can both fail after gathering. Return the
         // private table to this worker on every result, including early errors.
         let result = (|| {
@@ -740,14 +743,11 @@ where
         let Some(left_shape) = target_node.source_shapes.first() else {
             return Err(OperatorFault::MissingInput);
         };
-        let filtered_left = self.run.buffers.store.gather_keys_ordered(
+        let filtered_left = <Store as WriterStoreServicePort>::Session::from((
+            &mut self.run.buffers.store,
             &mut self.run.buffers.scratch,
-            left_shape,
-            &left_reader,
-            target_col,
-            keys,
-            policy,
-        )?;
+        ))
+        .gather_keys_ordered(left_shape, &left_reader, target_col, keys, policy)?;
         let filtered_rows = self.run.buffers.store.read(&filtered_left).rows();
         if usize::from(filtered_rows) == 0 {
             self.run.buffers.count_run(target_id);
@@ -843,8 +843,11 @@ where
         let Some(keyed_shape) = target_node.source_shapes.get(usize::from(keyed_ord)) else {
             return Err(OperatorFault::MissingInput);
         };
-        let filtered_source = self.run.buffers.store.gather_keys_ordered(
+        let filtered_source = <Store as WriterStoreServicePort>::Session::from((
+            &mut self.run.buffers.store,
             &mut self.run.buffers.scratch,
+        ))
+        .gather_keys_ordered(
             keyed_shape,
             &keyed_reader,
             sel_key.term.column,
@@ -925,11 +928,11 @@ where
         Store: 't,
     {
         let st = &mut self.run.buffers.scratch;
-        let slot = self.run.buffers.store.ensure_output_slot(
-            st,
-            WriterSlot::Output(frame.id),
-            &frame.node.shape,
-        );
+        let slot = <Store as WriterStoreServicePort>::Session::from((
+            &mut self.run.buffers.store,
+            &mut *st,
+        ))
+        .ensure_output_slot(WriterSlot::Output(frame.id), &frame.node.shape);
         let Some(prepared) = st.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
@@ -1207,11 +1210,11 @@ where
                 .map(Some)
         } else {
             let st = &mut self.run.buffers.scratch;
-            let slot = self.run.buffers.store.ensure_output_slot(
-                st,
-                WriterSlot::Output(entry.entry_id),
-                &entry.entry_node.shape,
-            );
+            let slot = <Store as WriterStoreServicePort>::Session::from((
+                &mut self.run.buffers.store,
+                &mut *st,
+            ))
+            .ensure_output_slot(WriterSlot::Output(entry.entry_id), &entry.entry_node.shape);
             let Some(prepared) = st.prepared_shapes.get(slot.0) else {
                 return Err(OperatorFault::NotRun);
             };
@@ -1740,9 +1743,9 @@ where
                 Destinations::Reachable,
             )?;
             let buffers = &mut *self.run.buffers;
-            let out = buffers
-                .store
-                .writer(&mut buffers.scratch, owner, driving.rows())?;
+            let loan = (&mut buffers.store, &mut buffers.scratch);
+            let out = <Store as WriterStoreServicePort>::Session::from(loan)
+                .writer(owner, driving.rows())?;
             let table = seeded_projection::new(
                 self.kit,
                 &driving,

@@ -18,7 +18,9 @@ use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
 use crate::run::concepts::native_tables::interface::{NativeReadPolicy, NativeTablesServicePort};
 use crate::run::concepts::native_tables::schema::NativeProjection;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::types::FileBuffers;
 use crate::run::types::{
     FactRows, FrameColoring, HeldRows, NativeExtent, NodeTable, OverflowEpoch, RunPhase, WriterSlot,
@@ -231,9 +233,11 @@ impl<
                 let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
                     return Err(OperatorFault::MissingInput);
                 };
-                run.buffers
-                    .store
-                    .empty_source(&mut run.buffers.scratch, producer, shape)?
+                <S as WriterStoreServicePort>::Session::from((
+                    &mut run.buffers.store,
+                    &mut run.buffers.scratch,
+                ))
+                .empty_source(producer, shape)?
             }
         };
         let reader = run.buffers.store.read_held(slot, result)?;

@@ -22,7 +22,9 @@ use crate::prepare::types::PlanInput;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::{
+    WriterSessionServicePort as _, WriterStoreServicePort,
+};
 use crate::run::interface::RunServicePort;
 use crate::run::service_test::{Calls, ScanRecorder};
 use crate::run::types::TestFrame;
@@ -169,11 +171,11 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
             panic!("expected a bound antijoin")
         };
         if prepared {
-            let _slot = buffers.store.ensure_output_slot(
+            let _slot = <Store<true> as WriterStoreServicePort>::Session::from((
+                &mut buffers.store,
                 &mut buffers.scratch,
-                WriterSlot::Output(work.node),
-                &node.shape,
-            );
+            ))
+            .ensure_output_slot(WriterSlot::Output(work.node), &node.shape);
         }
         let mut frame = Evaluation {
             driver,
@@ -257,11 +259,11 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
     );
     assert!(matches!(frame.output, NodeTable::Absent));
     assert_eq!(frame.buffers.scratch.temporaries.len(), mark);
-    let _slot = frame.buffers.store.ensure_output_slot(
+    let _slot = <Store as WriterStoreServicePort>::Session::from((
+        &mut frame.buffers.store,
         &mut frame.buffers.scratch,
-        WriterSlot::Output(frame.node),
-        &node.shape,
-    );
+    ))
+    .ensure_output_slot(WriterSlot::Output(frame.node), &node.shape);
     assert_eq!(
         union(
             &mut worker.execution(&mut frame).ordered_sets(),
@@ -379,11 +381,11 @@ fn ordered_operations_require_their_output_slot() {
             &Err(OperatorFault::NotRun),
         );
         assert!(matches!(frame.output, NodeTable::Absent));
-        let _slot = frame.buffers.store.ensure_output_slot(
+        let _slot = <Store as WriterStoreServicePort>::Session::from((
+            &mut frame.buffers.store,
             &mut frame.buffers.scratch,
-            WriterSlot::Output(frame.node),
-            &node.shape,
-        );
+        ))
+        .ensure_output_slot(WriterSlot::Output(frame.node), &node.shape);
         check_output_slot(
             &mut worker.execution(&mut frame),
             node,
@@ -492,11 +494,11 @@ where
 {
     let node = Index::index(work.plan.as_ref(), work.node);
     let TestFrame { driver, buffers } = work.worker.split_frame();
-    let _slot = buffers.store.ensure_output_slot(
+    let _slot = <Store as WriterStoreServicePort>::Session::from((
+        &mut buffers.store,
         &mut buffers.scratch,
-        WriterSlot::Output(work.node),
-        &node.shape,
-    );
+    ))
+    .ensure_output_slot(WriterSlot::Output(work.node), &node.shape);
     Evaluation {
         driver,
         program: &work.plan,
