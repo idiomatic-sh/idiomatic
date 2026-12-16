@@ -61,7 +61,7 @@ where
     L: ColumnRead,
     R: ColumnRead,
 {
-    let mut table: HashTable<RightKeyEntry> = HashTable::with_capacity(right.size_hint().0);
+    let mut table: HashTable<RightKeyEntry> = HashTable::with_capacity(right.len());
     let fields = right.0;
     for key in right {
         let hash = KeyHash::from(key);
@@ -97,7 +97,7 @@ where
     let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(usize::MAX);
     let fields = left.0;
     let suffix = left.skip(start_idx);
-    let remaining_left = suffix.size_hint().0;
+    let remaining_left = suffix.len();
     let mut table: HashTable<LeftKeyEntry> = HashTable::with_capacity(remaining_left);
     let mut row_groups: Vec<KeyGroup> = Vec::with_capacity(remaining_left);
     let mut distinct_count = 0_u32;

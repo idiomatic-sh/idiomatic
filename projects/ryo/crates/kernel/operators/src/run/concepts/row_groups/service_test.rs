@@ -318,6 +318,43 @@ impl<K: GroupKeysServicePort> GroupKeysServicePort for TracedKeys<'_, K> {
 }
 
 #[test]
+fn two_and_three_column_indexes_accept_external_probes_in_projection_order() {
+    let service = super::factory::new(Off);
+    let fields = [[2_u64, 5], [3, 7], [11, 13]].map(|column| column.map(CellWord::from));
+    let columns = fields.each_ref().map(|column| SliceColumn(column));
+    for width in [2_usize, 3] {
+        let keys = service.bind_columns(&columns[..width]);
+        let mut stored = DistinctRows::default();
+        let mut emitted = DistinctRows::default();
+        let projection = [0.into(), 1.into(), 2.into()];
+        assert_eq!(keys.first(&mut stored, 1.into()), Occurrence::First);
+        assert_eq!(
+            service.first_output_fields(&mut emitted, &fields, &projection[..width], 1.into()),
+            Occurrence::First
+        );
+        for index in [&stored, &emitted] {
+            for (probe, expected) in [
+                ([5_u64, 7, 13], RowHit::Hit),
+                ([7, 5, 13], RowHit::Miss),
+                (
+                    [5, 7, 11],
+                    if width == 2 {
+                        RowHit::Hit
+                    } else {
+                        RowHit::Miss
+                    },
+                ),
+            ] {
+                assert_eq!(
+                    keys.membership(index, probe.into_iter().take(width).map(CellWord::from)),
+                    expected
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn simultaneous_projections_retain_their_own_column_order_and_width() {
     let service = super::factory::new(Off);
     let common = [CellWord::from(7); 3];

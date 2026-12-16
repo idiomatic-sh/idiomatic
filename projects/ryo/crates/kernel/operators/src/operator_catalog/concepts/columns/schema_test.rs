@@ -88,6 +88,7 @@ fn cell_addresses_ignore_the_high_half_and_rows_preserve_scan_order() {
     let mut rows = RowNumbers::try_from(RowCount::from(3_usize)).expect("three rows");
     assert_eq!(rows.size_hint(), (3, Some(3)));
     assert_eq!(rows.next(), Some(0.into()));
+    assert_eq!(rows.len(), 2);
     assert_eq!(rows.nth(1), Some(2.into()));
     assert_eq!(rows.next(), None);
 }
@@ -97,7 +98,9 @@ fn cell_addresses_ignore_the_high_half_and_rows_preserve_scan_order() {
 fn the_maximal_row_number_is_addressable_but_the_next_row_is_rejected() {
     let last = usize::try_from(u32::MAX).expect("64 bit host");
     let mut rows = RowNumbers::try_from(RowCount::from(last + 1)).expect("last 32 bit address");
+    assert_eq!(rows.len(), last + 1);
     assert_eq!(rows.nth(last), Some(u32::MAX.into()));
+    assert_eq!(rows.len(), 0);
     assert_eq!(rows.next(), None);
     assert_eq!(
         RowNumbers::try_from(RowCount::from(last + 2)).unwrap_err(),

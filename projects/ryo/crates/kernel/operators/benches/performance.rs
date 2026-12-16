@@ -33,7 +33,7 @@ use suites::prepare::{
     BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions, Graph,
     Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
 };
-use suites::run::RowGroupsReplay;
+use suites::row_groups::RowGroupsReplay;
 use suites::run::{
     BoundItemReplay, NestedAnti, PartitionReplay, PlacesReplay, Probe, Restrict, UnionReplay,
     WorkerFrameReplay, WorkerWriteReplay,

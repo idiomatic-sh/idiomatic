@@ -71,6 +71,7 @@ impl<L: ColumnRead, R: ColumnRead> PartialEq<AntijoinKey<'_, R>> for AntijoinKey
 /// Checked physical positions projected onto one side of a composite antijoin.
 pub(super) struct AntijoinKeys<'a, C>(pub &'a [C], pub RowNumbers);
 
+impl<C> ExactSizeIterator for AntijoinKeys<'_, C> {}
 impl<'a, C> Iterator for AntijoinKeys<'a, C> {
     type Item = AntijoinKey<'a, C>;
     fn next(&mut self) -> Option<Self::Item> {

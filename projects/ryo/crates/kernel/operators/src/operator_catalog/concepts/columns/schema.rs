@@ -155,6 +155,8 @@ impl TryFrom<RowCount> for RowNumbers {
         Ok(Self((0..=u32::MAX).take(length)))
     }
 }
+// The checked take length always fits in usize and never exceeds the inclusive range.
+impl ExactSizeIterator for RowNumbers {}
 impl Iterator for RowNumbers {
     type Item = RowNumber;
     fn next(&mut self) -> Option<Self::Item> {
