@@ -1443,31 +1443,35 @@ fn empty_selection_invalidates_previous_prefix_hits() {
         field_words: &[],
         text_kinds: &text_kinds,
     };
-    prefix_pass::new(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
-        &program,
-        &[node],
-        &scan,
-    );
-    let PrefixResolution::Ready(NodeTable::Materialized(table)) =
-        file_run::new(&mut worker, &mut inputs, &mut resources)
+    // Re-establish a real hit before both kinds of empty pass. A program
+    // with no matchers must expire an earlier program's answers too.
+    for next in [&program, &PreparedProgram::default()] {
+        prefix_pass::new(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
+            &program,
+            &[node],
+            &scan,
+        );
+        let PrefixResolution::Ready(NodeTable::Materialized(table)) =
+            file_run::new(&mut worker, &mut inputs, &mut resources)
+                .try_materialize(&program, node)
+                .unwrap()
+        else {
+            panic!("expected the singleton token to match")
+        };
+        assert_eq!(table.rows_as_words().len(), 1);
+        prefix_pass::new(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
+            next,
+            &[],
+            &scan,
+        );
+        let resolution = file_run::new(&mut worker, &mut inputs, &mut resources)
             .try_materialize(&program, node)
-            .unwrap()
-    else {
-        panic!("expected the singleton token to match")
-    };
-    assert_eq!(table.rows_as_words().len(), 1);
-    prefix_pass::new(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
-        &program,
-        &[],
-        &scan,
-    );
-    let resolution = file_run::new(&mut worker, &mut inputs, &mut resources)
-        .try_materialize(&program, node)
-        .unwrap();
-    assert!(
-        matches!(resolution, PrefixResolution::Fallback),
-        "empty selection reused an earlier match"
-    );
+            .unwrap();
+        assert!(
+            matches!(resolution, PrefixResolution::Fallback),
+            "empty selection reused an earlier match"
+        );
+    }
 
     // A selected matcher with zero hits is conclusive. It must never retry the ordinary kernel.
     let miss = b"eval none".as_slice();

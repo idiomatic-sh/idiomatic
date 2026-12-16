@@ -325,11 +325,11 @@ impl<A: PrefixEvalServicePort, T, P> PrefixSelectionServicePort
         let _old = scratch.root_matchers.insert(root, discovered);
     }
     fn activate_nodes(&mut self, program: &PreparedProgram, active_nodes: &[PlanNodeId]) {
+        self.begin_active_selection();
         let prefix = &program.as_ref().prefix;
         if prefix.matchers.is_empty() {
             return;
         }
-        self.begin_active_selection();
         let scratch = self.buffers.prefix.get_or_insert_default().as_mut();
         for &node in active_nodes {
             if let Some(mid) = prefix
@@ -364,7 +364,9 @@ impl<A: PrefixEvalServicePort, T, P, F: FnMut(RelationInput) -> NativeExtent> Pr
     for PrefixPassService<PrefixSelectionService<'_, A, T, P>, F>
 {
     fn execute_active_pass(self, program: &PreparedProgram, input: &PrefixPassInput<'_>) {
-        if program.as_ref().prefix.matchers.is_empty() {
+        // Even a matcher-free pass must retire an existing file epoch. A
+        // worker that has never scanned a prefix can still skip allocation.
+        if program.as_ref().prefix.matchers.is_empty() && self.selection.buffers.prefix.is_none() {
             return;
         }
         A::Active::from((

@@ -253,6 +253,13 @@ where
     let mut buffers = FileBuffers::from(Store::<false>::default());
     W::Selection::from((service, &mut buffers.scratch)).activate_root(&empty, 0.into());
     assert!(buffers.scratch.prefix.is_none());
+    let fresh = W::Selection::from((service, &mut buffers.scratch));
+    crate::prefix_pass::factory::new(fresh, |_| panic!("unexpected relation")).run_prefix_pass(
+        &empty,
+        &[],
+        &input,
+    );
+    assert!(buffers.scratch.prefix.is_none());
     W::Selection::from((service, &mut buffers.scratch))
         .activate_nodes(&active, &[0.into(), 1.into(), 2.into()]);
 
