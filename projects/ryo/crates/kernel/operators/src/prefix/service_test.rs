@@ -237,13 +237,14 @@ fn check(service: &(impl PrefixServicePort + ObservationServicePort<Kit = Record
     }]);
     prepared::edit_graph(&mut active).prefix.node_to_matcher =
         Box::from([Some(PrefixMatcherId(0)), None, Some(PrefixMatcherId(0))]);
+    let binding = PrefixNodeBinding {
+        matcher: PrefixMatcherId(0),
+        output: Box::from([PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)]),
+        dedup: PrefixDedup::None,
+        mode: PrefixMaterializeMode::Direct,
+    };
     prepared::edit_graph(&mut active).prefix.node_to_binding =
-        Box::from([Some(PrefixNodeBinding {
-            matcher: PrefixMatcherId(0),
-            output: Box::from([PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)]),
-            dedup: PrefixDedup::None,
-            mode: PrefixMaterializeMode::Direct,
-        })]);
+        Box::from([Some(binding.clone()), None, Some(binding)]);
     assert_eq!(service.has_matchers(&empty), Presence::Absent);
     assert_eq!(service.has_matchers(&active), Presence::Present);
     assert_eq!(service.compiled_matcher_count(&empty), Count::from(0_usize));
@@ -322,6 +323,10 @@ fn check_active_selection<W>(
         assert_eq!(
             file.probe_active_matcher(active, 1.into()),
             Presence::Absent
+        );
+        assert_eq!(
+            file.probe_active_matcher(active, 2.into()),
+            Presence::Present
         );
         assert!(matches!(
             file.materialize_active_matcher(active, 0.into()),

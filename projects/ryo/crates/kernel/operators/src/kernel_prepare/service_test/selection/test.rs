@@ -12,6 +12,15 @@ use std::ops::Index;
 
 #[test]
 fn unselected_operator_uses_the_original_binder() {
+    check_routing(OperatorName::Rows, false);
+}
+
+#[test]
+fn replacement_binds_the_selected_operator_without_replacing_scalar_selection() {
+    check_routing(OperatorName::Project, true);
+}
+
+fn check_routing(replaced: OperatorName, routes_project: bool) {
     let primary = Recorder::default();
     let selected = Recorder::default();
     let first = crate::test_worker::kernels(
@@ -28,7 +37,7 @@ fn unselected_operator_uses_the_original_binder() {
             events: selected.clone(),
         },
     );
-    let router = super::super::super::factory::new(first, OperatorName::Rows, second, Off);
+    let router = super::super::super::factory::new(first, replaced, second, Off);
     check_vocabulary(&router);
     assert_eq!(
         primary,
@@ -38,18 +47,37 @@ fn unselected_operator_uses_the_original_binder() {
         selected,
         Calls("ryo_operators::scalar_selection::service::select", 0)
     );
+    let point_name = "operators.prepare.project";
+    assert_eq!(primary, Calls(point_name, 0));
+    assert_eq!(selected, Calls(point_name, 0));
     check(&router);
-    let snapshot = primary.snapshot().expect("original binder completed");
-    let point = &snapshot.threads[&std::thread::current().id()].points["operators.prepare.project"];
+    check_vocabulary(&router);
+    assert_eq!(
+        primary,
+        Calls("ryo_operators::scalar_selection::service::select", 4)
+    );
+    assert_eq!(
+        selected,
+        Calls("ryo_operators::scalar_selection::service::select", 0)
+    );
+    let (active, idle) = if routes_project {
+        (selected, primary)
+    } else {
+        (primary, selected)
+    };
+    let snapshot = active.snapshot().expect("chosen binder completed");
+    let point = &snapshot.threads[&std::thread::current().id()].points[point_name];
     assert_eq!(point.outcomes["Succeeded"], 1);
     assert_eq!(point.outcomes["Failed"], 1);
-    assert!(
-        selected
-            .snapshot()
-            .expect("idle replacement")
-            .threads
-            .is_empty()
-    );
+    assert_eq!(idle, Calls(point_name, 0));
+    if !routes_project {
+        assert!(
+            idle.snapshot()
+                .expect("idle replacement")
+                .threads
+                .is_empty()
+        );
+    }
 }
 
 fn check_vocabulary(
