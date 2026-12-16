@@ -512,6 +512,21 @@ fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), Repla
             "ryo_operators::kernels::concepts::traversal::service::ordered_dfs"
         ),
         (OrderedDfsReplay, OrderedDfs, "ordered-dfs"),
+        (
+            WorklistKernelReplay,
+            Worklist,
+            "worklist",
+            "kernel.write-worklist",
+            "ryo_operators::kernels::concepts::worklist_kernel::service::write_worklist"
+        ),
+        (
+            WorklistLatticeReplay,
+            Worklist,
+            "worklist",
+            "kernel.worklist-lattice",
+            "ryo_operators::operator_catalog::concepts::worklist_lattice::service::read_lattice"
+        ),
+        // The item now times column binding. The kernel clock covers validation, binding and traversal.
         (WorklistReplay, Worklist, "worklist"),
         (SubtreeClassReplay, SubtreeClass, "subtree-class"),
         (BaseReplay, Base, "base"),

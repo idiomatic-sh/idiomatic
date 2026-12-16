@@ -18,7 +18,9 @@ use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort as _;
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnsServicePort as _, RowWriteServicePort,
+};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort as _;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
@@ -130,21 +132,30 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 run.buffers
                     .store
                     .writer(&mut run.buffers.scratch, run.node, roots.rows())?;
-            worker
-                .paired(roots, edges, [lattice], &mut out)
-                .write_worklist(
-                    arguments,
-                    shapes
-                        .get(usize::from(roots_position))
-                        .ok_or(OperatorFault::ShapeMismatch)?,
-                    shapes
-                        .get(usize::from(edges_position))
-                        .ok_or(OperatorFault::ShapeMismatch)?,
-                    shapes
-                        .get(usize::from(lattice_position))
-                        .ok_or(OperatorFault::ShapeMismatch)?,
-                    &mut run.buffers.scratch.worklist,
-                )?;
+            let columns = worker.paired(roots, edges, [], &mut out);
+            let queue = &mut run.buffers.scratch.worklist;
+            let order = crate::operator_catalog::concepts::worklist_lattice::factory::new(
+                columns.recorder(),
+                lattice,
+                &mut queue.lattice,
+            );
+            crate::kernels::concepts::worklist_kernel::factory::new(
+                columns,
+                order,
+                &mut queue.walk,
+            )
+            .write_worklist(
+                arguments,
+                shapes
+                    .get(usize::from(roots_position))
+                    .ok_or(OperatorFault::ShapeMismatch)?,
+                shapes
+                    .get(usize::from(edges_position))
+                    .ok_or(OperatorFault::ShapeMismatch)?,
+                shapes
+                    .get(usize::from(lattice_position))
+                    .ok_or(OperatorFault::ShapeMismatch)?,
+            )?;
             out.finish()
         };
         execution::publish(run, result);

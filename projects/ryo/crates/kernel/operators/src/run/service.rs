@@ -407,23 +407,23 @@ fn shrink_ordered_dfs(walk: &mut Walk, cap: Count) {
 /// Shrink oversized worklist scratch buffers back to `cap` at file boundaries; small files do no work.
 fn shrink_worklist(queue: &mut WorkQueue, cap: Count) {
     let limit = usize::from(cap);
-    shrink_vec(&mut queue.roots, cap);
-    shrink_vec(&mut queue.edges, cap);
+    shrink_vec(&mut queue.walk.roots, cap);
+    shrink_vec(&mut queue.walk.edges, cap);
     shrink_vec(&mut queue.lattice.states, cap);
     shrink_vec(&mut queue.lattice.above, cap);
     shrink_vec(&mut queue.lattice.joins, cap);
     shrink_vec(&mut queue.lattice.counts, cap);
-    if queue.traversal.held.capacity() > limit {
-        queue.traversal.held.clear();
-        queue.traversal.held.shrink_to(limit);
+    if queue.walk.traversal.held.capacity() > limit {
+        queue.walk.traversal.held.clear();
+        queue.walk.traversal.held.shrink_to(limit);
     }
-    if queue.traversal.queue.capacity() > limit {
-        queue.traversal.queue.clear();
-        queue.traversal.queue.shrink_to(limit);
+    if queue.walk.traversal.queue.capacity() > limit {
+        queue.walk.traversal.queue.clear();
+        queue.walk.traversal.queue.shrink_to(limit);
     }
-    if queue.traversal.emitted.capacity() > limit {
-        queue.traversal.emitted.clear();
-        queue.traversal.emitted.shrink_to(limit);
+    if queue.walk.traversal.emitted.capacity() > limit {
+        queue.walk.traversal.emitted.clear();
+        queue.walk.traversal.emitted.shrink_to(limit);
     }
 }
 

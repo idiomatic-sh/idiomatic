@@ -1,0 +1,21 @@
+//! Borrow a column session, a chosen finite-order implementation and the worker's reusable rows.
+use super::interface::WorklistKernelServicePort;
+use super::service::WorklistKernelService;
+use crate::operator_catalog::collections::operators::worklist::types::WorklistRows;
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
+use crate::operator_catalog::concepts::worklist_lattice::interface::WorklistLatticeServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort;
+
+/// Bind the selected readers, order and writer until publication.
+pub(crate) fn new<'a, C, L>(
+    columns: C,
+    lattice: L,
+    rows: &'a mut WorklistRows,
+) -> impl WorklistKernelServicePort + 'a
+where
+    C: ColumnsServicePort<'a, 0> + 'a,
+    C::Writer: TableWriteServicePort,
+    L: WorklistLatticeServicePort + 'a,
+{
+    WorklistKernelService::new(columns.recorder(), columns, lattice, rows)
+}

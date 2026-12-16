@@ -11,16 +11,23 @@ use ryo_table::table::{
 pub(crate) struct WorkQueue {
     /// Reusable order and least upper bounds.
     pub(crate) lattice: Lattice,
+    /// Index and frontier reused separately from the lattice.
+    pub(crate) walk: WorklistRows,
+}
+
+/// Reusable row ordering and work queue for the current run.
+#[derive(Default, Debug)]
+pub(crate) struct WorklistRows {
     /// Row indices grouped by partition and root.
     pub(crate) roots: Vec<RowNumber>,
     /// Row indices sorted by transition key.
     pub(crate) edges: Vec<RowNumber>,
     /// Partition columns of the root relation.
-    pub(super) root_keys: Vec<ColumnNumber>,
+    pub(crate) root_keys: Vec<ColumnNumber>,
     /// Kinds of the root partitions in written order.
-    pub(super) root_kinds: Vec<CellKind>,
+    pub(crate) root_kinds: Vec<CellKind>,
     /// Corresponding partition columns of the edge relation.
-    pub(super) edge_keys: Vec<ColumnNumber>,
+    pub(crate) edge_keys: Vec<ColumnNumber>,
     /// Per-root traversal state cleared before each independently seeded walk.
     pub(crate) traversal: Traversal,
 }

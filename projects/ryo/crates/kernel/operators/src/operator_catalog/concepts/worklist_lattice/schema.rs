@@ -27,24 +27,6 @@ pub(crate) enum BoundRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct StateId(pub usize);
 
-/// The borrowed columns that supply every state spelling.
-pub(crate) struct Bounds<C> {
-    /// Original lower states.
-    pub lower: C,
-    /// Original upper states.
-    pub upper: C,
-}
-
-/// The validated lattice and the live relation from which its state words resolve.
-pub(crate) struct Order<'a, C> {
-    /// Borrowed dictionary of finite states.
-    pub bounds: Bounds<C>,
-    /// Original locations and computed joins for the current run.
-    pub lattice: &'a Lattice,
-    /// Least state of the validated order.
-    pub bottom: StateId,
-}
-
 /// Whether the upper state is reachable from the lower state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Reach {
