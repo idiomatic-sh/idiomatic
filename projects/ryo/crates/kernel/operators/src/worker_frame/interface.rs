@@ -4,7 +4,6 @@ use crate::steps::types::PlanNodeId;
 use crate::worker_write::interface::WorkerWriteServicePort;
 use ryo_table::table::types::WordMap;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-use std::ops::DerefMut;
 
 /// Own one worker's table store and control access to its request and file frames.
 pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
@@ -79,21 +78,6 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     /// Release file-local node slots whose static final consumer turn has finished.
     /// Protected nodes and request-wide constants are preserved.
     fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]);
-    /// Inherit slot coloring and protections while isolating output rows.
-    /// Release temporary tables and restore the caller's slots, coloring and
-    /// protections on return or unwind, including nested restrictions.
-    /// Changes to request-wide seeds and prepared bindings persist. Invalidated
-    /// stop decisions cannot be reused when returning to the caller.
-    /// Hold the returned guard for the full duration of the restricted run.
-    /// Dropping the guard restores its original worker at the same nesting
-    /// depth, including during unwinding. Leaking or displacing an inner guard
-    /// leaves that worker restricted and forfeits the suspended caller's state.
-    /// Enclosing guards cannot restore over that restriction. A replacement
-    /// worker keeps its own tables and never receives the original handles.
-    #[must_use = "hold the guard until the restricted run finishes"]
-    fn restricted_frame<'a>(&'a mut self) -> impl DerefMut<Target = Self> + 'a
-    where
-        S: 'a;
     /// Offer a one-shot write only if this slot still needs its word map.
     /// Build the map after receiving the write so a bound slot needs no work.
     fn word_slot<'a>(

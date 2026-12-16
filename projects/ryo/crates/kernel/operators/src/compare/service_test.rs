@@ -114,6 +114,11 @@ fn check<'a>(
         service.selected_functions(),
         &GlobChoice(&Cell::new(Function::GlobAny))
     );
+    // Borrowed dispatch must use the very same recorder as the owner.
+    assert!(std::ptr::eq(
+        <&_ as ObservationServicePort>::operation_observer(&service),
+        service.operation_observer()
+    ));
     let inputs = [b"alpha".as_slice().into(), b"a*".as_slice().into()];
     let bound = service
         .bind(Function::GlobAny, inputs[1])
@@ -154,13 +159,12 @@ fn check<'a>(
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let matcher = service.matcher();
     let prefix = service
         .bind(Function::StartsWith, b"django/".as_slice().into())
         .unwrap();
     let file_id = 1_u64.into();
     assert_eq!(
-        matcher(&mut words).matched(CellKind::File, file_id, &prefix),
+        service.matcher()(&mut words).matched(CellKind::File, file_id, &prefix),
         Holds
     );
     assert_eq!(
@@ -176,6 +180,10 @@ fn check<'a>(
     assert_eq!(
         service.evaluation()(&mut words).evaluate_file(&invalid, file_id),
         Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(
+        service.evaluation()(&mut words).evaluate_file(&number, file_id),
+        Ok(ScalarCell(CellKind::Number, 42.into()))
     );
 
     choice.set(Function::StartsWith);

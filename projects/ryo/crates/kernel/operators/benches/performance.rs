@@ -115,11 +115,10 @@ fn stop_replay<const POLICY: bool>(suite: &mut Suite, run_dir: &Path) -> Result<
 /// Project the captured kind index with the worker's physical table policy.
 fn bucket_replay(suite: &mut Suite, manifest: &Path) -> Result<(), ReplayError> {
     suite.run_with::<KindBucketReplay, _>(manifest, |kit| {
-        fixtures::bind_scan(
-            builder::empty_tree(),
-            fixtures::bind_words(kit),
-            ryo_operators::run::concepts::native_tables::factory::new(Off),
-        )
+        let frame = ryo_operators::frame_owner::factory::new(Store::default(), kit.clone());
+        let tables = ryo_operators::run::concepts::native_tables::factory::new(Off);
+        let words = fixtures::bind_words(kit);
+        fixtures::bind_scan(builder::empty_tree(), words, (tables, frame))
     })?;
     Ok(())
 }

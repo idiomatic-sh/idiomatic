@@ -15,6 +15,8 @@ pub(crate) trait FrameStorageServicePort {
     /// Sparsely release only the physical file-local frame slots written during the current file,
     /// keeping the `frame` buffer intact to avoid per-file full-length clears and resizes.
     fn clear_dirty(self);
+    /// Release saved file tables when their restoration guard was abandoned.
+    fn discard_suspended(self);
     /// Return uniquely owned request-wide constant storage to this worker.
     fn clear_constants(self);
     /// Replace one file-local frame entry at physical `slot` and record it in `dirty` at most once per file.

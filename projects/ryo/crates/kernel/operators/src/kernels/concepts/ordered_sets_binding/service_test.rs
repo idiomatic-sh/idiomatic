@@ -1,5 +1,6 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
 use super::interface::{OrderedSetsBindingServicePort, OrderedUnionServicePort as _};
+use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
@@ -298,7 +299,7 @@ fn release_temporaries<W, const COUNTED: bool>(
 ) where
     W: WorkerRecipeServicePort,
 {
-    W::Session::from((worker, buffers)).release_temporaries(mark.into());
+    W::Session::from((worker, FrameLoan(buffers))).release_temporaries(mark.into());
 }
 
 fn verify_output<D, P, R>(

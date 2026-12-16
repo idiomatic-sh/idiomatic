@@ -31,8 +31,7 @@ use crate::run::concepts::prefix_union::interface::{
 };
 use crate::run::concepts::prefix_union::types::UnionMaterialize;
 use crate::run::types::{
-    FileBuffers, NativeExtent, NodeTable, PrefixPassInput, RunPhase, TraversalFieldWords,
-    WorkerStorage,
+    NativeExtent, NodeTable, PrefixPassInput, RunPhase, TraversalFieldWords, WorkerStorage,
 };
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
@@ -439,7 +438,7 @@ pub(super) struct PrefixFileService<'a, I, W, S: Tables, D, R> {
     /// Components selected for this worker.
     owner: &'a W,
     /// Frame containing the prefix state and output store.
-    buffers: &'a mut FileBuffers<S>,
+    buffers: FrameLoan<'a, S>,
     /// Relation visibility and grammar selected for this file.
     inputs: &'a D,
     /// File source bytes and dictionary.
@@ -450,7 +449,7 @@ impl<'a, I: Instruments, W, S: Tables, D, R> PrefixFileService<'a, I, W, S, D, R
     pub(super) const fn new(
         instruments: &'a I,
         owner: &'a W,
-        buffers: &'a mut FileBuffers<S>,
+        buffers: FrameLoan<'a, S>,
         inputs: &'a D,
         resources: &'a mut R,
     ) -> Self {
@@ -468,7 +467,7 @@ impl<'a, I: Instruments, W, S: Tables, D, R> PrefixFileService<'a, I, W, S, D, R
         program: &PreparedProgram,
         node: PlanNodeId,
     ) -> Option<PrefixMatcherId> {
-        let scratch = self.buffers.scratch.prefix.as_deref()?;
+        let scratch = self.buffers.0.scratch.prefix.as_deref()?;
         let prefix = &program.as_ref().prefix;
         if scratch.suspended_depth.0 > 0 || scratch.evaluated_fingerprint != prefix.fingerprint {
             return None;
@@ -484,11 +483,10 @@ impl<'a, I: Instruments, W, S: Tables, D, R> PrefixFileService<'a, I, W, S, D, R
     }
 }
 impl<'a, I: Instruments, W: ObservationServicePort<Kit = I>, S: Tables, D, R>
-    From<(&'a W, &'a mut FileBuffers<S>, &'a D, &'a mut R)>
-    for PrefixFileService<'a, I, W, S, D, R>
+    From<(&'a W, FrameLoan<'a, S>, &'a D, &'a mut R)> for PrefixFileService<'a, I, W, S, D, R>
 {
     fn from(
-        (owner, buffers, inputs, resources): (&'a W, &'a mut FileBuffers<S>, &'a D, &'a mut R),
+        (owner, buffers, inputs, resources): (&'a W, FrameLoan<'a, S>, &'a D, &'a mut R),
     ) -> Self {
         Self::new(
             owner.operation_observer(),
@@ -517,7 +515,7 @@ impl<
         let Some(mid) = self.active_node_matcher(program, node) else {
             return Presence::Absent;
         };
-        let buffers = &mut self.buffers.scratch;
+        let buffers = &mut self.buffers.0.scratch;
         let inputs = self.inputs;
         let resources = &mut *self.resources;
         let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
@@ -600,7 +598,7 @@ impl<
         program: &PreparedProgram,
         node: PlanNodeId,
     ) -> Result<PrefixResolution<NodeTable<S::Table>>, OperatorFault> {
-        let buffers = &mut *self.buffers;
+        let buffers = &mut *self.buffers.0;
         let inputs = self.inputs;
         let resources = &mut *self.resources;
         let RunPhase::File(file) = inputs.phase() else {

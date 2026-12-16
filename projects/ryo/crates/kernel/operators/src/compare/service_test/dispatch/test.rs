@@ -56,12 +56,22 @@ fn check(
         service.write(Function::Concat, &inputs),
         Ok(MadeText(b"alphaa*".to_vec()))
     );
-    let compiler = service.glob_compiler();
-    let prepared = compiler.compile_globs([GlobText("a*")]);
-    assert_eq!(PredicateOutcome::from((&prepared, inputs[0])), Holds);
+    let beta = b"beta".as_slice().into();
+    let alpha_only = service.glob_compiler().compile_globs([GlobText("a*")]);
+    let beta_only = service.glob_compiler().compile_globs([GlobText("b*")]);
     assert_eq!(
-        PredicateOutcome::from((&prepared, b"beta".as_slice().into())),
-        Fails
+        (
+            PredicateOutcome::from((&alpha_only, inputs[0])),
+            PredicateOutcome::from((&alpha_only, beta))
+        ),
+        (Holds, Fails)
+    );
+    assert_eq!(
+        (
+            PredicateOutcome::from((&beta_only, inputs[0])),
+            PredicateOutcome::from((&beta_only, beta))
+        ),
+        (Fails, Holds)
     );
     assert_eq!(
         service.scalar_function(Function::GlobAny),

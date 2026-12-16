@@ -10,6 +10,7 @@ use op::compare::concepts::binding::interface::BindingServicePort;
 use op::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use op::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use op::file_resources::interface::FileResourcesServicePort;
+use op::frame_owner::types::FrameLoan;
 use op::kernel_prepare::{interface::KernelPrepareServicePort, types::PreparedStep};
 use op::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use op::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
@@ -226,10 +227,10 @@ impl<'a, P: ExecutionPoliciesServicePort, S: Tables> From<(&'a Trace<P>, &'a Fil
         }
     }
 }
-impl<'a, P: ExecutionPoliciesServicePort, S: Tables> From<(&'a Trace<P>, &'a mut FileBuffers<S>)>
+impl<'a, P: ExecutionPoliciesServicePort, S: Tables> From<(&'a Trace<P>, FrameLoan<'a, S>)>
     for Trace<<Partitions<P> as PartitionBindingServicePort>::Filter<'a, S>>
 {
-    fn from((policy, frame): (&'a Trace<P>, &'a mut FileBuffers<S>)) -> Self {
+    fn from((policy, frame): (&'a Trace<P>, FrameLoan<'a, S>)) -> Self {
         Self {
             inner: (policy.inner.scans().partitions(), frame).into(),
             kit: policy.kit.clone(),

@@ -7,6 +7,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::types::{EmissionMode, PlanInput, PreparedProgram, StepScope};
 use crate::prepare::types_test as prepared;
+use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::service_test::Calls;
 use crate::run::types::NodeTable;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
@@ -14,7 +15,6 @@ use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use std::cell::OnceCell;
@@ -66,7 +66,7 @@ fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault
         &mut DemandChainService::from((&driver, frame.lend(), &mut work.input, &mut work.context)),
         &work.plan,
         &driver,
-    )?;
+    );
     assert_eq!(kit, Calls("operators.run", 5));
     let NodeTable::Materialized(first) = NodeTable::from((frame.view().0, 0.into())) else {
         panic!("the producer must survive until its consumer finishes");
@@ -88,10 +88,10 @@ fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault
 }
 
 fn check(
-    service: &mut impl DemandServicePort<Store>,
+    service: &mut (impl DemandServicePort<Store> + FrameAccessServicePort<Store = Store>),
     plan: &PreparedProgram,
     driver: &impl ObservationServicePort<Kit = Recorder>,
-) -> Result<(), OperatorFault> {
+) {
     assert_eq!(driver.operation_observer(), &Calls("operators.run", 0));
     let producer = 0.into();
     let invalid = u32::MAX.into();
@@ -111,22 +111,32 @@ fn check(
             String::from("relation provider refused").into()
         ))
     );
+    // A failed fill must not leave a published result that can mask a retry.
+    assert_eq!(
+        NodeTable::from((&*service.frame_state(), producer)),
+        NodeTable::Absent
+    );
+    let expected_shape = Shape::from(vec![ShapeColumn {
+        name: String::from("entity").into(),
+        kind: CellKind::Node,
+    }]);
+    let expected = TestTable::from_rows(&expected_shape, &[&[17], &[31]]);
     assert_eq!(service.compute(plan, producer, None), Ok(()));
+    assert_eq!(
+        NodeTable::from((&*service.frame_state(), producer)),
+        NodeTable::Materialized(expected.clone())
+    );
     assert_eq!(service.demand(plan, producer, None), Ok(()));
     let slot = OnceCell::new();
-    assert!(matches!(
+    assert_eq!(
         service.gate(plan, invalid, &slot),
         Err(OperatorFault::NotRun)
-    ));
+    );
     assert!(slot.get().is_none());
-    {
-        let rows = service
-            .gate(plan, producer, &slot)?
-            .expect("nonempty projection");
-        assert_eq!(usize::from(rows.rows()), 2);
-        assert_eq!(u64::from(rows.cell(0.into(), 0.into())), 17);
-        assert_eq!(u64::from(rows.cell(1.into(), 0.into())), 31);
-    }
+    assert_eq!(
+        service.gate(plan, producer, &slot),
+        Ok(Some(expected.reader()))
+    );
     assert_eq!(
         service.execute_bound_node(plan, 1.into(), second, StepScope::PerFile, None),
         Ok(())
@@ -137,9 +147,24 @@ fn check(
         driver.operation_observer(),
         &Calls("operators.kernel.project", 3)
     );
-    Ok(())
 }
 
-fn release(service: &mut impl DemandServicePort<Store>, plan: &PreparedProgram) {
-    service.release_single_consumers(plan, 1.into());
+fn release(
+    service: &mut (impl DemandServicePort<Store> + FrameAccessServicePort<Store = Store>),
+    plan: &PreparedProgram,
+) {
+    let producer = 0.into();
+    let consumer = 1.into();
+    let before = NodeTable::from((&*service.frame_state(), consumer));
+    assert!(matches!(before, NodeTable::Materialized(_)));
+    assert_ne!(
+        NodeTable::from((&*service.frame_state(), producer)),
+        NodeTable::Absent
+    );
+    service.release_single_consumers(plan, consumer);
+    assert_eq!(
+        NodeTable::from((&*service.frame_state(), producer)),
+        NodeTable::Absent
+    );
+    assert_eq!(NodeTable::from((&*service.frame_state(), consumer)), before);
 }

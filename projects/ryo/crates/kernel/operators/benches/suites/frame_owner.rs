@@ -9,6 +9,7 @@ use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::{
     FrameColoring, FrameSlot, NodeTable, SlotColoring, WordBindingSlot,
 };
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,

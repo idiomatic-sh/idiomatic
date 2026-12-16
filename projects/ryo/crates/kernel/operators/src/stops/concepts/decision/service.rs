@@ -213,7 +213,7 @@ impl<
         if try_prefix
             && Prefix::File::from((
                 self.frame.prefix,
-                &mut *self.frame.buffers,
+                FrameLoan(self.frame.buffers),
                 self.frame.inputs,
                 &mut *self.frame.resources,
             ))

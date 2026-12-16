@@ -5,6 +5,7 @@ use super::schema::{BucketBudget, BucketMaterialize, BucketScan, BucketedTable, 
 use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::concepts::select_execution::schema::ColumnPredicate;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
@@ -14,7 +15,7 @@ use crate::run::concepts::native_rows::interface::NativeRowsServicePort;
 use crate::run::concepts::writer_store::interface::{
     WriterSessionServicePort as _, WriterStoreServicePort,
 };
-use crate::run::types::{FileBuffers, NativeExtent, TextCarriage, TraversalFieldWords};
+use crate::run::types::{NativeExtent, TextCarriage, TraversalFieldWords};
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
 use ryo_table::table::schema::ColumnNumber;
@@ -103,7 +104,7 @@ impl<I: Instruments> NativeTablesServicePort for NativeTablesService<I> {
         &self.instruments
     }
     type Rows<'a, S, P, R>
-        = NativeTablesService<&'a I, &'a mut FileBuffers<S>, &'a P, &'a mut R>
+        = NativeTablesService<&'a I, FrameLoan<'a, S>, &'a P, &'a mut R>
     where
         Self: 'a,
         S: Tables + 'a,
@@ -112,11 +113,11 @@ impl<I: Instruments> NativeTablesServicePort for NativeTablesService<I> {
 }
 
 impl<'a, W: NativeTablesServicePort, S: Tables, P, R>
-    From<(&'a W, &'a mut FileBuffers<S>, &'a P, &'a mut R)>
-    for NativeTablesService<&'a W::Kit, &'a mut FileBuffers<S>, &'a P, &'a mut R>
+    From<(&'a W, FrameLoan<'a, S>, &'a P, &'a mut R)>
+    for NativeTablesService<&'a W::Kit, FrameLoan<'a, S>, &'a P, &'a mut R>
 {
     fn from(
-        (worker, buffers, inputs, resources): (&'a W, &'a mut FileBuffers<S>, &'a P, &'a mut R),
+        (worker, buffers, inputs, resources): (&'a W, FrameLoan<'a, S>, &'a P, &'a mut R),
     ) -> Self {
         Self {
             instruments: worker.observer(),
@@ -127,7 +128,7 @@ impl<'a, W: NativeTablesServicePort, S: Tables, P, R>
     }
 }
 impl<'a, I, S, P, R> NativeRowsServicePort
-    for NativeTablesService<&'a I, &'a mut FileBuffers<S>, &'a P, &'a mut R>
+    for NativeTablesService<&'a I, FrameLoan<'a, S>, &'a P, &'a mut R>
 where
     I: Instruments,
     S: Tables,
@@ -253,8 +254,7 @@ where
         )
     }
 }
-impl<'a, I: Instruments, S, P, R>
-    NativeTablesService<&'a I, &'a mut FileBuffers<S>, &'a P, &'a mut R>
+impl<'a, I: Instruments, S, P, R> NativeTablesService<&'a I, FrameLoan<'a, S>, &'a P, &'a mut R>
 where
     S: Tables,
     P: PlanInputsServicePort<S>,
@@ -356,8 +356,8 @@ where
         let NativeWidth(width) = NativeWidth::try_from(projection)?;
         let tree = self.inputs.tree();
         let mut out = <S as WriterStoreServicePort>::Session::from((
-            &mut self.buffers.store,
-            &mut self.buffers.scratch,
+            &mut self.buffers.0.store,
+            &mut self.buffers.0.scratch,
         ))
         .temporary_writer(writer, shape, positions.len().into())?;
         let mut fields = std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
@@ -393,7 +393,7 @@ where
                     }
                     NativeValue::Spelling(range) => {
                         let bytes = spelling(self.resources.source(), range)?;
-                        let spelling = &mut self.buffers.scratch.spelling.0;
+                        let spelling = &mut self.buffers.0.scratch.spelling.0;
                         spelling.clear();
                         spelling.extend_from_slice(<&[u8]>::from(bytes));
                         u64::from(u32::from(
@@ -408,7 +408,7 @@ where
                         if offset > <&[u8]>::from(source).len() {
                             return Err(OperatorFault::InvalidSpan);
                         }
-                        let starts = &mut self.buffers.scratch.lines;
+                        let starts = &mut self.buffers.0.scratch.lines;
                         if starts.is_empty() {
                             starts.extend(line_starts(source));
                         }
@@ -439,10 +439,10 @@ where
         }
         let table = out.finish();
         if let Err(fault) = written {
-            self.buffers.store.release(table);
+            self.buffers.0.store.release(table);
             return Err(fault);
         }
-        self.buffers.scratch.temporaries.push(table.clone());
+        self.buffers.0.scratch.temporaries.push(table.clone());
         Ok(table)
     }
 

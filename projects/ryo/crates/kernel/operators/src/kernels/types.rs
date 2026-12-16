@@ -1,5 +1,6 @@
 //! Selected policies and live loans for evaluating one operator.
 use crate::compare::types::{AnswerBank, Scalar};
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::row_groups::schema::DistinctRows;
@@ -109,7 +110,7 @@ pub(crate) struct DispatchFrame<'a, D, S: Tables, P, R> {
     /// File-local rendering and symbol resources.
     pub(crate) resources: &'a mut R,
     /// Reusable storage for the worker.
-    pub(crate) buffers: &'a mut FileBuffers<S>,
+    pub(crate) buffers: FrameLoan<'a, S>,
     /// A source reader already opened by the driver to check emptiness.
     pub(crate) primary_reader: Option<S::Reader<'a>>,
     /// Plan and publication state retained through execution.

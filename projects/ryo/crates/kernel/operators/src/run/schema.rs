@@ -1,54 +1,30 @@
 //! Data contracts and trait implementations for worker table handles and buffers.
-use super::types::FrameIdentity;
 use super::types::NodeTable;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixSuspendDepth;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
+use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, TableHandle, WorkerStorage};
-use crate::run::types::{
-    FrameColoring, FrameProtection, FrameSlot, FrameSlotEntry, KnownStop, RunPhase, StopEpoch,
-};
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
-#[cfg(debug_assertions)]
-use rustc_hash::FxHashSet;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 use std::fmt::{Debug, Formatter, Result as FmtResult};
-use std::sync::Arc;
 
-/// The suspended frame belongs to this loan, including on an early return or unwind.
-pub(crate) struct SuspendedFrame<'a, S: Tables, W: FrameAccessServicePort<Store = S>> {
-    /// Never restore tables against another worker's store after a swap.
-    pub(super) identity: Arc<FrameIdentity>,
-    /// A displaced worker can return with a newer restriction still active.
+/// Restoration authority for one nesting level of the borrowed worker.
+pub(crate) struct SuspendedFrame<W: FrameAccessServicePort> {
+    /// An enclosing loan must not restore over a forgotten inner restriction.
     pub(super) depth: PrefixSuspendDepth,
-    /// The worker executing the restricted request.
-    pub(super) worker: &'a mut W,
-    /// Caller-owned bindings restored on exit.
-    pub(super) coloring: FrameColoring,
-    /// The caller's protected nodes, saved on the first change.
-    pub(super) protection: FrameProtection,
-    /// Suspended file-local results.
-    pub(super) original: Vec<FrameSlotEntry<S::Table>>,
-    /// Suspended list of live slots.
-    pub(super) original_dirty: Vec<FrameSlot>,
-    /// Debug history of released slots.
-    #[cfg(debug_assertions)]
-    pub(super) original_released: FxHashSet<PlanNodeId>,
-    /// Cached decisions belonging to the caller.
-    pub(super) known: Vec<KnownStop>,
-    /// Epoch of the caller's cached decisions.
-    pub(super) known_epoch: StopEpoch,
-    /// Initial epoch used to detect changes to shared request seeds.
-    pub(super) entry_epoch: StopEpoch,
+    /// The owner borrowing the worker's store and instrumentation.
+    pub(crate) worker: W,
 }
-impl<S: Tables, W: FrameAccessServicePort<Store = S>> Debug for SuspendedFrame<'_, S, W> {
+
+impl<W: FrameAccessServicePort> Debug for SuspendedFrame<W> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct("SuspendedFrame")
-            .field("slots", &self.original.len())
+            .field("depth", &self.depth)
             .finish_non_exhaustive()
     }
 }

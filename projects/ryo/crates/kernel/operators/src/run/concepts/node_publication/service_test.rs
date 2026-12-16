@@ -2,6 +2,7 @@
 use super::interface::NodePublicationServicePort;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::OperatorName;
@@ -420,7 +421,7 @@ where
     let mut frame = FileBuffers::from(Store::<false>::default());
     let node = PlanNodeId::from(1);
     assert!(frame.scratch.constants.is_empty());
-    E::Session::from((service, &mut frame)).install(
+    E::Session::from((service, FrameLoan(&mut frame))).install(
         node,
         Publication(NodeTable::Empty),
         StepScope::CrossFile,
@@ -463,14 +464,22 @@ where
     };
     assert_eq!(buffers.scratch.known_epoch, StopEpoch(1));
     assert_ne!(buffers.scratch, first);
-    E::Session::from((evaluator, &mut buffers)).install(node, per_file, StepScope::PerFile);
+    E::Session::from((evaluator, FrameLoan(&mut buffers))).install(
+        node,
+        per_file,
+        StepScope::PerFile,
+    );
     assert_eq!(buffers.scratch, first);
     let both = Publications {
         constants: BTreeMap::from([(node, Published::Lent(vec![vec![17]]))]),
         ..first
     };
     assert_ne!(buffers.scratch, both);
-    E::Session::from((evaluator, &mut buffers)).install(node, cross_file, StepScope::CrossFile);
+    E::Session::from((evaluator, FrameLoan(&mut buffers))).install(
+        node,
+        cross_file,
+        StepScope::CrossFile,
+    );
     assert_eq!(buffers.scratch, both);
     let replaced = Publications {
         frame: vec![(node, SlotDirty::Queued, Published::Empty)],
@@ -479,7 +488,7 @@ where
     };
     assert_eq!(buffers.store.pooled_tables(), 0);
     assert_ne!(buffers.scratch, replaced);
-    E::Session::from((evaluator, &mut buffers)).install(
+    E::Session::from((evaluator, FrameLoan(&mut buffers))).install(
         node,
         Publication(NodeTable::Empty),
         StepScope::PerFile,
@@ -492,7 +501,7 @@ where
         ..replaced
     };
     assert_ne!(buffers.scratch, removed);
-    E::Session::from((evaluator, &mut buffers)).install(
+    E::Session::from((evaluator, FrameLoan(&mut buffers))).install(
         node,
         Publication(NodeTable::Absent),
         StepScope::CrossFile,
@@ -513,7 +522,7 @@ fn check_recipe_rows<W>(
     W: WorkerRecipeServicePort,
 {
     assert_eq!(
-        W::Session::from((recipes, buffers)).output_rows(publication),
+        W::Session::from((recipes, FrameLoan(buffers))).output_rows(publication),
         2_usize.into()
     );
 }
@@ -533,14 +542,14 @@ where
             answer: StopAnswer::Empty,
         });
         let node = 0.into();
-        E::Session::from((evaluator, &mut frame)).install(
+        E::Session::from((evaluator, FrameLoan(&mut frame))).install(
             node,
             Publication(NodeTable::Empty),
             scope,
         );
         assert_eq!(frame.scratch.known_epoch, last);
         assert_eq!(frame.scratch.known[0].epoch, last);
-        E::Session::from((evaluator, &mut frame)).install(
+        E::Session::from((evaluator, FrameLoan(&mut frame))).install(
             node,
             Publication(NodeTable::Empty),
             scope,

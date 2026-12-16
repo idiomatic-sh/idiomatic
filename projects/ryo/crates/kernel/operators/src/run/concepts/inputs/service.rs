@@ -5,6 +5,7 @@ use super::schema::{InputCount, ProducerLoan};
 use super::types::ResolvedInput;
 use crate::fact_reader::types::FactSource;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
@@ -161,7 +162,7 @@ impl<
                             };
                             T::Rows::from((
                                 self.policy.tables,
-                                &mut *run.buffers,
+                                FrameLoan(run.buffers),
                                 &*run.inputs,
                                 &mut *run.resources,
                             ))

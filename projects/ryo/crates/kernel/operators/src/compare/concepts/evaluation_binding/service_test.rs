@@ -9,7 +9,7 @@ use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
 use crate::compare::schema::FileDecision;
 use crate::compare::schema::ScalarCell;
-use crate::compare::types::{Function, PredicateOutcome, Scalar};
+use crate::compare::types::{BoundComparison, Function, PredicateOutcome, Scalar};
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::errors::OperatorFault;
@@ -88,11 +88,11 @@ fn active_evaluation_binds_globs_and_uses_the_installed_recorder() {
         },
     );
     check(&worker, Function::EndsWith);
-    assert_eq!(loans.get(), 3);
-    assert_eq!(compiler, Calls(COMPILE, 2));
+    assert_eq!(loans.get(), 4);
+    assert_eq!(compiler, Calls(COMPILE, 3));
     assert_eq!(compiler, Calls(OPEN, 0));
     assert_eq!(compiler, Calls(MATCHED, 0));
-    assert_eq!(binding, Calls(OPEN, 3));
+    assert_eq!(binding, Calls(OPEN, 4));
     assert_eq!(binding, Calls(MATCHED, 0));
     assert_eq!(binding, Calls(COMPILE, 0));
     assert_eq!(kit, Calls(OPEN, 0));
@@ -149,16 +149,23 @@ fn check(
     );
     let matching = b"django/input.py".as_slice().into();
     let other = b"other.py".as_slice().into();
-    let glob = service
+    let nested = service
         .glob_compiler()
         .compile_globs([GlobText("django/*")]);
+    let top = service.glob_compiler().compile_globs([GlobText("other.*")]);
     assert_eq!(
-        PredicateOutcome::from((&glob, matching)),
-        PredicateOutcome::Holds
+        (
+            PredicateOutcome::from((&nested, matching)),
+            PredicateOutcome::from((&nested, other))
+        ),
+        (PredicateOutcome::Holds, PredicateOutcome::Fails)
     );
     assert_eq!(
-        PredicateOutcome::from((&glob, other)),
-        PredicateOutcome::Fails
+        (
+            PredicateOutcome::from((&top, matching)),
+            PredicateOutcome::from((&top, other))
+        ),
+        (PredicateOutcome::Fails, PredicateOutcome::Holds)
     );
     let bound = service
         .bind_expression(Function::GlobAny, b"django/*".as_slice().into())
@@ -207,28 +214,41 @@ fn check(
         service.evaluation()(&mut words).evaluate_file(&value, 1.into()),
         Ok(ScalarCell(CellKind::Number, 7.into()))
     );
-    let mut evaluator = service.evaluation()(&mut words);
-    assert_eq!(
-        evaluator.matched(CellKind::File, 1.into(), &bound),
-        PredicateOutcome::Holds
-    );
-    assert_eq!(
-        evaluator.file_rejection(&pass, 1.into(), FileDomain::SingleFileClean),
-        FileDecision::Proceed
-    );
-    assert_eq!(
-        evaluator.file_rejection(&reject, 1.into(), FileDomain::SingleFileClean),
-        FileDecision::Rejected(&reject)
-    );
-    drop(evaluator);
     let invalid = Scalar::Call(Function::StartsWith, vec![]);
     assert_eq!(
         service.evaluation()(&mut words).evaluate_file(&invalid, 1.into()),
         Err(OperatorFault::WrongBinding)
     );
     assert_eq!(
+        service.evaluation()(&mut words).evaluate_file(&value, 1.into()),
+        Ok(ScalarCell(CellKind::Number, 7.into()))
+    );
+    check_file(service, &mut words, &bound, &pass, &reject);
+    assert_eq!(
         &service.operation_observer().events,
         &Calls("operators.compare.bind.glob_any", 1)
+    );
+}
+
+fn check_file(
+    service: &impl EvaluationBindingServicePort,
+    words: &mut impl ScalarWordsServicePort,
+    bound: &BoundComparison,
+    pass: &Scalar,
+    reject: &Scalar,
+) {
+    let mut evaluator = service.evaluation()(words);
+    assert_eq!(
+        evaluator.matched(CellKind::File, 1.into(), bound),
+        PredicateOutcome::Holds
+    );
+    assert_eq!(
+        evaluator.file_rejection(pass, 1.into(), FileDomain::SingleFileClean),
+        FileDecision::Proceed
+    );
+    assert_eq!(
+        evaluator.file_rejection(reject, 1.into(), FileDomain::SingleFileClean),
+        FileDecision::Rejected(reject)
     );
 }
 

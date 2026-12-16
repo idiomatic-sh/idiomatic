@@ -553,7 +553,7 @@ where
             let step = {
                 let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
                     self.evaluator.recipes(),
-                    &mut *buffers,
+                    FrameLoan(buffers),
                 ));
                 if let RecipeLookup::Hit(found) = recipes.cached_recipe(id, bound) {
                     found
@@ -1020,7 +1020,7 @@ where
         let step_result = {
             let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
                 self.evaluator.recipes(),
-                &mut *self.run.buffers,
+                FrameLoan(self.run.buffers),
             ));
             if let RecipeLookup::Hit(found) = recipes.cached_recipe(frame.id, frame.node) {
                 Ok(found)
@@ -1170,7 +1170,7 @@ where
         let step = {
             let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
                 self.evaluator.recipes(),
-                &mut *self.run.buffers,
+                FrameLoan(self.run.buffers),
             ));
             if let RecipeLookup::Hit(found) =
                 recipes.cached_recipe(entry.entry_id, entry.entry_node)
@@ -1287,7 +1287,7 @@ where
         let keyed_reader = self.pull_ready(entry.entry_id, entry.keyed_source, &keyed_slot)?;
         let mut filter = <Partitions<O> as PartitionBindingServicePort>::Filter::from((
             self.owner.policies().scans().partitions(),
-            &mut *self.run.buffers,
+            FrameLoan(&mut *self.run.buffers),
         ));
         let filtered = PartitionFilterServicePort::restrict_source(
             &mut filter,
@@ -1304,7 +1304,7 @@ where
             }
             NodeTable::Materialized(table) => table,
             NodeTable::Empty => {
-                Eval::Session::from((self.evaluator, &mut *self.run.buffers)).install(
+                Eval::Session::from((self.evaluator, FrameLoan(self.run.buffers))).install(
                     entry.entry_id,
                     Publication(NodeTable::Empty),
                     StepScope::PerFile,
@@ -1330,7 +1330,7 @@ where
                 }
             }
         };
-        Eval::Session::from((self.evaluator, &mut *self.run.buffers)).install(
+        Eval::Session::from((self.evaluator, FrameLoan(self.run.buffers))).install(
             entry.entry_id,
             Publication(installed),
             StepScope::PerFile,
@@ -2124,7 +2124,7 @@ where
                 let rows = self.pull_ready(owner, 0.into(), &slot)?.rows();
                 self.run.output = <O::Base as BaseOutput<_>>::Writer::from((
                     self.owner.output_policy(),
-                    &mut *self.run.buffers,
+                    FrameLoan(&mut *self.run.buffers),
                 ))
                 .finish_base(slot, rows, mark)?
                 .0;

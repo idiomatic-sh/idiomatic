@@ -3,6 +3,7 @@
 use super::super::TREE_PROBE;
 use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::types::Evaluation;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
@@ -16,7 +17,6 @@ use crate::run::concepts::native_tables::schema::{
     BucketMaterialize, BucketScan, NativeProjection,
 };
 use crate::run::interface::RunServicePort as _;
-use crate::run::types::FileBuffers;
 use crate::run::types::TestFrame;
 use crate::test_tables::TestTable;
 use crate::{
@@ -211,18 +211,13 @@ impl<
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
->
-    From<(
-        &'a CountedTables<T>,
-        &'a mut FileBuffers<S>,
-        &'a P,
-        &'a mut R,
-    )> for CountedRows<T::Rows<'a, S, P, R>>
+> From<(&'a CountedTables<T>, FrameLoan<'a, S>, &'a P, &'a mut R)>
+    for CountedRows<T::Rows<'a, S, P, R>>
 {
     fn from(
         (worker, buffers, inputs, resources): (
             &'a CountedTables<T>,
-            &'a mut FileBuffers<S>,
+            FrameLoan<'a, S>,
             &'a P,
             &'a mut R,
         ),

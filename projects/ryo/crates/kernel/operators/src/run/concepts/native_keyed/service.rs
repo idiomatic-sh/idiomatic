@@ -3,6 +3,7 @@ use super::interface::NativeKeyedServicePort;
 use super::schema::{BucketedReader, BucketedScan, NativePartner, ResolvedTreeSource, TreeSource};
 use crate::compare::types::{Comparator, Scalar};
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
@@ -425,7 +426,7 @@ where
         };
         let BucketedTable { table, column } = match T::Rows::from((
             self.policy.tables,
-            &mut *run.buffers,
+            FrameLoan(run.buffers),
             &*run.inputs,
             &mut *run.resources,
         ))
@@ -574,7 +575,7 @@ where
         }
         let result = T::Rows::from((
             self.policy.tables,
-            &mut *run.buffers,
+            FrameLoan(run.buffers),
             &*run.inputs,
             &mut *run.resources,
         ))

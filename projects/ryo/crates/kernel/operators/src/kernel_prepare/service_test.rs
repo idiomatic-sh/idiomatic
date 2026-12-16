@@ -148,7 +148,7 @@ fn check(service: &impl KernelsServicePort<Store>) {
         node: u32::MAX.into(),
         excluded: None,
         frame_slots: &slots,
-        rows_in: 0_u64.into(),
+        rows_in: 7_u64.into(),
         output: NodeTable::Absent,
     };
     let refused = crate::kernels::service_test::open(
@@ -160,7 +160,7 @@ fn check(service: &impl KernelsServicePort<Store>) {
         missing,
     )
     .kernel(&step);
-    assert_eq!(u64::from(refused.rows_in), 0);
+    assert_eq!(u64::from(refused.rows_in), 7);
     assert_eq!(refused.answer, Err(OperatorFault::NotRun));
     assert!(matches!(refused.output, NodeTable::Absent));
     let output = &Index::index(work.plan.as_ref(), work.node).shape;

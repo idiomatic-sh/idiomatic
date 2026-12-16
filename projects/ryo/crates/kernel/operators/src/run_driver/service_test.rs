@@ -31,6 +31,7 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
 -> Result<(), OperatorFault> {
     let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
     let kit = Recorder::default();
+    let facts = Recorder::default();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let functions = kernels.selected_functions().clone();
     check(
@@ -46,11 +47,12 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
                 &Off,
             ),
             crate::builder::evaluator(Off),
-            crate::fact_selection::factory::new(kit.clone()),
+            crate::fact_selection::factory::new(facts.clone()),
             kit.clone(),
         ),
         &mut work,
         &kit,
+        &facts,
     )
 }
 
@@ -58,6 +60,7 @@ fn check<Tree, Words, W>(
     driver: &impl RunDriverServicePort<Store, Facts: FactSelectionServicePort<Kit = Recorder>>,
     work: &mut Work<Tree, Words, W>,
     kit: &Recorder,
+    facts: &Recorder,
 ) -> Result<(), OperatorFault>
 where
     Tree: TreeReadServicePort,
@@ -70,8 +73,15 @@ where
     exercise_frame(driver, work, kit)?;
     assert_eq!(driver.fact_reader().observer(), &Calls("operators.fill", 2));
     assert_eq!(kit, &Calls("operators.run", 4));
+    assert_eq!(facts, &Calls("operators.fill", 2));
+    assert_eq!(facts, &Calls("operators.run", 0));
+    assert_eq!(kit, &Calls("operators.fill", 0));
     check_exclusion(driver)?;
+    // Each of the two fresh as-of frames acquires both source relations.
+    assert_eq!(driver.fact_reader().observer(), &Calls("operators.fill", 6));
     check_matcher(driver)?;
+    // Neither the known-empty prefix nor the rejected span acquires a relation.
+    assert_eq!(facts, &Calls("operators.fill", 6));
     Ok(())
 }
 

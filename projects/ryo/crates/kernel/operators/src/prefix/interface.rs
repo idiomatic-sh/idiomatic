@@ -1,13 +1,13 @@
 //! Operations that evaluate a prepared syntax prefix.
 
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix_file::interface::PrefixFileServicePort;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::WorkerStorage;
 
 use crate::prefix_pass::interface::PrefixPassServicePort;
-use crate::run::types::FileBuffers;
 use crate::run::types::NativeExtent;
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
@@ -39,7 +39,7 @@ pub trait PrefixServicePort: Clone + Send + Sync {
 
     /// Select the file implementation before probing or publishing any node.
     type File<'a, S, D, R>: PrefixFileServicePort<Table = S::Table>
-        + From<(&'a Self, &'a mut FileBuffers<S>, &'a D, &'a mut R)>
+        + From<(&'a Self, FrameLoan<'a, S>, &'a D, &'a mut R)>
         + 'a
     where
         Self: 'a,

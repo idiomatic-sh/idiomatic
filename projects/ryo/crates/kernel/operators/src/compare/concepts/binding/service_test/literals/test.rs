@@ -4,7 +4,7 @@ use super::super::super::{
     schema::SelectBinder,
     schema::{BindFrame, BoundColumns, BoundSelect, SelectBindStep},
 };
-use super::fixtures::CompilerRequest;
+use super::fixtures::{CompilerRequest, Resolved};
 use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort;
 use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, Scalar, SourceAlias,
@@ -27,7 +27,12 @@ fn binding_resolves_qualified_names_and_preserves_literal_ids() {
     let dictionaries = ryo_symbols::factory::new(Off);
     let mut base = dictionaries.layer(&FrozenDictionary::default());
     let known = dictionaries.intern(&mut base, b"shared".as_slice().into());
-    let mut words = dictionaries.layer(&dictionaries.freeze(base));
+    let frozen = dictionaries.freeze(base);
+    let mut reference = dictionaries.layer(&frozen);
+    let local = dictionaries.intern(&mut reference, b"local".as_slice().into());
+    assert_ne!(known, local);
+    let mut words = dictionaries.layer(&frozen);
+    let mut second = dictionaries.layer(&frozen);
     let kernels = crate::test_kernels::worker(dictionaries.clone(), Off);
     let args = SelectArguments {
         sources: vec![],
@@ -36,13 +41,18 @@ fn binding_resolves_qualified_names_and_preserves_literal_ids() {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     };
-    check(&kernels, &mut words, known);
+    check(&kernels, &mut words, known, local);
     let resolver = super::super::super::factory::new(Off, dictionaries);
-    check(&resolver, &mut words, known);
-    check_traversal(&resolver, &mut words, known, &args);
+    check(&resolver, &mut second, known, local);
+    check_traversal(&resolver, &mut second, known, &args);
 }
 
-fn check(service: &impl ScalarLiteralsServicePort, words: &mut Dictionary, known: TextId) {
+fn check(
+    service: &impl ScalarLiteralsServicePort,
+    words: &mut Dictionary,
+    known: TextId,
+    local: TextId,
+) {
     let alias = |name: &str| SourceAlias::Written(name.to_owned().into());
     let aliases = [alias("left"), alias("right")];
     let shape = Shape::from(vec![ShapeColumn {
@@ -54,38 +64,48 @@ fn check(service: &impl ScalarLiteralsServicePort, words: &mut Dictionary, known
         column: "key".to_owned().into(),
         alias: alias("right"),
     };
-    let Ok(Scalar::Column(source, index, kind)) =
-        service.column(&column, &shapes, aliases.iter(), words)
-    else {
-        panic!("the explicit alias selects the second source");
-    };
+    let resolved = Resolved::Column(1, 0, CellKind::Symbol);
     assert_eq!(
-        (usize::from(source), u32::from(index), kind),
-        (1, 0, CellKind::Symbol)
+        service
+            .column(&column, &shapes, aliases.iter(), words)
+            .map(|value| Resolved::from(&value)),
+        Ok(resolved)
     );
     column.alias = alias("unknown");
     assert_eq!(
         service
             .column(&column, &shapes, aliases.iter(), words)
-            .err(),
-        Some(OperatorFault::MissingInput)
+            .map(|value| Resolved::from(&value)),
+        Err(OperatorFault::MissingInput)
     );
-
-    let expected = (CellKind::Symbol, u64::from(u32::from(known)));
-    let Scalar::Value(literal_kind, literal_value) =
-        service.literal(words, b"shared".as_slice().into())
-    else {
-        panic!("a literal binds to its symbol word");
-    };
-    assert_eq!((literal_kind, u64::from(literal_value)), expected);
+    column.alias = alias("left");
+    assert_eq!(
+        service
+            .column(&column, &shapes, aliases.iter(), words)
+            .map(|value| Resolved::from(&value)),
+        Ok(Resolved::Column(0, 0, CellKind::Symbol))
+    );
+    let expected = Resolved::Value(CellKind::Symbol, u64::from(u32::from(known)));
+    assert_eq!(
+        service.literal(words, b"shared".as_slice().into()),
+        expected
+    );
+    assert_eq!(
+        service.literal(words, b"local".as_slice().into()),
+        Resolved::Value(CellKind::Symbol, u64::from(u32::from(local)))
+    );
+    assert_eq!(
+        service.literal(words, b"shared".as_slice().into()),
+        expected
+    );
     column.alias = SourceAlias::Unwritten;
     column.column = "shared".to_owned().into();
-    let Ok(Scalar::Value(fallback_kind, fallback_value)) =
-        service.column(&column, &shapes, aliases.iter(), words)
-    else {
-        panic!("an unqualified non-column is retained as a literal");
-    };
-    assert_eq!((fallback_kind, u64::from(fallback_value)), expected);
+    assert_eq!(
+        service
+            .column(&column, &shapes, aliases.iter(), words)
+            .map(|value| Resolved::from(&value)),
+        Ok(expected)
+    );
 }
 
 fn check_traversal(

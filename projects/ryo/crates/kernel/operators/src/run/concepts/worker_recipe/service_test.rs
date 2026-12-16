@@ -2,6 +2,7 @@
 use super::interface::WorkerRecipeServicePort;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernel_prepare::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
@@ -54,16 +55,16 @@ where
         .prepare(&work.plan, id, &shapes, &[], &mut work.context.dictionary)
         .unwrap();
     assert!(matches!(
-        W::Session::from((worker, &mut buffers)).cached_recipe(id, node),
+        W::Session::from((worker, FrameLoan(&mut buffers))).cached_recipe(id, node),
         RecipeLookup::Miss
     ));
-    let saved = W::Session::from((worker, &mut buffers))
+    let saved = W::Session::from((worker, FrameLoan(&mut buffers)))
         .store_recipe(id, node, step)
         .unwrap();
     assert_eq!(OperatorName::from(saved.as_ref()), OperatorName::Project);
     assert!(buffers.scratch.prepared.contains_key(&id));
     let RecipeLookup::Hit(cached) =
-        W::Session::from((worker, &mut buffers)).cached_recipe(id, node)
+        W::Session::from((worker, FrameLoan(&mut buffers))).cached_recipe(id, node)
     else {
         panic!("cached step missing")
     };
@@ -73,16 +74,16 @@ where
     let empty = Publication(NodeTable::Empty);
     let materialized = Publication(NodeTable::Materialized(TableHandle::Lent(rows.clone())));
     assert_eq!(
-        W::Session::from((worker, &mut buffers)).output_rows(&empty),
+        W::Session::from((worker, FrameLoan(&mut buffers))).output_rows(&empty),
         RowCount::from(0_usize)
     );
     assert_eq!(
-        W::Session::from((worker, &mut buffers)).output_rows(&materialized),
+        W::Session::from((worker, FrameLoan(&mut buffers))).output_rows(&materialized),
         RowCount::from(2_usize)
     );
     // Reusing the frame must not make the previous materialized count stick.
     assert_eq!(
-        W::Session::from((worker, &mut buffers)).output_rows(&empty),
+        W::Session::from((worker, FrameLoan(&mut buffers))).output_rows(&empty),
         RowCount::from(0_usize)
     );
     // An owned zero-column result can still represent several matches.
@@ -90,11 +91,11 @@ where
     let owned = Publication(NodeTable::Materialized(TableHandle::Owned(unit_rows)));
     let absent = Publication(NodeTable::Absent);
     assert_eq!(
-        W::Session::from((worker, &mut buffers)).output_rows(&owned),
+        W::Session::from((worker, FrameLoan(&mut buffers))).output_rows(&owned),
         RowCount::from(3_usize)
     );
     assert_eq!(
-        W::Session::from((worker, &mut buffers)).output_rows(&absent),
+        W::Session::from((worker, FrameLoan(&mut buffers))).output_rows(&absent),
         RowCount::from(0_usize)
     );
     drop(materialized);
@@ -103,11 +104,11 @@ where
         .scratch
         .temporaries
         .push(TestTable::from_rows(&shape, &[&[7]]));
-    W::Session::from((worker, &mut buffers)).release_temporaries(1.into());
+    W::Session::from((worker, FrameLoan(&mut buffers))).release_temporaries(1.into());
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     assert_eq!(buffers.scratch.temporaries[0].rows_as_words(), [[5], [9]]);
     assert_eq!(buffers.store.pooled_tables(), 1);
-    W::Session::from((worker, &mut buffers)).release_temporaries(0.into());
+    W::Session::from((worker, FrameLoan(&mut buffers))).release_temporaries(0.into());
     assert_eq!(buffers.scratch.temporaries, []);
     assert_eq!(buffers.store.pooled_tables(), 2);
     let events = &worker.observer().events;
@@ -172,13 +173,12 @@ struct RefusingSession<'a, R> {
     events: &'a Mutex<Vec<RecipeEvent>>,
 }
 
-impl<'a, W, S> From<(&'a Refusing<W>, &'a mut FileBuffers<S>)>
-    for RefusingSession<'a, W::Session<'a, S>>
+impl<'a, W, S> From<(&'a Refusing<W>, FrameLoan<'a, S>)> for RefusingSession<'a, W::Session<'a, S>>
 where
     W: WorkerRecipeServicePort,
     S: Tables,
 {
-    fn from((policy, frame): (&'a Refusing<W>, &'a mut FileBuffers<S>)) -> Self {
+    fn from((policy, frame): (&'a Refusing<W>, FrameLoan<'a, S>)) -> Self {
         Self {
             inner: W::Session::from((&policy.worker, frame)),
             events: &policy.events,

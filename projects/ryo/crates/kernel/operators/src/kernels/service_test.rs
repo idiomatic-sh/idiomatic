@@ -10,6 +10,7 @@ use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernel_prepare::types::PreparedStep;
@@ -211,7 +212,7 @@ impl<'a, K, D, P, R>
         &'a D,
         &'a mut P,
         &'a mut R,
-        &'a mut FileBuffers<Store>,
+        FrameLoan<'a, Store>,
         Option<TestReader<'a>>,
         KernelRun<'a, Store>,
     )> for ProjectOutcome
@@ -222,7 +223,7 @@ impl<'a, K, D, P, R>
             &'a D,
             &'a mut P,
             &'a mut R,
-            &'a mut FileBuffers<Store>,
+            FrameLoan<'a, Store>,
             Option<TestReader<'a>>,
             KernelRun<'a, Store>,
         ),
@@ -859,7 +860,15 @@ where
     P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
 {
-    K::Active::from((worker, driver, inputs, resources, buffers, None, run))
+    K::Active::from((
+        worker,
+        driver,
+        inputs,
+        resources,
+        FrameLoan(buffers),
+        None,
+        run,
+    ))
 }
 /// Borrow all three selected services for one physical dispatch.
 pub(crate) fn open_worklist<'a, B, C, K>(

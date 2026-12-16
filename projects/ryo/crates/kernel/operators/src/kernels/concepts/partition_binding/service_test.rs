@@ -2,6 +2,7 @@
 use super::interface::PartitionBindingServicePort;
 use super::schema::{PartitionEntry, PartitionLookup, SlotAvailability};
 use crate::compare::types::ExpressionPair;
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::kernels::concepts::partition_filter::interface::PartitionFilterServicePort as _;
 use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort as _;
 use crate::operands::types::NullKeyPolicy;
@@ -350,7 +351,7 @@ where
         let table = TestTable::from_rows(&key_shape, rows);
         let keys = work.worker.as_ref().each_key(&table, 0.into());
         let reader = work.worker.as_ref().read(source);
-        B::Filter::from((owner, work.worker.frame_mut())).restrict_source(
+        B::Filter::from((owner, work.worker.frame_owner().lend())).restrict_source(
             boundary,
             &reader,
             keys,

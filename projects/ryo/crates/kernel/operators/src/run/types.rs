@@ -18,6 +18,27 @@ use ryo_tree::tree_read::types::FileColumns;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+/// File-local state saved with its store, even if a kernel moves the whole buffer.
+pub(crate) struct FrameSnapshot<T> {
+    /// Caller-owned bindings restored on exit.
+    pub(super) coloring: FrameColoring,
+    /// The caller's protected nodes, saved on the first change.
+    pub(super) protection: FrameProtection,
+    /// Suspended file-local results.
+    pub(crate) original: Vec<FrameSlotEntry<T>>,
+    /// Suspended list of live slots.
+    pub(super) original_dirty: Vec<FrameSlot>,
+    /// Debug history of released slots.
+    #[cfg(debug_assertions)]
+    pub(super) original_released: FxHashSet<PlanNodeId>,
+    /// Cached decisions belonging to the caller.
+    pub(super) known: Vec<KnownStop>,
+    /// Epoch of the caller's cached decisions.
+    pub(super) known_epoch: StopEpoch,
+    /// Initial epoch used to detect changes to shared request seeds.
+    pub(super) entry_epoch: StopEpoch,
+}
+
 /// A unit test can inspect the original driver while lending the matching frame.
 #[cfg(test)]
 #[derive(Debug)]
@@ -245,6 +266,8 @@ pub struct FileBuffers<S: WorkerTablesServicePort> {
     pub(crate) store: S,
     /// Retained data and scratch belonging to this store.
     pub(crate) scratch: WorkerStorage<S::Table, S::Prepared>,
+    /// Saved callers travel with the store. Capacity is reused across restrictions.
+    pub(crate) suspended: Vec<FrameSnapshot<S::Table>>,
 }
 
 /// Whether this worker has counted this node before, including earlier files.
@@ -309,14 +332,8 @@ pub(crate) enum FrameProtection {
     Saved(FxHashSet<PlanNodeId>),
 }
 
-/// Stable identity shared only by a restricted frame and the worker it suspended.
-#[derive(Debug)]
-pub(crate) struct FrameIdentity;
-
 /// Retained execution state. Table and schema values belong to the worker's store.
 pub struct WorkerStorage<T, P> {
-    /// Created on the first restriction and reused across nested scopes and files.
-    pub(crate) identity: Option<Arc<FrameIdentity>>,
     /// Published tables for the open file, indexed by physical [`FrameSlot`] when colored.
     pub(crate) frame: Vec<FrameSlotEntry<T>>,
     /// Physical frame slots written during the current file for sparse O(touched) reset.

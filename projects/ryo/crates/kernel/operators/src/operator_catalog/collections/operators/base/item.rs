@@ -1,6 +1,7 @@
 //! Base rows belong to the declared relation; the worker opens their provider on first demand.
 use super::super::interface::OperatorsItem;
 use super::types::BaseWriter;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
@@ -10,7 +11,7 @@ use crate::operator_catalog::concepts::paired_columns::schema::InputShapes;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
-use crate::run::types::{FileBuffers, NodeTable, Publication, TableHandle};
+use crate::run::types::{NodeTable, Publication, TableHandle};
 use crate::steps::types::RelationInput;
 use instrumentation::Instruments;
 use ryo_table::table::schema::Shape;
@@ -51,14 +52,14 @@ impl OperatorsItem for BaseItem<'_> {
 
 impl<I: Instruments, R, U> BaseOutput<OutputPolicies<I, BaseWriter, R, U>> for BaseWriter {
     type Writer<'a, S>
-        = BaseWriter<&'a OutputPolicies<I, BaseWriter, R, U>, &'a mut FileBuffers<S>>
+        = BaseWriter<&'a OutputPolicies<I, BaseWriter, R, U>, FrameLoan<'a, S>>
     where
         OutputPolicies<I, BaseWriter, R, U>: 'a,
         S: Tables + 'a;
 }
 
 impl<I: Instruments, R, U, S: Tables> BaseKernelServicePort
-    for BaseWriter<&OutputPolicies<I, BaseWriter, R, U>, &mut FileBuffers<S>>
+    for BaseWriter<&OutputPolicies<I, BaseWriter, R, U>, FrameLoan<'_, S>>
 {
     type Table = S::Table;
     fn finish_base(
@@ -67,7 +68,7 @@ impl<I: Instruments, R, U, S: Tables> BaseKernelServicePort
         rows: RowCount,
         mark: Count,
     ) -> Result<Publication<S::Table>, OperatorFault> {
-        let Self(policies, buffers) = self;
+        let Self(policies, FrameLoan(buffers)) = self;
         let instruments = &policies.observer;
         instruments.measure(concat!(module_path!(), stringify!(::run)).into(), || {
             let result = slot.into_inner().ok_or(OperatorFault::NotRun)?;
@@ -85,10 +86,10 @@ impl<I: Instruments, R, U, S: Tables> BaseKernelServicePort
     }
 }
 
-impl<'a, Worker, S: Tables> From<(&'a Worker, &'a mut FileBuffers<S>)>
-    for BaseWriter<&'a Worker, &'a mut FileBuffers<S>>
+impl<'a, Worker, S: Tables> From<(&'a Worker, FrameLoan<'a, S>)>
+    for BaseWriter<&'a Worker, FrameLoan<'a, S>>
 {
-    fn from((worker, buffers): (&'a Worker, &'a mut FileBuffers<S>)) -> Self {
+    fn from((worker, buffers): (&'a Worker, FrameLoan<'a, S>)) -> Self {
         Self(worker, buffers)
     }
 }

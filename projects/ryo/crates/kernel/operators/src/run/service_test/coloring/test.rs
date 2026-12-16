@@ -10,6 +10,7 @@ use crate::run::types::{
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::worker_write::interface::WorkerWriteServicePort as _;
 use instrumentation::Off;
 use ryo_table::table::schema::Shape;

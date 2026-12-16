@@ -36,6 +36,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 mod values;
+mod worker;
 
 struct Selected<'a, F>(&'a F);
 
@@ -168,8 +169,9 @@ fn check<S>(
     let file = ScalarCell(CellKind::File, 1_u64.into());
     let low = ScalarCell(CellKind::Number, 1_u64.into());
     let high = ScalarCell(CellKind::Number, 7_u64.into());
+    let file_word = file.1;
     assert_eq!(
-        service.matched(file.0, file.1, predicate),
+        service.matched(file.0, file_word, predicate),
         PredicateOutcome::Holds
     );
     assert_eq!(
@@ -177,8 +179,13 @@ fn check<S>(
         PredicateOutcome::Fails
     );
     assert_eq!(
-        service.matched(file.0, file.1, predicate),
+        service.matched(file.0, file_word, predicate),
         PredicateOutcome::Holds
+    );
+    // The same raw word as a number has no file prefix.
+    assert_eq!(
+        service.matched(CellKind::Number, file_word, predicate),
+        PredicateOutcome::Fails
     );
     assert_eq!(service.operation_observer(), &Calls(LOWER, 0));
     let lower =
@@ -197,21 +204,36 @@ fn check<S>(
     let passing = Scalar::Compare(Comparator::Less, value(low), value(high));
     let rejected = || Scalar::Compare(Comparator::Less, value(high), value(low));
     let failing = rejected();
-    assert_eq!(
-        service.file_rejection(&passing, file.1, domain),
-        FileDecision::Proceed
-    );
-    assert_eq!(
-        service.file_rejection(&failing, file.1, domain),
-        FileDecision::Rejected(&failing)
-    );
-    assert_eq!(
-        service.file_rejection(&passing, file.1, domain),
-        FileDecision::Proceed
-    );
+    let proceed = FileDecision::Proceed;
+    let reject = FileDecision::Rejected(&failing);
+    assert_eq!(service.file_rejection(&passing, file_word, domain), proceed);
+    assert_eq!(service.file_rejection(&failing, file_word, domain), reject);
+    assert_eq!(service.file_rejection(&passing, file_word, domain), proceed);
     check_conjuncts(&mut service, passing, rejected, file);
     let mut bank = AnswerBank::default();
-    check_constant_rows(&mut service, &mut bank, &seven, &bad, high);
+    let columns: &[Vec<TestCursor<'_>>] = &[];
+    assert_eq!(
+        service.row_evaluator()(columns, &mut bank)(&seven, &[]),
+        Ok(high)
+    );
+    assert_eq!(
+        service.row_evaluator()(columns, &mut bank)(&bad, &[]),
+        Err(WrongBinding)
+    );
+    assert_eq!(
+        service.row_evaluator()(columns, &mut bank)(&seven, &[]),
+        Ok(high)
+    );
+    check_source_rows(&mut service, &mut bank, seven, high, low);
+}
+
+fn check_source_rows(
+    service: &mut impl ScalarEvaluationServicePort,
+    bank: &mut AnswerBank,
+    seven: Scalar,
+    high: ScalarCell,
+    low: ScalarCell,
+) {
     let input = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[1], &[7]]);
     let table = input.reader();
     let sources = [vec![table.column(0.into())]];
@@ -225,7 +247,25 @@ fn check<S>(
         service.file_rejection(&row_test, high.1, FileDomain::SingleFileClean),
         FileDecision::Proceed
     );
-    let mut rows = service.row_evaluator()(&sources, &mut bank);
+    // A file-only comparison can reject early only when every row has this file.
+    let path_column = || Box::new(Scalar::Column(0.into(), 0.into(), CellKind::File));
+    let different = Scalar::Compare(Comparator::NotEqual, path_column(), path_column());
+    let general = FileDomain::General;
+    let clean = FileDomain::SingleFileClean;
+    let word = 1_u64.into();
+    assert_eq!(
+        service.file_rejection(&different, word, general),
+        FileDecision::Proceed
+    );
+    assert_eq!(
+        service.file_rejection(&different, word, clean),
+        FileDecision::Rejected(&different)
+    );
+    assert_eq!(
+        service.file_rejection(&different, word, general),
+        FileDecision::Proceed
+    );
+    let mut rows = service.row_evaluator()(&sources, bank);
     assert_eq!(rows(&column, &[1.into()]), Ok(high));
     assert_eq!(rows(&column, &[]), Err(OperatorFault::MissingInput));
     assert_eq!(rows(&column, &[1.into()]), Ok(high));
@@ -238,21 +278,6 @@ fn check<S>(
         Ok(ScalarCell(CellKind::Flag, 0_u64.into()))
     );
     assert_eq!(rows(&column, &[0.into()]), Ok(low));
-}
-
-fn check_constant_rows(
-    service: &mut impl ScalarEvaluationServicePort,
-    bank: &mut AnswerBank,
-    seven: &Scalar,
-    bad: &Scalar,
-    high: ScalarCell,
-) {
-    let columns: &[Vec<TestCursor<'_>>] = &[];
-    assert_eq!(service.row_evaluator()(columns, bank)(seven, &[]), Ok(high));
-    assert_eq!(
-        service.row_evaluator()(columns, bank)(bad, &[]),
-        Err(WrongBinding)
-    );
 }
 
 fn check_conjuncts(

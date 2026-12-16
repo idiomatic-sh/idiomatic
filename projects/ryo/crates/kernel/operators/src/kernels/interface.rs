@@ -2,12 +2,12 @@
 use super::types::KernelRun;
 use crate::active_kernel::interface::ActiveKernelServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernel_prepare::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PreparedProgram;
-use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::steps::types::PlanNodeId;
@@ -24,13 +24,13 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// #     file_resources::interface::FileResourcesServicePort,
 /// #     kernels::{interface::KernelsServicePort, types::KernelRun},
 /// #     plan_inputs::interface::PlanInputsServicePort,
-/// #     run::types::FileBuffers,
+/// #     frame_owner::types::FrameLoan,
 /// #     run_driver::interface::RunDriverServicePort,
 /// # };
 /// # use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # fn activate<'a, S, K, D, P, R>(
 /// #     worker: &'a K, driver: &'a D, inputs: &'a mut P, resources: &'a mut R,
-/// #     left: &'a mut FileBuffers<S>, right: &'a mut FileBuffers<S>,
+/// #     left: FrameLoan<'a, S>, right: FrameLoan<'a, S>,
 /// #     a: KernelRun<'a, S>, b: KernelRun<'a, S>,
 /// # ) where S: WorkerTablesServicePort, K: KernelsServicePort<S>, D: RunDriverServicePort<S>,
 /// #     P: PlanInputsServicePort<S>, R: FileResourcesServicePort {
@@ -55,13 +55,23 @@ pub trait KernelsServicePort<S: WorkerTablesServicePort>:
     ) -> Result<PreparedStep, OperatorFault>;
 
     /// Bind the worker's execution policy to one exclusive set of file resources.
+    ///
+    /// A custom kernel can forward the activation loan, but cannot swap out the worker's frame.
+    ///
+    /// ```compile_fail,E0616
+    /// # use ryo_operators::{frame_owner::types::FrameLoan, run::types::FileBuffers};
+    /// # use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+    /// # fn replace<S: WorkerTablesServicePort>(loan: FrameLoan<'_, S>, other: &mut FileBuffers<S>) {
+    /// std::mem::swap(loan.0, other);
+    /// # }
+    /// ```
     type Active<'a, D, P, R>: ActiveKernelServicePort<'a, S>
         + From<(
             &'a Self,
             &'a D,
             &'a mut P,
             &'a mut R,
-            &'a mut FileBuffers<S>,
+            FrameLoan<'a, S>,
             Option<S::Reader<'a>>,
             KernelRun<'a, S>,
         )> + 'a

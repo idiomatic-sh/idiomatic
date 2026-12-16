@@ -15,4 +15,23 @@ pub trait FrameOwnerServicePort:
     fn view(&self) -> FrameView<'_, Self::Store>;
     /// Lend the frame exclusively without exposing mutable access at the public boundary.
     fn lend(&mut self) -> FrameLoan<'_, Self::Store>;
+    /// Isolate file slots while preserving this owner's request-wide seed policy.
+    /// Restore the caller's slots, coloring and protections on return or unwind.
+    /// Saved slots stay with their store. The loan controls when they are
+    /// restored and cannot expose a mutable reference to its worker. Forgetting
+    /// an inner loan leaves the worker restricted even after the outer loan ends.
+    ///
+    /// ```compile_fail,E0614
+    /// use ryo_operators::frame_owner::interface::FrameOwnerServicePort;
+    /// fn replace<W: FrameOwnerServicePort>(worker: &mut W, other: &mut W) {
+    ///     let mut loan = worker.restricted_frame();
+    ///     std::mem::swap(&mut *loan, other);
+    /// }
+    /// ```
+    #[must_use = "hold the loan until the restricted run finishes"]
+    fn restricted_frame<'a>(
+        &'a mut self,
+    ) -> impl FrameOwnerServicePort<Store = Self::Store, Kit = Self::Kit> + 'a
+    where
+        Self::Store: 'a;
 }

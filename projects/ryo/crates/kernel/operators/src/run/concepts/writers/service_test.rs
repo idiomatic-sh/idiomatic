@@ -205,6 +205,7 @@ fn prepared_outputs_require_a_slot_and_reuse_it_for_gathered_keys() {
     let FileBuffers {
         mut store,
         mut scratch,
+        ..
     } = FileBuffers::from(Store::<true>::default());
     check_store(&mut store, &mut scratch);
     let mut direct = FileBuffers::from(Store::<true, true>::default());

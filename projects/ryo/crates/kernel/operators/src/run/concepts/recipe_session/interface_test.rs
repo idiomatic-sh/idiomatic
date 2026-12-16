@@ -1,5 +1,6 @@
 //! Output accounting and release through the selected worker's borrowed session.
 use super::interface::RecipeSessionServicePort as _;
+use crate::frame_owner::types::FrameLoan;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::types::{FileBuffers, NodeTable, Publication, TableHandle};
 use crate::test_dispatch;
@@ -22,24 +23,26 @@ where
         .temporaries
         .push(TestTable::from_rows(&shape, &[&[3]]));
     assert_eq!(
-        W::Session::from((policy, &mut buffers)).output_rows(&Publication(NodeTable::Absent)),
+        W::Session::from((policy, FrameLoan(&mut buffers)))
+            .output_rows(&Publication(NodeTable::Absent)),
         0_usize.into()
     );
     assert_eq!(
-        W::Session::from((policy, &mut buffers)).output_rows(&Publication(NodeTable::Empty)),
+        W::Session::from((policy, FrameLoan(&mut buffers)))
+            .output_rows(&Publication(NodeTable::Empty)),
         0_usize.into()
     );
     let result = TestTable::from_rows(&shape, &[&[7], &[8]]);
     buffers.scratch.temporaries.push(result.clone());
     assert_eq!(
         usize::from(
-            W::Session::from((policy, &mut buffers)).output_rows(&Publication(
+            W::Session::from((policy, FrameLoan(&mut buffers))).output_rows(&Publication(
                 NodeTable::Materialized(TableHandle::Lent(result))
             ))
         ),
         2
     );
-    W::Session::from((policy, &mut buffers)).release_temporaries(1_usize.into());
+    W::Session::from((policy, FrameLoan(&mut buffers))).release_temporaries(1_usize.into());
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     assert_eq!(buffers.scratch.temporaries[0].rows_as_words(), [[3]]);
 }

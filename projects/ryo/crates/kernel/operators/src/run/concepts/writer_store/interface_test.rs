@@ -38,6 +38,7 @@ fn ordered_gather_restores_source_order_and_applies_the_null_policy() {
     let FileBuffers {
         mut store,
         mut scratch,
+        ..
     } = FileBuffers::from(Store::<true>::default());
     let shape = test_dispatch::numeric_shape(1);
     let source = TestTable::from_rows(&shape, &[&[4], &[u64::MAX], &[2], &[4], &[3]]);

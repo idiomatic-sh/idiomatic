@@ -1488,7 +1488,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         filled: Vec::new(),
     };
     {
-        let buf = &mut *buffers.restricted_frame();
+        let buf = &mut buffers.restricted_frame();
         assert_eq!(
             buf.frame()
                 .scratch

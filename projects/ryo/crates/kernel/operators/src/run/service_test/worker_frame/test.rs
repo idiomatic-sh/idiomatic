@@ -8,7 +8,6 @@ use crate::prepare::types::StepScope;
 use crate::run::concepts::node_publication::factory;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::interface::RunServicePort;
-use crate::run::schema::SuspendedFrame;
 use crate::run::service_test as worker_tests;
 use crate::run::types::WordBindingSlot;
 use crate::run::types::{
@@ -27,8 +26,8 @@ use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::{CellKind, CellWord, WordMap, WordRenumbering};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::mem::ManuallyDrop;
 
-use std::ops::DerefMut;
 use std::sync::Arc;
 
 #[test]
@@ -44,17 +43,31 @@ fn projected_rows_and_word_bindings_obey_the_same_frame_contract() {
         test_worker::execute(&mut inner),
         Ok(NodeTable::Materialized(_))
     ));
-    check(&mut outer.worker, RunServicePort::frame_mut);
-    check(inner.worker.frame_owner(), |frame| frame.lend().0);
+    let run_rows = check_retention(&mut outer.worker);
+    check_isolation(&outer.worker.restricted_frame());
+    check(&mut outer.worker, RunServicePort::frame_mut, &run_rows);
+
+    let owner = inner.worker.frame_owner();
+    let owner_rows = check_retention(owner);
+    check_isolation(&owner.restricted_frame());
+    check(owner, |frame| frame.lend().0, &owner_rows);
 }
 
-fn check<W>(service: &mut W, frame: impl Fn(&mut W) -> &mut FileBuffers<Store>)
-where
+fn check_isolation(loan: &impl WorkerFrameServicePort<Store>) {
+    assert_eq!(loan.table(1.into()), NodeTable::Absent);
+    assert_eq!(loan.counts().step_runs, 2_u64.into());
+}
+
+fn check<W>(
+    service: &mut W,
+    frame: impl Fn(&mut W) -> &mut FileBuffers<Store>,
+    retained: &TestTable,
+) where
     W: WorkerFrameServicePort<Store>,
 {
-    check_retention(service);
     let source = 0.into();
     let projected = 1.into();
+    check_recoloring(service, projected, retained);
     let shape = super::super::worker_shape(&[("name", CellKind::Symbol)]);
     let prepared = service.writes().prepare(&shape);
     let fill_slot = |worker: &mut W| {
@@ -118,7 +131,25 @@ where
     assert_eq!(mapped.rows_as_words(), [[41], [23]]);
 }
 
-fn check_retention(service: &mut impl WorkerFrameServicePort<Store>) {
+fn check_recoloring(
+    service: &mut impl WorkerFrameServicePort<Store>,
+    projected: PlanNodeId,
+    retained: &TestTable,
+) {
+    assert!(matches!(
+        service.table(projected),
+        NodeTable::Materialized(_)
+    ));
+    service.set_coloring(FrameColoring::Colored(Arc::new(SlotColoring {
+        fingerprint: ColoringFingerprint(9),
+        node_to_slot: Box::from([FrameSlot(0), FrameSlot(0)]),
+        slot_count: 1_usize.into(),
+    })));
+    assert!(matches!(service.table(projected), NodeTable::Absent));
+    assert_eq!(retained.rows_as_words(), [[19], [15]]);
+}
+
+fn check_retention(service: &mut impl WorkerFrameServicePort<Store>) -> TestTable {
     let source = 0.into();
     let projected = 1.into();
     assert_eq!(service.counts().step_runs, 2_u64.into());
@@ -137,23 +168,7 @@ fn check_retention(service: &mut impl WorkerFrameServicePort<Store>) {
     service.release_frame_nodes(&[source, projected]);
     assert!(matches!(service.rows(source), NodeRows::Absent));
     assert!(matches!(service.rows(projected), NodeRows::Materialized(_)));
-    let observed = {
-        let nested = &mut *service.restricted_frame();
-        assert!(matches!(nested.table(projected), NodeTable::Absent));
-        nested.counts().step_runs
-    };
-    assert_eq!(observed, 2_u64.into());
-    assert!(matches!(
-        service.table(projected),
-        NodeTable::Materialized(_)
-    ));
-    service.set_coloring(FrameColoring::Colored(Arc::new(SlotColoring {
-        fingerprint: ColoringFingerprint(9),
-        node_to_slot: Box::from([FrameSlot(0), FrameSlot(0)]),
-        slot_count: 1_usize.into(),
-    })));
-    assert!(matches!(service.table(projected), NodeTable::Absent));
-    assert_eq!(retained.rows_as_words(), [[19], [15]]);
+    retained
 }
 
 #[test]
@@ -178,7 +193,7 @@ fn check_seed_policy(frame: impl FrameOwnerServicePort<Store = Store>, expected:
         {
             let mut nested = outer.restricted_frame();
             nested.seed(source, TestTable::from_rows(&shape, &[&[29]]));
-            file_run::new(&mut *nested, &mut work.input, &mut work.context)
+            file_run::new(&mut nested, &mut work.input, &mut work.context)
                 .run(&work.plan, work.node)
                 .unwrap();
             let NodeTable::Materialized(output) = nested.table(work.node) else {
@@ -207,6 +222,15 @@ impl<F: FrameOwnerServicePort> ObservationServicePort for FirstSeed<F> {
 }
 
 impl<F: FrameOwnerServicePort> FrameOwnerServicePort for FirstSeed<F> {
+    fn restricted_frame<'a>(
+        &'a mut self,
+    ) -> impl FrameOwnerServicePort<Store = Self::Store, Kit = Self::Kit> + 'a
+    where
+        Self::Store: 'a,
+    {
+        FirstSeed(self.0.restricted_frame())
+    }
+
     type Store = F::Store;
     fn view(&self) -> FrameView<'_, F::Store> {
         self.0.view()
@@ -268,13 +292,6 @@ impl<S: Tables, F: FrameOwnerServicePort<Store = S>> WorkerFrameServicePort<S> f
         self.0.release_frame_nodes(nodes);
     }
 
-    fn restricted_frame<'a>(&'a mut self) -> impl DerefMut<Target = Self> + 'a
-    where
-        S: 'a,
-    {
-        SuspendedFrame::from(self)
-    }
-
     fn word_slot<'a>(
         &'a mut self,
         slot: &'a S::Validated,
@@ -287,68 +304,7 @@ impl<S: Tables, F: FrameOwnerServicePort<Store = S>> WorkerFrameServicePort<S> f
 }
 
 #[test]
-fn a_swapped_worker_never_receives_another_owners_suspended_tables() {
-    let mut first = worker_tests::projections(&[&[11]]);
-    let mut second = worker_tests::projections(&[&[29]]);
-    let NodeTable::Materialized(original) = test_worker::execute(&mut first).unwrap() else {
-        panic!("missing first projection");
-    };
-    assert_eq!(original.rows_as_words(), [[11]]);
-    let NodeTable::Materialized(other) = test_worker::execute(&mut second).unwrap() else {
-        panic!("missing second projection");
-    };
-    assert_eq!(other.rows_as_words(), [[29]]);
-    {
-        let mut restricted = first.worker.restricted_frame();
-        std::mem::swap(&mut *restricted, &mut second.worker);
-    }
-    let NodeTable::Materialized(own) = first.worker.table(first.node) else {
-        panic!("the unrelated table was removed");
-    };
-    assert_eq!(own.rows_as_words(), [[29]]);
-    assert!(matches!(
-        second.worker.table(second.node),
-        NodeTable::Absent
-    ));
-}
-
-#[test]
-fn an_older_guard_cannot_restore_over_a_newer_restriction_of_the_same_worker() {
-    let mut first = worker_tests::projections(&[&[11]]);
-    let mut second = worker_tests::projections(&[&[29]]);
-    let NodeTable::Materialized(original) = test_worker::execute(&mut first).unwrap() else {
-        panic!("missing first projection");
-    };
-    assert_eq!(original.rows_as_words(), [[11]]);
-    let NodeTable::Materialized(other) = test_worker::execute(&mut second).unwrap() else {
-        panic!("missing second projection");
-    };
-    assert_eq!(other.rows_as_words(), [[29]]);
-
-    // Move the first worker out, restrict it again, then move it back under
-    // its earlier guard without first ending the newer scope.
-    let mut older = first.worker.restricted_frame();
-    std::mem::swap(&mut *older, &mut second.worker);
-    let mut newer = second.worker.restricted_frame();
-    worker_tests::publisher(&test_worker::evaluator(Off), newer.frame_mut()).install(
-        first.node,
-        Publication(NodeTable::Empty),
-        StepScope::PerFile,
-    );
-    assert_eq!(newer.table(first.node), NodeTable::Empty);
-    std::mem::swap(&mut *older, &mut *newer);
-    drop(older);
-    assert_eq!(first.worker.table(first.node), NodeTable::Empty);
-    drop(newer);
-    assert_eq!(
-        second.worker.table(second.node),
-        NodeTable::Materialized(other)
-    );
-}
-
-#[test]
-fn displacing_the_inner_guard_keeps_the_outer_frame_suspended() {
-    let mut other = worker_tests::projections(&[&[29]]);
+fn forgetting_the_inner_guard_keeps_the_outer_frame_suspended() {
     let mut work = worker_tests::projections(&[&[11]]);
     assert!(matches!(
         test_worker::execute(&mut work),
@@ -356,23 +312,21 @@ fn displacing_the_inner_guard_keeps_the_outer_frame_suspended() {
     ));
     {
         let mut outer = work.worker.restricted_frame();
-        let mut inner = outer.restricted_frame();
+        // Model an abandoned inner scope without running its restoration.
+        let mut inner = ManuallyDrop::new(outer.restricted_frame());
         worker_tests::publisher(&test_worker::evaluator(Off), inner.frame_mut()).install(
             work.node,
             Publication(NodeTable::Empty),
             StepScope::PerFile,
         );
-        // The inner guard loses its worker first. Returning that worker
-        // to the outer guard must not revive its suspended frame.
-        std::mem::swap(&mut *inner, &mut other.worker);
-        drop(inner);
-        std::mem::swap(&mut *outer, &mut other.worker);
     }
+    assert!(work.worker.frame().suspended.is_empty());
     assert_eq!(work.worker.table(work.node), NodeTable::Empty);
     {
         let next = work.worker.restricted_frame();
         assert!(matches!(next.table(work.node), NodeTable::Absent));
     }
+    assert!(work.worker.frame().suspended.is_empty());
     assert_eq!(work.worker.table(work.node), NodeTable::Empty);
 }
 
@@ -399,6 +353,7 @@ fn a_saturated_restriction_depth_cannot_authorize_restoration() {
             StepScope::PerFile,
         );
     }
+    assert!(work.worker.frame().suspended.is_empty());
     assert_eq!(work.worker.table(work.node), NodeTable::Empty);
     assert_eq!(
         work.worker
@@ -411,4 +366,52 @@ fn a_saturated_restriction_depth_cannot_authorize_restoration() {
             .0,
         u32::MAX
     );
+}
+
+#[test]
+fn swapping_whole_loans_keeps_restoration_with_the_borrowed_worker() {
+    let mut first = worker_tests::projections(&[&[11]]);
+    let mut second = worker_tests::projections(&[&[29]]);
+    let shape = worker_tests::worker_shape(&[("entity", CellKind::Node)]);
+    let expected = |word| NodeTable::Materialized(TestTable::from_rows(&shape, &[&[word]]));
+    assert_eq!(test_worker::execute(&mut first).unwrap(), expected(11));
+    assert_eq!(test_worker::execute(&mut second).unwrap(), expected(29));
+    let seed = PlanNodeId::from(3);
+    {
+        let mut left = first.worker.restricted_frame();
+        let mut right = second.worker.restricted_frame();
+        assert_eq!(left.table(first.node), NodeTable::Absent);
+        assert_eq!(right.table(second.node), NodeTable::Absent);
+        std::mem::swap(&mut left, &mut right);
+        left.seed(seed, TestTable::from_rows(&shape, &[&[37]]));
+        right.seed(seed, TestTable::from_rows(&shape, &[&[43]]));
+    }
+    assert_eq!(first.worker.table(first.node), expected(11));
+    assert_eq!(second.worker.table(second.node), expected(29));
+    assert_eq!(first.worker.table(seed), expected(43));
+    assert_eq!(second.worker.table(seed), expected(37));
+}
+
+#[test]
+fn swapping_same_depth_buffers_keeps_the_suspended_tables_with_their_store() {
+    let mut first = worker_tests::projections(&[&[11]]);
+    let mut second = worker_tests::projections(&[&[29]]);
+    let shape = worker_tests::worker_shape(&[("entity", CellKind::Node)]);
+    let expected = |word| NodeTable::Materialized(TestTable::from_rows(&shape, &[&[word]]));
+    assert_eq!(test_worker::execute(&mut first).unwrap(), expected(11));
+    assert_eq!(test_worker::execute(&mut second).unwrap(), expected(29));
+    let seed = PlanNodeId::from(3);
+    {
+        let mut left = first.worker.restricted_frame();
+        let mut right = second.worker.restricted_frame();
+        left.seed(seed, TestTable::from_rows(&shape, &[&[37]]));
+        right.seed(seed, TestTable::from_rows(&shape, &[&[43]]));
+        std::mem::swap(left.frame_mut(), right.frame_mut());
+        assert_eq!(left.table(seed), expected(43));
+        assert_eq!(right.table(seed), expected(37));
+    }
+    assert_eq!(first.worker.table(first.node), expected(29));
+    assert_eq!(second.worker.table(second.node), expected(11));
+    assert_eq!(first.worker.table(seed), expected(43));
+    assert_eq!(second.worker.table(seed), expected(37));
 }

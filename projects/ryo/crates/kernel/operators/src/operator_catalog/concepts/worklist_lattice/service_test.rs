@@ -31,9 +31,13 @@ fn check_order(order: &mut impl WorklistLatticeSessionServicePort) {
         order.read_lattice(0.into(), 1.into()),
         Ok(LatticeOrder::Bottom(low))
     );
+    // Bad words, states and joins must leave the validated relation intact.
+    assert_eq!(order.state_id(90.into()), Ok(low));
+    assert_eq!(order.state_id(8.into()), Err(OperatorFault::NotALattice));
     assert_eq!(order.state_id(90.into()), Ok(low));
     assert_eq!(order.state_id(10.into()), Ok(mid));
     assert_eq!(order.state_id(30.into()), Ok(top));
+    assert_eq!(order.state_word(low), Ok(90.into()));
     assert_eq!(
         order.state_word(StateId(3)),
         Err(OperatorFault::NotALattice)
@@ -41,16 +45,23 @@ fn check_order(order: &mut impl WorklistLatticeSessionServicePort) {
     assert_eq!(order.state_word(low), Ok(90.into()));
     assert_eq!(order.state_word(mid), Ok(10.into()));
     assert_eq!(order.state_word(top), Ok(30.into()));
-    assert_eq!(order.join_states(low, top), Ok(top));
     assert_eq!(order.join_states(mid, mid), Ok(mid));
     assert_eq!(order.join_states(low, mid), Ok(mid));
     assert_eq!(order.join_states(mid, top), Ok(top));
     assert_eq!(order.join_states(top, mid), Ok(top));
+    assert_eq!(order.join_states(low, top), Ok(top));
     assert_eq!(
         order.join_states(low, StateId(3)),
         Err(OperatorFault::NotALattice)
     );
-    assert_eq!(order.state_id(8.into()), Err(OperatorFault::NotALattice));
+    assert_eq!(order.join_states(low, top), Ok(top));
+    check_recovery(order);
+}
+
+fn check_recovery(order: &mut impl WorklistLatticeSessionServicePort) {
+    let low = StateId(2);
+    let mid = StateId(0);
+    let top = StateId(1);
     assert_eq!(
         order.read_lattice(0.into(), 2.into()),
         Err(OperatorFault::NotALattice)
@@ -59,12 +70,6 @@ fn check_order(order: &mut impl WorklistLatticeSessionServicePort) {
     assert_eq!(order.join_states(mid, top), Err(OperatorFault::NotALattice));
     assert_eq!(order.state_id(10.into()), Err(OperatorFault::NotALattice));
 
-    check_recovery(order);
-}
-
-fn check_recovery(order: &mut impl WorklistLatticeSessionServicePort) {
-    let low = StateId(2);
-    let top = StateId(1);
     // Re-reading the valid columns must rebuild the order after a cycle.
     assert_eq!(
         order.read_lattice(0.into(), 1.into()),

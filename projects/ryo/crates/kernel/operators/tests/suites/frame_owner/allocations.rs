@@ -32,6 +32,8 @@ fn cycle(frame: &mut impl FrameOwnerServicePort<Store = Store>) {
         let mut restricted = frame.restricted_frame();
         let _restricted_view = std::hint::black_box(restricted.view());
         let _restricted_loan = std::hint::black_box(restricted.lend());
+        let mut nested = restricted.restricted_frame();
+        let _nested_loan = std::hint::black_box(nested.lend());
     }
     frame.ended();
 }

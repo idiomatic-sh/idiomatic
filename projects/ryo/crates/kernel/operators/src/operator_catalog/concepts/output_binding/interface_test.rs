@@ -1,5 +1,6 @@
 //! Open the same typed loans as the worker from item-specific tests.
 use super::interface::{BaseOutput, OutputBindingServicePort, RowsOutput, UnionOutput};
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
@@ -49,7 +50,7 @@ where
     Worker: OutputBindingServicePort,
     S: Tables,
 {
-    <Worker::Base as BaseOutput<_>>::Writer::from((worker.output_policy(), buffers))
+    <Worker::Base as BaseOutput<_>>::Writer::from((worker.output_policy(), FrameLoan(buffers)))
 }
 
 /// Lend an active store and ordered readers to the selected union.
@@ -112,35 +113,35 @@ impl<W: ObservationServicePort> OutputBindingServicePort for RejectOutputs<'_, W
 }
 impl<W: ObservationServicePort> BaseOutput<Self> for RejectOutputs<'_, W> {
     type Writer<'a, S>
-        = Refusal<'a, FileBuffers<S>>
+        = Refusal<'a, FrameLoan<'a, S>>
     where
         Self: 'a,
         S: Tables + 'a;
 }
 impl<W: ObservationServicePort> RowsOutput<Self> for RejectOutputs<'_, W> {
     type Writer<'a, Writer>
-        = Refusal<'a, Writer>
+        = Refusal<'a, &'a mut Writer>
     where
         Self: 'a,
         Writer: RowWriteServicePort + 'a;
 }
 impl<W: ObservationServicePort> UnionOutput<Self> for RejectOutputs<'_, W> {
     type Writer<'a, 'table, S>
-        = Refusal<'a, S>
+        = Refusal<'a, &'a mut S>
     where
         Self: 'a,
         'table: 'a,
         S: Tables + 'table;
 }
 
-struct Refusal<'a, S>(&'a AtomicUsize, &'a mut S);
+struct Refusal<'a, S>(&'a AtomicUsize, S);
 
-impl<'a, W, Output> From<(&'a RejectOutputs<'_, W>, &'a mut Output)> for Refusal<'a, Output> {
-    fn from((owner, out): (&'a RejectOutputs<'_, W>, &'a mut Output)) -> Self {
+impl<'a, W, Output> From<(&'a RejectOutputs<'_, W>, Output)> for Refusal<'a, Output> {
+    fn from((owner, out): (&'a RejectOutputs<'_, W>, Output)) -> Self {
         Self(&owner.1, out)
     }
 }
-impl<S: Tables> BaseKernelServicePort for Refusal<'_, FileBuffers<S>> {
+impl<S: Tables> BaseKernelServicePort for Refusal<'_, FrameLoan<'_, S>> {
     type Table = S::Table;
     fn finish_base(
         self,
@@ -154,7 +155,7 @@ impl<S: Tables> BaseKernelServicePort for Refusal<'_, FileBuffers<S>> {
         Err(OperatorFault::WrongBinding)
     }
 }
-impl<Writer: RowWriteServicePort> RowsKernelServicePort for Refusal<'_, Writer> {
+impl<Writer: RowWriteServicePort> RowsKernelServicePort for Refusal<'_, &mut Writer> {
     fn write_rows(self, rows: &[Box<[TextId]>]) {
         let _previous = self.0.fetch_add(rows.len(), Ordering::Relaxed);
     }
@@ -165,7 +166,7 @@ impl<'a, 'table: 'a, W, S: Tables + 'table>
         &'a RejectOutputs<'_, W>,
         &'a mut S,
         &'a [UnionSource<S::Reader<'table>>],
-    )> for Refusal<'a, S>
+    )> for Refusal<'a, &'a mut S>
 {
     fn from(
         (owner, store, sources): (
@@ -179,7 +180,7 @@ impl<'a, 'table: 'a, W, S: Tables + 'table>
     }
 }
 
-impl<S: Tables> UnionKernelServicePort for Refusal<'_, S> {
+impl<S: Tables> UnionKernelServicePort for Refusal<'_, &mut S> {
     type Table = S::Table;
     type Prepared = S::Prepared;
     fn union(
@@ -344,10 +345,10 @@ where
     assert_eq!(refusing.1.load(Ordering::Relaxed), 1);
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     assert_eq!(buffers.store.pooled_tables(), 0);
-    W::Session::from((policy, &mut buffers)).release_temporaries(mark);
+    W::Session::from((policy, FrameLoan(&mut buffers))).release_temporaries(mark);
     assert_eq!(buffers.scratch.temporaries, []);
     assert_eq!(buffers.store.pooled_tables(), 1);
-    W::Session::from((policy, &mut buffers)).release_temporaries(mark);
+    W::Session::from((policy, FrameLoan(&mut buffers))).release_temporaries(mark);
     let trace = PORTS.take().expect("temporary base trace");
     assert_eq!(
         trace

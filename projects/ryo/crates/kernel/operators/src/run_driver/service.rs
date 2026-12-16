@@ -105,7 +105,7 @@ where
     I: Instruments,
 {
     type Facts = F;
-    fn fact_reader(&self) -> &F {
+    fn fact_reader(&self) -> &Self::Facts {
         &self.facts
     }
     type Prefix = T::Prefix;
@@ -228,7 +228,7 @@ where
     fn is_known_empty(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence {
         <T::Prefix as PrefixServicePort>::File::from((
             self.driver.stops.prefix(),
-            &mut *self.frame.0,
+            FrameLoan::from(&mut self.frame),
             &*self.inputs,
             &mut *self.resources,
         ))
@@ -241,7 +241,7 @@ where
     ) -> Result<PrefixResolution<NodeTable<Self::Table>>, OperatorFault> {
         <T::Prefix as PrefixServicePort>::File::from((
             self.driver.stops.prefix(),
-            &mut *self.frame.0,
+            FrameLoan::from(&mut self.frame),
             &*self.inputs,
             &mut *self.resources,
         ))
@@ -281,7 +281,7 @@ where
         };
         <E::Recipes as WorkerRecipeServicePort>::Session::from((
             self.driver.evaluator.recipes(),
-            &mut *self.frame.0,
+            FrameLoan::from(&mut self.frame),
         ))
         .release_temporaries(mark);
         if !cached && excluded.is_none() && outcome.is_ok() {
@@ -308,7 +308,7 @@ where
             return Err(fault.clone());
         }
         if self.stopped(program, node) == StopAnswer::Empty {
-            E::Session::from((&self.driver.evaluator, &mut *self.frame.0)).install(
+            E::Session::from((&self.driver.evaluator, FrameLoan::from(&mut self.frame))).install(
                 node,
                 Publication(NodeTable::Empty),
                 lifetime,
@@ -325,7 +325,7 @@ where
                 NodeTable::Empty => NodeTable::Empty,
                 NodeTable::Absent => NodeTable::Absent,
             };
-            E::Session::from((&self.driver.evaluator, &mut *self.frame.0)).install(
+            E::Session::from((&self.driver.evaluator, FrameLoan::from(&mut self.frame))).install(
                 node,
                 Publication(output),
                 lifetime,
@@ -384,11 +384,8 @@ where
             Option::<&Producer>::from(FrameGate(program, bound))
         {
             let Some(reader) = self.gate(program, producer, &frame_slots[0])? else {
-                E::Session::from((&self.driver.evaluator, &mut *self.frame.0)).install(
-                    node,
-                    Publication(NodeTable::Empty),
-                    lifetime,
-                );
+                E::Session::from((&self.driver.evaluator, FrameLoan::from(&mut self.frame)))
+                    .install(node, Publication(NodeTable::Empty), lifetime);
                 self.count_run(node);
                 return Ok(());
             };
@@ -399,7 +396,7 @@ where
         let step = {
             let mut recipes = <E::Recipes as WorkerRecipeServicePort>::Session::from((
                 self.driver.evaluator.recipes(),
-                &mut *self.frame.0,
+                FrameLoan::from(&mut self.frame),
             ));
             if let RecipeLookup::Hit(found) = recipes.cached_recipe(node, bound) {
                 found
@@ -429,7 +426,7 @@ where
             self.driver,
             &mut *self.inputs,
             &mut *self.resources,
-            &mut *self.frame.0,
+            FrameLoan::from(&mut self.frame),
             primary_reader,
             run,
         ))
@@ -437,7 +434,7 @@ where
         let publication = Publication(result.output);
         let rows_out = <E::Recipes as WorkerRecipeServicePort>::Session::from((
             self.driver.evaluator.recipes(),
-            &mut *self.frame.0,
+            FrameLoan::from(&mut self.frame),
         ))
         .output_rows(&publication);
         self.instruments.leave(
@@ -459,7 +456,7 @@ where
         if matches!(publication.0, NodeTable::Absent) {
             return Err(OperatorFault::NotRun);
         }
-        E::Session::from((&self.driver.evaluator, &mut *self.frame.0)).install(
+        E::Session::from((&self.driver.evaluator, FrameLoan::from(&mut self.frame))).install(
             node,
             publication,
             lifetime,

@@ -1,5 +1,6 @@
 //! Observe the actual worker's early exits and request/file frame boundaries.
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::types::OperatorName;
@@ -281,7 +282,7 @@ fn request_ended_clears_the_constant_memo() {
         NodeTable::Materialized(_)
     ));
     let staging = {
-        let worker = &mut *work.worker.restricted_frame();
+        let worker = &mut work.worker.restricted_frame();
         assert!(matches!(worker.rows(0.into()), NodeRows::Absent));
         Err::<(), _>(OperatorFault::NotRun)
     };
@@ -871,6 +872,11 @@ fn check(service: &mut impl RunServicePort<Store>) {
     let expected = NodeTable::Materialized(TestTable::from_rows(&shape, &[&[0, 0], &[0, 1]]));
     assert_eq!(service.table(project.node), expected);
     assert_eq!(service.rows(project.node), expected);
+    assert_eq!(
+        service.restricted_frame().table(project.node),
+        NodeTable::Absent
+    );
+    assert_eq!(service.table(project.node), expected);
     let projected = materialized(
         service.table(project.node),
         "projection must publish both rows",
@@ -1017,5 +1023,5 @@ where
     E: NodePublicationServicePort,
     S: Tables,
 {
-    E::Session::from((policy, frame))
+    E::Session::from((policy, FrameLoan(frame)))
 }

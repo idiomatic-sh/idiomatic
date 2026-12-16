@@ -1,8 +1,8 @@
 //! Borrow one active worker and its file for a native read.
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort;
-use crate::run::types::FileBuffers;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -14,7 +14,7 @@ pub trait NativeTablesServicePort {
     fn observer(&self) -> &Self::Kit;
     /// Each read borrows one selected worker and one set of file inputs.
     type Rows<'a, S, P, R>: NativeRowsServicePort<Table = S::Table>
-        + From<(&'a Self, &'a mut FileBuffers<S>, &'a P, &'a mut R)>
+        + From<(&'a Self, FrameLoan<'a, S>, &'a P, &'a mut R)>
         + 'a
     where
         Self: 'a,

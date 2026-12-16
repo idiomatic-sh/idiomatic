@@ -199,6 +199,21 @@ fn check(
             .map(|step| OperatorName::from(&step)),
         Ok(OperatorName::Project)
     );
+    // A literal operator has no sources. The same empty input list that
+    // rejected the routed projection must succeed through the primary binder.
+    let mut literals = crate::test_operations::workload(OperatorName::Rows, 2, Off).expect("rows");
+    assert_eq!(
+        worker
+            .prepare(
+                &literals.plan,
+                literals.node,
+                &[],
+                &[],
+                &mut literals.context.dictionary,
+            )
+            .map(|step| OperatorName::from(&step)),
+        Ok(OperatorName::Rows)
+    );
     assert_eq!(
         worker.selected_functions().select(Function::StartsWith),
         Function::EndsWith

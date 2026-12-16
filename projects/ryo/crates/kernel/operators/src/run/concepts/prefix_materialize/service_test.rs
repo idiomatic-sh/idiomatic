@@ -101,7 +101,7 @@ where
             .get_or_insert_default()
             .as_mut()
             .suspended_depth = depth;
-        let answer = W::File::from((owner, &mut buffers, inputs, &mut resources))
+        let answer = W::File::from((owner, FrameLoan(&mut buffers), inputs, &mut resources))
             .materialize_active_matcher(&program, PlanNodeId::from(0_u32))
             .expect("no fault");
         assert!(matches!(answer, PrefixResolution::Fallback));

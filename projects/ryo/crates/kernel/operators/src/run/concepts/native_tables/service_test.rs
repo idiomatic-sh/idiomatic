@@ -3,6 +3,7 @@ use super::interface::NativeTablesServicePort;
 use super::schema::{BucketBudget, BucketMaterialize, BucketScan, NativeProjection};
 use crate::compare::types::{Comparator, Scalar};
 use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::Recording;
@@ -118,7 +119,7 @@ where
     ] {
         let actual = T::Rows::from((
             tables,
-            work.worker.frame_mut(),
+            work.worker.frame_owner().lend(),
             &work.input,
             &mut work.context,
         ))
@@ -202,7 +203,7 @@ where
     ] {
         let table = T::Rows::from((
             tables,
-            work.worker.frame_mut(),
+            work.worker.frame_owner().lend(),
             &work.input,
             &mut work.context,
         ))
@@ -246,7 +247,7 @@ where
     };
     let rows = T::Rows::from((
         tables,
-        work.worker.frame_mut(),
+        work.worker.frame_owner().lend(),
         &work.input,
         &mut work.context,
     ))
@@ -265,7 +266,7 @@ where
     );
     let invalid = T::Rows::from((
         tables,
-        work.worker.frame_mut(),
+        work.worker.frame_owner().lend(),
         &work.input,
         &mut work.context,
     ))
@@ -293,7 +294,7 @@ where
     };
     let declined = T::Rows::from((
         tables,
-        work.worker.frame_mut(),
+        work.worker.frame_owner().lend(),
         &work.input,
         &mut work.context,
     ))
@@ -304,7 +305,7 @@ where
     scan.max_bucket_rows = BucketBudget::Below(3.into());
     let BucketMaterialize::Matched(bucket) = T::Rows::from((
         tables,
-        work.worker.frame_mut(),
+        work.worker.frame_owner().lend(),
         &work.input,
         &mut work.context,
     ))
@@ -321,7 +322,7 @@ where
     assert_eq!(
         T::Rows::from((
             tables,
-            work.worker.frame_mut(),
+            work.worker.frame_owner().lend(),
             &work.input,
             &mut work.context
         ))
@@ -366,7 +367,7 @@ where
     work.input.extent = NativeExtent::Own;
     let beyond_host = T::Rows::from((
         tables,
-        work.worker.frame_mut(),
+        work.worker.frame_owner().lend(),
         &work.input,
         &mut work.context,
     ))
@@ -381,7 +382,7 @@ where
 
     let host = T::Rows::from((
         tables,
-        work.worker.frame_mut(),
+        work.worker.frame_owner().lend(),
         &work.input,
         &mut work.context,
     ))
@@ -391,7 +392,7 @@ where
     work.input.extent = NativeExtent::Whole;
     let whole = T::Rows::from((
         tables,
-        work.worker.frame_mut(),
+        work.worker.frame_owner().lend(),
         &work.input,
         &mut work.context,
     ))
@@ -406,7 +407,7 @@ where
     work.input.extent = NativeExtent::Filled;
     let filled = T::Rows::from((
         tables,
-        work.worker.frame_mut(),
+        work.worker.frame_owner().lend(),
         &work.input,
         &mut work.context,
     ))
@@ -442,7 +443,7 @@ where
     };
     let actual = T::Rows::from((
         tables,
-        work.worker.frame_mut(),
+        work.worker.frame_owner().lend(),
         &work.input,
         &mut work.context,
     ))
@@ -465,7 +466,7 @@ where
     assert_eq!(
         T::Rows::from((
             tables,
-            work.worker.frame_mut(),
+            work.worker.frame_owner().lend(),
             &work.input,
             &mut work.context
         ))
@@ -481,7 +482,7 @@ where
     assert_eq!(
         T::Rows::from((
             tables,
-            work.worker.frame_mut(),
+            work.worker.frame_owner().lend(),
             &work.input,
             &mut work.context
         ))
@@ -496,7 +497,7 @@ where
     for invalid in [places, projection] {
         let result = T::Rows::from((
             tables,
-            work.worker.frame_mut(),
+            work.worker.frame_owner().lend(),
             &work.input,
             &mut work.context,
         ))

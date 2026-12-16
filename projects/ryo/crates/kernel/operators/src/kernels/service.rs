@@ -15,6 +15,7 @@ use crate::compare::interface::CompareServicePort;
 use crate::compare::types::PredicateOutcome;
 use crate::compare::types::Scalar;
 use crate::compare::types::{BoundComparison, Function};
+use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
@@ -29,7 +30,6 @@ use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServiceP
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
-use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::scalar_selection::interface::ScalarSelectionServicePort;
@@ -552,7 +552,7 @@ where
             driver: loan.driver,
             program: run.program,
             node: run.node,
-            buffers: loan.buffers,
+            buffers: loan.buffers.0,
             inputs: loan.inputs,
             resources: loan.resources,
             excluded: run.excluded,
@@ -579,7 +579,7 @@ impl<'a, I: Instruments, K: ObservationServicePort<Kit = I>, D, S: Tables + 'a, 
         &'a D,
         &'a mut P,
         &'a mut R,
-        &'a mut FileBuffers<S>,
+        FrameLoan<'a, S>,
         Option<S::Reader<'a>>,
         KernelRun<'a, S>,
     )> for KernelLoanService<'a, I, K, D, S, P, R>
@@ -590,7 +590,7 @@ impl<'a, I: Instruments, K: ObservationServicePort<Kit = I>, D, S: Tables + 'a, 
             &'a D,
             &'a mut P,
             &'a mut R,
-            &'a mut FileBuffers<S>,
+            FrameLoan<'a, S>,
             Option<S::Reader<'a>>,
             KernelRun<'a, S>,
         ),

@@ -1,6 +1,7 @@
 //! Runtime lookup and slot-vacancy checks for precomputed closed partition-keyed subgraphs.
 use super::interface::PartitionBindingServicePort;
 use super::schema::{PartitionEntry, PartitionLookup, SlotAvailability};
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::partition_filter::interface::PartitionFilterServicePort;
 use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort;
 use crate::operands::types::NullKeyPolicy;
@@ -49,7 +50,7 @@ impl<I: Instruments> PartitionBindingServicePort for PartitionBindingService<I> 
         Self: 'a,
         S: Tables + 'a;
     type Filter<'a, S>
-        = PartitionBindingService<&'a I, &'a mut FileBuffers<S>>
+        = PartitionBindingService<&'a I, FrameLoan<'a, S>>
     where
         Self: 'a,
         S: Tables + 'a;
@@ -65,10 +66,10 @@ impl<'a, W: PartitionBindingServicePort, S: Tables> From<(&'a W, &'a FileBuffers
         }
     }
 }
-impl<'a, W: PartitionBindingServicePort, S: Tables> From<(&'a W, &'a mut FileBuffers<S>)>
-    for PartitionBindingService<&'a W::Kit, &'a mut FileBuffers<S>>
+impl<'a, W: PartitionBindingServicePort, S: Tables> From<(&'a W, FrameLoan<'a, S>)>
+    for PartitionBindingService<&'a W::Kit, FrameLoan<'a, S>>
 {
-    fn from((owner, buffers): (&'a W, &'a mut FileBuffers<S>)) -> Self {
+    fn from((owner, buffers): (&'a W, FrameLoan<'a, S>)) -> Self {
         Self {
             kit: owner.observer(),
             buffers,
@@ -158,7 +159,7 @@ impl<I: Instruments, S: Tables> PartitionProbeServicePort
 }
 
 impl<I: Instruments, S: Tables> PartitionFilterServicePort<S>
-    for PartitionBindingService<&I, &mut FileBuffers<S>>
+    for PartitionBindingService<&I, FrameLoan<'_, S>>
 {
     fn restrict_source(
         &mut self,
@@ -168,7 +169,7 @@ impl<I: Instruments, S: Tables> PartitionFilterServicePort<S>
         policy: NullKeyPolicy,
     ) -> Result<NodeTable<S::Table>, OperatorFault> {
         let kit = self.kit;
-        let buffers = &mut *self.buffers;
+        let buffers = &mut *self.buffers.0;
         let point = concat!(module_path!(), stringify!(::restrict_source)).into();
         let start = kit.enter(point);
         let source_rows = usize::from(source.rows());

@@ -1,7 +1,7 @@
 //! Lifetime and access of a worker's table handles.
 use super::interface::RunServicePort;
 use super::schema::SuspendedFrame;
-use super::types::FrameIdentity;
+use super::types::FrameSnapshot;
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
 use super::types::{OperatorsPoint, WordBindingSlot};
 use crate::compare::types::AnswerBank;
@@ -38,15 +38,15 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellWord, PackedColumn, RowCount, WordMap};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
-use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
+use std::marker::PhantomData;
+use std::ops::DerefMut;
 
 impl<S: Tables> From<S> for FileBuffers<S> {
     /// Own the store opened on this worker's thread and start with an empty frame and memo.
     fn from(store: S) -> Self {
         let scratch = WorkerStorage {
-            identity: None,
             frame: Vec::new(),
             frame_dirty: Vec::new(),
             coloring: FrameColoring::Identity,
@@ -81,7 +81,11 @@ impl<S: Tables> From<S> for FileBuffers<S> {
                 step_runs: 0.into(),
             },
         };
-        Self { store, scratch }
+        Self {
+            store,
+            scratch,
+            suspended: Vec::new(),
+        }
     }
 }
 
@@ -132,16 +136,9 @@ impl<F: FrameOwnerServicePort> FrameAccessServicePort for F {
     }
 }
 
-impl<'a, S: Tables, W: FrameAccessServicePort<Store = S>> From<&'a mut W>
-    for SuspendedFrame<'a, S, W>
-{
-    fn from(worker: &'a mut W) -> Self {
+impl<W: FrameAccessServicePort> From<W> for SuspendedFrame<W> {
+    fn from(mut worker: W) -> Self {
         let state = &mut worker.frame_state().scratch;
-        let identity = Arc::clone(
-            state
-                .identity
-                .get_or_insert_with(|| Arc::new(FrameIdentity)),
-        );
         let coloring = state.coloring.clone();
         let protection = std::mem::replace(&mut state.frame_protection, FrameProtection::Inherited);
         let original = std::mem::take(&mut state.frame);
@@ -155,10 +152,8 @@ impl<'a, S: Tables, W: FrameAccessServicePort<Store = S>> From<&'a mut W>
         let entry_epoch = frame.scratch.known_epoch;
         let prefix = frame.scratch.prefix.get_or_insert_default().as_mut();
         prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
-        SuspendedFrame {
-            identity,
-            depth: prefix.suspended_depth,
-            worker,
+        let depth = prefix.suspended_depth;
+        frame.suspended.push(FrameSnapshot {
             coloring,
             protection,
             original,
@@ -168,102 +163,92 @@ impl<'a, S: Tables, W: FrameAccessServicePort<Store = S>> From<&'a mut W>
             known,
             known_epoch,
             entry_epoch,
-        }
+        });
+        Self { depth, worker }
     }
 }
 
-impl<S: Tables, W: FrameAccessServicePort<Store = S>> Deref for SuspendedFrame<'_, S, W> {
-    type Target = W;
-    fn deref(&self) -> &W {
-        self.worker
-    }
-}
-impl<S: Tables, W: FrameAccessServicePort<Store = S>> DerefMut for SuspendedFrame<'_, S, W> {
-    fn deref_mut(&mut self) -> &mut W {
-        self.worker
-    }
-}
-impl<S: Tables, W: FrameAccessServicePort<Store = S>> Drop for SuspendedFrame<'_, S, W> {
+impl<W: FrameAccessServicePort> Drop for SuspendedFrame<W> {
     fn drop(&mut self) {
         let active = self.worker.frame_state();
-        // DerefMut permits swapping whole workers. Treat a displaced scope
-        // like a leaked restriction, never clear or rebind the replacement.
-        if !active
-            .scratch
-            .identity
-            .as_ref()
-            .is_some_and(|id| Arc::ptr_eq(id, &self.identity))
-        {
-            return;
-        }
-        // A swap can return the original worker under a newer guard. Only
-        // the current scope may restore. At saturation the depth no longer
+        // Only the current scope may restore. At saturation the depth no longer
         // distinguishes scopes, so leave them restricted as for a leaked guard.
         let Some(prefix) = active.scratch.prefix.as_deref_mut() else {
             return;
         };
         if prefix.suspended_depth != self.depth || self.depth.0 == u32::MAX {
+            // An abandoned restriction invalidates every enclosing snapshot.
+            // The active frame stays restricted, but the saved tables can go.
+            self.worker.discard_suspended();
             return;
         }
+        let Some(caller) = active.suspended.pop() else {
+            return;
+        };
         prefix.suspended_depth.0 -= 1;
         self.worker.clear_dirty();
         let restored = &mut self.worker.frame_state().scratch;
-        std::mem::swap(&mut restored.coloring, &mut self.coloring);
-        std::mem::swap(&mut restored.frame_protection, &mut self.protection);
-        if let FrameProtection::Saved(nodes) = &mut self.protection {
-            std::mem::swap(&mut restored.protected, nodes);
+        restored.coloring = caller.coloring;
+        let protection = std::mem::replace(&mut restored.frame_protection, caller.protection);
+        if let FrameProtection::Saved(nodes) = protection {
+            restored.protected = nodes;
         }
-        restored.frame = std::mem::take(&mut self.original);
-        restored.frame_dirty = std::mem::take(&mut self.original_dirty);
+        restored.frame = caller.original;
+        restored.frame_dirty = caller.original_dirty;
         #[cfg(debug_assertions)]
         {
-            restored.released_nodes = std::mem::take(&mut self.original_released);
+            restored.released_nodes = caller.original_released;
         }
         // Request seeds are shared. Carry invalidation across every enclosing
         // frame, but keep the caller's cache after a read-only restriction.
-        let invalidated = restored.known_epoch != self.entry_epoch;
-        restored.known = std::mem::take(&mut self.known);
-        restored.known_epoch = self.known_epoch;
+        let invalidated = restored.known_epoch != caller.entry_epoch;
+        restored.known = caller.known;
+        restored.known_epoch = caller.known_epoch;
         if invalidated {
             self.worker.clear_known();
         }
     }
 }
 
-/// One worker owns the store, its frame state and the immutable producer policy.
-pub(super) struct RunService<D, F, I> {
-    /// Shared producer evaluation logic.
+/// Immutable producer and request observer shared by nested workers.
+pub(super) struct RunPolicy<D, I> {
+    /// The selected recursive producer.
     driver: D,
-    /// External requests are measured separately from recursive node demands.
+    /// The observer for outer file requests.
     instruments: I,
-    /// Frame selected at the composition root.
+}
+
+/// The worker owns its policy at the root and borrows it on a restricted frame.
+pub(super) struct RunService<D, F, I, Policy = RunPolicy<D, I>> {
+    /// Owned configuration or the caller's shared borrow.
+    policy: Policy,
+    /// The selected owner or its current restriction loan.
     frame: F,
+    /// The driver and recorder types shared by all nesting levels.
+    binding: PhantomData<RunPolicy<D, I>>,
 }
 impl<D, F: FrameOwnerServicePort, I: Instruments> RunService<D, F, I> {
     /// Install the selected frame without resetting seeded data.
     pub(super) fn new(driver: D, frame: F, instruments: I) -> Self {
         Self {
-            driver,
-            instruments,
+            policy: RunPolicy {
+                driver,
+                instruments,
+            },
             frame,
+            binding: PhantomData,
         }
     }
 }
-impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, I> AsRef<S> for RunService<D, F, I> {
+impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, I, Policy> AsRef<S>
+    for RunService<D, F, I, Policy>
+{
     fn as_ref(&self) -> &S {
         self.frame.view().0.as_ref()
     }
 }
-impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, I> FrameAccessServicePort
-    for RunService<D, F, I>
-{
-    type Store = S;
-    fn frame_state(&mut self) -> &mut FileBuffers<S> {
-        self.frame.lend().0
-    }
-}
-impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, I: Instruments> WorkerFrameServicePort<S>
-    for RunService<D, F, I>
+impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, I, Policy> WorkerFrameServicePort<S>
+    for RunService<D, F, I, Policy>
 {
     fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan
     where
@@ -301,17 +286,6 @@ impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, I: Instruments> WorkerFr
     fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]) {
         self.frame.release_frame_nodes(nodes);
     }
-    fn restricted_frame<'a>(&'a mut self) -> impl DerefMut<Target = Self> + 'a
-    where
-        S: 'a,
-    {
-        let start = self
-            .instruments
-            .enter(OperatorsPoint::WorkerRestrict.into());
-        let loan = SuspendedFrame::from(self);
-        loan.instruments.leave(start, &[]);
-        loan
-    }
     fn word_slot<'a>(
         &'a mut self,
         slot: &'a S::Validated,
@@ -322,15 +296,34 @@ impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, I: Instruments> WorkerFr
         self.frame.word_slot(slot)
     }
 }
-impl<D, S, F: FrameOwnerServicePort<Store = S>, I: Instruments> RunServicePort<S>
-    for RunService<D, F, I>
+impl<D, S, F: FrameOwnerServicePort<Store = S>, I: Instruments, Policy> RunServicePort<S>
+    for RunService<D, F, I, Policy>
 where
     S: Tables,
     D: RunDriverServicePort<S>,
+    Policy: Borrow<RunPolicy<D, I>>,
 {
+    fn restricted_frame<'a>(
+        &'a mut self,
+    ) -> impl RunServicePort<S, Prefix = Self::Prefix, Kit = Self::Kit> + 'a
+    where
+        S: 'a,
+    {
+        let policy = self.policy.borrow();
+        let start = policy
+            .instruments
+            .enter(OperatorsPoint::WorkerRestrict.into());
+        let frame = self.frame.restricted_frame();
+        policy.instruments.leave(start, &[]);
+        RunService {
+            policy,
+            frame,
+            binding: PhantomData::<RunPolicy<D, I>>,
+        }
+    }
     type Prefix = D::Prefix;
     fn prefix(&self) -> &Self::Prefix {
-        self.driver.prefix()
+        self.policy.borrow().driver.prefix()
     }
     type Kit = I;
     type Demand<'a, P, R>
@@ -348,8 +341,10 @@ where
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a,
     {
-        let driver = &self.driver;
-        let observer = &self.instruments;
+        let RunPolicy {
+            driver,
+            instruments: observer,
+        } = self.policy.borrow();
         let frame = self.frame.lend();
         move |inputs, resources| {
             let demand = D::Demand::from((driver, frame, inputs, resources));
@@ -371,7 +366,7 @@ where
         Resolve: FnMut(RelationInput) -> NativeExtent + 'a,
         Self::Prefix: 'a,
     {
-        let owner = self.driver.prefix();
+        let owner = self.policy.borrow().driver.prefix();
         let buffers = &mut self.frame.lend().0.scratch;
         move |resolve| <D::Prefix as PrefixServicePort>::Selection::from((owner, buffers, resolve))
     }
@@ -381,7 +376,7 @@ where
     }
     #[cfg(test)]
     fn frame_mut(&mut self) -> &mut FileBuffers<S> {
-        self.frame_state()
+        self.frame.lend().0
     }
     #[cfg(test)]
     fn frame_owner(&mut self) -> &mut impl FrameOwnerServicePort<Store = S> {
@@ -390,7 +385,7 @@ where
     #[cfg(test)]
     fn split_frame(&mut self) -> TestFrame<'_, impl RunDriverServicePort<S>, S> {
         TestFrame {
-            driver: &self.driver,
+            driver: &self.policy.borrow().driver,
             buffers: self.frame.lend().0,
         }
     }

@@ -1,5 +1,6 @@
 //! Graph recipes stay shared while the selected store owns its prepared shapes and temporaries.
 use super::interface::WorkerRecipeServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types_test as prepared;
@@ -37,11 +38,11 @@ where
     let shared = node.binding.take().expect("graph binding");
     let mut buffers = FileBuffers::from(Store::<false>::default());
     assert!(matches!(
-        W::Session::from((policy, &mut buffers)).cached_recipe(work.node, node),
+        W::Session::from((policy, FrameLoan(&mut buffers))).cached_recipe(work.node, node),
         RecipeLookup::Miss
     ));
     assert_eq!(buffers.scratch.prepared_shapes.as_slice(), []);
-    let local = W::Session::from((policy, &mut buffers))
+    let local = W::Session::from((policy, FrameLoan(&mut buffers)))
         .store_recipe(work.node, node, step)
         .unwrap();
     assert!(std::ptr::eq(
@@ -49,14 +50,14 @@ where
         buffers.scratch.steps[address].as_deref().unwrap()
     ));
     let RecipeLookup::Hit(worker_cached) =
-        W::Session::from((policy, &mut buffers)).cached_recipe(work.node, node)
+        W::Session::from((policy, FrameLoan(&mut buffers))).cached_recipe(work.node, node)
     else {
         panic!("cached step missing")
     };
     assert!(std::ptr::eq(local.as_ref(), worker_cached.as_ref()));
     node.binding = Some(Arc::clone(&shared));
     let RecipeLookup::Hit(cached) =
-        W::Session::from((policy, &mut buffers)).cached_recipe(work.node, node)
+        W::Session::from((policy, FrameLoan(&mut buffers))).cached_recipe(work.node, node)
     else {
         panic!("cached step missing")
     };

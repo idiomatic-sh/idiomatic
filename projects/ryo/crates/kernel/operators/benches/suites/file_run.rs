@@ -21,6 +21,7 @@ use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 use ryo_operators as op;
 use ryo_operators::compare::types::{Membership, Scalar};
+use ryo_operators::frame_owner::interface::FrameOwnerServicePort;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::run::concepts::native_rows::interface::NativeRowsServicePort as _;
@@ -29,7 +30,7 @@ use ryo_operators::run::concepts::native_tables::schema::{
     BucketBudget, BucketMaterialize, BucketScan, NativeProjection,
 };
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::run::types::{FileBuffers, WriterSlot};
+use ryo_operators::run::types::WriterSlot;
 use ryo_operators::{
     compare::types::ExpressionPair, compare::types::PlanConstant, compare::types::PlanExpression,
     compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
@@ -400,13 +401,13 @@ fn kind_shape() -> Shape {
 }
 
 /// A native read with input restoration and literal binding completed before timing.
-pub(crate) struct KindBucket<Tree, Words, Tables> {
+pub(crate) struct KindBucket<Tree, Words, Tables, Frame> {
     /// Actual file and vocabulary in captured element order.
     input: Inputs<Tree>,
     /// File resources using the same word space as the predicate.
     context: Context<Words>,
     /// Independent worker table store.
-    buffers: FileBuffers<Store>,
+    frame: Frame,
     /// Materialization policy chosen by the benchmark root.
     tables: Tables,
     /// Prepared columns in the captured order.
@@ -419,11 +420,15 @@ pub(crate) struct KindBucket<Tree, Words, Tables> {
 
 /// Materialize kind postings before the select kernel reads the temporary table.
 pub(crate) struct KindBucketReplay;
-impl<Tree: TreeReadServicePort, Words: InternServicePort, Tables: NativeTablesServicePort + 'static>
-    ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Tables))> for KindBucketReplay
+impl<
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
+    Tables: NativeTablesServicePort + 'static,
+    Frame: FrameOwnerServicePort<Store = Store> + 'static,
+> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, (Tables, Frame)))> for KindBucketReplay
 {
     const OPERATION: OperationId = OperationId::new("run.materialize-bucket");
-    type Prepared = KindBucket<Tree, Words, Tables>;
+    type Prepared = KindBucket<Tree, Words, Tables, Frame>;
     type Expected = Oracle;
     type Output<'a>
         = Result<BucketMaterialize<TestTable>, OperatorFault>
@@ -431,7 +436,11 @@ impl<Tree: TreeReadServicePort, Words: InternServicePort, Tables: NativeTablesSe
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        (kit, dictionaries, (mut tree, tables)): (RecordingKit, Words, (Tree, Tables)),
+        (kit, dictionaries, (mut tree, (tables, frame))): (
+            RecordingKit,
+            Words,
+            (Tree, (Tables, Frame)),
+        ),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data: KindInput =
             serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
@@ -485,7 +494,7 @@ impl<Tree: TreeReadServicePort, Words: InternServicePort, Tables: NativeTablesSe
             prepared: KindBucket {
                 input,
                 context,
-                buffers: FileBuffers::from(Store::default()),
+                frame,
                 tables,
                 shape: kind_shape(),
                 predicate,
@@ -510,7 +519,7 @@ impl<Tree: TreeReadServicePort, Words: InternServicePort, Tables: NativeTablesSe
         };
         let rows = Tables::Rows::from((
             &state.tables,
-            &mut state.buffers,
+            state.frame.lend(),
             &state.input,
             &mut state.context,
         ));

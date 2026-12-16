@@ -293,7 +293,7 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
     )?;
     // Keep the as-of result visible to the downstream project, exactly as the caller does.
     let scoped = {
-        let buffers = &mut *work.worker.restricted_frame();
+        let buffers = &mut work.worker.restricted_frame();
         file_run::new(buffers, &mut work.input, &mut work.context).as_of_excluding(
             &work.plan,
             0.into(),
@@ -400,7 +400,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
     let mut temporary = None;
     let failure = std::panic::catch_unwind(AssertUnwindSafe(|| {
         {
-            let buffers = &mut *work.worker.restricted_frame();
+            let buffers = &mut work.worker.restricted_frame();
             file_run::new(buffers, &mut work.input, &mut work.context)
                 .run(&work.plan, work.node)
                 .unwrap();
@@ -430,7 +430,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
             .any(|addr| addr == recycled)
     );
     let next = {
-        let buffers = &mut *work.worker.restricted_frame();
+        let buffers = &mut work.worker.restricted_frame();
         file_run::new(buffers, &mut work.input, &mut work.context).run(&work.plan, work.node)?;
         buffers.table(work.node)
     };
@@ -452,7 +452,7 @@ fn restricted_recoloring_restores_the_original_projection() -> Result<(), Operat
     };
     let node = work.node;
     {
-        let temporary = &mut *work.worker.restricted_frame();
+        let temporary = &mut work.worker.restricted_frame();
         temporary.set_coloring(FrameColoring::Colored(Arc::new(SlotColoring {
             fingerprint: ColoringFingerprint(17),
             node_to_slot: Box::from([FrameSlot(1)]),
@@ -484,7 +484,7 @@ fn restricted_protection_restores_the_original_projection() -> Result<(), Operat
     let node = work.node;
     let failure = std::panic::catch_unwind(AssertUnwindSafe(|| {
         {
-            let temporary = &mut *work.worker.restricted_frame();
+            let temporary = &mut work.worker.restricted_frame();
             temporary.protect(&[node]);
             panic!("abort protected restriction");
         };
@@ -550,9 +550,9 @@ fn stop(
 fn a_seed_changed_in_a_nested_restriction_invalidates_outer_stops() {
     let (schema, mut work) = seeded_projection();
     {
-        let inner = &mut *work.worker.restricted_frame();
+        let inner = &mut work.worker.restricted_frame();
         {
-            let nested = &mut *inner.restricted_frame();
+            let nested = &mut inner.restricted_frame();
             nested.seed(0.into(), TestTable::from_rows(&schema, &[&[48]]));
         };
     };
@@ -589,10 +589,10 @@ fn nested_reset_preserves_each_callers_protections_and_releases_the_shared_seed(
     let inner = 2.into();
     work.worker.protect(&[root]);
     {
-        let first = &mut *work.worker.restricted_frame();
+        let first = &mut work.worker.restricted_frame();
         first.protect(&[root, outer]);
         {
-            let second = &mut *first.restricted_frame();
+            let second = &mut first.restricted_frame();
             assert!(second.frame().scratch.protected.contains(&root));
             assert!(second.frame().scratch.protected.contains(&outer));
             second.request_ended();
@@ -622,11 +622,11 @@ fn an_unchanged_restriction_preserves_the_live_stop_and_its_storage() {
     assert_eq!(cached.epoch, epoch);
     assert_eq!(cached.answer, StopAnswer::Empty);
     {
-        let inner = &mut *work.worker.restricted_frame();
+        let inner = &mut work.worker.restricted_frame();
         assert!(inner.frame().scratch.known.is_empty());
         assert!(matches!(inner.table(0.into()), NodeTable::Materialized(_)));
         {
-            let nested = &mut *inner.restricted_frame();
+            let nested = &mut inner.restricted_frame();
             assert!(matches!(nested.table(0.into()), NodeTable::Materialized(_)));
         };
     };
@@ -643,9 +643,9 @@ fn an_unwinding_restriction_keeps_the_new_seed_and_invalidates_the_old_stop() {
     let epoch = work.worker.frame().scratch.known_epoch;
     let failure = std::panic::catch_unwind(AssertUnwindSafe(|| {
         {
-            let inner = &mut *work.worker.restricted_frame();
+            let inner = &mut work.worker.restricted_frame();
             {
-                let nested = &mut *inner.restricted_frame();
+                let nested = &mut inner.restricted_frame();
                 nested.seed(0.into(), TestTable::from_rows(&schema, &[&[73]]));
                 panic!("abort after seed");
             };

@@ -1,4 +1,5 @@
 //! Select the partition policy independently of the current file.
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::partition_filter::interface::PartitionFilterServicePort;
 use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort;
 use crate::run::types::FileBuffers;
@@ -17,9 +18,7 @@ pub trait PartitionBindingServicePort {
         Self: 'a,
         S: Tables + 'a;
     /// Filtering borrows the writer and scratch exclusively for this invocation.
-    type Filter<'a, S>: PartitionFilterServicePort<S>
-        + From<(&'a Self, &'a mut FileBuffers<S>)>
-        + 'a
+    type Filter<'a, S>: PartitionFilterServicePort<S> + From<(&'a Self, FrameLoan<'a, S>)> + 'a
     where
         Self: 'a,
         S: Tables + 'a;

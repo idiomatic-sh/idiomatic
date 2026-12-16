@@ -1,5 +1,6 @@
 //! Replay the run driver and observe its active kernel dispatch in worker workflows.
 use regex::bytes::Regex;
+use ryo_operators::frame_owner::types::FrameLoan;
 use ryo_operators::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryServicePort as CaptureDictionary;
 use ryo_operators::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionarySessionServicePort;
 use ryo_operators::operator_catalog::concepts::capture_dictionary::types::{
@@ -44,7 +45,7 @@ use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::run::types::{FileBuffers, NodeTable};
+use ryo_operators::run::types::NodeTable;
 use ryo_operators::run_driver::interface::RunDriverServicePort;
 use ryo_operators::scalar_bindings::interface::ScalarBindingsServicePort;
 use ryo_operators::steps::types::PlanNodeId;
@@ -166,7 +167,7 @@ impl<'a, K: 'a, I: Instruments, D: 'a, P: 'a, R: 'a, A, S: WorkerTablesServicePo
         &'a D,
         &'a mut P,
         &'a mut R,
-        &'a mut FileBuffers<S>,
+        FrameLoan<'a, S>,
         Option<S::Reader<'a>>,
         KernelRun<'a, S>,
     )> for DirectKernel<A, I>
@@ -176,7 +177,7 @@ where
         &'a D,
         &'a mut P,
         &'a mut R,
-        &'a mut FileBuffers<S>,
+        FrameLoan<'a, S>,
         Option<S::Reader<'a>>,
         KernelRun<'a, S>,
     )>,
@@ -187,7 +188,7 @@ where
             &'a D,
             &'a mut P,
             &'a mut R,
-            &'a mut FileBuffers<S>,
+            FrameLoan<'a, S>,
             Option<S::Reader<'a>>,
             KernelRun<'a, S>,
         ),

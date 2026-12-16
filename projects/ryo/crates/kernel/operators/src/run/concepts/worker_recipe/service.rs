@@ -3,6 +3,7 @@ use super::interface::WorkerRecipeServicePort;
 use crate::compare::types::{
     AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundPredicate, Scalar,
 };
+use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope};
 use crate::operator_catalog::errors::OperatorFault;
@@ -44,20 +45,19 @@ impl<I: Instruments> WorkerRecipeServicePort for WorkerRecipeService<I> {
         &self.instruments
     }
     type Session<'a, S>
-        = WorkerRecipeService<&'a I, &'a mut FileBuffers<S>>
+        = WorkerRecipeService<&'a I, FrameLoan<'a, S>>
     where
         Self: 'a,
         S: Tables + 'a;
 }
 
-impl<'a, I, S, W> From<(&'a W, &'a mut FileBuffers<S>)>
-    for WorkerRecipeService<&'a I, &'a mut FileBuffers<S>>
+impl<'a, I, S, W> From<(&'a W, FrameLoan<'a, S>)> for WorkerRecipeService<&'a I, FrameLoan<'a, S>>
 where
     I: Instruments,
     W: WorkerRecipeServicePort<Kit = I>,
     S: Tables,
 {
-    fn from((worker, frame): (&'a W, &'a mut FileBuffers<S>)) -> Self {
+    fn from((worker, frame): (&'a W, FrameLoan<'a, S>)) -> Self {
         Self {
             instruments: worker.observer(),
             frame,
@@ -65,7 +65,7 @@ where
     }
 }
 impl<I: Instruments, S: Tables> RecipeSessionServicePort<S>
-    for WorkerRecipeService<&I, &mut FileBuffers<S>>
+    for WorkerRecipeService<&I, FrameLoan<'_, S>>
 {
     fn cached_recipe(&mut self, id: PlanNodeId, node: &BoundNode) -> RecipeLookup {
         self.instruments.measure_leaf(
@@ -74,7 +74,8 @@ impl<I: Instruments, S: Tables> RecipeSessionServicePort<S>
                 let FileBuffers {
                     store,
                     scratch: state,
-                } = &mut *self.frame;
+                    ..
+                } = &mut *self.frame.0;
                 let ordinal = NodeAddress::from(id).0;
                 let found = if let Some(shared) = &node.binding
                     && shared.as_ref().as_ref().scope == RecipeScope::Graph
@@ -111,7 +112,8 @@ impl<I: Instruments, S: Tables> RecipeSessionServicePort<S>
                 let FileBuffers {
                     store,
                     scratch: state,
-                } = &mut *self.frame;
+                    ..
+                } = &mut *self.frame.0;
                 let ordinal = NodeAddress::from(id).0;
                 if let BoundOperation::Select(selection) = &mut step.0.data {
                     retain(&mut selection.condition, &mut state.answers);
@@ -138,7 +140,7 @@ impl<I: Instruments, S: Tables> RecipeSessionServicePort<S>
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::output_rows)).into(),
             || match &output.0 {
-                NodeTable::Materialized(value) => self.frame.store.read(value.as_ref()).rows(),
+                NodeTable::Materialized(value) => self.frame.0.store.read(value.as_ref()).rows(),
                 NodeTable::Absent | NodeTable::Empty => 0.into(),
             },
         )
@@ -150,7 +152,8 @@ impl<I: Instruments, S: Tables> RecipeSessionServicePort<S>
                 let FileBuffers {
                     store,
                     scratch: state,
-                } = &mut *self.frame;
+                    ..
+                } = &mut *self.frame.0;
                 for owned in state.temporaries.drain(usize::from(mark)..) {
                     store.release(owned);
                 }

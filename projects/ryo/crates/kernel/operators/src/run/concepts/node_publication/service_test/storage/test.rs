@@ -7,7 +7,9 @@ use crate::run::types::{FrameSlot, KnownStop, NodeTable, SlotDirty, StopEpoch, T
 use crate::stops::types::StopAnswer;
 use crate::test_dispatch;
 use crate::test_tables::{Store, TestTable};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
+use std::mem::ManuallyDrop;
 
 #[test]
 fn retirement_returns_owned_tables_and_preserves_other_nodes() {
@@ -179,4 +181,61 @@ fn identical_node_ids_in_different_workers_keep_separate_frames_and_pools() {
     right.clear_dirty();
     assert_eq!(right.view().0.store.pooled_tables(), 1);
     assert_eq!(left.view().0.store.pooled_tables(), 1);
+}
+
+#[test]
+fn abandoned_root_restrictions_release_saved_tables_at_each_boundary() {
+    let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let shape = test_dispatch::numeric_shape(1);
+    for boundary in 0..4 {
+        let saved = TestTable::from_rows(&shape, &[&[17]]);
+        assert!(matches!(
+            worker.replace_frame(
+                FrameSlot(0),
+                0.into(),
+                NodeTable::Materialized(TableHandle::Owned(saved)),
+            ),
+            SlotReplacement::FirstWrite
+        ));
+        {
+            let _abandoned = ManuallyDrop::new(worker.restricted_frame());
+        }
+        match boundary {
+            0 => worker.ended(),
+            1 => worker.request_ended(),
+            2 => worker.clear_file_memo(),
+            _ => drop(worker.restricted_frame()),
+        }
+        assert!(worker.view().0.suspended.is_empty());
+        assert_eq!(worker.view().0.store.pooled_tables(), boundary + 1);
+    }
+}
+
+#[test]
+fn clearing_a_live_restriction_preserves_its_callers_owned_table() {
+    let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let shape = test_dispatch::numeric_shape(1);
+    let saved = TestTable::from_rows(&shape, &[&[23]]);
+    assert!(matches!(
+        worker.replace_frame(
+            FrameSlot(0),
+            0.into(),
+            NodeTable::Materialized(TableHandle::Owned(saved)),
+        ),
+        SlotReplacement::FirstWrite
+    ));
+    {
+        let mut live = worker.restricted_frame();
+        live.ended();
+        live.request_ended();
+        live.clear_file_memo();
+        assert_eq!(live.table(0.into()), NodeTable::Absent);
+    }
+    assert_eq!(worker.view().0.store.pooled_tables(), 0);
+    assert_eq!(
+        worker.table(0.into()),
+        NodeTable::Materialized(TestTable::from_rows(&shape, &[&[23]]))
+    );
+    worker.ended();
+    assert_eq!(worker.view().0.store.pooled_tables(), 1);
 }

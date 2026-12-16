@@ -7,6 +7,7 @@ use super::types::{
 use crate::file_resources::types::OpenFileBytes;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
+use crate::frame_owner::types::FrameLoan;
 use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
@@ -359,7 +360,8 @@ fn check_active_selection<W>(
     assert_eq!(scanned.states[0].status, MatcherEvalStatus::EmptyOwn);
     assert_eq!(scanned.states[0].epoch, PrefixEpoch(1));
     {
-        let mut file = W::File::from((service, &mut buffers, &work.input, &mut work.context));
+        let frame = FrameLoan(&mut buffers);
+        let mut file = W::File::from((service, frame, &work.input, &mut work.context));
         assert_eq!(
             file.probe_active_matcher(active, 0.into()),
             Presence::Present
@@ -393,7 +395,8 @@ fn check_active_selection<W>(
     assert_eq!(retired.file_epoch, PrefixEpoch(2));
     assert_eq!(retired.states[0].epoch, PrefixEpoch(1));
     {
-        let mut file = W::File::from((service, &mut buffers, &work.input, &mut work.context));
+        let frame = FrameLoan(&mut buffers);
+        let mut file = W::File::from((service, frame, &work.input, &mut work.context));
         assert_eq!(
             file.probe_active_matcher(active, 0.into()),
             Presence::Absent

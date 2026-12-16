@@ -129,6 +129,30 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
         S: 'a,
         Resolve: FnMut(RelationInput) -> NativeExtent + 'a,
         Self::Prefix: 'a;
+    /// Inherit slot coloring and protections while isolating output rows.
+    /// Release temporary tables and restore the caller's slots, coloring and
+    /// protections on return or unwind, including nested restrictions.
+    /// Changes to request-wide seeds and prepared bindings persist. Invalidated
+    /// stop decisions cannot be reused when returning to the caller.
+    /// Hold the returned guard for the full duration of the restricted run.
+    /// Saved slots stay with their store. The loan controls when they are
+    /// restored and cannot expose a mutable reference to its worker. Forgetting
+    /// an inner loan leaves the worker restricted even after the outer loan ends.
+    ///
+    /// ```compile_fail,E0614
+    /// use ryo_operators::run::interface::RunServicePort;
+    /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+    /// fn replace<S: WorkerTablesServicePort, W: RunServicePort<S>>(worker: &mut W, other: &mut W) {
+    ///     let mut loan = worker.restricted_frame();
+    ///     std::mem::swap(&mut *loan, other);
+    /// }
+    /// ```
+    #[must_use = "hold the loan until the restricted run finishes"]
+    fn restricted_frame<'a>(
+        &'a mut self,
+    ) -> impl RunServicePort<S, Prefix = Self::Prefix, Kit = Self::Kit> + 'a
+    where
+        S: 'a;
     /// Inspect the active frame from unit tests within this crate.
     #[cfg(test)]
     fn frame(&self) -> &FileBuffers<S>;

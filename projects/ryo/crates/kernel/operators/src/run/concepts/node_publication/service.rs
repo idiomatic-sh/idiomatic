@@ -1,5 +1,6 @@
 //! Worker recipe caching and installation of completed results.
 use super::interface::NodePublicationServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::observation::interface::ObservationServicePort;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
@@ -43,7 +44,7 @@ impl<I: Instruments, W: WorkerRecipeServicePort> NodePublicationServicePort
         &self.state
     }
     type Session<'a, S>
-        = NodePublicationService<&'a I, &'a mut FileBuffers<S>>
+        = NodePublicationService<&'a I, FrameLoan<'a, S>>
     where
         Self: 'a,
         S: Tables + 'a;
@@ -58,13 +59,13 @@ impl<I: Instruments, W: WorkerRecipeServicePort> ObservationServicePort
     }
 }
 
-impl<'a, I, W, S> From<(&'a W, &'a mut FileBuffers<S>)>
-    for NodePublicationService<&'a I, &'a mut FileBuffers<S>>
+impl<'a, I, W, S> From<(&'a W, FrameLoan<'a, S>)>
+    for NodePublicationService<&'a I, FrameLoan<'a, S>>
 where
     W: NodePublicationServicePort + ObservationServicePort<Kit = I>,
     S: Tables,
 {
-    fn from((worker, frame): (&'a W, &'a mut FileBuffers<S>)) -> Self {
+    fn from((worker, frame): (&'a W, FrameLoan<'a, S>)) -> Self {
         Self {
             instruments: worker.operation_observer(),
             state: frame,
@@ -72,10 +73,10 @@ where
     }
 }
 impl<I: Instruments, S: Tables> PublicationSessionServicePort<S>
-    for NodePublicationService<&I, &mut FileBuffers<S>>
+    for NodePublicationService<&I, FrameLoan<'_, S>>
 {
     fn install(&mut self, node: PlanNodeId, publication: Publication<S::Table>, scope: StepScope) {
-        let buffers = &mut *self.state;
+        let buffers = &mut *self.state.0;
         let value = publication.0;
         let kit = self.instruments;
         let point = OperatorsPoint::Install.into();
@@ -104,10 +105,10 @@ impl<I: Instruments, S: Tables> PublicationSessionServicePort<S>
     }
 }
 
-impl<I, S: Tables> FrameAccessServicePort for NodePublicationService<&I, &mut FileBuffers<S>> {
+impl<I, S: Tables> FrameAccessServicePort for NodePublicationService<&I, FrameLoan<'_, S>> {
     type Store = S;
     fn frame_state(&mut self) -> &mut FileBuffers<S> {
-        self.state
+        self.state.0
     }
 }
 
