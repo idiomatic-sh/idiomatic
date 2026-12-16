@@ -19,7 +19,7 @@ let paths = select p.id as id from owners as o join "syntax-tree" as p on o.id =
 let callees = union(left=names, right=paths);
 let slots = select c.args as id from calls as c join callees as n on c.name = n.id;
 let blanks = select a.file as file, a.span as span, a.text as text from arguments as a join slots as s on a.id = s.id;
-let guidance = select file, span, text from "syntax-tree" where kind = "comment" and matches(text, "^//[ \t]*tastemaker-delete:");
+let guidance = select file, span, text from "syntax-tree" where kind = "comment" and matches(text, "^//[ \t]*(tastemaker-delete:|TM: remove before review\.)");
 let found = union(left=blanks, right=guidance);
 emit found subject file key(span);
 '''
@@ -125,3 +125,11 @@ given.files."src/factory.rs" = '''
 const EXAMPLE: &str = "// tastemaker-delete: Retain the selected reader.";
 '''
 then.findings = []
+
+[[scenarios]]
+id = "legacy-instruction"
+scenario = "An instruction from an earlier generated file still needs removal."
+given.files."src/service.rs" = """
+// TM: remove before review. Supply the production dependency.
+"""
+then.findings = [{ path = "src/service.rs", line = 1 }]

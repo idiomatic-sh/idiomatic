@@ -52,6 +52,8 @@ Generalize by default. Write each asset for every instance of the design, even w
 
 ## Prove the scaffold lifecycle
 
+Write temporary guidance as `// tastemaker-delete: <instruction>` using the target language’s comment delimiter. Complete it and remove the comment. Use `// tastemaker-ignore[package/rule]: <reason>` only for a permitted exception. Never suppress a required slot.
+
 Use native scenarios and a fresh scaffold in a disposable workspace.
 
 1. **Unfilled** — Generate without a consumer or stand-ins. Require a specific `tm check` finding for each blank. Verify Rust rejects unfinished code for those blanks.
