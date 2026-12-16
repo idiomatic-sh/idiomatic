@@ -2,6 +2,7 @@
 use super::types::{KeyRows, Partner};
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::band::schema::PairPhase;
+use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::schema::{PairDirection, ProbeMode};
 use crate::operator_catalog::errors::OperatorFault;
@@ -16,15 +17,13 @@ const SMALL_PAIR_PARTNER_LIMIT: usize = 4;
 const SMALL_PAIR_PRODUCT_LIMIT: usize = 64;
 
 /// Logical request prior to checking the source list.
-pub(crate) struct Request<'a, 'q, S> {
+pub(crate) struct Request<'a, 'q, 'p, S> {
     /// Caller-selected table readers.
     pub(crate) inputs: &'a [S],
     /// Predicate from the query.
     pub(crate) candidates: &'q Candidates,
-    /// Early termination policy.
-    pub(crate) mode: ProbeMode,
-    /// Requested driving side.
-    pub(crate) direction: PairDirection,
+    /// Semijoin source, if one side may stop after the first hit.
+    pub(crate) probe: &'p ProbeMark,
     /// Lookup scope in source order.
     pub(crate) reaches: [KeyReach; 2],
     /// Which translations may be scanned linearly.
@@ -84,17 +83,27 @@ pub(crate) struct BoundScan<'a, 'q, S: TableRead> {
     /// Whether to advance the driver after a hit.
     pub(super) mode: ProbeMode,
 }
-impl<'a, 'q, S: TableRead> TryFrom<Request<'a, 'q, S>> for BoundScan<'a, 'q, S> {
+impl<'a, 'q, S: TableRead> TryFrom<Request<'a, 'q, '_, S>> for BoundScan<'a, 'q, S> {
     type Error = OperatorFault;
-    fn try_from(request: Request<'a, 'q, S>) -> Result<Self, Self::Error> {
+    fn try_from(request: Request<'a, 'q, '_, S>) -> Result<Self, Self::Error> {
         let Request {
             inputs,
             candidates,
-            mode,
-            direction,
+            probe,
             reaches,
             phase,
         } = request;
+        let (mode, direction) = if inputs.len() == 2
+            && let ProbeMark::Probed(index) = probe
+        {
+            match usize::from(*index) {
+                0 => (ProbeMode::StopOnFirst, PairDirection::Reversed),
+                1 => (ProbeMode::StopOnFirst, PairDirection::Forward),
+                _ => (ProbeMode::Exhaustive, PairDirection::Forward),
+            }
+        } else {
+            (ProbeMode::Exhaustive, PairDirection::Forward)
+        };
         let path = match candidates {
             Candidates::Literal { column, key } => {
                 let [source] = inputs else {

@@ -14,6 +14,7 @@ use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
+use crate::kernels::types::SelectionPolicies;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
@@ -401,7 +402,10 @@ fn run_configured(
         crate::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off),
         crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
         Off,
-        crate::kernels::concepts::select::factory::new(Off),
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: crate::kernels::concepts::select::factory::new(Off),
+        },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
         policies,
     );

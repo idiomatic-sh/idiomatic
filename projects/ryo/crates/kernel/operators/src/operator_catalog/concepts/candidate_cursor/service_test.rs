@@ -4,8 +4,9 @@ use super::schema::{BoundScan, Path, Request};
 use super::types::Partner;
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::band::schema::PairPhase;
+use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
-use crate::operator_catalog::concepts::select_execution::schema::{PairDirection, ProbeMode};
+use crate::operator_catalog::concepts::select_execution::schema::PairDirection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_dispatch;
 use crate::test_tables::TestTable;
@@ -57,8 +58,7 @@ fn pair_access_paths_preserve_order_and_only_stop_after_a_probe_hit() {
         let scan = BoundScan::try_from(Request {
             inputs: &inputs,
             candidates: &pair,
-            mode: ProbeMode::Exhaustive,
-            direction: PairDirection::Forward,
+            probe: &ProbeMark::Unmarked,
             reaches,
             phase,
         })
@@ -96,8 +96,7 @@ fn pair_access_paths_preserve_order_and_only_stop_after_a_probe_hit() {
             let probe = BoundScan::try_from(Request {
                 inputs: &reversed,
                 candidates: &pair,
-                mode: ProbeMode::StopOnFirst,
-                direction: PairDirection::Reversed,
+                probe: &ProbeMark::Probed(0.into()),
                 reaches: [reaches[1], reaches[0]],
                 phase,
             })
@@ -151,8 +150,7 @@ fn literal_and_member_scans_emit_source_ordinals_only_once() {
                 BoundScan::try_from(Request {
                     inputs: &inputs,
                     candidates: plan,
-                    mode: ProbeMode::Exhaustive,
-                    direction: PairDirection::Forward,
+                    probe: &ProbeMark::Unmarked,
                     reaches: [reach; 2],
                     phase,
                 })
@@ -169,8 +167,7 @@ fn literal_and_member_scans_emit_source_ordinals_only_once() {
             BoundScan::try_from(Request {
                 inputs: &inputs,
                 candidates: &invalid,
-                mode: ProbeMode::Exhaustive,
-                direction: PairDirection::Forward,
+                probe: &ProbeMark::Unmarked,
                 reaches: [reach; 2],
                 phase
             }),
@@ -186,13 +183,12 @@ fn cartesian_hit_only_skips_the_selected_partner_and_keeps_authored_order() {
     let right = TestTable::from_rows(&shape, &[&[5], &[6], &[7]]);
     let inputs = [left.reader(), right.reader()];
     let kit = Recorder::default();
-    for direction in [PairDirection::Forward, PairDirection::Reversed] {
+    for (direction, source) in [(PairDirection::Forward, 1), (PairDirection::Reversed, 0)] {
         for hit in [RowHit::Hit, RowHit::Miss] {
             let bound = BoundScan::try_from(Request {
                 inputs: &inputs,
                 candidates: &Candidates::All,
-                mode: ProbeMode::StopOnFirst,
-                direction,
+                probe: &ProbeMark::Probed(source.into()),
                 reaches: [KeyReach::EveryPiece; 2],
                 phase: PairPhase::SingleFile,
             })

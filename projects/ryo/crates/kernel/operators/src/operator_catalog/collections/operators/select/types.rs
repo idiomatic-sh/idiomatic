@@ -17,7 +17,7 @@ pub(crate) struct ProjectedColumn {
 
 /// The positive equality or membership whose postings can be read before evaluating the rest of the condition.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Candidates {
+pub enum Candidates {
     /// Scan the source candidates in encounter order.
     All,
     /// Probe one source column for a fixed word.

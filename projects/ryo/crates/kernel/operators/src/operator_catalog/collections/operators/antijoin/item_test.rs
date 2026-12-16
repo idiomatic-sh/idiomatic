@@ -8,7 +8,7 @@ use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort as _;
-use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort as _;
+use crate::operator_catalog::concepts::candidate_cursor::schema::{BoundScan, Request};
 use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::test_tables::{Store, TestTable};
 use crate::{
@@ -526,12 +526,13 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
         left: 0.into(),
         right: 0.into(),
     };
-    let bound = inputs.open_candidates_with_reach(
-        &predicate,
-        &ProbeMark::Unmarked,
-        [KeyReach::EveryPiece; 2],
-        PairPhase::SingleFile,
-    )?;
+    let bound = BoundScan::try_from(Request {
+        inputs: &inputs,
+        candidates: &predicate,
+        probe: &ProbeMark::Unmarked,
+        reaches: [KeyReach::EveryPiece; 2],
+        phase: PairPhase::SingleFile,
+    })?;
     let mut scan = crate::operator_catalog::concepts::candidate_cursor::factory::new(&Off, bound);
     let mut pairs = Vec::new();
     while let Some(pair) = scan.next_candidate(RowHit::Miss)? {

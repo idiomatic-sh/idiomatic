@@ -26,6 +26,7 @@ use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::kernels::types::PreparedStep;
+use crate::kernels::types::SelectionPolicies;
 use crate::kernels::types::{Evaluation, KernelOutcome};
 use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort;
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
@@ -89,7 +90,10 @@ where
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &kit), kit.clone()),
         crate::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
-        crate::kernels::concepts::select::factory::new(kit.clone()),
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(kit.clone()),
+            access: crate::kernels::concepts::select::factory::new(kit.clone()),
+        },
         crate::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
         crate::builder::execution(kit, dictionaries),
     )
@@ -574,7 +578,10 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
         RejectSelect(words),
         Off,
-        crate::kernels::concepts::select::factory::new(Off),
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: crate::kernels::concepts::select::factory::new(Off),
+        },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
         policies,
     );
@@ -696,12 +703,15 @@ fn bind(
     symbols: &mut Dictionary,
 ) -> Result<PreparedProgram, OperatorFault> {
     let words = binder.literals().clone();
-    let kernels = super::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
+    let kernels = super::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
         &crate::builder::operator_catalog(Off),
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
         binder,
         Off,
-        crate::kernels::concepts::select::factory::new(Off),
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: crate::kernels::concepts::select::factory::new(Off),
+        },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
         crate::builder::execution(Off, words.clone()),
     );

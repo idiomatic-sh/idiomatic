@@ -18,7 +18,7 @@ use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, S
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::collections::operators::select::types::{ProjectedColumn, Selection};
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
-use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort;
+use crate::operator_catalog::concepts::candidate_cursor::schema::{BoundScan, Request};
 use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::types::PlanInput;
@@ -138,7 +138,7 @@ fn check_recipe(selection: &Selection, args: &SelectArguments) {
     assert_eq!((last.source, last.column), (1.into(), 1.into()));
 }
 
-fn check_inputs<S>(inputs: &(impl CandidateInputsServicePort<S> + ?Sized))
+fn check_inputs<S>(inputs: &[S])
 where
     S: TableReadServicePort,
 {
@@ -146,14 +146,14 @@ where
         left: 0.into(),
         right: 0.into(),
     };
-    let bound = inputs
-        .open_candidates_with_reach(
-            &pair,
-            &ProbeMark::Unmarked,
-            [KeyReach::EveryPiece; 2],
-            PairPhase::SingleFile,
-        )
-        .expect("open scan");
+    let bound = BoundScan::try_from(Request {
+        inputs,
+        candidates: &pair,
+        probe: &ProbeMark::Unmarked,
+        reaches: [KeyReach::EveryPiece; 2],
+        phase: PairPhase::SingleFile,
+    })
+    .expect("open scan");
     let mut scan = crate::operator_catalog::concepts::candidate_cursor::factory::new(&Off, bound);
     assert_eq!(visited_rows(&mut scan), vec![vec![1.into(), 0.into()]]);
 }
@@ -245,9 +245,7 @@ fn check(service: &impl SelectExecutionServicePort) {
 #[test]
 fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
     let kit = Recorder::default();
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
-
-    check(&kernels);
+    check(&super::factory::new(kit.clone()));
     let snapshot = kit.snapshot().expect("all candidate decisions closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates"];
     assert_eq!(point.calls, 4);
@@ -267,28 +265,28 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
         left: 0.into(),
         right: 0.into(),
     };
-    let bound = inputs
-        .open_candidates_with_reach(
-            &pair,
-            &ProbeMark::Unmarked,
-            [KeyReach::EveryPiece; 2],
-            PairPhase::SingleFile,
-        )
-        .expect("unmarked scan");
+    let bound = BoundScan::try_from(Request {
+        inputs: &inputs,
+        candidates: &pair,
+        probe: &ProbeMark::Unmarked,
+        reaches: [KeyReach::EveryPiece; 2],
+        phase: PairPhase::SingleFile,
+    })
+    .expect("unmarked scan");
     let mut unmarked =
         crate::operator_catalog::concepts::candidate_cursor::factory::new(&Off, bound);
     assert_eq!(
         visited_rows(&mut unmarked),
         vec![vec![2.into(), 0.into()], vec![0.into(), 1.into()]]
     );
-    let probe_bound = inputs
-        .open_candidates_with_reach(
-            &pair,
-            &ProbeMark::Probed(1.into()),
-            [KeyReach::EveryPiece; 2],
-            PairPhase::SingleFile,
-        )
-        .expect("probed scan");
+    let probe_bound = BoundScan::try_from(Request {
+        inputs: &inputs,
+        candidates: &pair,
+        probe: &ProbeMark::Probed(1.into()),
+        reaches: [KeyReach::EveryPiece; 2],
+        phase: PairPhase::SingleFile,
+    })
+    .expect("probed scan");
     let mut probed =
         crate::operator_catalog::concepts::candidate_cursor::factory::new(&Off, probe_bound);
     assert_eq!(

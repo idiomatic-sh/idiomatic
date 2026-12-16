@@ -1,5 +1,4 @@
 pub(crate) mod candidate_cursor;
-pub(crate) mod candidate_inputs;
 pub(crate) mod capture_dictionary;
 pub(crate) mod capture_walk;
 pub(crate) mod column_access;
@@ -16,7 +15,8 @@ pub mod ordered_match_keys;
 pub mod ordered_pair;
 /// Row and column streams supplied to the selected output.
 pub mod row_write;
-pub(crate) mod select_execution;
+/// Compile the candidate source for each predicate.
+pub mod select_execution;
 pub(crate) mod span_endpoints;
 pub(crate) mod span_interval;
 pub(crate) mod worklist_columns;

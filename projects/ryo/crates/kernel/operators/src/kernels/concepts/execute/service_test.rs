@@ -4,6 +4,7 @@ use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::service::KernelsService;
 use crate::kernels::types::Evaluation;
+use crate::kernels::types::SelectionPolicies;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::interface::RunServicePort as _;
@@ -25,7 +26,10 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
         crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
-        crate::kernels::concepts::select::factory::new(Off),
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: crate::kernels::concepts::select::factory::new(Off),
+        },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
         crate::builder::execution(Off, kernel_words),
     );

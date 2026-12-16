@@ -5,6 +5,7 @@ use crate::compare::types::FunctionItems;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
+use crate::kernels::types::SelectionPolicies;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorItems;
@@ -33,12 +34,16 @@ fn projection_binds_and_reads_the_named_source_column() {
         _,
         _,
         _,
+        _,
     >(
         &crate::operator_catalog::factory::new(OperatorItems, Off),
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
         crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
-        crate::kernels::concepts::select::factory::new(Off),
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: crate::kernels::concepts::select::factory::new(Off),
+        },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
         crate::builder::execution(Off, kernel_words),
     ));

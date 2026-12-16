@@ -2,6 +2,7 @@
 use super::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use super::interface::KernelsServicePort;
 use super::service::KernelsService;
+use super::types::SelectionPolicies;
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
@@ -20,6 +21,7 @@ use crate::operator_catalog::collections::operators::interface::{
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort;
 use crate::operator_catalog::types::OperatorCall;
 use instrumentation::Instruments;
@@ -29,20 +31,21 @@ use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Select the worker's catalog, scalar implementation, dictionary and projection policies.
-pub fn new<S, C, I, Binder, Select, Uniqueness, Ops, Fns, Catalog, Policies>(
+pub fn new<S, C, I, Binder, Select, Uniqueness, Ops, Fns, Catalog, Policies, Planner>(
     catalog: &Catalog,
     compare: C,
     binder: Binder,
     instruments: I,
-    select: Select,
+    select: SelectionPolicies<Planner, Select>,
     uniqueness: Uniqueness,
     policies: Policies,
 ) -> impl KernelsServicePort<S, Selection = Fns>
-+ use<S, C, I, Binder, Select, Uniqueness, Ops, Fns, Catalog, Policies>
++ use<S, C, I, Binder, Select, Uniqueness, Ops, Fns, Catalog, Policies, Planner>
 where
     S: WorkerTablesServicePort,
     Policies: ExecutionPoliciesServicePort,
     Catalog: OperatorSelection<Items = Ops>,
+    Planner: SelectExecutionServicePort,
     Select: SelectServicePort,
     Uniqueness: SelectUniquenessServicePort,
     C: CompareServicePort

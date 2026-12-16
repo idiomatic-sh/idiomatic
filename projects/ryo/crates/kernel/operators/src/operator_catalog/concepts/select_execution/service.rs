@@ -1,29 +1,21 @@
 //! Plan candidate access and recognize closure-seeded selections.
 use super::interface::SelectExecutionServicePort;
 use super::schema::{
-    ColumnPredicate, ColumnWordsMatch, Conjuncts, Fallibility, KeyPriority, PairDirection,
-    ProbeMode, ProjectionKey, ScoredCandidate, SeedJoin, SeedProjection, SourceMask,
-    SourcePredicate,
+    ColumnPredicate, ColumnWordsMatch, Conjuncts, Fallibility, KeyPriority, ProjectionKey,
+    ScoredCandidate, SeedJoin, SeedProjection, SourceMask, SourcePredicate,
 };
 use crate::compare::schema::WorkerFork;
 use crate::compare::types::{
     BoundComparison, Comparator, Function, LiteralWord, Membership, Scalar,
 };
-use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, Selection,
 };
-use crate::operator_catalog::concepts::candidate_cursor::schema::BoundScan;
-use crate::operator_catalog::concepts::candidate_cursor::schema::Request;
-use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::errors::OperatorFault;
 use crate::steps::types::SourceOrdinal;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, Count, KeyReach};
-use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_table::table::types::{CellKind, Count};
 use std::sync::Arc;
 
 /// The two sides of one equality against the closure.
@@ -229,9 +221,22 @@ fn or_candidate(expr: &Scalar, source_ordinal: SourceOrdinal) -> Option<ScoredCa
     })
 }
 
-impl<Owner: ObservationServicePort> SelectExecutionServicePort for Owner {
+/// Pick one candidate source when compiling a selection.
+#[derive(Clone)]
+pub(super) struct SelectExecutionService<I> {
+    /// Record the chosen source alongside the worker's access policy.
+    kit: I,
+}
+
+impl<I: Instruments> SelectExecutionService<I> {
+    pub(super) fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: Instruments> SelectExecutionServicePort for SelectExecutionService<I> {
     fn plan_candidates(&self, condition: &Scalar, sources: Count) -> Candidates {
-        let kit = self.operation_observer();
+        let kit = &self.kit;
         let point = concat!(module_path!(), stringify!(::plan_candidates)).into();
         let start = kit.enter(point);
         let answer = candidates(condition, sources);
@@ -307,36 +312,6 @@ fn candidates(condition: &Scalar, sources: Count) -> Candidates {
             })
         }
         _ => Candidates::All,
-    }
-}
-
-impl<S: TableRead> CandidateInputsServicePort<S> for [S] {
-    fn open_candidates_with_reach<'q>(
-        &self,
-        candidates: &'q Candidates,
-        probe: &ProbeMark,
-        reaches: [KeyReach; 2],
-        phase: PairPhase,
-    ) -> Result<BoundScan<'_, 'q, S>, OperatorFault> {
-        let (probe_mode, direction) = if self.len() == 2
-            && let ProbeMark::Probed(index) = probe
-        {
-            match usize::from(*index) {
-                0 => (ProbeMode::StopOnFirst, PairDirection::Reversed),
-                1 => (ProbeMode::StopOnFirst, PairDirection::Forward),
-                _ => (ProbeMode::Exhaustive, PairDirection::Forward),
-            }
-        } else {
-            (ProbeMode::Exhaustive, PairDirection::Forward)
-        };
-        BoundScan::try_from(Request {
-            inputs: self,
-            candidates,
-            mode: probe_mode,
-            direction,
-            reaches,
-            phase,
-        })
     }
 }
 

@@ -311,7 +311,7 @@ fn check(service: &impl KeyedServicePort<Store>) {
         crate::test_dispatch::numeric_shape(3),
         crate::test_dispatch::numeric_shape(4),
     ];
-    let planner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let planner = crate::operator_catalog::concepts::select_execution::factory::new(Off);
     let bind = |condition| Selection {
         admission: None,
         candidates: planner.plan_candidates(&condition, 2.into()),

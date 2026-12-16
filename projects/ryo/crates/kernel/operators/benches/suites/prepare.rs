@@ -5,9 +5,13 @@ use crate::fixtures::{Invocation, Oracle};
 use crate::tables::{Store, TestTable};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use ops::compare::types::{Comparator, Scalar};
+use ops::operator_catalog::collections::operators::select::types::Candidates as CandidatePlan;
+use ops::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
 use ops::snapshot::types::StopDepsSnapshot::{None, One};
 use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::kernels::types::SelectionPolicies;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::prepare::types::PreparedOverview;
@@ -34,6 +38,7 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::hint;
@@ -64,19 +69,44 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
     let compare =
         ryo_operators::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let planner = ops::operator_catalog::concepts::select_execution::factory::new(Off);
     let select = ops::kernels::concepts::select::factory::new(Off);
     let uniqueness = ops::kernels::concepts::select_uniqueness::factory::new(Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
+            ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
                 &ops::operator_catalog::factory::new(OperatorItems, Off),
                 hint::black_box(compare.clone()),
                 ryo_operators::compare::concepts::binding::factory::new(Off, dictionaries.clone()),
                 Off,
-                select.clone(),
+                SelectionPolicies {
+                    planner: planner.clone(),
+                    access: select.clone(),
+                },
                 uniqueness.clone(),
                 crate::builder::execution(Off, dictionaries.clone()),
             )
+        });
+    });
+}
+/// Measure the choice of a two-source equality probe independently of worker setup.
+pub(crate) fn plan_candidates(bencher: Bencher<'_, '_>, size: u32) {
+    let planner = ops::operator_catalog::concepts::select_execution::factory::new(Off);
+    let condition = Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(1.into(), 2.into(), CellKind::Node)),
+        Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Node)),
+    );
+    assert_eq!(
+        planner.plan_candidates(&condition, 2.into()),
+        CandidatePlan::Pair {
+            left: 1.into(),
+            right: 2.into()
+        }
+    );
+    bencher.bench_local(|| {
+        crate::fixtures::repeat(size, || {
+            planner.plan_candidates(hint::black_box(&condition), 2.into())
         });
     });
 }

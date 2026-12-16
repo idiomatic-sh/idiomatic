@@ -19,7 +19,7 @@ use crate::kernels::schema::SelectScratch;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort as _;
-use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort as _;
+use crate::operator_catalog::concepts::candidate_cursor::schema::{BoundScan, Request};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
@@ -423,12 +423,13 @@ where
             (SeenState::Dirty, EmptyEmit::NoneYet, RowHit::Miss);
         let compiler = flat_compiler::new(self.kit, &columns);
         let plan = compiler.plan_select_scan(select, inputs.len().into(), spec.bucketed[0]);
-        let bound = inputs.open_candidates_with_reach(
-            plan.candidates,
-            &spec.args.probe,
-            spec.reaches,
-            spec.phase,
-        )?;
+        let bound = BoundScan::try_from(Request {
+            inputs,
+            candidates: plan.candidates,
+            probe: &spec.args.probe,
+            reaches: spec.reaches,
+            phase: spec.phase,
+        })?;
         let mut scan =
             crate::operator_catalog::concepts::candidate_cursor::factory::new(self.kit, bound);
         let mut evaluator = self.owner.evaluation()(resources);

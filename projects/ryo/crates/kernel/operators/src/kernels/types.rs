@@ -10,6 +10,15 @@ use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
+/// Independent decisions about which rows can match and whether to use an index.
+#[derive(Clone, Debug)]
+pub struct SelectionPolicies<Planner, Access> {
+    /// Identify the best candidate source from the predicate.
+    pub planner: Planner,
+    /// Select a scan or probe given that candidate and the admission status.
+    pub access: Access,
+}
+
 /// Immutable operator-specific record shared through the prepared graph.
 ///
 /// The recipe's constructor belongs to the kernel that prepared it.

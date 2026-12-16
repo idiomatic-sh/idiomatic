@@ -40,6 +40,7 @@ use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::file_resources::types::OpenFileBytes;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernels::interface::KernelsServicePort;
+use ryo_operators::kernels::types::SelectionPolicies;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OperatorItems;
@@ -227,8 +228,11 @@ where
         &ops::operator_catalog::factory::new(items, kit.clone()),
         ryo_operators::compare::factory::new(evaluation(FunctionItems, &kit), kit.clone()),
         binder,
-        kit,
-        select,
+        kit.clone(),
+        SelectionPolicies {
+            planner: ops::operator_catalog::concepts::select_execution::factory::new(kit),
+            access: select,
+        },
         uniqueness,
         policies,
     )
@@ -576,7 +580,10 @@ where
         compare,
         ryo_operators::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
-        ops::kernels::concepts::select::factory::new(kit.clone()),
+        SelectionPolicies {
+            planner: ops::operator_catalog::concepts::select_execution::factory::new(kit.clone()),
+            access: ops::kernels::concepts::select::factory::new(kit.clone()),
+        },
         ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
         execution(kit.clone(), dictionaries.clone()),
     );

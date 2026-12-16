@@ -10,6 +10,7 @@ use crate::compare::concepts::evaluation_binding::interface::{
 };
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+use crate::kernels::types::SelectionPolicies;
 
 use super::constants::{DYNAMIC_PATTERN_CACHE_CAP, SOFT_CAP_DYNAMIC_LOCAL};
 use super::schema::MembershipHit;
@@ -561,12 +562,15 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
     };
     let kernel_words = ryo_symbols::factory::new(Off);
     let prepare = crate::builder::planner(
-        crate::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
+        crate::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
             &crate::operator_catalog::factory::new(OperatorItems, Off),
             counting,
             crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
             Off,
-            crate::kernels::concepts::select::factory::new(Off),
+            SelectionPolicies {
+                planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: crate::kernels::concepts::select::factory::new(Off),
+            },
             crate::kernels::concepts::select_uniqueness::factory::new(Off),
             crate::builder::execution(Off, kernel_words),
         ),

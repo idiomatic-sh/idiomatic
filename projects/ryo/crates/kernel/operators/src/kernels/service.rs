@@ -29,7 +29,7 @@ use crate::kernels::concepts::select_uniqueness::{
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
+use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
 use crate::prepare::types::PreparedProgram;
 use crate::run_driver::interface::RunDriverServicePort;
 
@@ -43,7 +43,7 @@ use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::types::Evaluation;
-use crate::kernels::types::PreparedStep;
+use crate::kernels::types::{PreparedStep, SelectionPolicies};
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -76,7 +76,7 @@ pub(super) struct KernelsService<
 > {
     /// Services retained for every kernel invocation.
     policies: Policies,
-    /// Candidate access path selected by the caller.
+    /// Candidate planning and access policy for this worker.
     select: Select,
     /// Duplicate handling selected by the caller.
     uniqueness: Uniqueness,
@@ -208,6 +208,7 @@ impl<Policies, Select, Uniqueness, C, I: Instruments, Binder, Ops, Fns: ScalarSe
 impl<
     Policies: ExecutionPoliciesServicePort,
     Store: Tables,
+    Planner: SelectExecutionServicePort,
     Select: SelectServicePort,
     Uniqueness: SelectUniquenessServicePort,
     C: CompareServicePort + EvaluationBindingServicePort + Clone + Send + Sync,
@@ -216,7 +217,16 @@ impl<
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 > KernelsServicePort<Store>
-    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
+    for KernelsService<
+        C,
+        I,
+        Binder,
+        SelectionPolicies<Planner, Select>,
+        Uniqueness,
+        Policies,
+        Ops,
+        Fns,
+    >
 {
     type Selection = <Self as ScalarBindingsServicePort>::Selection;
     type Active<'a, D, P, R>
@@ -287,12 +297,22 @@ impl<
     C,
     I: Instruments,
     Binder,
+    Planner: SelectExecutionServicePort,
     Select: SelectServicePort,
     Uniqueness: SelectUniquenessServicePort,
     Ops,
     Fns: ScalarSelectionServicePort,
 > SelectionCompilerServicePort
-    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
+    for KernelsService<
+        C,
+        I,
+        Binder,
+        SelectionPolicies<Planner, Select>,
+        Uniqueness,
+        Policies,
+        Ops,
+        Fns,
+    >
 {
     fn build_selection(
         &self,
@@ -314,13 +334,14 @@ impl<
             RowDelivery::All => Multiplicity::All,
             RowDelivery::Distinct => Multiplicity::Distinct,
         };
-        let candidates = self.plan_candidates(&condition, shapes.len().into());
+        let SelectionPolicies { planner, access } = &self.select;
+        let candidates = planner.plan_candidates(&condition, shapes.len().into());
         let state = if admission.is_some() {
             Admission::Deferred
         } else {
             Admission::Admitted
         };
-        let candidates = match self.select.build_selection((&candidates).into(), state) {
+        let candidates = match access.build_selection((&candidates).into(), state) {
             AccessPath::Scan => Candidates::All,
             AccessPath::Probe => candidates,
         };

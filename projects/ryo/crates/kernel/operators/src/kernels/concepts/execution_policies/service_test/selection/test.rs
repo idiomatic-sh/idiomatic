@@ -12,6 +12,7 @@ use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServic
 use crate::kernels::concepts::{axis, band, select, select_uniqueness, selection_scan};
 use crate::kernels::schema::SelectScratch;
 use crate::kernels::service::KernelsService;
+use crate::kernels::types::SelectionPolicies;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
@@ -158,7 +159,10 @@ fn select_rows(
         crate::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off),
         crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
         Off,
-        select::factory::new(Off),
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: select::factory::new(Off),
+        },
         select_uniqueness::factory::new(Off),
         policies,
     );

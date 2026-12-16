@@ -28,6 +28,7 @@ use ryo_operators as ops;
 use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
+use ryo_operators::kernels::types::SelectionPolicies;
 use ryo_operators::operator_catalog::types::SelectedRecipe;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
@@ -459,12 +460,15 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
         let compare =
             ryo_operators::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off);
         let kernel_words = ryo_symbols::factory::new(Off);
-        ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
+        ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
             &catalog,
             compare,
             ryo_operators::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
             Off,
-            ops::kernels::concepts::select::factory::new(Off),
+            SelectionPolicies {
+                planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: ops::kernels::concepts::select::factory::new(Off),
+            },
             ops::kernels::concepts::select_uniqueness::factory::new(Off),
             builder::execution(Off, kernel_words),
         )
@@ -548,7 +552,10 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         compare,
         ryo_operators::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
-        ops::kernels::concepts::select::factory::new(Off),
+        SelectionPolicies {
+            planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: ops::kernels::concepts::select::factory::new(Off),
+        },
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
         builder::execution(Off, kernel_words),
     );
@@ -856,12 +863,15 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let compare =
         ryo_operators::compare::factory::new(builder::evaluation(items.clone(), &Off), Off);
     let kernel_words = ryo_symbols::factory::new(Off);
-    let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
+    let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
         &ops::operator_catalog::factory::new(OperatorItems, Off),
         compare,
         ryo_operators::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
-        ops::kernels::concepts::select::factory::new(Off),
+        SelectionPolicies {
+            planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: ops::kernels::concepts::select::factory::new(Off),
+        },
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
         builder::execution(Off, kernel_words),
     );

@@ -314,6 +314,7 @@ benchmarks!(
     compare::compare_holds,
     prepare::prepare_new,
     prepare::kernels_new,
+    prepare::plan_candidates,
     prepare::kernels_with,
     prepare::swapped_with,
     prepare::prepare_program,

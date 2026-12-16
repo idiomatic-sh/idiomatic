@@ -9,6 +9,7 @@ use crate::kernels::concepts::select_uniqueness::types::ProjectionFacts;
 use crate::kernels::concepts::select_uniqueness::types::RowDelivery;
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort as _;
 use crate::kernels::service::KernelsService;
+use crate::kernels::types::SelectionPolicies;
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
@@ -201,12 +202,18 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     let work = test_operations::workload(OperatorName::Select, 1, Off).unwrap();
     let node = Index::index(work.plan.as_ref(), work.node);
     let kernel_words = ryo_symbols::factory::new(Off);
+    let candidate_kit = Recorder::default();
     let planner = KernelsService::new(
         &crate::operator_catalog::factory::new(OperatorItems, Off),
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
         crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
-        ScanOnly,
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(
+                candidate_kit.clone(),
+            ),
+            access: ScanOnly,
+        },
         Deduplicate,
         crate::builder::execution(Off, kernel_words),
     );
@@ -239,4 +246,7 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     );
     assert!(matches!(custom.candidates, Candidates::All));
     assert_eq!(custom.multiplicity, Multiplicity::Distinct);
+    let snapshot = candidate_kit.snapshot().expect("candidate plan closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates"].outcomes["Literal"], 1);
 }
