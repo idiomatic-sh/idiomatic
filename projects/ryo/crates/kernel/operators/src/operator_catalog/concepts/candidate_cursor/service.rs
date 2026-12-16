@@ -1,6 +1,6 @@
 //! Scan bound linear, indexed, piece-routed and Cartesian candidates.
 use super::interface::{CandidateCursorServicePort, CandidateRowsServicePort};
-use super::schema::{BoundScan, CandidateStep, MembershipCandidates, Path};
+use super::schema::{BoundScan, CandidateScanPath, CandidateStep, MembershipCandidates};
 use super::types::{JoinCandidates, KeyRows, Partner};
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -332,7 +332,7 @@ impl<'a, 'q, W: CandidateCursorServicePort, S: TableRead> From<(&'a W, BoundScan
         let BoundScan { path, mode } = bound;
         let point = concat!(module_path!(), stringify!(::open)).into();
         let scan = kit.measure(point, || match path {
-            Path::Literal {
+            CandidateScanPath::Literal {
                 source,
                 column,
                 key,
@@ -369,11 +369,11 @@ impl<'a, 'q, W: CandidateCursorServicePort, S: TableRead> From<(&'a W, BoundScan
                 }
             }
 
-            Path::Membership(member) => Scan::Postings {
+            CandidateScanPath::Membership(member) => Scan::Postings {
                 rows: member.postings(),
                 index: 0_usize.into(),
             },
-            Path::Pair {
+            CandidateScanPath::Pair {
                 source,
                 key,
                 partner,
@@ -387,13 +387,13 @@ impl<'a, 'q, W: CandidateCursorServicePort, S: TableRead> From<(&'a W, BoundScan
                 partner,
                 direction: driving,
             }),
-            Path::All(inputs, direction) => Scan::All {
+            CandidateScanPath::All(inputs, direction) => Scan::All {
                 inputs,
                 direction,
                 current: vec![RowNumber::from(0); inputs.len()],
                 phase: ScanPhase::Initial,
             },
-            Path::Empty => Scan::Empty,
+            CandidateScanPath::Empty => Scan::Empty,
         });
         Self {
             state: CursorPosition {

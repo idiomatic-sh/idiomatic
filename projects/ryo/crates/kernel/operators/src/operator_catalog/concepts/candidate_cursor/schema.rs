@@ -46,7 +46,7 @@ pub(super) struct MembershipCandidates<'a, 'q, S> {
 }
 
 /// Physical source selection with the validated number of readers for each predicate.
-pub(super) enum Path<'a, 'q, S: TableRead> {
+pub(super) enum CandidateScanPath<'a, 'q, S: TableRead> {
     /// A Cartesian source has no rows, so no tuple is possible.
     Empty,
     /// An equality on exactly one reader.
@@ -91,7 +91,7 @@ pub enum CandidateStep<'scan> {
 /// Only an arity-checked source choice can reach cursor construction.
 pub(super) struct BoundScan<'a, 'q, S: TableRead> {
     /// Bound readers for this predicate.
-    pub(super) path: Path<'a, 'q, S>,
+    pub(super) path: CandidateScanPath<'a, 'q, S>,
     /// Whether to advance the driver after a hit.
     pub(super) mode: ProbeMode,
 }
@@ -115,7 +115,7 @@ impl<'a, 'q, S: TableRead> TryFrom<(&'a [S], CandidatePlan<'q>)> for BoundScan<'
                 let [source] = inputs else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
-                Path::Literal {
+                CandidateScanPath::Literal {
                     source,
                     column: *column,
                     key: *key,
@@ -127,7 +127,7 @@ impl<'a, 'q, S: TableRead> TryFrom<(&'a [S], CandidatePlan<'q>)> for BoundScan<'
                 let [source] = inputs else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
-                Path::Membership(MembershipCandidates {
+                CandidateScanPath::Membership(MembershipCandidates {
                     source,
                     column: *column,
                     keys,
@@ -187,14 +187,14 @@ impl<'a, 'q, S: TableRead> TryFrom<(&'a [S], CandidatePlan<'q>)> for BoundScan<'
                     }
                 };
 
-                Path::Pair {
+                CandidateScanPath::Pair {
                     source,
                     key,
                     partner,
                     driving,
                 }
             }
-            Candidates::All => Path::try_from((inputs, direction))?,
+            Candidates::All => CandidateScanPath::try_from((inputs, direction))?,
         };
         Ok(Self { path, mode })
     }
@@ -202,7 +202,7 @@ impl<'a, 'q, S: TableRead> TryFrom<(&'a [S], CandidatePlan<'q>)> for BoundScan<'
 
 /// Bind an unrestricted product. No sources yield one empty tuple. An empty
 /// source yields none, even if another input is wider than the row ordinal.
-impl<'a, S: TableRead> TryFrom<(&'a [S], PairDirection)> for Path<'a, '_, S> {
+impl<'a, S: TableRead> TryFrom<(&'a [S], PairDirection)> for CandidateScanPath<'a, '_, S> {
     type Error = OperatorFault;
     fn try_from((inputs, direction): (&'a [S], PairDirection)) -> Result<Self, Self::Error> {
         let mut largest = 0;

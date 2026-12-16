@@ -1,6 +1,6 @@
 //! Verify the bound cursor against written row ordinals.
 use super::interface::{CandidateCursorServicePort, CandidateRowsServicePort};
-use super::schema::{BoundScan, CandidatePlan, CandidateStep, Path};
+use super::schema::{BoundScan, CandidatePlan, CandidateScanPath, CandidateStep};
 use super::types::Partner;
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -143,7 +143,7 @@ fn piece_lookup_restarts_for_the_next_driver_after_a_hit() {
     };
     assert!(matches!(
         BoundScan::try_from((inputs.as_slice(), scan)).unwrap().path,
-        Path::Pair {
+        CandidateScanPath::Pair {
             partner: Partner::Pieces { .. },
             ..
         }
@@ -205,21 +205,21 @@ fn pair_access_paths_preserve_order_and_only_stop_after_a_probe_hit() {
         match (phase, reaches[1]) {
             (PairPhase::CrossFile, _) => assert!(matches!(
                 BoundScan::try_from((inputs.as_slice(), scan)).unwrap().path,
-                Path::Pair {
+                CandidateScanPath::Pair {
                     partner: Partner::Linear { .. },
                     ..
                 }
             )),
             (_, KeyReach::EveryPiece) => assert!(matches!(
                 BoundScan::try_from((inputs.as_slice(), scan)).unwrap().path,
-                Path::Pair {
+                CandidateScanPath::Pair {
                     partner: Partner::Indexed { .. },
                     ..
                 }
             )),
             (_, KeyReach::FilePieces) => assert!(matches!(
                 BoundScan::try_from((inputs.as_slice(), scan)).unwrap().path,
-                Path::Pair {
+                CandidateScanPath::Pair {
                     partner: Partner::Pieces { .. },
                     ..
                 }
@@ -243,7 +243,7 @@ fn pair_access_paths_preserve_order_and_only_stop_after_a_probe_hit() {
                     BoundScan::try_from((reversed.as_slice(), probe))
                         .unwrap()
                         .path,
-                    Path::Pair {
+                    CandidateScanPath::Pair {
                         partner: Partner::Pieces { .. },
                         ..
                     }

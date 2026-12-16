@@ -1,5 +1,5 @@
 //! Check source binding and strategy selection before opening the cursor.
-use super::schema::{BoundScan, CandidatePlan, Path};
+use super::schema::{BoundScan, CandidatePlan, CandidateScanPath};
 use super::types::Partner;
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -54,7 +54,7 @@ fn probe_pins_the_driver_at_both_linear_scan_limits() {
         ))
         .unwrap();
         assert!(scan.mode == ProbeMode::StopOnFirst);
-        let Path::Pair {
+        let CandidateScanPath::Pair {
             source,
             driving,
             partner: Partner::Linear { rows, .. },
@@ -91,7 +91,7 @@ fn beyond_both_limits_the_probed_side_selects_the_index_scope() {
         ))
         .unwrap();
         assert!(scan.mode == ProbeMode::StopOnFirst);
-        let Path::Pair {
+        let CandidateScanPath::Pair {
             source,
             driving,
             partner: Partner::Pieces { reader, .. },
@@ -165,7 +165,10 @@ fn cartesian_scan_rejects_an_unrepresentable_last_row_before_yielding() {
     let too_large = zero_width(limit + 1);
     let maximum_input = [largest.reader()];
     let bound = BoundScan::try_from((maximum_input.as_slice(), request(&Candidates::All))).unwrap();
-    assert!(matches!(bound.path, Path::All(_, PairDirection::Forward)));
+    assert!(matches!(
+        bound.path,
+        CandidateScanPath::All(_, PairDirection::Forward)
+    ));
     assert!(matches!(
         BoundScan::try_from((
             [largest.reader(), too_large.reader()].as_slice(),
@@ -179,6 +182,6 @@ fn cartesian_scan_rejects_an_unrepresentable_last_row_before_yielding() {
         [too_large.reader(), empty.reader()],
     ] {
         let scan = BoundScan::try_from((sources.as_slice(), request(&Candidates::All))).unwrap();
-        assert!(matches!(scan.path, Path::Empty));
+        assert!(matches!(scan.path, CandidateScanPath::Empty));
     }
 }
