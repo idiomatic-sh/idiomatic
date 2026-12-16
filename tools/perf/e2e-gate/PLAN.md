@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · partition dispatch, file capture and prefix epochs** · 2026-12-16
+
+- [Worker changes](https://github.com/idiomatic-sh/idiomatic/commit/90547ad9d) bind partition reads and writes, capture, source matches and prefix epochs to the active worker. The same partition rejected a live shared slot and became eligible after release. Opus review led to checks for all eight epoch stamps, absolute span limits, absent words, file paths, nonzero dictionary IDs and retained predicates. Test-only graphs explicitly select Off. The replay builder forwards the chosen kit.
+- The branch rules counted 713 → 692 focused Operators findings at 4f274f9b5. With [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) they counted 707 → 686 with 41 removed, 20 added, no suppressions and no outstanding replay methods. The updated scan matched at 95324c7e9 before the final test helper split. Remaining work includes 252 service contract findings, associated worker construction and collection placement. Three test-only accessors account for six extra branch findings.
+- Full workspace at f11eb85ee had 6,352 findings and 24 suppressions, down from 6,387 and 25 at 400db8f84. Operators accounted for 736. A separate workspace run at 4f274f9b5 is pending. Focused runs cannot replace it.
+- Local checks at 90547ad9d passed 899 unit, 20 allocation, 35 contract and 46 documentation tests, including all 40 expected compiler diagnostics. Strict Clippy, rustdoc and Asymptote formatting passed. Planning 400 versus 100 rules cost 4.02× wall and thread CPU. The audit retained every prior judgment after normalizing point names and capture digests. All 3,592 checks passed over 160 operations including 232 wrong-answer controls. Partition lookup and slot checks have independent clocks and the workflow also verifies filter dispatch. No end-to-end speedup measured.
+- [Prior remote CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49728562675) passed root, changes and pull-request checks. Ryo was pending at publication. The integrated revision needs its own remote verdict.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · scoped activation, predicate identities and span validation** · 2026-12-16
 
 - The full workspace scan at [400db8f84](https://github.com/idiomatic-sh/idiomatic/commit/400db8f84) found 6,387 findings and 25 suppressions, down from 6,426 and 26 at 627a9087b. Operators fell from 810 to 771 and accounted for the whole change. The next integrated scan started on f11eb85ee, before the final span and prefix edits.
