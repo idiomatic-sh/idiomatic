@@ -155,122 +155,10 @@ impl<'a, 'file, I: Instruments, A: PrefixPatternEvalServicePort<Kit = I>>
 }
 
 impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
-    PatternFileService<'_, '_, I, PrefixPatternEvalService<I, M, W>>
-{
-    /// Keep the matcher pending when speculation exceeds its candidate budget.
-    fn evaluate_pattern(
-        &mut self,
-        program: &SyntaxPrefixProgram,
-        mid: PrefixMatcherId,
-        input: &PrefixPassInput<'_>,
-        budget: AnchorBudget,
-    ) -> Result<(), OperatorFault> {
-        let scratch = &mut *self.file;
-        let previous = scratch.hit_positions.len();
-        let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
-        let (Some(matcher), Some(&state)) = (program.matchers.get(idx), scratch.states.get(idx))
-        else {
-            return Ok(());
-        };
-        let MatcherPlan::TreePattern(pattern) = &matcher.plan else {
-            return Ok(());
-        };
-        let Some(extent) = pending_extent(input.tree, state.status) else {
-            return Ok(());
-        };
-        let ctx = HopEvaluator::new(
-            &self.owner.walk,
-            PatternEvalCtx {
-                predicates: &program.predicates,
-                input,
-                is_own: extent.is_own,
-                limit: extent.limit,
-                has_embedded: extent.has_embedded,
-                file_epoch: scratch.file_epoch,
-            },
-        );
-        let pat_dispatch = self.owner.walk.resolve_pattern_dispatch(
-            program,
-            input.kind_words,
-            scratch.dispatch_cache,
-        );
-        let node_codes = |reg| self.owner.walk.pattern_node_codes(pat_dispatch, mid, reg);
-        let up_codes = pattern_text_codes(pat_dispatch, mid, Presence::Absent);
-        let rhs_codes = pattern_text_codes(pat_dispatch, mid, Presence::Present);
-        // Each register contributes at most one count. Reuse it for the emptiness check.
-        let postings = ctx.posting_counts(pattern, pat_dispatch, mid);
-        let choice = self.owner.pass.select_rarest_anchor(
-            pattern,
-            scratch.states,
-            ctx.frame.file_epoch,
-            ctx.frame.is_own,
-            &postings,
-        )?;
-        if matches!(budget, AnchorBudget::AtMost(limit) if usize::from(choice.count) > usize::from(limit))
-        {
-            return Ok(());
-        }
-        if (pattern.upstream_all_spans == Presence::Present
-            || !up_codes.is_empty()
-            || !pattern.upstream_text_fields.is_empty())
-            && ctx.walker.validate_text_buckets(
-                &ctx.frame,
-                up_codes,
-                &pattern.upstream_text_fields,
-                pattern.upstream_all_spans,
-                scratch.span_epochs,
-            ) == WalkOutcome::Fallback
-        {
-            if let Some(slot) = scratch.states.get_mut(idx) {
-                slot.status = MatcherEvalStatus::Fallback;
-            }
-        } else {
-            let any_empty_reg = usize::from(choice.count) == 0
-                || pattern.nodes.iter().enumerate().any(|(reg_idx, node)| {
-                    matches!(
-                        SeedStatus::from(SeedLookup {
-                            node,
-                            states: scratch.states,
-                            file_epoch: ctx.frame.file_epoch,
-                            is_own: ctx.frame.is_own
-                        }),
-                        SeedStatus::Empty
-                    ) || (!node.required_kinds.is_empty()
-                        && postings
-                            .get(reg_idx)
-                            .is_some_and(|count| usize::from(*count) == 0))
-                });
-            let outcome = if any_empty_reg {
-                WalkOutcome::Done
-            } else {
-                let anchor_codes = node_codes(choice.plan.anchor);
-                let mut exec = HopExecState {
-                    rhs_validated: Presence::Absent,
-                    rhs_kind_codes: rhs_codes,
-                    hit_positions: scratch.hit_positions,
-                    desc_stack: scratch.desc_stack,
-                    span_epochs: scratch.span_epochs,
-                };
-                ctx.scan_chosen_anchor(&mut exec, pattern, &choice, anchor_codes)
-            };
-            commit_pattern_outcome(
-                scratch.states,
-                scratch.hit_positions,
-                mid,
-                Count::from(previous),
-                ctx.frame.is_own,
-                outcome,
-            );
-        }
-        Ok(())
-    }
-}
-
-impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
     PatternFileServicePort for PatternFileService<'_, '_, I, PrefixPatternEvalService<I, M, W>>
 {
     fn eval_pending_matcher(
-        mut self,
+        self,
         program: &SyntaxPrefixProgram,
         mid: PrefixMatcherId,
         input: &PrefixPassInput<'_>,
@@ -279,12 +167,89 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
         let kit = self.instruments;
         let point = concat!(module_path!(), stringify!(::eval_pending_matcher)).into();
         let start = kit.enter(point);
-        let before = self.file.hit_positions.len();
-        let result = self.evaluate_pattern(program, mid, input, budget);
+        let scratch = self.file;
+        let owner = self.owner;
+        let previous = scratch.hit_positions.len();
+        let result = (|| {
+            let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
+            let (Some(matcher), Some(&state)) =
+                (program.matchers.get(idx), scratch.states.get(idx))
+            else {
+                return Ok(());
+            };
+            let MatcherPlan::TreePattern(pattern) = &matcher.plan else {
+                return Ok(());
+            };
+            let Some(extent) = pending_extent(input.tree, state.status) else {
+                return Ok(());
+            };
+            let ctx = HopEvaluator::new(
+                &owner.walk,
+                PatternEvalCtx {
+                    predicates: &program.predicates,
+                    input,
+                    is_own: extent.is_own,
+                    limit: extent.limit,
+                    has_embedded: extent.has_embedded,
+                    file_epoch: scratch.file_epoch,
+                },
+            );
+            let pat_dispatch = owner.walk.resolve_pattern_dispatch(
+                program,
+                input.kind_words,
+                scratch.dispatch_cache,
+            );
+            let node_codes = |reg| owner.walk.pattern_node_codes(pat_dispatch, mid, reg);
+            let up_codes = pattern_text_codes(pat_dispatch, mid, Presence::Absent);
+            let rhs_codes = pattern_text_codes(pat_dispatch, mid, Presence::Present);
+            // Each register contributes at most one count. Reuse it for the emptiness check.
+            let postings = ctx.posting_counts(pattern, pat_dispatch, mid);
+            let choice = owner.pass.select_rarest_anchor(
+                pattern,
+                scratch.states,
+                ctx.frame.file_epoch,
+                ctx.frame.is_own,
+                &postings,
+            )?;
+            if matches!(budget, AnchorBudget::AtMost(limit) if usize::from(choice.count) > usize::from(limit))
+            {
+                return Ok(());
+            }
+            if ctx.upstream_fallback(pattern, up_codes, scratch.span_epochs) {
+                if let Some(slot) = scratch.states.get_mut(idx) {
+                    slot.status = MatcherEvalStatus::Fallback;
+                }
+            } else {
+                let any_empty_reg = usize::from(choice.count) == 0
+                    || ctx.empty_register(pattern, scratch.states, &postings);
+                let outcome = if any_empty_reg {
+                    WalkOutcome::Done
+                } else {
+                    let anchor_codes = node_codes(choice.plan.anchor);
+                    let mut exec = HopExecState {
+                        rhs_validated: Presence::Absent,
+                        rhs_kind_codes: rhs_codes,
+                        hit_positions: scratch.hit_positions,
+                        desc_stack: scratch.desc_stack,
+                        span_epochs: scratch.span_epochs,
+                    };
+                    ctx.scan_chosen_anchor(&mut exec, pattern, &choice, anchor_codes)
+                };
+                commit_pattern_outcome(
+                    scratch.states,
+                    scratch.hit_positions,
+                    mid,
+                    Count::from(previous),
+                    ctx.frame.is_own,
+                    outcome,
+                );
+            }
+            Ok(())
+        })();
         if result.is_err() {
             kit.outcome(point, stringify!(Failed).into());
         }
-        let added = self.file.hit_positions.len().saturating_sub(before);
+        let added = scratch.hit_positions.len().saturating_sub(previous);
         kit.leave(
             start,
             &[MeasurementCount {
@@ -445,6 +410,48 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
     /// Bind hop expansion to the current cursor.
     pub(super) const fn new(walker: &'a W, frame: PatternEvalCtx<'a>) -> Self {
         Self { walker, frame }
+    }
+
+    /// Validate required text before skipping a pattern with empty input.
+    fn upstream_fallback(
+        &self,
+        pattern: &TreePattern,
+        up_codes: &[KindBits],
+        epochs: &mut SpanEpochs,
+    ) -> bool {
+        (pattern.upstream_all_spans == Presence::Present
+            || !up_codes.is_empty()
+            || !pattern.upstream_text_fields.is_empty())
+            && self.walker.validate_text_buckets(
+                &self.frame,
+                up_codes,
+                &pattern.upstream_text_fields,
+                pattern.upstream_all_spans,
+                epochs,
+            ) == WalkOutcome::Fallback
+    }
+
+    /// An empty seed or required posting list rules out every tuple.
+    fn empty_register(
+        &self,
+        pattern: &TreePattern,
+        states: &[MatcherFileState],
+        postings: &[Count],
+    ) -> bool {
+        pattern.nodes.iter().enumerate().any(|(reg_idx, node)| {
+            matches!(
+                SeedStatus::from(SeedLookup {
+                    node,
+                    states,
+                    file_epoch: self.frame.file_epoch,
+                    is_own: self.frame.is_own
+                }),
+                SeedStatus::Empty
+            ) || (!node.required_kinds.is_empty()
+                && postings
+                    .get(reg_idx)
+                    .is_some_and(|count| usize::from(*count) == 0))
+        })
     }
 
     /// Count visible postings once per register using the selected walker.

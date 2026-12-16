@@ -8,14 +8,14 @@ use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, Ext
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::span_interval::interface::SpanIntervalServicePort;
-use crate::operator_catalog::concepts::span_interval::schema::SpanInterval;
+use crate::operator_catalog::concepts::span_interval::schema::{CheckedSpan, SpanInterval};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SpanBetweenArguments;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, CellWord, Count, ShapeColumn};
+use ryo_table::table::types::{CellKind, Count, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
@@ -77,11 +77,12 @@ where
         let [start, end] = operands.map(|column| input.column(column));
         let mut spans = Vec::with_capacity(usize::from(input.rows()));
         for row in RowNumbers::try_from(input.rows())? {
-            spans.push(CellWord::try_from(SpanInterval {
+            let span = CheckedSpan::try_from(SpanInterval {
                 left: start.at(row),
                 right: end.at(row),
                 source_len,
-            })?);
+            })?;
+            spans.push(span.into());
         }
         writer.column(spans);
         Ok(())

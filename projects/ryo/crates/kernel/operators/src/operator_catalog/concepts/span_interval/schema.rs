@@ -12,7 +12,17 @@ pub(crate) struct SpanInterval {
     pub(crate) source_len: Count,
 }
 
-impl TryFrom<SpanInterval> for CellWord {
+/// A checked, packed interval ready for publication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CheckedSpan(CellWord);
+
+impl From<CheckedSpan> for CellWord {
+    fn from(span: CheckedSpan) -> Self {
+        span.0
+    }
+}
+
+impl TryFrom<SpanInterval> for CheckedSpan {
     type Error = OperatorFault;
     fn try_from(interval: SpanInterval) -> Result<Self, Self::Error> {
         let left = u64::from(interval.left);
@@ -39,6 +49,6 @@ impl TryFrom<SpanInterval> for CellWord {
             }
             (left & !low) | (right & low)
         };
-        Ok(composed.into())
+        Ok(Self(composed.into()))
     }
 }
