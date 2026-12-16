@@ -22,7 +22,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Bind one operator to a replacement without changing the other kernels.
 #[derive(Clone, Debug)]
-pub(super) struct KernelPrepareService<K, X, I> {
+pub(super) struct KernelPrepareService<K, X, I, Frame = ()> {
     /// Handles all operators except the selected name.
     primary: K,
     /// Identity shared by preparation and execution.
@@ -31,6 +31,8 @@ pub(super) struct KernelPrepareService<K, X, I> {
     replacement: X,
     /// Record the selected branch on the composing worker.
     kit: I,
+    /// Only an active dispatch owns an exclusive file loan.
+    frame: Frame,
 }
 
 impl<K, X, I: Instruments> KernelPrepareService<K, X, I> {
@@ -41,6 +43,7 @@ impl<K, X, I: Instruments> KernelPrepareService<K, X, I> {
             name,
             replacement,
             kit,
+            frame: (),
         }
     }
 }
@@ -104,7 +107,7 @@ impl<
 > KernelsServicePort<Store> for KernelPrepareService<K, X, I>
 {
     type Active<'a, D, P, R>
-        = RoutedKernelService<'a, Self, D, P, R, Store>
+        = KernelPrepareService<&'a K, &'a X, &'a I, DispatchFrame<'a, D, Store, P, R>>
     where
         Self: 'a,
         Store: 'a,
@@ -113,28 +116,20 @@ impl<
         R: FileResourcesServicePort + 'a;
 }
 
-/// Exclusive resources for a single operation.
-pub(super) struct RoutedKernelService<'a, W, D, P, R, Store: Tables> {
-    /// Retain one execution frame across the routing decision.
-    frame: DispatchFrame<'a, D, Store, P, R>,
-    /// Borrow the routing decision and both kernel sets from the same worker.
-    worker: &'a W,
-}
-
-impl<'a, W, D, P, R, Store: Tables + 'a>
+impl<'a, K, X, I, D, P, R, Store: Tables + 'a>
     From<(
-        &'a W,
+        &'a KernelPrepareService<K, X, I>,
         &'a D,
         &'a mut P,
         &'a mut R,
         &'a mut FileBuffers<Store>,
         Option<Store::Reader<'a>>,
         KernelRun<'a, Store>,
-    )> for RoutedKernelService<'a, W, D, P, R, Store>
+    )> for KernelPrepareService<&'a K, &'a X, &'a I, DispatchFrame<'a, D, Store, P, R>>
 {
     fn from(
         (worker, driver, inputs, resources, buffers, primary_reader, run): (
-            &'a W,
+            &'a KernelPrepareService<K, X, I>,
             &'a D,
             &'a mut P,
             &'a mut R,
@@ -143,9 +138,12 @@ impl<'a, W, D, P, R, Store: Tables + 'a>
             KernelRun<'a, Store>,
         ),
     ) -> Self {
-        Self::new(
-            worker,
-            DispatchFrame {
+        Self {
+            primary: &worker.primary,
+            replacement: &worker.replacement,
+            name: worker.name,
+            kit: &worker.kit,
+            frame: DispatchFrame {
                 driver,
                 inputs,
                 resources,
@@ -153,19 +151,12 @@ impl<'a, W, D, P, R, Store: Tables + 'a>
                 primary_reader,
                 run,
             },
-        )
-    }
-}
-
-impl<'a, W, D, P, R, Store: Tables + 'a> RoutedKernelService<'a, W, D, P, R, Store> {
-    /// Retain the same observer and both borrowed choices for this step.
-    pub(super) const fn new(worker: &'a W, frame: DispatchFrame<'a, D, Store, P, R>) -> Self {
-        Self { frame, worker }
+        }
     }
 }
 
 impl<'a, S, K, X, I, D, P, R> ActiveKernelServicePort<'a, S>
-    for RoutedKernelService<'a, KernelPrepareService<K, X, I>, D, P, R, S>
+    for KernelPrepareService<&'a K, &'a X, &'a I, DispatchFrame<'a, D, S, P, R>>
 where
     S: Tables + 'a,
     K: KernelsServicePort<S>,
@@ -177,7 +168,7 @@ where
 {
     fn kernel(self, step: &PreparedStep) -> KernelOutcome<S::Table> {
         let point = concat!(module_path!(), stringify!(::kernel)).into();
-        let kit = &self.worker.kit;
+        let kit = self.kit;
         kit.measure(point, || {
             let DispatchFrame {
                 driver,
@@ -187,9 +178,9 @@ where
                 primary_reader,
                 run,
             } = self.frame;
-            let result = if step.as_ref().name == self.worker.name {
+            let result = if step.as_ref().name == self.name {
                 X::Active::from((
-                    &self.worker.replacement,
+                    self.replacement,
                     driver,
                     inputs,
                     resources,
@@ -200,7 +191,7 @@ where
                 .kernel(step)
             } else {
                 K::Active::from((
-                    &self.worker.primary,
+                    self.primary,
                     driver,
                     inputs,
                     resources,
