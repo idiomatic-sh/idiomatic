@@ -307,7 +307,7 @@ impl<'a, 'r: 'a, T: TableColumnsServicePort + 'r> From<(&'a RefuseGraph, &'r T, 
 impl<C: ColumnReadServicePort> GraphReaderServicePort for RefusingReader<'_, C> {
     type Cursor = C;
     fn read(self, request: GraphRequest<'_>) -> Result<GraphInput<C>, TableError> {
-        let _ = self.0.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(self.0.fetch_add(1, Ordering::Relaxed), 0);
         assert_eq!(request.start.as_ref(), "parent");
         assert_eq!(request.end.as_ref(), "child");
         assert_eq!(request.partitions, []);
