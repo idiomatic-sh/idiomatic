@@ -374,7 +374,13 @@ fn scalar_projection_rejects_duplicate_caller_or_extra_writer() {
 #[test]
 fn scalar_writer_requires_one_completed_cursor_open_before_its_call() {
     const CAMEL: &str = "ryo_operators::compare::collections::functions::camel::item::write";
-    for events in [&[CAMEL][..], &[CAMEL, OPEN], &[OPEN, OPEN, CAMEL], &[OPEN]] {
+    for events in [
+        &[CAMEL][..],
+        &[CAMEL, OPEN],
+        &[OPEN, OPEN, CAMEL],
+        &[OPEN, "unexpected.sibling"],
+        &[OPEN],
+    ] {
         let kit = ProjectionKit::new(&RecordingKit::default());
         kit.begin_run();
         kit.measure(SELECT.into(), || {
@@ -404,6 +410,20 @@ fn scalar_writer_must_run_inside_its_select_on_the_same_thread() {
     assert!(
         kit.verify_caller().is_err(),
         "a sibling writer is not a nested writer"
+    );
+    kit.begin_run();
+    kit.measure(SELECT.into(), || {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| kit.measure(OPEN.into(), || ()))
+                .join()
+                .unwrap();
+        });
+        kit.measure(CAMEL.into(), || ());
+    });
+    assert!(
+        kit.verify_caller().is_err(),
+        "the selecting thread must open its own cursor"
     );
     kit.begin_run();
     kit.measure(SELECT.into(), || {

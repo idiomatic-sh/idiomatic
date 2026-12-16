@@ -96,6 +96,8 @@ impl Instruments for ProjectionKit {
     }
     fn measure<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
         let name = <&str>::from(point);
+        let writer = name.starts_with("ryo_operators::compare::collections::functions::")
+            && name.ends_with("::item::write");
         let id = thread::current().id();
         {
             let mut state = self.state();
@@ -103,11 +105,7 @@ impl Instruments for ProjectionKit {
                 (Projection::Preparing, _) => Projection::Preparing,
                 (Projection::Ready, SELECT) => Projection::Selecting(id),
                 (Projection::Selecting(owner), OPEN) if owner == id => Projection::Opening(id),
-                (Projection::Opened(owner), name)
-                    if owner == id && name != SELECT && name != OPEN =>
-                {
-                    Projection::Writing(id)
-                }
+                (Projection::Opened(owner), _) if owner == id && writer => Projection::Writing(id),
                 _ => Projection::Rejected,
             };
         }
@@ -119,7 +117,8 @@ impl Instruments for ProjectionKit {
         let mut state = self.state();
         *state = match (*state, name) {
             (Projection::Preparing, _) => Projection::Preparing,
-            (Projection::Writing(owner), false) if owner == id => Projection::Written(id),
+            (Projection::Opening(owner), OPEN) if owner == id => Projection::Opened(id),
+            (Projection::Writing(owner), _) if owner == id && writer => Projection::Written(id),
             (Projection::Written(owner), SELECT) if owner == id => Projection::Complete,
             _ => Projection::Rejected,
         };
