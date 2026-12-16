@@ -1,7 +1,6 @@
 //! Catalog and execution behavior for the subtree-class operator.
-use crate::kernels::concepts::subtree_class_kernel::interface::{
-    SubtreeClassKernelServicePort, SubtreeSignaturesServicePort,
-};
+use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort;
+use crate::kernels::concepts::subtree_signatures::interface::SubtreeSignaturesServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
@@ -59,7 +58,7 @@ enum Member {
 }
 
 /// The labels and sorted edge fields are read where the table stores them.
-struct Fields<'a, C> {
+struct SignatureReader<'a, C> {
     /// Selected label columns in the leaf relation.
     leaf: &'a [C],
     /// Selected label columns in the node relation.
@@ -91,7 +90,7 @@ enum Visit<'a> {
     Children(NodeId, &'a [RowNumber]),
 }
 
-impl<C: ColumnRead> SubtreeSignaturesServicePort for Fields<'_, C> {
+impl<C: ColumnRead> SubtreeSignaturesServicePort for SignatureReader<'_, C> {
     type Member = Member;
     type Index<'a> = HashTable<Representative<'a>>;
     /// Enumerate the original class signature lazily. Within each family the label and edge widths
@@ -318,7 +317,7 @@ where
                     }
                     std::mem::swap(&mut next, &mut frontier);
                 }
-                let fields = Fields {
+                let fields = SignatureReader {
                     leaf: &leaf_labels,
                     node: &node_labels,
                     steps: &steps,

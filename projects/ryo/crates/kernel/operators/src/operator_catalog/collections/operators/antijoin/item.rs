@@ -3,10 +3,9 @@ use super::types::{
     AntijoinContext, AntijoinKey, KeyGroup, KeyHash, KeyMatch, KeyPair, LeftKeyEntry, PairKind,
     ProbePolicy, RightKeyEntry, ScanDecision, SelectivityRank,
 };
-use crate::kernels::concepts::antijoin_kernel::interface::{
-    AntijoinKernelServicePort, CompositeProbeServicePort,
-};
+use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
+use crate::kernels::concepts::composite_probe::interface::CompositeProbeServicePort;
 use crate::operands::types::{FileDomain, StepInputs};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -23,7 +22,9 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, CellWord, DirectSlice, KeyReach, RowCount, RowNumber};
+use ryo_table::table::types::{
+    CellKind, CellWord, DirectSlice, KeyReach, RowCount, RowHit, RowNumber,
+};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
@@ -55,9 +56,9 @@ const fn pair_selectivity_rank(kind: PairKind, file_domain: FileDomain) -> Selec
 
 impl<L: ColumnRead, R: ColumnRead> CompositeProbeServicePort for (&[L], &[R]) {
     #[inline]
-    fn keys_equal(&self, left_row: RowNumber, right_row: RowNumber) -> bool {
+    fn key_match(&self, left_row: RowNumber, right_row: RowNumber) -> RowHit {
         let (left, right) = *self;
-        match (left, right) {
+        let equal = match (left, right) {
             ([l0, l1], [r0, r1]) => {
                 l0.at(left_row) == r0.at(right_row) && l1.at(left_row) == r1.at(right_row)
             }
@@ -72,7 +73,8 @@ impl<L: ColumnRead, R: ColumnRead> CompositeProbeServicePort for (&[L], &[R]) {
                         left_col.at(left_row) == right_col.at(right_row)
                     })
             }
-        }
+        };
+        if equal { RowHit::Hit } else { RowHit::Miss }
     }
 
     fn unmatched_against_right(
@@ -89,7 +91,9 @@ impl<L: ColumnRead, R: ColumnRead> CompositeProbeServicePort for (&[L], &[R]) {
             let _entry = table
                 .entry(
                     hash.0,
-                    |entry| entry.hash == hash && (rhs, rhs).keys_equal(entry.row, row),
+                    |entry| {
+                        entry.hash == hash && (rhs, rhs).key_match(entry.row, row) == RowHit::Hit
+                    },
                     |entry| entry.hash.0,
                 )
                 .or_insert(RightKeyEntry { hash, row });
@@ -98,7 +102,7 @@ impl<L: ColumnRead, R: ColumnRead> CompositeProbeServicePort for (&[L], &[R]) {
             let hash = KeyHash::from(AntijoinKey(lhs, row));
             table
                 .find(hash.0, |entry| {
-                    entry.hash == hash && self.keys_equal(row, entry.row)
+                    entry.hash == hash && self.key_match(row, entry.row) == RowHit::Hit
                 })
                 .is_none()
         })
@@ -122,7 +126,10 @@ impl<L: ColumnRead, R: ColumnRead> CompositeProbeServicePort for (&[L], &[R]) {
             let entry = table
                 .entry(
                     hash.0,
-                    |existing| existing.hash == hash && (lhs, lhs).keys_equal(existing.row, row),
+                    |existing| {
+                        existing.hash == hash
+                            && (lhs, lhs).key_match(existing.row, row) == RowHit::Hit
+                    },
                     |existing| existing.hash.0,
                 )
                 .or_insert_with(|| {
@@ -139,7 +146,7 @@ impl<L: ColumnRead, R: ColumnRead> CompositeProbeServicePort for (&[L], &[R]) {
         for row in right {
             let hash = KeyHash::from(AntijoinKey(rhs, row));
             if let Some(entry) = table.find(hash.0, |existing| {
-                existing.hash == hash && self.keys_equal(existing.row, row)
+                existing.hash == hash && self.key_match(existing.row, row) == RowHit::Hit
             }) && let Some(slot) =
                 matched.get_mut(usize::try_from(entry.group.0).unwrap_or(usize::MAX))
                 && *slot == KeyMatch::Unmatched
@@ -434,7 +441,7 @@ where
         {
             for number in RowNumbers::try_from(left.rows())? {
                 let matched = RowNumbers::try_from(right.rows())?
-                    .any(|row| (lhs, rhs.as_slice()).keys_equal(number, row));
+                    .any(|row| (lhs, rhs.as_slice()).key_match(number, row) == RowHit::Hit);
                 if !matched {
                     writer.project_row(ProjectedRow::from((&output_columns, number)));
                 }
@@ -467,7 +474,7 @@ where
                     .find(primary_right, primary_left.at(number))
                     .any(|right_row| {
                         bucket_visits += 1;
-                        if (rest_left, rest_right).keys_equal(number, right_row) {
+                        if (rest_left, rest_right).key_match(number, right_row) == RowHit::Hit {
                             true
                         } else if bucket_visits > BUCKET_SKEW_LIMIT
                             && remaining_left > MIN_REMAINING_FOR_FALLBACK
