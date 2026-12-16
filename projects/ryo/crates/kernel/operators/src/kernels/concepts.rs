@@ -23,6 +23,7 @@ pub mod execution_policies;
 pub(crate) mod extend_kernel;
 pub(crate) mod fits_rendered_kernel;
 pub(crate) mod flat_eval;
+pub(crate) mod flat_rows;
 pub(crate) mod follow_kernel;
 pub(crate) mod graph_index;
 pub(crate) mod graph_output;

@@ -1,9 +1,12 @@
 //! Verify flat compiled predicates and projections match exact scalar and null semantics.
-use super::interface::FlatEvalServicePort as _;
+use super::interface::FlatEvalServicePort;
 use super::schema::{FlatCheck, FlatProj, FlatVerdict};
-use super::service;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar, SymbolSet};
+use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
+use crate::operator_catalog::collections::operators::select::types::{
+    Candidates, Multiplicity, Selection,
+};
 
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Off;
@@ -58,45 +61,63 @@ fn compiled_checks_cover_equalities_and_nulls() {
 
     let checks_col_eq = compiler.compile_checks(&[&col_eq_col]);
     assert_eq!(
-        service::eval_checks(&checks_col_eq, &[0.into()], &mut never_fallback).expect("row 0"),
+        compiler.predicate()(&checks_col_eq, &mut never_fallback)
+            .evaluate(&[0.into()])
+            .expect("row 0"),
         FlatVerdict::Holds
     );
     assert_eq!(
-        service::eval_checks(&checks_col_eq, &[2.into()], &mut never_fallback).expect("null"),
+        compiler.predicate()(&checks_col_eq, &mut never_fallback)
+            .evaluate(&[2.into()])
+            .expect("null"),
         FlatVerdict::Fails
     );
 
     let checks_col_ne = compiler.compile_checks(&[&col_ne_col]);
     assert_eq!(
-        service::eval_checks(&checks_col_ne, &[0.into()], &mut never_fallback).expect("row 0"),
+        compiler.predicate()(&checks_col_ne, &mut never_fallback)
+            .evaluate(&[0.into()])
+            .expect("row 0"),
         FlatVerdict::Fails
     );
     assert_eq!(
-        service::eval_checks(&checks_col_ne, &[1.into()], &mut never_fallback).expect("row 1"),
+        compiler.predicate()(&checks_col_ne, &mut never_fallback)
+            .evaluate(&[1.into()])
+            .expect("row 1"),
         FlatVerdict::Holds
     );
     assert_eq!(
-        service::eval_checks(&checks_col_ne, &[2.into()], &mut never_fallback).expect("null"),
+        compiler.predicate()(&checks_col_ne, &mut never_fallback)
+            .evaluate(&[2.into()])
+            .expect("null"),
         FlatVerdict::Holds
     );
 
     let checks_lit_eq = compiler.compile_checks(&[&eq_literal]);
     assert_eq!(
-        service::eval_checks(&checks_lit_eq, &[1.into()], &mut never_fallback).expect("row 1"),
+        compiler.predicate()(&checks_lit_eq, &mut never_fallback)
+            .evaluate(&[1.into()])
+            .expect("row 1"),
         FlatVerdict::Holds
     );
     assert_eq!(
-        service::eval_checks(&checks_lit_eq, &[2.into()], &mut never_fallback).expect("null"),
+        compiler.predicate()(&checks_lit_eq, &mut never_fallback)
+            .evaluate(&[2.into()])
+            .expect("null"),
         FlatVerdict::Fails
     );
 
     let checks_lit_ne = compiler.compile_checks(&[&ne_literal]);
     assert_eq!(
-        service::eval_checks(&checks_lit_ne, &[0.into()], &mut never_fallback).expect("row 0"),
+        compiler.predicate()(&checks_lit_ne, &mut never_fallback)
+            .evaluate(&[0.into()])
+            .expect("row 0"),
         FlatVerdict::Holds
     );
     assert_eq!(
-        service::eval_checks(&checks_lit_ne, &[2.into()], &mut never_fallback).expect("null"),
+        compiler.predicate()(&checks_lit_ne, &mut never_fallback)
+            .evaluate(&[2.into()])
+            .expect("null"),
         FlatVerdict::Fails
     );
 }
@@ -127,38 +148,35 @@ fn compiled_checks_cover_member_sets() {
     );
 
     assert_eq!(
-        service::eval_checks(
-            &compiler.compile_checks(&[&in_set]),
-            &[0.into()],
-            &mut never_fallback
-        )
-        .expect("in row 0"),
+        compiler.predicate()(&compiler.compile_checks(&[&in_set]), &mut never_fallback)
+            .evaluate(&[0.into()])
+            .expect("in row 0"),
         FlatVerdict::Holds
     );
     assert_eq!(
-        service::eval_checks(
+        compiler.predicate()(
             &compiler.compile_checks(&[&not_in_set]),
-            &[2.into()],
             &mut never_fallback
         )
+        .evaluate(&[2.into()])
         .expect("not in null"),
         FlatVerdict::Holds
     );
     assert_eq!(
-        service::eval_checks(
+        compiler.predicate()(
             &compiler.compile_checks(&[&not_eq_set]),
-            &[2.into()],
             &mut never_fallback
         )
+        .evaluate(&[2.into()])
         .expect("not eq null"),
         FlatVerdict::Fails
     );
     assert_eq!(
-        service::eval_checks(
+        compiler.predicate()(
             &compiler.compile_checks(&[&not_eq_set]),
-            &[3.into()],
             &mut never_fallback
         )
+        .evaluate(&[3.into()])
         .expect("not eq present"),
         FlatVerdict::Holds
     );
@@ -177,7 +195,9 @@ fn compiled_checks_cover_orderings_constants_and_projections() {
     let false_checks = compiler.compile_checks(&[&always_false]);
     assert!(matches!(false_checks.as_slice(), [FlatCheck::AlwaysFails]));
     assert_eq!(
-        service::eval_checks(&false_checks, &[0.into()], &mut never_fallback).expect("false"),
+        compiler.predicate()(&false_checks, &mut never_fallback)
+            .evaluate(&[0.into()])
+            .expect("false"),
         FlatVerdict::Fails
     );
 
@@ -199,21 +219,29 @@ fn compiled_checks_cover_orderings_constants_and_projections() {
 
     let checks_signed = compiler.compile_checks(&[&signed_lt, &signed_neg]);
     assert_eq!(
-        service::eval_checks(&checks_signed, &[3.into()], &mut never_fallback).expect("neg"),
+        compiler.predicate()(&checks_signed, &mut never_fallback)
+            .evaluate(&[3.into()])
+            .expect("neg"),
         FlatVerdict::Holds
     );
     assert_eq!(
-        service::eval_checks(&checks_signed, &[0.into()], &mut never_fallback).expect("pos"),
+        compiler.predicate()(&checks_signed, &mut never_fallback)
+            .evaluate(&[0.into()])
+            .expect("pos"),
         FlatVerdict::Fails
     );
 
     let checks_unsigned = compiler.compile_checks(&[&unsigned_gt]);
     assert_eq!(
-        service::eval_checks(&checks_unsigned, &[1.into()], &mut never_fallback).expect("gt"),
+        compiler.predicate()(&checks_unsigned, &mut never_fallback)
+            .evaluate(&[1.into()])
+            .expect("gt"),
         FlatVerdict::Holds
     );
     assert_eq!(
-        service::eval_checks(&checks_unsigned, &[0.into()], &mut never_fallback).expect("not gt"),
+        compiler.predicate()(&checks_unsigned, &mut never_fallback)
+            .evaluate(&[0.into()])
+            .expect("not gt"),
         FlatVerdict::Fails
     );
 
@@ -227,28 +255,113 @@ fn compiled_checks_cover_orderings_constants_and_projections() {
     assert!(matches!(projs[0], FlatProj::Column { .. }));
     assert!(matches!(projs[1], FlatProj::Value(_)));
     assert_eq!(
-        u64::from(service::eval_proj(&projs[0], &[1.into()], &mut never_fallback).expect("col")),
+        u64::from(
+            kernels.projection()(&projs[0], &mut never_fallback)
+                .evaluate(&[1.into()])
+                .expect("col")
+        ),
         20
     );
     assert_eq!(
-        u64::from(service::eval_proj(&projs[1], &[1.into()], &mut never_fallback).expect("val")),
+        u64::from(
+            kernels.projection()(&projs[1], &mut never_fallback)
+                .evaluate(&[1.into()])
+                .expect("val")
+        ),
         42
     );
     assert_eq!(
-        service::eval_proj(&projs[0], &[], &mut never_fallback),
+        kernels.projection()(&projs[0], &mut never_fallback).evaluate(&[]),
         Err(OperatorFault::MissingInput)
     );
     let fallback = [Scalar::Column(4.into(), 0.into(), CellKind::Node)];
     let invalid = kernels.compile_projections(&fallback);
     assert!(matches!(invalid[0], FlatProj::Fallback(_)));
     assert_eq!(
-        service::eval_proj(&invalid[0], &[0.into()], &mut |_, _| Err(
+        kernels.projection()(&invalid[0], &mut |_: &Scalar, _: &[RowNumber]| Err(
             OperatorFault::WrongBinding
-        )),
+        ))
+        .evaluate(&[0.into()]),
         Err(OperatorFault::WrongBinding)
     );
     let snapshot = kit.snapshot().expect("projections closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::flat_eval::service::compile_projections"];
     assert_eq!(point.calls, 2);
     assert_eq!(point.counts["columns"], 3);
+}
+
+/// A contiguous source must never fall back to a translated cell read.
+#[derive(Clone, Copy)]
+struct DirectCol<'a>(&'a [CellWord]);
+impl ColumnRead for DirectCol<'_> {
+    fn at(&self, _row: RowNumber) -> CellWord {
+        panic!("expected the compiler to hoist the slice")
+    }
+    fn direct_slice(&self) -> DirectSlice<'_> {
+        DirectSlice::Contiguous(self.0)
+    }
+}
+
+#[test]
+fn the_scan_reuses_direct_columns_and_the_selected_fallback() {
+    let symbols = [10_u64, 20, 10].map(CellWord::from);
+    let columns = [vec![DirectCol(&symbols)]];
+    check(&super::factory::new(&Off, &columns));
+}
+
+fn check<'a>(service: &impl FlatEvalServicePort<'a, DirectCol<'a>>) {
+    let symbol = Scalar::Column(0.into(), 0.into(), CellKind::Symbol);
+    let selection = Selection {
+        admission: None,
+        candidates: Candidates::Literal {
+            column: 0.into(),
+            key: 10.into(),
+        },
+        condition: Scalar::Compare(
+            Comparator::Equal,
+            Box::new(symbol),
+            Box::new(Scalar::Value(CellKind::Symbol, 10.into())),
+        ),
+        multiplicity: Multiplicity::All,
+        values: vec![
+            Scalar::Column(0.into(), 0.into(), CellKind::Symbol),
+            Scalar::Column(3.into(), 0.into(), CellKind::Number),
+        ],
+    };
+    let direct = service.plan_select_scan(&selection, 1_usize.into(), None);
+    assert!(matches!(direct.candidates,Candidates::Literal{key,..} if u64::from(*key)==10));
+    assert_eq!(direct.checks.len(), 1);
+    let bucket = service.plan_select_scan(&selection, 1_usize.into(), Some(0.into()));
+    assert!(matches!(bucket.candidates, Candidates::All));
+    assert!(bucket.checks.is_empty());
+    let mut calls = Vec::new();
+    let mut fallback = |term: &Scalar, rows: &[RowNumber]| {
+        calls.push(u32::from(rows[0]));
+        if matches!(term, Scalar::Column(_, _, CellKind::Number)) {
+            Ok(ScalarCell(CellKind::Number, 92.into()))
+        } else if matches!(term, Scalar::Column(_, _, CellKind::Flag)) {
+            Ok(ScalarCell(CellKind::Flag, 1.into()))
+        } else {
+            Err(OperatorFault::WrongBinding)
+        }
+    };
+    let residual = Scalar::Column(0.into(), 0.into(), CellKind::Flag);
+    let checks = service.compile_checks(&[&selection.condition, &residual]);
+    {
+        let mut gate = service.predicate()(&checks, &mut fallback);
+        assert_eq!(gate.evaluate(&[1.into()]), Ok(FlatVerdict::Fails));
+        assert_eq!(gate.evaluate(&[2.into()]), Ok(FlatVerdict::Holds));
+        assert_eq!(gate.evaluate(&[]), Err(OperatorFault::MissingInput));
+    }
+    let projs = service.compile_projections(&selection.values);
+    {
+        let mut read = service.projection()(&projs[0], &mut fallback);
+        assert_eq!(read.evaluate(&[1.into()]), Ok(20.into()));
+        assert_eq!(read.evaluate(&[99.into()]), Ok(u64::MAX.into()));
+    }
+    assert_eq!(
+        service.projection()(&projs[1], &mut fallback).evaluate(&[0.into()]),
+        Ok(92.into())
+    );
+    assert_eq!(calls, [2, 0]);
 }

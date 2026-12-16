@@ -1,5 +1,5 @@
 //! Compile flattened `Scalar` predicates and projections into tight zero-recursion inner loops.
-use super::interface::FlatEvalServicePort;
+use super::interface::{FlatEvalServicePort, FlatRowsConstructorServicePort};
 use super::schema::{FlatCheck, FlatCol, FlatProj, FlatVerdict, SelectScanPlan};
 use crate::compare::schema::MembershipHit;
 use crate::compare::schema::ScalarCell;
@@ -47,18 +47,17 @@ const fn ord_verdict(op: Comparator, ord: Ordering) -> FlatVerdict {
     }
 }
 
-/// Read one cell word from a hoisted `FlatCol` accessor.
-#[inline]
-fn read_flat<C>(col: FlatCol<'_, C>, row: RowNumber) -> CellWord
-where
-    C: ColumnRead,
-{
-    match col {
-        FlatCol::Slice(slice) => {
-            let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
-            slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into())
+impl<C: ColumnRead> FlatCol<'_, C> {
+    /// Read via the already selected direct slice or translated cursor.
+    #[inline]
+    fn at(&self, row: RowNumber) -> CellWord {
+        match self {
+            Self::Slice(slice) => {
+                let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
+                slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into())
+            }
+            Self::Cursor(cursor) => cursor.at(row),
         }
-        FlatCol::Cursor(cursor) => cursor.at(row),
     }
 }
 
@@ -240,6 +239,126 @@ impl<'kit, 'a, I: Instruments, C: ColumnRead> FlatEvalService<'kit, 'a, I, C> {
 impl<'a, I: Instruments, C: ColumnRead> FlatEvalServicePort<'a, C>
     for FlatEvalService<'_, 'a, I, C>
 {
+    /// Select a conjunction loan over the compiled readers and the active evaluator.
+    fn predicate<'row, E>(
+        &self,
+    ) -> impl FlatRowsConstructorServicePort<'row, [FlatCheck<'row, C>], E, FlatVerdict>
+    where
+        C: 'row,
+        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'row,
+    {
+        |compiled: &'row [FlatCheck<'row, C>], fallback: &'row mut E| {
+            move |rows: &[RowNumber]| {
+                for check in compiled {
+                    let holds = match check {
+                        FlatCheck::EqCC {
+                            left_src,
+                            left_col,
+                            right_src,
+                            right_col,
+                        } => {
+                            let lv = u64::from(left_col.at(row_at(rows, *left_src)?));
+                            let rv = u64::from(right_col.at(row_at(rows, *right_src)?));
+                            lv != u64::MAX && lv == rv
+                        }
+                        FlatCheck::NeCC {
+                            left_src,
+                            left_col,
+                            right_src,
+                            right_col,
+                        } => {
+                            let lv = u64::from(left_col.at(row_at(rows, *left_src)?));
+                            let rv = u64::from(right_col.at(row_at(rows, *right_src)?));
+                            lv != rv || lv == u64::MAX
+                        }
+                        FlatCheck::EqCK { src, col, val } => col.at(row_at(rows, *src)?) == *val,
+                        FlatCheck::NeCK { src, col, val } => {
+                            let w = col.at(row_at(rows, *src)?);
+                            u64::from(w) != u64::MAX && w != *val
+                        }
+                        FlatCheck::InSet { src, col, set } => {
+                            let w = col.at(row_at(rows, *src)?);
+                            u64::from(w) != u64::MAX
+                                && MembershipHit::from((*set, w)) == MembershipHit::Present
+                        }
+                        FlatCheck::NotInSet { src, col, set } => {
+                            let w = col.at(row_at(rows, *src)?);
+                            u64::from(w) == u64::MAX
+                                || MembershipHit::from((*set, w)) == MembershipHit::Absent
+                        }
+                        FlatCheck::NotEqSet { src, col, set } => {
+                            let w = col.at(row_at(rows, *src)?);
+                            u64::from(w) != u64::MAX
+                                && MembershipHit::from((*set, w)) == MembershipHit::Absent
+                        }
+                        FlatCheck::SignedCC {
+                            op,
+                            left_src,
+                            left_col,
+                            right_src,
+                            right_col,
+                        } => {
+                            let lv = u64::from(left_col.at(row_at(rows, *left_src)?));
+                            let rv = u64::from(right_col.at(row_at(rows, *right_src)?));
+                            lv != u64::MAX
+                                && rv != u64::MAX
+                                && ord_verdict(*op, lv.cast_signed().cmp(&rv.cast_signed()))
+                                    == FlatVerdict::Holds
+                        }
+                        FlatCheck::SignedCK { op, src, col, val } => {
+                            let word = u64::from(col.at(row_at(rows, *src)?));
+                            word != u64::MAX
+                                && ord_verdict(*op, word.cast_signed().cmp(&i64::from(*val)))
+                                    == FlatVerdict::Holds
+                        }
+                        FlatCheck::UnsignedCC {
+                            op,
+                            left_src,
+                            left_col,
+                            right_src,
+                            right_col,
+                        } => {
+                            let lv = u64::from(left_col.at(row_at(rows, *left_src)?));
+                            let rv = u64::from(right_col.at(row_at(rows, *right_src)?));
+                            lv != u64::MAX
+                                && rv != u64::MAX
+                                && ord_verdict(*op, lv.cmp(&rv)) == FlatVerdict::Holds
+                        }
+                        FlatCheck::UnsignedCK { op, src, col, val } => {
+                            let word = u64::from(col.at(row_at(rows, *src)?));
+                            word != u64::MAX
+                                && ord_verdict(*op, word.cmp(&u64::from(*val)))
+                                    == FlatVerdict::Holds
+                        }
+                        FlatCheck::AlwaysFails => false,
+                        FlatCheck::Fallback(expr) => {
+                            PredicateOutcome::from(fallback(expr, rows)?) == PredicateOutcome::Holds
+                        }
+                    };
+                    if !holds {
+                        return Ok(FlatVerdict::Fails);
+                    }
+                }
+                Ok(FlatVerdict::Holds)
+            }
+        }
+    }
+    /// Select a single output expression under the same scalar policy.
+    fn projection<'row, E>(
+        &self,
+    ) -> impl FlatRowsConstructorServicePort<'row, FlatProj<'row, C>, E, CellWord>
+    where
+        C: 'row,
+        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'row,
+    {
+        |compiled: &'row FlatProj<'row, C>, fallback: &'row mut E| {
+            move |rows: &[RowNumber]| match compiled {
+                FlatProj::Column { src, col } => Ok(col.at(row_at(rows, *src)?)),
+                FlatProj::Value(word) => Ok(*word),
+                FlatProj::Fallback(expr) => Ok(fallback(expr, rows)?.1),
+            }
+        }
+    }
     /// Choose effective candidates and compile residual checks, stripping constraints already
     /// guaranteed by `select_bucket` or `open_candidates`.
     fn plan_select_scan<'expr>(
@@ -402,120 +521,4 @@ fn row_at(rows: &[RowNumber], src: SourceOrdinal) -> Result<RowNumber, OperatorF
         return Err(OperatorFault::MissingInput);
     };
     Ok(row)
-}
-
-/// Evaluate all compiled `FlatCheck`s against `rows`, short-circuiting on the first failure.
-#[inline]
-pub(crate) fn eval_checks<C>(
-    checks: &[FlatCheck<'_, C>],
-    rows: &[RowNumber],
-    eval: &mut impl FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
-) -> Result<FlatVerdict, OperatorFault>
-where
-    C: ColumnRead,
-{
-    for check in checks {
-        let holds = match check {
-            FlatCheck::EqCC {
-                left_src,
-                left_col,
-                right_src,
-                right_col,
-            } => {
-                let lv = u64::from(read_flat(*left_col, row_at(rows, *left_src)?));
-                let rv = u64::from(read_flat(*right_col, row_at(rows, *right_src)?));
-                lv != u64::MAX && lv == rv
-            }
-            FlatCheck::NeCC {
-                left_src,
-                left_col,
-                right_src,
-                right_col,
-            } => {
-                let lv = u64::from(read_flat(*left_col, row_at(rows, *left_src)?));
-                let rv = u64::from(read_flat(*right_col, row_at(rows, *right_src)?));
-                lv != rv || lv == u64::MAX
-            }
-            FlatCheck::EqCK { src, col, val } => read_flat(*col, row_at(rows, *src)?) == *val,
-            FlatCheck::NeCK { src, col, val } => {
-                let w = read_flat(*col, row_at(rows, *src)?);
-                u64::from(w) != u64::MAX && w != *val
-            }
-            FlatCheck::InSet { src, col, set } => {
-                let w = read_flat(*col, row_at(rows, *src)?);
-                u64::from(w) != u64::MAX && MembershipHit::from((*set, w)) == MembershipHit::Present
-            }
-            FlatCheck::NotInSet { src, col, set } => {
-                let w = read_flat(*col, row_at(rows, *src)?);
-                u64::from(w) == u64::MAX || MembershipHit::from((*set, w)) == MembershipHit::Absent
-            }
-            FlatCheck::NotEqSet { src, col, set } => {
-                let w = read_flat(*col, row_at(rows, *src)?);
-                u64::from(w) != u64::MAX && MembershipHit::from((*set, w)) == MembershipHit::Absent
-            }
-            FlatCheck::SignedCC {
-                op,
-                left_src,
-                left_col,
-                right_src,
-                right_col,
-            } => {
-                let lv = u64::from(read_flat(*left_col, row_at(rows, *left_src)?));
-                let rv = u64::from(read_flat(*right_col, row_at(rows, *right_src)?));
-                lv != u64::MAX
-                    && rv != u64::MAX
-                    && ord_verdict(*op, lv.cast_signed().cmp(&rv.cast_signed()))
-                        == FlatVerdict::Holds
-            }
-            FlatCheck::SignedCK { op, src, col, val } => {
-                let word = u64::from(read_flat(*col, row_at(rows, *src)?));
-                word != u64::MAX
-                    && ord_verdict(*op, word.cast_signed().cmp(&i64::from(*val)))
-                        == FlatVerdict::Holds
-            }
-            FlatCheck::UnsignedCC {
-                op,
-                left_src,
-                left_col,
-                right_src,
-                right_col,
-            } => {
-                let lv = u64::from(read_flat(*left_col, row_at(rows, *left_src)?));
-                let rv = u64::from(read_flat(*right_col, row_at(rows, *right_src)?));
-                lv != u64::MAX
-                    && rv != u64::MAX
-                    && ord_verdict(*op, lv.cmp(&rv)) == FlatVerdict::Holds
-            }
-            FlatCheck::UnsignedCK { op, src, col, val } => {
-                let word = u64::from(read_flat(*col, row_at(rows, *src)?));
-                word != u64::MAX
-                    && ord_verdict(*op, word.cmp(&u64::from(*val))) == FlatVerdict::Holds
-            }
-            FlatCheck::AlwaysFails => false,
-            FlatCheck::Fallback(expr) => {
-                PredicateOutcome::from(eval(expr, rows)?) == PredicateOutcome::Holds
-            }
-        };
-        if !holds {
-            return Ok(FlatVerdict::Fails);
-        }
-    }
-    Ok(FlatVerdict::Holds)
-}
-
-/// Evaluate one pre-bound `FlatProj` expression against `rows`.
-#[inline]
-pub(crate) fn eval_proj<C>(
-    proj: &FlatProj<'_, C>,
-    rows: &[RowNumber],
-    eval: &mut impl FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
-) -> Result<CellWord, OperatorFault>
-where
-    C: ColumnRead,
-{
-    match proj {
-        FlatProj::Column { src, col } => Ok(read_flat(*col, row_at(rows, *src)?)),
-        FlatProj::Value(word) => Ok(*word),
-        FlatProj::Fallback(expr) => Ok(eval(expr, rows)?.1),
-    }
 }

@@ -19,7 +19,7 @@ use crate::kernels::concepts::band::schema::{
 };
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
-use crate::kernels::concepts::flat_eval::service as flat_eval;
+use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
@@ -1042,11 +1042,10 @@ where
                     return Ok(initial);
                 }
                 let mut kept = Vec::with_capacity(initial.len());
+                let mut predicate = self.read.compiler.predicate()(&checks, &mut self.write.eval);
                 for row in initial {
                     set_side(&mut cur, side, row);
-                    if flat_eval::eval_checks(&checks, &cur, &mut self.write.eval)?
-                        == FlatVerdict::Holds
-                    {
+                    if predicate.evaluate(&cur)? == FlatVerdict::Holds {
                         kept.push(row);
                     }
                 }
@@ -1058,9 +1057,10 @@ where
             return Ok(RowNumbers::try_from(source.rows())?.collect());
         }
         let mut kept = Vec::new();
+        let mut predicate = self.read.compiler.predicate()(&checks, &mut self.write.eval);
         for row in RowNumbers::try_from(source.rows())? {
             set_side(&mut cur, side, row);
-            if flat_eval::eval_checks(&checks, &cur, &mut self.write.eval)? == FlatVerdict::Holds {
+            if predicate.evaluate(&cur)? == FlatVerdict::Holds {
                 kept.push(row);
             }
         }
@@ -1171,7 +1171,7 @@ where
                 }
             }
         }
-        if flat_eval::eval_checks(rest_checks, &cur_pair, &mut self.write.eval)?
+        if self.read.compiler.predicate()(rest_checks, &mut self.write.eval).evaluate(&cur_pair)?
             == FlatVerdict::Holds
         {
             Ok(ConjunctVerdict::Holds)
@@ -1618,17 +1618,19 @@ where
     /// Evaluate partner/cross checks and emit (or buffer) one matched `(driver, partner)` pair.
     fn accept_partner_row(
         self,
-        plan: &EquijoinPlan<'_, S::Cursor<'_>>,
+        plan: &EquijoinPlan<'_, S::Cursor<'cols>>,
         cur: &mut [RowNumber; 2],
         p_row: RowNumber,
         matched_pairs: &mut Vec<MatchedPair>,
     ) -> Result<PartnerStep, OperatorFault> {
         set_side(cur, plan.partner_side, p_row);
         if (!plan.partner_checks.is_empty()
-            && flat_eval::eval_checks(&plan.partner_checks, cur, &mut self.write.eval)?
+            && self.read.compiler.predicate()(&plan.partner_checks, &mut self.write.eval)
+                .evaluate(cur)?
                 != FlatVerdict::Holds)
             || (!plan.cross_checks.is_empty()
-                && flat_eval::eval_checks(&plan.cross_checks, cur, &mut self.write.eval)?
+                && self.read.compiler.predicate()(&plan.cross_checks, &mut self.write.eval)
+                    .evaluate(cur)?
                     != FlatVerdict::Holds)
         {
             return Ok(PartnerStep::Continue);
@@ -1649,7 +1651,7 @@ where
     /// Probe `driver_index` for one streamed `partner` row `p_row` and record accepted matches.
     fn probe_streamed_partner_row(
         self,
-        plan: &EquijoinPlan<'_, S::Cursor<'_>>,
+        plan: &EquijoinPlan<'_, S::Cursor<'cols>>,
         driver_index: &LocalHashIndex,
         partner_cols: &[&S::Cursor<'_>],
         p_row: RowNumber,
@@ -1663,7 +1665,8 @@ where
         };
         set_side(&mut state.cur, plan.partner_side, p_row);
         if !plan.partner_checks.is_empty()
-            && flat_eval::eval_checks(&plan.partner_checks, &state.cur, &mut self.write.eval)?
+            && self.read.compiler.predicate()(&plan.partner_checks, &mut self.write.eval)
+                .evaluate(&state.cur)?
                 != FlatVerdict::Holds
         {
             return Ok(ScanStep::Continue);
@@ -1681,7 +1684,8 @@ where
             };
             set_side(&mut state.cur, plan.driver_side, d_row);
             if !plan.cross_checks.is_empty()
-                && flat_eval::eval_checks(&plan.cross_checks, &state.cur, &mut self.write.eval)?
+                && self.read.compiler.predicate()(&plan.cross_checks, &mut self.write.eval)
+                    .evaluate(&state.cur)?
                     != FlatVerdict::Holds
             {
                 continue;
@@ -1717,7 +1721,7 @@ where
     /// ascending-driver + earliest-partner semantics while skipping `NULL` keys.
     fn execute_scan_partner(
         self,
-        mut plan: EquijoinPlan<'_, S::Cursor<'_>>,
+        mut plan: EquijoinPlan<'_, S::Cursor<'cols>>,
         driver_cols: &[&S::Cursor<'_>],
         partner_cols: &[&S::Cursor<'_>],
         partner_filtered: Option<Vec<RowNumber>>,
@@ -1732,11 +1736,11 @@ where
             } else {
                 let mut cur = [RowNumber::from(0); 2];
                 let mut kept = Vec::new();
+                let mut predicate =
+                    self.read.compiler.predicate()(&plan.driver_checks, &mut self.write.eval);
                 for row in rows {
                     set_side(&mut cur, plan.driver_side, row);
-                    if flat_eval::eval_checks(&plan.driver_checks, &cur, &mut self.write.eval)?
-                        == FlatVerdict::Holds
-                    {
+                    if predicate.evaluate(&cur)? == FlatVerdict::Holds {
                         kept.push(row);
                     }
                 }
@@ -1805,7 +1809,7 @@ where
     /// Walk `p_rows` for one driver row, honoring `bitmap` and `StopOnFirst` short-circuiting.
     fn emit_partner_slice(
         self,
-        plan: &EquijoinPlan<'_, S::Cursor<'_>>,
+        plan: &EquijoinPlan<'_, S::Cursor<'cols>>,
         d_row: RowNumber,
         p_rows: &[RowNumber],
         bitmap: Option<&RowBitmap>,
@@ -1836,7 +1840,7 @@ where
     /// Evaluate one driver row against `plan.probe`, emitting or buffering all accepted matches.
     fn visit_equijoin_driver(
         self,
-        plan: &EquijoinPlan<'_, S::Cursor<'_>>,
+        plan: &EquijoinPlan<'_, S::Cursor<'cols>>,
         driving_key: S::Cursor<'_>,
         step: DriverStep,
         match_buf: &mut Vec<RowNumber>,
@@ -1845,7 +1849,8 @@ where
         let d_row = step.row;
         if step.filter == DriverFilter::CheckDriver && !plan.driver_checks.is_empty() {
             set_side(&mut state.cur, plan.driver_side, d_row);
-            if flat_eval::eval_checks(&plan.driver_checks, &state.cur, &mut self.write.eval)?
+            if self.read.compiler.predicate()(&plan.driver_checks, &mut self.write.eval)
+                .evaluate(&state.cur)?
                 != FlatVerdict::Holds
             {
                 return Ok(());
@@ -1944,7 +1949,7 @@ where
     /// Drive the chosen `EquijoinPlan` and restore `(lhs, rhs)` encounter order when reversed.
     fn execute_equijoin_plan(
         self,
-        plan: EquijoinPlan<'_, S::Cursor<'_>>,
+        plan: EquijoinPlan<'_, S::Cursor<'cols>>,
     ) -> Result<(), OperatorFault> {
         if let PartnerProbe::ScanPartner {
             driver_cols,
@@ -2039,7 +2044,8 @@ where
                 for &l_row in &left_rows {
                     let pair = [l_row, r_row];
                     if cross_checks.is_empty()
-                        || flat_eval::eval_checks(&cross_checks, &pair, &mut self.write.eval)?
+                        || self.read.compiler.predicate()(&cross_checks, &mut self.write.eval)
+                            .evaluate(&pair)?
                             == FlatVerdict::Holds
                     {
                         (self.write.emit)(pair, &mut self.write.eval)?;
@@ -2052,7 +2058,8 @@ where
                 for &r_row in &right_rows {
                     let pair = [l_row, r_row];
                     if cross_checks.is_empty()
-                        || flat_eval::eval_checks(&cross_checks, &pair, &mut self.write.eval)?
+                        || self.read.compiler.predicate()(&cross_checks, &mut self.write.eval)
+                            .evaluate(&pair)?
                             == FlatVerdict::Holds
                     {
                         (self.write.emit)(pair, &mut self.write.eval)?;

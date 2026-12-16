@@ -9,7 +9,7 @@ use crate::kernels::concepts::band_paths::factory as band_paths;
 use crate::kernels::concepts::flat_eval::factory as flat_compiler;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
 use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
-use crate::kernels::concepts::flat_eval::service as flat_eval;
+use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
@@ -272,7 +272,7 @@ where
                 .get_or_insert_with(|| ActiveDedupCols::collect(&select.values, spec.phase));
             let row_index = fields.first().map_or(0_usize, Vec::len);
             for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                let word = flat_eval::eval_proj(proj, &pair, eval_fn)?;
+                let word = compiler.projection()(proj, eval_fn).evaluate(&pair)?;
                 field.push(word);
             }
             let next_row = RowNumber::from(
@@ -377,7 +377,7 @@ where
                             );
                         }
                         for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                            let word = flat_eval::eval_proj(proj, &pair, eval_fn)?;
+                            let word = compiler.projection()(proj, eval_fn).evaluate(&pair)?;
                             field.push(word);
                         }
                         Ok(())
@@ -442,7 +442,7 @@ where
         let outcome = (|| -> Result<(), OperatorFault> {
             while let Some(current) = scan.next_candidate(last_hit)? {
                 if !plan.checks.is_empty()
-                    && flat_eval::eval_checks(&plan.checks, current, &mut eval)?
+                    && compiler.predicate()(&plan.checks, &mut eval).evaluate(current)?
                         == FlatVerdict::Fails
                 {
                     last_hit = RowHit::Miss;
@@ -475,7 +475,7 @@ where
                 }
                 let row_index = fields.first().map_or(0_usize, Vec::len);
                 for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                    field.push(flat_eval::eval_proj(proj, current, &mut eval)?);
+                    field.push(compiler.projection()(proj, &mut eval).evaluate(current)?);
                 }
                 if multi_distinct {
                     seen_state.ensure_clear(scratch.seen);
