@@ -85,10 +85,9 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
     assert_eq!(point.outcomes["Succeeded"], 1);
 }
 
-fn check<M>(owner: &M)
-where
-    M: OrderedMatchGroupsServicePort + ObservationServicePort<Kit = ScanRecorder> + Sync,
-{
+fn check(
+    owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Kit = ScanRecorder> + Sync),
+) {
     assert_eq!(owner.operation_observer().scope, "groups");
     let selected = owner.group_policy();
     let shape: Shape = ["major", "minor", "order", "id"]
@@ -147,7 +146,7 @@ where
     {
         let mut session = pairs::open(&binding, &left_reader, &right_reader, [], &mut matched);
         assert!(std::ptr::eq(session.matcher().group_policy(), selected));
-        let mut service = M::Pair::from((selected, &mut session));
+        let mut service = pairs::ordered_pair(&mut session);
         check_pair(
             &mut service,
             &left,

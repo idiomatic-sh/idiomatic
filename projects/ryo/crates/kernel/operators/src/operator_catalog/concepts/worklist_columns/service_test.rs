@@ -6,9 +6,11 @@ use crate::operator_catalog::collections::operators::worklist::item_test;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
+use crate::run::service_test::{Calls, ScanRecorder};
 use crate::test_dispatch;
 use crate::test_tables::{TestTable, TestWriter};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
@@ -46,10 +48,20 @@ impl<R: ColumnRead, E: ColumnRead, RK: AsRef<[R]>, EK: AsRef<[E]>>
 
 fn check<'scan, B, C>(worker: &'scan B, pair: C, roots: &Shape, edges: &Shape)
 where
-    B: WorklistColumnsServicePort,
+    B: WorklistColumnsServicePort<Policy = ScanRecorder>,
     C: ColumnsServicePort<'scan, 0> + 'scan,
 {
+    assert_eq!(worker.columns_policy().scope, "columns");
     let mut service = B::Session::from((worker.columns_policy(), pair));
+    assert_eq!(
+        service
+            .pair()
+            .active_pair()
+            .left
+            .column(2.into())
+            .at(0.into()),
+        7.into()
+    );
     let args = item_test::declaration();
     let root_keys = [2.into()];
     let edge_keys = [5.into()];
@@ -106,10 +118,21 @@ fn source_and_transition_columns_keep_their_declared_roles() {
     let right = TestTable::from_rows(&edges, &[&[4, 3, 1, 20, 10, 8]]);
     let mut writer = TestWriter::new(&test_dispatch::numeric_shape(7));
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let events = Recorder::default();
     check(
-        &super::factory::new(Off),
+        &super::factory::new(ScanRecorder {
+            scope: "columns",
+            events: events.clone(),
+        }),
         pairs::open(&worker, &left.reader(), &right.reader(), [], &mut writer),
         &roots,
         &edges,
+    );
+    assert_eq!(
+        events,
+        Calls(
+            "ryo_operators::operator_catalog::concepts::worklist_columns::service::bind_worklist",
+            2
+        )
     );
 }

@@ -26,15 +26,15 @@ use crate::test_tables::{TestCursor, TestTable, TestWriter};
 use instrumentation::Instruments as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, ColumnName, RowHit, ShapeColumn};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, RowHit, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 #[cfg(target_pointer_width = "64")]
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as StoredRead,
-    table::types::{CellWord, Count, RowCount, RowNumber},
+    table::types::{Count, RowCount, RowNumber},
 };
 
 /// Open the selected worker's session for a test scan.
@@ -333,6 +333,26 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
     );
 }
 
+/// A selected probe can reject a sentinel even if the two physical words match.
+#[derive(Clone, Copy)]
+struct SkipWord(CellWord);
+
+impl CompositeProbeBindingServicePort for SkipWord {
+    type Reader<'a, L, R>
+        = CompositeProbeReader<(&'a Self, &'a [L], &'a [R])>
+    where
+        L: ColumnReadServicePort + 'a,
+        R: ColumnReadServicePort + 'a;
+
+    fn word_match(&self, left: CellWord, right: CellWord) -> RowHit {
+        if left == right && left != self.0 {
+            RowHit::Hit
+        } else {
+            RowHit::Miss
+        }
+    }
+}
+
 #[test]
 fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
     let kit = Recorder::default();
@@ -353,7 +373,7 @@ fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
             },
             &matcher,
             crate::run::concepts::row_groups::factory::new(Off),
-            CompositeProbeReader::default(),
+            SkipWord(13.into()),
         ),
         &matcher,
         &left,
@@ -371,7 +391,7 @@ fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
     let snapshot = events.snapshot().expect("paired observer closed");
     assert_eq!(
         snapshot.threads[&std::thread::current().id()].points["columns.contract"].calls,
-        2
+        3
     );
 }
 
@@ -394,22 +414,57 @@ fn check<'m, M>(
         let mut selected = TestWriter::new(shape);
         check_columns(
             &mut open(binding, &source, &lookup, [], &mut selected),
+            RowHit::Hit,
             matcher,
             binding.operation_observer(),
         );
         assert_eq!(selected.finish().rows_as_words(), [[7, 11]]);
     }
+    let extra = TestTable::from_rows(shape, &[&[19, 23]]);
+    let related = extra.reader();
+    let mut rejected = TestWriter::new(shape);
+    {
+        let mut columns = open(
+            binding,
+            &source,
+            &lookup,
+            [&related, &lookup],
+            &mut rejected,
+        );
+        let active = columns.active_pair();
+        assert_eq!(active.related[0].column(1.into()).at(0.into()), 23.into());
+        assert_eq!(active.related[1].column(1.into()).at(0.into()), 7.into());
+        check_columns(
+            &mut columns,
+            RowHit::Miss,
+            matcher,
+            binding.operation_observer(),
+        );
+    }
+    assert_eq!(rejected.finish().rows_as_words(), [[13, 5]]);
 }
 
-fn check_columns<'a, 'm, M, S>(columns: &mut S, matcher: &'m M, recorder: &ScanRecorder)
-where
+fn check_columns<'a, 'm, M, S, const N: usize>(
+    columns: &mut S,
+    membership: RowHit,
+    matcher: &'m M,
+    recorder: &ScanRecorder,
+) where
     'm: 'a,
-    S: ColumnsServicePort<'a, 0, Matcher = &'m M, Kit = ScanRecorder>,
+    S: ColumnsServicePort<'a, N, Matcher = &'m M, Kit = ScanRecorder>,
     M: ObservationServicePort<Kit = Recorder>,
 {
     assert!(std::ptr::eq(*columns.matcher(), matcher));
     assert!(std::ptr::eq(columns.recorder(), recorder));
     assert_eq!(columns.recorder().scope, "membership");
+    assert_eq!(
+        columns.probes().word_match(13.into(), 13.into()),
+        RowHit::Miss
+    );
+    assert_eq!(
+        columns.probes().word_match(11.into(), 11.into()),
+        RowHit::Hit
+    );
     let probes = columns.probes();
     let active = columns.active_pair();
     let left = [active.left.column(0.into()), active.left.column(1.into())];
@@ -421,11 +476,18 @@ where
     ));
     assert_eq!(probe.key_match(0.into(), 0.into()), RowHit::Miss);
     assert_eq!(probe.key_match(1.into(), 0.into()), RowHit::Hit);
+    let same = <S::Probes as CompositeProbeBindingServicePort>::Reader::from((
+        probes,
+        left.as_slice(),
+        left.as_slice(),
+    ));
+    assert_eq!(same.key_match(0.into(), 0.into()), RowHit::Miss);
+    assert_eq!(same.key_match(1.into(), 1.into()), RowHit::Hit);
     assert_eq!(active.left.column(0.into()).at(0.into()), 13.into());
     assert_eq!(active.right.column(0.into()).at(0.into()), 11.into());
     let _span = columns.recorder().span("columns.contract".into());
     assert_eq!(
-        columns.copy_matching(&[1.into(), 0.into()], RowHit::Hit),
+        columns.copy_matching(&[1.into(), 0.into()], membership),
         Ok(())
     );
 }

@@ -8,6 +8,7 @@ use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::schema::PairDirection;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::run::service_test::{Calls, ScanRecorder};
 use crate::test_dispatch;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
@@ -29,7 +30,7 @@ where
     Ok(W::CandidateCursor::from((worker, scan)))
 }
 
-fn check(scan: &mut impl CandidateRowsServicePort) {
+fn check_scan(scan: &mut impl CandidateRowsServicePort) {
     let first = [RowNumber::from(0), RowNumber::from(0)];
     let second = [RowNumber::from(0), RowNumber::from(1)];
     let next_driver = [RowNumber::from(1), RowNumber::from(0)];
@@ -51,7 +52,22 @@ fn check(scan: &mut impl CandidateRowsServicePort) {
 
 #[test]
 fn a_hit_after_a_miss_skips_only_the_remaining_partners() {
-    let worker = super::factory::new(Off);
+    let events = Recorder::default();
+    check(&super::factory::new(ScanRecorder {
+        scope: "candidate",
+        events: events.clone(),
+    }));
+    assert_eq!(
+        events,
+        Calls(
+            "ryo_operators::operator_catalog::concepts::candidate_cursor::service::open",
+            2
+        )
+    );
+}
+
+fn check(worker: &impl CandidateCursorServicePort<Kit = ScanRecorder>) {
+    assert_eq!(worker.observer().scope, "candidate");
     let shape = test_dispatch::numeric_shape(1);
     let left = TestTable::from_rows(&shape, &[&[7], &[7]]);
     let right = TestTable::from_rows(&shape, &[&[7], &[7], &[7]]);
@@ -70,8 +86,8 @@ fn a_hit_after_a_miss_skips_only_the_remaining_partners() {
         candidates: &Candidates::All,
         ..request
     };
-    check(&mut open_cursor(&worker, &inputs, request).unwrap());
-    check(&mut open_cursor(&worker, &inputs, all).unwrap());
+    check_scan(&mut open_cursor(worker, &inputs, request).unwrap());
+    check_scan(&mut open_cursor(worker, &inputs, all).unwrap());
 }
 
 #[test]
@@ -99,7 +115,7 @@ fn piece_lookup_restarts_for_the_next_driver_after_a_hit() {
             ..
         }
     ));
-    check(&mut open_cursor(&worker, &inputs, scan).unwrap());
+    check_scan(&mut open_cursor(&worker, &inputs, scan).unwrap());
 }
 
 fn check_rows(scan: &mut impl CandidateRowsServicePort, hit: RowHit, expected: &[&[u32]]) {

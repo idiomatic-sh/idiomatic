@@ -4,15 +4,17 @@ use super::interface::WorklistLatticeSessionServicePort as _;
 use super::schema::LatticeOrder;
 use super::schema::{Lattice, StateId};
 use crate::operator_catalog::errors::OperatorFault;
+use crate::run::service_test::{Calls, ScanRecorder};
 use crate::test_dispatch;
 use crate::test_tables::TestTable;
-use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 fn check<B>(worker: &B, reader: &impl TableColumnsServicePort, index: &mut Lattice)
 where
-    B: WorklistLatticeServicePort,
+    B: WorklistLatticeServicePort<Policy = ScanRecorder>,
 {
+    assert_eq!(worker.lattice_policy().scope, "lattice");
     let mut order = B::Session::from((worker.lattice_policy(), reader, index));
     // Ordinals follow sorted words, independently of the order of the chain.
     let low = StateId(2);
@@ -25,6 +27,10 @@ where
     assert_eq!(order.state_id(90.into()), Ok(low));
     assert_eq!(order.state_id(10.into()), Ok(mid));
     assert_eq!(order.state_id(30.into()), Ok(top));
+    assert_eq!(
+        order.state_word(StateId(3)),
+        Err(OperatorFault::NotALattice)
+    );
     assert_eq!(order.state_word(low), Ok(90.into()));
     assert_eq!(order.state_word(mid), Ok(10.into()));
     assert_eq!(order.state_word(top), Ok(30.into()));
@@ -53,5 +59,20 @@ fn validates_chain_lattice_and_rejects_cycles() {
     let chain = TestTable::from_rows(&shape, &[&[90, 10, 10], &[10, 30, 90]]);
     let mut index = Lattice::default();
     let reader = chain.reader();
-    check(&super::factory::new(Off), &reader, &mut index);
+    let events = Recorder::default();
+    check(
+        &super::factory::new(ScanRecorder {
+            scope: "lattice",
+            events: events.clone(),
+        }),
+        &reader,
+        &mut index,
+    );
+    assert_eq!(
+        events,
+        Calls(
+            "ryo_operators::operator_catalog::concepts::worklist_lattice::service::read_lattice",
+            2
+        )
+    );
 }

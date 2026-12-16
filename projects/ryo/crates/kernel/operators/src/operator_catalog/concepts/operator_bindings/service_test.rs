@@ -38,6 +38,22 @@ fn native_bindings_preserve_order_and_reject_missing_shapes() {
     );
 }
 
+/// The observable ordinals of a prepared projection.
+#[derive(Debug, PartialEq, Eq)]
+struct Projection(Vec<u32>);
+
+impl From<SelectedRecipe> for Projection {
+    fn from(recipe: SelectedRecipe) -> Self {
+        let SelectedRecipe::Ready(step) = recipe else {
+            panic!("a prepared projection is required")
+        };
+        let BoundOperation::Columns(fields) = &step.as_ref().data else {
+            panic!("a projection must retain its column order")
+        };
+        Self(fields.iter().copied().map(u32::from).collect())
+    }
+}
+
 fn check(service: &impl OperatorBindingsServicePort) {
     let project = OperatorCall::Project(ProjectArguments {
         from: 7.into(),
@@ -48,34 +64,31 @@ fn check(service: &impl OperatorBindingsServicePort) {
         columns: vec!["0".to_owned().into()],
     });
     let shape = crate::test_dispatch::numeric_shape(3);
-    let expected = crate::cases::projected(&[("2", CellKind::Number), ("0", CellKind::Number)]);
+    let expected = Ok(crate::cases::projected(&[
+        ("2", CellKind::Number),
+        ("0", CellKind::Number),
+    ]));
     assert_eq!(service.sources(&project), StepInputs(vec![7.into()]));
     assert_eq!(service.sources(&other), StepInputs(vec![1.into()]));
-    assert_eq!(service.shape_of(&project, &[&shape]), Ok(expected));
+    assert_eq!(service.shape_of(&project, &[&shape]), expected);
     assert_eq!(
         service.shape_of(&project, &[]),
         Err(OperatorFault::MissingInput)
     );
-    assert!(matches!(
-        service.bind_item(&project, &[]),
+    assert_eq!(
+        service.bind_item(&project, &[]).map(Projection::from),
         Err(OperatorFault::MissingInput)
-    ));
+    );
     assert_eq!(
         service.shape_of(&other, &[&shape]),
         Ok(crate::cases::projected(&[("0", CellKind::Number)]))
     );
-    assert!(matches!(
-        service.bind_item(&other, &[&shape]),
-        Ok(SelectedRecipe::Ready(_))
-    ));
-    let Ok(SelectedRecipe::Ready(step)) = service.bind_item(&project, &[&shape]) else {
-        panic!("a prepared projection is required")
-    };
-    let BoundOperation::Columns(fields) = &step.as_ref().data else {
-        panic!("a projection must retain its column order")
-    };
     assert_eq!(
-        fields.iter().copied().map(u32::from).collect::<Vec<_>>(),
-        [2, 0]
+        service.bind_item(&other, &[&shape]).map(Projection::from),
+        Ok(Projection(vec![0]))
+    );
+    assert_eq!(
+        service.bind_item(&project, &[&shape]).map(Projection::from),
+        Ok(Projection(vec![2, 0]))
     );
 }

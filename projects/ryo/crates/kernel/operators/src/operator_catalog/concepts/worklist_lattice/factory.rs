@@ -3,8 +3,8 @@ use super::interface::WorklistLatticeServicePort;
 use super::service::WorklistLatticeService;
 use instrumentation::Instruments;
 
-/// Keep the supplied observer for each borrowed session.
-pub fn new<I>(kit: I) -> impl WorklistLatticeServicePort
+/// Keep the supplied observer as the policy for each borrowed session.
+pub fn new<I>(kit: I) -> impl WorklistLatticeServicePort<Policy = I>
 where
     I: Instruments,
 {
