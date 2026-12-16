@@ -14,6 +14,7 @@ use crate::kernels::concepts::storage::schema::{DirectedEdge, GraphFault};
 use crate::kernels::concepts::unary_binding;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OperatorName;
@@ -29,7 +30,7 @@ use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
-use ryo_table::table::types::{CellWord, ColumnName};
+use ryo_table::table::types::{CellWord, ColumnName, RowCount};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
@@ -377,4 +378,65 @@ fn emits_partition_values_in_declared_order_before_the_endpoints() {
     let mut unpartitioned = TestWriter::new(&test_dispatch::numeric_shape(2));
     unpartitioned.emit_partitioned([].into_iter(), &[], endpoints, 5.into(), 11.into());
     assert_eq!(unpartitioned.finish().rows_as_words(), [[5, 11]]);
+}
+
+#[derive(Default)]
+struct ProjectedEdge {
+    kinds: Vec<CellKind>,
+    words: Vec<u64>,
+}
+impl RowWriteServicePort for ProjectedEdge {
+    fn row(&mut self, _: &[CellWord]) {
+        panic!("partitioned edges require projection");
+    }
+    fn project_row(
+        &mut self,
+        row: ProjectedRow<
+            impl ExactSizeIterator<Item = CellKind>,
+            impl ExactSizeIterator<Item = CellWord>,
+        >,
+    ) {
+        assert_eq!(row.kinds.len(), 4);
+        assert_eq!(row.values.len(), 4);
+        self.kinds.extend(row.kinds);
+        self.words.extend(row.values.map(u64::from));
+    }
+    fn gather(
+        &mut self,
+        _: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        _: RowCount,
+    ) {
+        panic!("unexpected column gather");
+    }
+    fn append(
+        &mut self,
+        _: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        _: RowCount,
+    ) {
+        panic!("unexpected column append");
+    }
+}
+
+#[test]
+fn partition_width_controls_kind_fallback_and_truncation() {
+    use CellKind::{File, Flag, Node, Number, Span, Symbol};
+    for (supplied, expected) in [
+        (&[File][..], [File, Symbol, Node, Symbol]),
+        (&[File, Number, Flag][..], [File, Number, Flag, Symbol]),
+        (
+            &[File, Number, Flag, Span, Node][..],
+            [File, Number, Flag, Span],
+        ),
+    ] {
+        let mut edge = ProjectedEdge::default();
+        edge.emit_partitioned(
+            [31.into(), 17.into()].into_iter(),
+            supplied,
+            [Node, Symbol],
+            5.into(),
+            11.into(),
+        );
+        assert_eq!(edge.kinds, expected);
+        assert_eq!(edge.words, [31, 17, 5, 11]);
+    }
 }

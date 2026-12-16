@@ -708,16 +708,26 @@ impl<W: RowWriteServicePort> GraphOutputServicePort for W {
         origin: CellWord,
         word: CellWord,
     ) {
-        if prefix.len() == 0 {
+        let width = prefix.len();
+        if width == 0 {
             self.row(&[origin, word]);
         } else {
+            // Supplied kinds can extend into the endpoints. Only the origin
+            // position uses the first endpoint kind when no kind was supplied.
+            let kind_at = |i: usize| {
+                kinds.get(i).copied().unwrap_or(if i == width {
+                    endpoints[0]
+                } else {
+                    endpoints[1]
+                })
+            };
             self.project_row(ProjectedRow::from((
                 ProjectedRow {
-                    kinds: kinds.iter().copied(),
+                    kinds: (0..width).map(kind_at),
                     values: prefix,
                 },
                 ProjectedRow {
-                    kinds: endpoints.into_iter(),
+                    kinds: (width..width + 2).map(kind_at),
                     values: [origin, word].into_iter(),
                 },
             )));
