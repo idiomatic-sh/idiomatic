@@ -284,16 +284,18 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
     let yes = ScalarCell(CellKind::Flag, 1_u64.into());
     {
         let mut rejected = super::factory::new(&Off, &items, &binder, &mut words);
-        assert_eq!(
-            rejected.row_evaluator()(columns, &mut answers)(&predicate, &[]),
-            Err(WrongBinding)
-        );
+        {
+            let mut scan = rejected.row_evaluator()(columns, &mut answers);
+            assert_eq!(scan(&predicate, &[]), Err(WrongBinding));
+            assert_eq!(scan(&predicate, &[]), Err(WrongBinding));
+            assert_eq!(binder.0.get(), 2);
+        }
         assert_eq!(
             rejected.evaluate_file(&predicate, 1_u64.into()),
             Err(WrongBinding)
         );
     }
-    assert_eq!(binder.0.get(), 2);
+    assert_eq!(binder.0.get(), 3);
     {
         let overridden = RejectVerdict(&worker);
         let mut rejecting = super::factory::new(&Off, &items, &overridden, &mut words);
@@ -310,7 +312,7 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
         Ok(yes)
     );
     assert_eq!(accepting.evaluate_file(&predicate, 1_u64.into()), Ok(yes));
-    assert_eq!(binder.0.get(), 2);
+    assert_eq!(binder.0.get(), 3);
 }
 
 #[test]
@@ -357,4 +359,46 @@ fn symbol_answers_reuse_positive_and_negative_verdicts_across_pages() {
     assert_eq!(bank.dirty_local.len(), 1);
     assert!(!bank.matchers[0].base.tested.is_empty());
     assert!(bank.matchers[0].local.tested.len() >= 3);
+}
+
+#[test]
+fn one_column_scan_reuses_the_workers_positive_and_negative_symbol_answers() {
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
+    let mut input = [[0_u64; 10]; 2];
+    for (row, text) in input.iter_mut().zip(["src/ok", "other"]) {
+        let id = dictionaries.intern(&mut dictionary, text.as_bytes().into());
+        row[5] = u64::from(u32::from(id));
+    }
+    let table = TestTable::from_rows(&crate::test_operations::schema(), &[&input[0], &input[1]]);
+    let reader = table.reader();
+    let columns = [vec![reader.column(5.into())]];
+    let mut words = Context {
+        dictionaries,
+        dictionary,
+        rendered: BTreeMap::new(),
+        bytes: vec![],
+    };
+    let worker = crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let predicate = Scalar::Test(
+        worker
+            .bind(Function::StartsWith, b"src/".as_slice().into())
+            .unwrap(),
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
+        AnswerScope::Worker(AnswerSlot(0)),
+    );
+    let mut evaluator = super::factory::new(&Off, &FunctionItems, &worker, &mut words);
+    let mut bank = AnswerBank::default();
+    bank.matchers.push(AnswerPages::default());
+    {
+        let mut scan = evaluator.row_evaluator()(&columns, &mut bank);
+        for (row, expected) in [(0, true), (1, false), (1, false), (0, true)] {
+            assert_eq!(
+                scan(&predicate, &[row.into()]),
+                Ok(ScalarCell::from(expected))
+            );
+        }
+    }
+    assert_eq!(bank.matchers[0].evaluations.0, 2);
+    assert_eq!(bank.dirty_local.len(), 1);
 }
