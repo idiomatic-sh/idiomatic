@@ -19,6 +19,8 @@ mod prepare;
 mod run;
 #[path = "run_driver/allocations_suite.rs"]
 mod run_driver;
+#[path = "scalar_selection/allocations_suite.rs"]
+mod scalar_selection;
 #[path = "snapshot/allocations_suite.rs"]
 mod snapshot;
 #[path = "stops/allocations_suite.rs"]

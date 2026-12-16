@@ -19,6 +19,8 @@ mod prepare;
 mod run;
 #[path = "run_driver/contracts_suite.rs"]
 mod run_driver;
+#[path = "scalar_selection/contracts_suite.rs"]
+mod scalar_selection;
 #[path = "snapshot/contracts_suite.rs"]
 mod snapshot;
 #[path = "stops/contracts_suite.rs"]

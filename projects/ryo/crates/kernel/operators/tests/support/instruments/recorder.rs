@@ -73,6 +73,24 @@ pub(crate) fn operations_observed() {
     assert_eq!(visited, expected);
 }
 
+/// Authored scalar identities, public names and admissibility for comparison.
+pub(crate) const SCALARS: [(Function, &str, bool); 14] = [
+    (Function::Camel, "camel", false),
+    (Function::Concat, "concat", false),
+    (Function::EndsWith, "ends_with", true),
+    (Function::FloatTextGreaterOrEqual, "float_text_gte", true),
+    (Function::GlobAny, "glob_any", true),
+    (Function::IntegerSuccessor, "integer_successor", true),
+    (Function::Kebab, "kebab", false),
+    (Function::Lower, "lower", false),
+    (Function::Matches, "matches", true),
+    (Function::NaturalLess, "natural_lt", true),
+    (Function::NumericGreaterOrEqual, "numeric_gte", true),
+    (Function::Pascal, "pascal", false),
+    (Function::Snake, "snake", false),
+    (Function::StartsWith, "starts_with", true),
+];
+
 /// Bind each scalar through the real operation and check its declared response.
 pub(crate) fn bindings_observed() {
     let kit = Recorder::default();
@@ -81,22 +99,7 @@ pub(crate) fn bindings_observed() {
         kit.clone(),
     );
     let mut expected = BTreeSet::new();
-    for (function, word, predicate) in [
-        (Function::Camel, "camel", false),
-        (Function::Concat, "concat", false),
-        (Function::EndsWith, "ends_with", true),
-        (Function::FloatTextGreaterOrEqual, "float_text_gte", true),
-        (Function::GlobAny, "glob_any", true),
-        (Function::IntegerSuccessor, "integer_successor", true),
-        (Function::Kebab, "kebab", false),
-        (Function::Lower, "lower", false),
-        (Function::Matches, "matches", true),
-        (Function::NaturalLess, "natural_lt", true),
-        (Function::NumericGreaterOrEqual, "numeric_gte", true),
-        (Function::Pascal, "pascal", false),
-        (Function::Snake, "snake", false),
-        (Function::StartsWith, "starts_with", true),
-    ] {
+    for (function, word, predicate) in SCALARS {
         let answer = service.bind(function, b"2".as_slice().into());
         if predicate {
             assert!(answer.is_ok(), "{word}");

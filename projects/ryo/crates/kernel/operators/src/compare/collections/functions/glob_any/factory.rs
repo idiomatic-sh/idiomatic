@@ -14,6 +14,7 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 /// }};
 /// use ryo_operators::compare::interface::CompareServicePort;
 /// use ryo_operators::compare::types::PredicateOutcome;
+/// use ryo_operators::scalar_selection;
 ///
 /// let patterns = glob_pattern::factory::new(Off);
 /// let compiler = glob_matching::factory::new(Off, patterns);
