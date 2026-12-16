@@ -548,10 +548,5 @@ pub enum PreparedRestoreFault {
 }
 
 /// Only the snapshot restorer can hand preparation a fully validated graph.
-pub(crate) struct RestoredGraph(pub(super) BoundGraph);
-
-impl From<RestoredGraph> for BoundGraph {
-    fn from(restored: RestoredGraph) -> Self {
-        restored.0
-    }
-}
+/// The private unit field restricts construction without adding any payload.
+pub(crate) struct RestoredGraph(pub(crate) BoundGraph, pub(super) ());

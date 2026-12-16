@@ -79,6 +79,6 @@ impl<'a> From<&'a mut PreparedProgram> for PreparingGraph<'a> {
 
 impl From<RestoredGraph> for PreparedProgram {
     fn from(graph: RestoredGraph) -> Self {
-        Self(graph.into())
+        Self(graph.0)
     }
 }

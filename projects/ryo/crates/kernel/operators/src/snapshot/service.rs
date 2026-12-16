@@ -185,7 +185,7 @@ impl<S: StepSnapshotServicePort, P: PrefixSnapshotServicePort, I: Instruments> S
                     prefix,
                     compile_cache: None,
                 };
-                Ok(RestoredGraph(graph).into())
+                Ok(RestoredGraph(graph, ()).into())
             },
         )
     }
