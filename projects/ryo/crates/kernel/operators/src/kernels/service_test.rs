@@ -536,6 +536,15 @@ impl<W: InternServicePort> BindingServicePort for RejectSelect<W> {
 }
 
 /// The probe has already selected an input key when a worker-local recipe is missing.
+/// Restore the enclosing thread-local trace on normal return or panic.
+struct PriorTrace(Option<Vec<PortCall>>);
+
+impl Drop for PriorTrace {
+    fn drop(&mut self) {
+        drop(PORTS.replace(self.0.take()));
+    }
+}
+
 #[test]
 fn restricted_select_recycles_its_gather_when_preparation_fails() {
     let mut work = crate::test_operations::workload(OperatorName::Select, 3, Off).unwrap();
@@ -559,6 +568,7 @@ fn restricted_select_recycles_its_gather_when_preparation_fails() {
     let (driver, buffers) = traced.split_frame();
     let source = work.input.tables[0].clone();
     let reader = buffers.store.read(&source);
+    // Keys hold shared words. Only the gathered table needs a store release.
     let keys = buffers.store.each_key(
         &TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[1]]),
         0.into(),
@@ -598,7 +608,7 @@ fn restricted_select_recycles_its_gather_when_preparation_fails() {
         policies.order(),
         &mut frame,
     );
-    let _prior = PORTS.replace(Some(Vec::new()));
+    let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
     let result = execution.finish_restricted_select(probe, &[reader], &[OnceCell::new()]);
     let calls = PORTS.take().expect("traced gather");
     assert_eq!(result.unwrap_err(), OperatorFault::SourceNotText);

@@ -273,6 +273,54 @@ fn fused_anchor_uses_only_hits_from_the_current_epoch_and_extent() {
 }
 
 #[test]
+fn speculative_anchor_fault_keeps_the_node_pending_and_preserves_prior_hits() {
+    let kit = Recorder::default();
+    let mut work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[(
+            &OperatorCall::Base(0.into()),
+            &[PlanInput::Relation(0.into())],
+        )],
+        &[crate::test_dispatch::numeric_shape(1)],
+        Vec::new(),
+        kit.clone(),
+    )
+    .unwrap();
+
+    work.input.extent = NativeExtent::Own;
+    let mut malformed = build_parent_child_pattern();
+    malformed.anchors[0].anchor = PrefixReg(9);
+    let prefix = &mut work.plan.0.prefix;
+    prefix.node_to_matcher = Box::new([Some(PrefixMatcherId(0))]);
+    prefix.matchers = Box::new([PrefixMatcher {
+        relation: 0.into(),
+        edges_relation: Some(1.into()),
+        plan: MatcherPlan::TreePattern(Box::new(malformed)),
+    }]);
+    let file = work.worker.frame_mut().scratch.prefix_mut();
+    file.evaluated_fingerprint = prefix.fingerprint;
+    file.states = vec![MatcherFileState {
+        epoch: file.file_epoch,
+        status: MatcherEvalStatus::PendingOwn,
+        ..Default::default()
+    }];
+    file.hit_positions.push(Position::from(3_u32));
+    let prior = file.hit_positions.clone();
+    assert_eq!(
+        work.worker
+            .is_known_empty(&work.plan, work.node, &work.input, &mut work.context),
+        Presence::Absent
+    );
+    let file = work.worker.frame_mut().scratch.prefix_mut();
+    assert_eq!(file.states[0].status, MatcherEvalStatus::PendingOwn);
+    assert_eq!(file.hit_positions, prior);
+    let recording = kit.snapshot().unwrap();
+    let entry = &recording.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_pattern_eval::service::eval_pending_matcher"];
+    assert_eq!(entry.outcomes["Failed"], 1);
+}
+
+#[test]
 fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is_valid() {
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
@@ -351,6 +399,7 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
     );
     assert_eq!(file.states[1].status, MatcherEvalStatus::PendingOwn);
     assert_eq!(file.states[2].status, MatcherEvalStatus::PendingOwn);
+    let before = file.hit_positions.clone();
     let columns = HitColumns {
         tree: input.tree,
         kind_words: &[],
@@ -370,7 +419,7 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
             .materialize_union(&ctx, &mut buffers.scratch, &columns),
         Err(OperatorFault::WrongBinding)
     ));
-    assert_eq!(buffers.scratch.prefix_mut().hit_positions.len(), 0);
+    assert_eq!(buffers.scratch.prefix_mut().hit_positions, before);
     let recording = kit.snapshot().unwrap();
     let entry = &recording.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_pattern_eval::service::eval_pending_matcher"];
     assert_eq!(entry.outcomes["Failed"], 2);
