@@ -16,6 +16,7 @@ roles = ["expected"]
 sha256 = "5617fd5694128c92eb15245004a82f5c8fbde9565eb8f71621be5144f29a8893"
 
 [components]
+"kernel.sorted-band" = "src/kernels/concepts/band_paths/service.rs"
 "kernel.scan-selection" = "src/kernels/concepts/selection_scan/service.rs"
 "kernel.select-pair" = "src/kernels/concepts/selection_paths/service.rs"
 "kernel.compile-projections" = "src/kernels/concepts/flat_eval/service.rs"
@@ -27,6 +28,7 @@ sha256 = "5617fd5694128c92eb15245004a82f5c8fbde9565eb8f71621be5144f29a8893"
 "item.select" = "src/operator_catalog/collections/operators/select/item.rs"
 
 [operations]
+"kernel.sorted-band" = 1
 "kernel.scan-selection" = 1
 "kernel.select-pair" = 1
 "kernel.compile-projections" = 1
@@ -252,7 +254,15 @@ calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
+[[points]]
+operation = "kernel.sorted-band"
+point = "ryo_operators::kernels::concepts::band_paths::service::sorted"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
+"kernel.sorted-band" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.scan-selection" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.select-pair" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.compile-projections" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

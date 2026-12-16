@@ -21,8 +21,8 @@ use suites::compare::CompareReplay;
 use suites::kernel_prepare::ReplacementReplay;
 use suites::kernels::{
     AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, FirstRows, Install,
-    IsolatedReplay, OpenCandidates, Pair, ProjectReplay, Projection, ResolveInput, SelectReplay,
-    SelectionPair, SelectionScan,
+    IsolatedReplay, OpenCandidates, Pair, ProjectReplay, Projection, PushedPair, ResolveInput,
+    SelectReplay, SelectionPair, SelectionScan, SortedBand,
 };
 use suites::operator_catalog::CatalogReplay;
 use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget};
@@ -222,6 +222,7 @@ fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), Replay
     )?;
     let select = Capture::manifest(&kernels_dir.join("select"));
     suite.run_with::<SelectReplay, _>(&select, bind_worker)?;
+    suite.run_with::<IsolatedReplay<SelectReplay, PushedPair>, _>(&select, bind_scan)?;
     suite.run_with::<IsolatedReplay<SelectReplay, OpenCandidates>, _>(&select, bind_scan)?;
     let with_snapshots = |kit| (bind_scan(kit), |observer| plan_snapshots(observer));
     suite.run_with::<SelectionPlanReplay<StopMetadata>, _>(&select, with_snapshots)?;
@@ -261,6 +262,7 @@ fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), Replay
         &Capture::manifest(&kernels_dir.join("axis")),
         bind_scan,
     )?;
+    suite.run_with::<IsolatedReplay<BandReplay, SortedBand>, _>(&band, bind_scan)?;
     suite.run_with::<IsolatedReplay<BandReplay, Pair>, _>(
         &Capture::manifest(&kernels_dir.join("band")),
         bind_scan,

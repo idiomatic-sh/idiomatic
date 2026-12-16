@@ -8,8 +8,7 @@ use crate::kernels::concepts::band::schema::{
     BandBound, BandDomain, BandEq, BandHandled, BandRequest, BandShape, BandSide, PairContext,
     PairPhase, SplitPair,
 };
-use crate::kernels::concepts::flat_eval::factory as flat_compiler;
-use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
+use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_eval::service as flat_eval;
 use crate::operands::types::ProbeMark;
@@ -25,7 +24,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHasher};
-use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, DirectSlice, KeyReach, RowCount, RowNumber,
@@ -398,7 +397,7 @@ fn place_band_compare<'a>(
 
 /// Decompose a two-source select condition for sorted-band execution with `probed_side` sorted.
 #[cfg(test)]
-pub(crate) fn classify_band(condition: &Scalar, probed_side: BandSide) -> Option<BandShape<'_>> {
+pub(super) fn classify_band(condition: &Scalar, probed_side: BandSide) -> Option<BandShape<'_>> {
     classify_band_for_phase(condition, probed_side, PairPhase::CrossFile)
 }
 
@@ -581,82 +580,6 @@ struct BandIndex {
     runs: Option<FxHashMap<BandKey, RunRange>>,
 }
 
-/// Compute the partition hash directly from probed equality columns without copying cells.
-fn hash_probed_row<S>(probed_source: &S, eqs: &[BandEq<'_>], row: RowNumber) -> Option<BandKey>
-where
-    S: TableRead,
-{
-    match eqs {
-        [] => Some(BandKey(0)),
-        [only] => {
-            let word = u64::from(probed_source.column(only.probed_col).at(row));
-            (word != u64::MAX).then_some(BandKey(word))
-        }
-        many => {
-            let mut hasher = FxHasher::default();
-            for eq in many {
-                let word = u64::from(probed_source.column(eq.probed_col).at(row));
-                if word == u64::MAX {
-                    return None;
-                }
-                hasher.write_u64(word);
-            }
-            Some(BandKey(hasher.finish()))
-        }
-    }
-}
-
-/// Build the sorted probed layout and hash-key run index.
-fn build_band_index<S>(
-    probed_source: &S,
-    probed_rows: &[RowNumber],
-    shape: &BandShape<'_>,
-) -> BandIndex
-where
-    S: TableRead,
-{
-    let band_cursor = probed_source.column(shape.band_col);
-    let mut layout = Vec::with_capacity(probed_rows.len());
-    for &row in probed_rows {
-        let Some(key) = hash_probed_row(probed_source, &shape.eqs, row) else {
-            continue;
-        };
-        let band_word = band_cursor.at(row);
-        if u64::from(band_word) == u64::MAX {
-            continue;
-        }
-        layout.push(BandEntry {
-            key,
-            order: to_band_ord(shape.band_domain, band_word),
-            row,
-        });
-    }
-    layout.sort_unstable();
-    let runs = if shape.eqs.is_empty() {
-        None
-    } else {
-        let mut map = FxHashMap::default();
-        let mut start = 0_usize;
-        while let Some(entry) = layout.get(start) {
-            let key = entry.key;
-            let mut end = start + 1;
-            while layout.get(end).is_some_and(|next| next.key == key) {
-                end += 1;
-            }
-            let _prior = map.insert(
-                key,
-                RunRange {
-                    start: Count::from(start),
-                    end: Count::from(end),
-                },
-            );
-            start = end;
-        }
-        Some(map)
-    };
-    BandIndex { layout, runs }
-}
-
 /// Computed inclusive `[lo, hi]` search range and whether any mixed-kind bound needs re-evaluation.
 struct SearchBounds {
     /// Inclusive lower bound in mapped signed order.
@@ -763,22 +686,23 @@ struct LocalHashIndex {
     runs: FxHashMap<BandKey, RunRange>,
 }
 
-/// Hash one or more column cursors at `row` into a [`BandKey`], returning `None` if any word is absent.
+/// Hash composite keys in column order. A missing word rejects the entire key.
+/// A band with no partition columns uses a single run, unlike local joins.
 #[inline]
-fn hash_columns<C>(cols: &[&C], row: RowNumber) -> Option<BandKey>
-where
-    C: ColumnReadServicePort,
-{
-    match cols {
-        [] => None,
-        [only] => {
-            let word = u64::from(only.at(row));
+fn hash_words(
+    mut words: impl ExactSizeIterator<Item = CellWord>,
+    empty: Option<BandKey>,
+) -> Option<BandKey> {
+    match words.len() {
+        0 => empty,
+        1 => {
+            let word = u64::from(words.next()?);
             (word != u64::MAX).then_some(BandKey(word))
         }
-        many => {
+        _ => {
             let mut hasher = FxHasher::default();
-            for col in many {
-                let word = u64::from(col.at(row));
+            for word in words {
+                let word = u64::from(word);
                 if word == u64::MAX {
                     return None;
                 }
@@ -789,17 +713,12 @@ where
     }
 }
 
-/// Build a [`LocalHashIndex`] over `partner_rows` keyed by `partner_cols`.
-fn build_local_index<C>(partner_cols: &[&C], partner_rows: &[RowNumber]) -> LocalHashIndex
-where
-    C: ColumnReadServicePort,
-{
-    let mut entries = Vec::with_capacity(partner_rows.len());
-    for &row in partner_rows {
-        if let Some(key) = hash_columns(partner_cols, row) {
-            entries.push(LocalEntry { key, row });
-        }
-    }
+/// Group non-null local keys into contiguous runs.
+fn build_local_index(
+    rows_with_keys: impl ExactSizeIterator<Item = Option<LocalEntry>>,
+) -> LocalHashIndex {
+    let mut entries = Vec::with_capacity(rows_with_keys.len());
+    entries.extend(rows_with_keys.flatten());
     entries.sort_unstable();
     let mut rows = Vec::with_capacity(entries.len());
     let mut runs = FxHashMap::default();
@@ -1017,43 +936,6 @@ enum BucketSkew {
     Skewed,
 }
 
-/// Sample up to 8 evenly spaced rows of `partner` on `partner_col` to detect skewed buckets.
-fn partner_bucket_skew<S>(
-    partner: &S,
-    partner_col: ColumnNumber,
-    partner_total: RowCount,
-) -> BucketSkew
-where
-    S: TableRead,
-{
-    const SAMPLE_COUNT: usize = 8;
-    const SKEW_BUCKET_THRESHOLD: usize = 64;
-    let total = usize::from(partner_total);
-    let cursor = partner.column(partner_col);
-    let step = (total / SAMPLE_COUNT).max(1);
-    for sample in 0..SAMPLE_COUNT {
-        let idx = sample.saturating_mul(step);
-        if idx >= total {
-            break;
-        }
-        let Ok(row_u32) = u32::try_from(idx) else {
-            break;
-        };
-        let key = cursor.at(RowNumber::from(row_u32));
-        if key == CellWord::from(u64::MAX) {
-            continue;
-        }
-        if partner
-            .find(partner_col, key)
-            .nth(SKEW_BUCKET_THRESHOLD)
-            .is_some()
-        {
-            return BucketSkew::Skewed;
-        }
-    }
-    BucketSkew::Selective
-}
-
 /// Return a contiguous partner cursor when linear scanning beats building a postings index.
 fn linear_partner_cursor<'c, S>(
     partner_side: BandSide,
@@ -1183,7 +1065,10 @@ where
             } else {
                 KeyMatchKind::HashedComposite
             };
-            let index = build_local_index(&p_cols, &p_rows);
+            let index = build_local_index(p_rows.iter().map(|&row| {
+                hash_words(p_cols.iter().map(|column| column.at(row)), None)
+                    .map(|key| LocalEntry { key, row })
+            }));
             return ChosenPartner {
                 probe: PartnerProbe::LocalIndex {
                     driver_cols: d_cols,
@@ -1331,7 +1216,7 @@ fn local_rows(index: &LocalHashIndex, key: Option<BandKey>) -> Option<&[RowNumbe
 }
 
 /// One pair scan over the opened rows, with the selected evaluation and publication behavior.
-pub(super) struct BandPathsService<'scan, 'cols: 'scan, I: Instruments, S, E, F>
+pub(super) struct BandPathsService<'scan, 'read: 'scan, 'cols: 'read, I: Instruments, S, E, F, P>
 where
     S: TableRead + 'cols,
 {
@@ -1340,16 +1225,20 @@ where
     /// Both sides, or no pair when the general selector must handle the input count.
     inputs: Option<[&'scan S; 2]>,
     /// Cursors and piece routing for the pair.
-    ctx: PairContext<'scan, S::Cursor<'cols>>,
+    ctx: PairContext<'read, S::Cursor<'cols>>,
+    /// Predicate compiler bound to these same opened cursors.
+    compiler: &'scan P,
     /// Evaluate a scalar against a pair of row numbers.
     eval: E,
     /// Publish the selected row using the same evaluator.
     emit: F,
 }
 
-impl<'scan, 'cols: 'scan, I: Instruments, S, E, F> BandPathsService<'scan, 'cols, I, S, E, F>
+impl<'scan, 'cols: 'read, 'read: 'scan, I: Instruments, S, E, F, P>
+    BandPathsService<'scan, 'read, 'cols, I, S, E, F, P>
 where
     S: TableRead + 'cols,
+    P: FlatEvalServicePort<'read, S::Cursor<'cols>>,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
@@ -1357,7 +1246,8 @@ where
     pub(super) fn new(
         kit: &'scan I,
         inputs: Option<[&'scan S; 2]>,
-        ctx: PairContext<'scan, S::Cursor<'cols>>,
+        ctx: PairContext<'read, S::Cursor<'cols>>,
+        compiler: &'scan P,
         eval: E,
         emit: F,
     ) -> Self {
@@ -1365,6 +1255,7 @@ where
             kit,
             inputs,
             ctx,
+            compiler,
             eval,
             emit,
         }
@@ -1377,6 +1268,97 @@ where
             BandSide::Right => right,
         })
     }
+    /// Build the sorted probed layout and hash-key run index.
+    fn build_band_index(
+        &self,
+        probed_rows: &[RowNumber],
+        shape: &BandShape<'_>,
+    ) -> Result<BandIndex, OperatorFault> {
+        let probed_source = self.source(shape.probed_side)?;
+        let band_cursor = probed_source.column(shape.band_col);
+        let mut layout = Vec::with_capacity(probed_rows.len());
+        for &row in probed_rows {
+            let Some(key) = hash_words(
+                shape
+                    .eqs
+                    .iter()
+                    .map(|eq| probed_source.column(eq.probed_col).at(row)),
+                Some(BandKey(0)),
+            ) else {
+                continue;
+            };
+            let band_word = band_cursor.at(row);
+            if u64::from(band_word) == u64::MAX {
+                continue;
+            }
+            layout.push(BandEntry {
+                key,
+                order: to_band_ord(shape.band_domain, band_word),
+                row,
+            });
+        }
+        layout.sort_unstable();
+        let runs = if shape.eqs.is_empty() {
+            None
+        } else {
+            let mut map = FxHashMap::default();
+            let mut start = 0_usize;
+            while let Some(entry) = layout.get(start) {
+                let key = entry.key;
+                let mut end = start + 1;
+                while layout.get(end).is_some_and(|next| next.key == key) {
+                    end += 1;
+                }
+                let _prior = map.insert(
+                    key,
+                    RunRange {
+                        start: Count::from(start),
+                        end: Count::from(end),
+                    },
+                );
+                start = end;
+            }
+            Some(map)
+        };
+        Ok(BandIndex { layout, runs })
+    }
+
+    /// Sample up to 8 evenly spaced rows of `partner` on `partner_col` to detect skewed buckets.
+    fn partner_bucket_skew(
+        &self,
+        side: BandSide,
+        partner_col: ColumnNumber,
+        partner_total: RowCount,
+    ) -> Result<BucketSkew, OperatorFault> {
+        const SAMPLE_COUNT: usize = 8;
+        const SKEW_BUCKET_THRESHOLD: usize = 64;
+        let partner = self.source(side)?;
+        let total = usize::from(partner_total);
+        let cursor = partner.column(partner_col);
+        let step = (total / SAMPLE_COUNT).max(1);
+        for sample in 0..SAMPLE_COUNT {
+            let idx = sample.saturating_mul(step);
+            if idx >= total {
+                break;
+            }
+            let Ok(row_u32) = u32::try_from(idx) else {
+                break;
+            };
+            let key = cursor.at(RowNumber::from(row_u32));
+            if key == CellWord::from(u64::MAX) {
+                continue;
+            }
+            if partner
+                .find(partner_col, key)
+                .nth(SKEW_BUCKET_THRESHOLD)
+                .is_some()
+            {
+                return Ok(BucketSkew::Skewed);
+            }
+        }
+        Ok(BucketSkew::Selective)
+    }
+
     /// Evaluate every predicate in `preds` against `rows`, returning `Holds` iff all hold.
     fn all_hold(
         &mut self,
@@ -1429,7 +1411,7 @@ where
                 let mut initial = Vec::new();
                 match candidate {
                     Candidates::Literal { column, key } => {
-                        source.matching(column, key, &mut initial);
+                        TableRead::matching(source, column, key, &mut initial);
                     }
                     Candidates::Member { column, keys } => {
                         for &key in keys.as_ref() {
@@ -1445,7 +1427,7 @@ where
                     .enumerate()
                     .filter_map(|(idx, &pred)| (idx != usize::from(cand_idx)).then_some(pred))
                     .collect::<Vec<_>>();
-                let checks = flat_compiler::new(self.kit, columns).compile_checks(&residual);
+                let checks = self.compiler.compile_checks(&residual);
                 if checks.is_empty() {
                     return Ok(initial);
                 }
@@ -1460,7 +1442,7 @@ where
                 return Ok(kept);
             }
         }
-        let checks = flat_compiler::new(self.kit, columns).compile_checks(preds);
+        let checks = self.compiler.compile_checks(preds);
         if checks.is_empty() {
             return Ok(RowNumbers::try_from(source.rows())?.collect());
         }
@@ -1625,16 +1607,13 @@ where
         }))
     }
     /// Verify multi-key equality rechecks, mixed-kind bounds, and compiled residual predicates for one candidate.
-    fn candidate_holds<C>(
+    fn candidate_holds(
         &mut self,
         shape: &BandShape<'_>,
-        rest_checks: &[FlatCheck<'_, C>],
+        rest_checks: &[FlatCheck<'_, S::Cursor<'cols>>],
         kind_match: BoundKindMatch,
         cur_pair: [RowNumber; 2],
-    ) -> Result<ConjunctVerdict, OperatorFault>
-    where
-        C: ColumnReadServicePort,
-    {
+    ) -> Result<ConjunctVerdict, OperatorFault> {
         if shape.eqs.len() > 1 {
             for eq in &shape.eqs {
                 if PredicateOutcome::from((self.eval)(eq.original, &cur_pair)?)
@@ -1660,18 +1639,15 @@ where
         }
     }
     /// Choose the single matching probed row for a `StopOnFirst` semi-join within `band_slice`.
-    fn pick_semi_match<C>(
+    fn pick_semi_match(
         &mut self,
         shape: &BandShape<'_>,
-        rest_checks: &[FlatCheck<'_, C>],
+        rest_checks: &[FlatCheck<'_, S::Cursor<'cols>>],
         band_slice: &[BandEntry],
         probed_access: ProbedAccess,
         kind_match: BoundKindMatch,
         cur: &mut [RowNumber; 2],
-    ) -> Result<Option<RowNumber>, OperatorFault>
-    where
-        C: ColumnReadServicePort,
-    {
+    ) -> Result<Option<RowNumber>, OperatorFault> {
         if probed_access == ProbedAccess::KeptOnly
             && shape.eqs.len() <= 1
             && kind_match == BoundKindMatch::Uniform
@@ -1704,17 +1680,14 @@ where
         Ok(best)
     }
     /// Probe `index` for every surviving `kept_row`, emitting matching row pairs via `emit`.
-    fn probe_band_rows<C>(
+    fn probe_band_rows(
         &mut self,
         select: &Selection,
         plan: &BandPlan<'_>,
-        rest_checks: &[FlatCheck<'_, C>],
+        rest_checks: &[FlatCheck<'_, S::Cursor<'cols>>],
         index: &BandIndex,
         kept_rows: &[RowNumber],
-    ) -> Result<(), OperatorFault>
-    where
-        C: ColumnReadServicePort,
-    {
+    ) -> Result<(), OperatorFault> {
         let shape = &plan.shape;
         let probed_access = values_use_source(&select.values, shape.probed_side);
         let mut matched_pairs: Vec<MatchedPair> = Vec::new();
@@ -1847,28 +1820,23 @@ where
         if probed_rows.is_empty() {
             return Ok(BandHandled::Handled);
         }
-        let index = build_band_index(
-            self.source(plan.shape.probed_side)?,
-            &probed_rows,
-            &plan.shape,
-        );
+        let index = self.build_band_index(&probed_rows, &plan.shape)?;
         if index.layout.is_empty() {
             return Ok(BandHandled::Handled);
         }
-        let rest_checks =
-            flat_compiler::new(self.kit, self.ctx.columns).compile_checks(&plan.shape.rest);
+        let rest_checks = self.compiler.compile_checks(&plan.shape.rest);
         self.probe_band_rows(select, &plan, &rest_checks, &index, &kept_rows)?;
         Ok(BandHandled::Handled)
     }
     /// Select the partner lookup strategy (`LinearScan`, `LocalIndex`, `TableIndex` with bitmap, or plain `TableIndex`).
-    fn choose_partner_probe<'a, 'c>(
+    fn choose_partner_probe<'a>(
         &mut self,
         input: PartnerChoiceInput<'a, '_>,
-        columns: &'a [Vec<S::Cursor<'c>>],
-    ) -> Result<Option<ChosenPartner<'a, S::Cursor<'c>>>, OperatorFault>
+    ) -> Result<Option<ChosenPartner<'a, S::Cursor<'cols>>>, OperatorFault>
     where
-        S: 'c,
+        'scan: 'a,
     {
+        let columns = self.ctx.columns;
         let partner = self.source(input.partner_side)?;
         let partner_rows = partner.rows();
         let partner_total = usize::from(partner_rows);
@@ -1902,7 +1870,7 @@ where
                     partner_len: partner_rows,
                     filtered: None,
                 },
-                checks: flat_compiler::new(self.kit, columns).compile_checks(input.partner_preds),
+                checks: self.compiler.compile_checks(input.partner_preds),
                 key_match: KeyMatchKind::ExactSingle,
             }));
         }
@@ -1911,7 +1879,7 @@ where
             columns,
             Count::from(partner_total),
             None,
-            flat_compiler::new(self.kit, columns).compile_checks(input.partner_preds),
+            self.compiler.compile_checks(input.partner_preds),
         ) {
             return Ok(Some(scan));
         }
@@ -1922,8 +1890,11 @@ where
         let composite_worthwhile = !has_high_card_key
             || (partner_total >= 1_024
                 && usize::from(input.driver_est) >= 512
-                && partner_bucket_skew(partner, input.partner_col, partner_rows)
-                    == BucketSkew::Skewed);
+                && self.partner_bucket_skew(
+                    input.partner_side,
+                    input.partner_col,
+                    partner_rows,
+                )? == BucketSkew::Skewed);
         if input.non_file_pairs.len() >= 2
             && composite_worthwhile
             && partner_total > 0
@@ -1938,7 +1909,10 @@ where
                 side_cursors(columns, input.driver_side, &key_cols.driver),
                 side_cursors(columns, input.partner_side, &key_cols.partner),
             ) {
-                let index = build_local_index(&p_cols, &p_rows);
+                let index = build_local_index(p_rows.iter().map(|&row| {
+                    hash_words(p_cols.iter().map(|column| column.at(row)), None)
+                        .map(|key| LocalEntry { key, row })
+                }));
                 return Ok(Some(ChosenPartner {
                     probe: PartnerProbe::LocalIndex {
                         driver_cols: d_cols,
@@ -1955,7 +1929,7 @@ where
                 bitmap: None,
                 mode: table_probe_mode(input.partner_reach),
             },
-            checks: flat_compiler::new(self.kit, columns).compile_checks(input.partner_preds),
+            checks: self.compiler.compile_checks(input.partner_preds),
             key_match: KeyMatchKind::ExactSingle,
         }))
     }
@@ -2074,28 +2048,25 @@ where
         let driver_checks = if driver_prefiltered.is_some() {
             Vec::new()
         } else {
-            flat_compiler::new(self.kit, self.ctx.columns).compile_checks(&driver_preds)
+            self.compiler.compile_checks(&driver_preds)
         };
         let partner_reach = match partner_side {
             BandSide::Left => self.ctx.reaches[0],
             BandSide::Right => self.ctx.reaches[1],
         };
-        let Some(chosen) = self.choose_partner_probe(
-            PartnerChoiceInput {
-                direction: sides.direction,
-                driver_side,
-                partner_side,
-                driving_col,
-                partner_col,
-                partner_preds: &partner_preds,
-                partner_prefiltered,
-                driver_est: Count::from(driver_est),
-                non_file_pairs: &non_file_pairs,
-                phase: self.ctx.phase,
-                partner_reach,
-            },
-            self.ctx.columns,
-        )?
+        let Some(chosen) = self.choose_partner_probe(PartnerChoiceInput {
+            direction: sides.direction,
+            driver_side,
+            partner_side,
+            driving_col,
+            partner_col,
+            partner_preds: &partner_preds,
+            partner_prefiltered,
+            driver_est: Count::from(driver_est),
+            non_file_pairs: &non_file_pairs,
+            phase: self.ctx.phase,
+            partner_reach,
+        })?
         else {
             return Ok(());
         };
@@ -2107,8 +2078,7 @@ where
             driving_col,
             driver_checks,
             partner_checks: chosen.checks,
-            cross_checks: flat_compiler::new(self.kit, self.ctx.columns)
-                .compile_checks(&residual_cross),
+            cross_checks: self.compiler.compile_checks(&residual_cross),
             driver_prefiltered,
             probe: chosen.probe,
             stop: sides.stop,
@@ -2180,7 +2150,7 @@ where
         p_row: RowNumber,
         state: &mut ScanPartnerState,
     ) -> Result<ScanStep, OperatorFault> {
-        let Some(key) = hash_columns(partner_cols, p_row) else {
+        let Some(key) = hash_words(partner_cols.iter().map(|column| column.at(p_row)), None) else {
             return Ok(ScanStep::Continue);
         };
         let Some(range) = driver_index.runs.get(&key) else {
@@ -2255,7 +2225,10 @@ where
         if kept_rows.is_empty() {
             return Ok(());
         }
-        let driver_index = build_local_index(driver_cols, &kept_rows);
+        let driver_index = build_local_index(kept_rows.iter().map(|&row| {
+            hash_words(driver_cols.iter().map(|column| column.at(row)), None)
+                .map(|key| LocalEntry { key, row })
+        }));
         if driver_index.rows.is_empty() {
             return Ok(());
         }
@@ -2424,9 +2397,10 @@ where
                 }
                 let partner = self.source(plan.partner_side)?;
                 match mode {
-                    TableProbeMode::BorrowRows => {
-                        (partner.rows_of(*partner_col, key).0, bitmap.as_ref())
-                    }
+                    TableProbeMode::BorrowRows => (
+                        TableRead::rows_of(partner, *partner_col, key).0,
+                        bitmap.as_ref(),
+                    ),
                     TableProbeMode::MatchPieces => {
                         if plan.stop == ProbeStop::StopOnFirst
                             && bitmap.is_none()
@@ -2440,13 +2414,16 @@ where
                                 state,
                             );
                         }
-                        partner.matching(*partner_col, key, match_buf);
+                        TableRead::matching(partner, *partner_col, key, match_buf);
                         (match_buf.as_slice(), bitmap.as_ref())
                     }
                 }
             }
             PartnerProbe::LocalIndex { driver_cols, index } => {
-                let Some(slice) = local_rows(index, hash_columns(driver_cols, d_row)) else {
+                let Some(slice) = local_rows(
+                    index,
+                    hash_words(driver_cols.iter().map(|column| column.at(d_row)), None),
+                ) else {
                     return Ok(());
                 };
                 (slice, None)
@@ -2545,8 +2522,7 @@ where
         } else {
             split.cross.as_slice()
         };
-        let cross_checks =
-            flat_compiler::new(self.kit, self.ctx.columns).compile_checks(cross_slice);
+        let cross_checks = self.compiler.compile_checks(cross_slice);
         if stop_on_first == Some(PairDirection::Reversed) {
             for &r_row in &right_rows {
                 for &l_row in &left_rows {
@@ -2626,16 +2602,17 @@ where
     }
 }
 
-impl<'scan, 'cols: 'scan, I: Instruments, S, E, F> BandPathsServicePort
-    for BandPathsService<'scan, 'cols, I, S, E, F>
+impl<'scan, 'cols: 'read, 'read: 'scan, I: Instruments, S, E, F, P> BandPathsServicePort
+    for BandPathsService<'scan, 'read, 'cols, I, S, E, F, P>
 where
     S: TableRead + 'cols,
+    P: FlatEvalServicePort<'read, S::Cursor<'cols>>,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
     fn sorted(&mut self, request: BandRequest<'_>) -> Result<BandHandled, OperatorFault> {
         self.kit
-            .measure_result(concat!(module_path!(), "::sorted").into(), || {
+            .measure_result(concat!(module_path!(), stringify!(::sorted)).into(), || {
                 if self.inputs.is_none() {
                     return Ok(BandHandled::Fallback);
                 }
@@ -2644,7 +2621,7 @@ where
     }
     fn pushed(&mut self, request: BandRequest<'_>) -> Result<BandHandled, OperatorFault> {
         self.kit
-            .measure_result(concat!(module_path!(), "::pushed").into(), || {
+            .measure_result(concat!(module_path!(), stringify!(::pushed)).into(), || {
                 if self.inputs.is_none() {
                     return Ok(BandHandled::Fallback);
                 }

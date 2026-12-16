@@ -5,8 +5,11 @@ use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairContext, PairPhase};
-use crate::kernels::concepts::band_worker::interface::BandWorkerServicePort;
+use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
+use crate::kernels::concepts::band_paths::factory as band_paths;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 
 use crate::kernels::concepts::flat_eval::factory as flat_compiler;
@@ -31,6 +34,10 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, Count, RowHit, RowNumber};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+
+/// Pair policy configured for the worker owning this scan.
+type PairPolicy<O> =
+    <<O as SelectionWorkerServicePort>::Binding as SelectionBindingServicePort>::Band;
 
 /// Whether an empty-width distinct select has already emitted its single empty row.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -145,7 +152,7 @@ where
 
 impl<'scan, I: Instruments, O, S, W, R> SelectionPathsService<'scan, I, O, S, W, R>
 where
-    O: EvaluationBindingServicePort + BandWorkerServicePort + GroupWorkerServicePort,
+    O: EvaluationBindingServicePort + SelectionWorkerServicePort + GroupWorkerServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
@@ -243,48 +250,47 @@ where
             [left, right] => Some([left, right]),
             _ => None,
         };
-        let outcome = self
-            .owner
-            .band(pair, ctx, eval, |pair, eval_fn| {
-                if width == 0 {
-                    if empty_emit == EmptyEmit::Emitted {
-                        return Ok(());
-                    }
-                    empty_emit = EmptyEmit::Emitted;
-                    writer.row(&[]);
+        let compiler = flat_compiler::new(self.kit, &columns);
+        let paths = band_paths::new(self.kit, pair, ctx, &compiler, eval, |pair, eval_fn| {
+            if width == 0 {
+                if empty_emit == EmptyEmit::Emitted {
                     return Ok(());
                 }
-                if !seen_cleared {
-                    seen_cleared = true;
-                    seen.clear();
+                empty_emit = EmptyEmit::Emitted;
+                writer.row(&[]);
+                return Ok(());
+            }
+            if !seen_cleared {
+                seen_cleared = true;
+                seen.clear();
+            }
+            let projs =
+                projections.get_or_insert_with(|| compiler.compile_projections(&select.values));
+            if fields.is_empty() {
+                let out = writer.projection();
+                fields
+                    .extend(std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width));
+            }
+            let active = active_dedup_cols
+                .get_or_insert_with(|| ActiveDedupCols::collect(&select.values, spec.phase));
+            let row_index = fields.first().map_or(0_usize, Vec::len);
+            for (field, proj) in fields.iter_mut().zip(projs.iter()) {
+                let word = flat_eval::eval_proj(proj, &pair, eval_fn)?;
+                field.push(word);
+            }
+            let next_row = RowNumber::from(
+                u32::try_from(row_index).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+            );
+            let dup = groups.first_output_fields(seen, &fields, active.as_slice(), next_row);
+            if dup == Occurrence::Repeated {
+                for field in &mut fields {
+                    let _discarded = field.pop();
                 }
-                let projs = projections.get_or_insert_with(|| {
-                    flat_compiler::new(self.kit, &columns).compile_projections(&select.values)
-                });
-                if fields.is_empty() {
-                    let out = writer.projection();
-                    fields.extend(
-                        std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width),
-                    );
-                }
-                let active = active_dedup_cols
-                    .get_or_insert_with(|| ActiveDedupCols::collect(&select.values, spec.phase));
-                let row_index = fields.first().map_or(0_usize, Vec::len);
-                for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                    let word = flat_eval::eval_proj(proj, &pair, eval_fn)?;
-                    field.push(word);
-                }
-                let next_row = RowNumber::from(
-                    u32::try_from(row_index).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
-                );
-                let dup = groups.first_output_fields(seen, &fields, active.as_slice(), next_row);
-                if dup == Occurrence::Repeated {
-                    for field in &mut fields {
-                        let _discarded = field.pop();
-                    }
-                }
-                Ok(())
-            })
+            }
+            Ok(())
+        });
+        let binding = self.owner.selection().bands();
+        let outcome = <PairPolicy<O> as BandBindingServicePort>::Pair::from((binding, paths))
             .run_pair(BandRequest {
                 select,
                 probe: &spec.args.probe,
@@ -305,7 +311,7 @@ where
 impl<I: Instruments, O, S, W, R> SelectionPathsServicePort
     for SelectionPathsService<'_, I, O, S, W, R>
 where
-    O: EvaluationBindingServicePort + BandWorkerServicePort + GroupWorkerServicePort,
+    O: EvaluationBindingServicePort + SelectionWorkerServicePort + GroupWorkerServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
@@ -356,17 +362,15 @@ where
                     [left, right] => Some([left, right]),
                     _ => None,
                 };
-                let outcome = self
-                    .owner
-                    .band(pair, ctx, eval, |pair, eval_fn| {
+                let compiler = flat_compiler::new(self.kit, &columns);
+                let paths =
+                    band_paths::new(self.kit, pair, ctx, &compiler, eval, |pair, eval_fn| {
                         if width == 0 {
                             writer.row(&[]);
                             return Ok(());
                         }
-                        let projs = projections.get_or_insert_with(|| {
-                            flat_compiler::new(self.kit, &columns)
-                                .compile_projections(&select.values)
-                        });
+                        let projs = projections
+                            .get_or_insert_with(|| compiler.compile_projections(&select.values));
                         if fields.is_empty() {
                             let out = writer.projection();
                             fields.extend(
@@ -379,11 +383,14 @@ where
                             field.push(word);
                         }
                         Ok(())
-                    })
-                    .run_pair(BandRequest {
-                        select,
-                        probe: &spec.args.probe,
                     });
+                let binding = self.owner.selection().bands();
+                let outcome =
+                    <PairPolicy<O> as BandBindingServicePort>::Pair::from((binding, paths))
+                        .run_pair(BandRequest {
+                            select,
+                            probe: &spec.args.probe,
+                        });
                 if !fields.is_empty() {
                     let out = writer.projection();
                     for mut field in fields {

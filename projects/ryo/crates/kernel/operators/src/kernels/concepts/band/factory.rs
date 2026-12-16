@@ -1,14 +1,12 @@
-//! Bind the selected strategy to one set of opened paths.
+//! Configure band dispatch.
 use super::service::BandService;
-use crate::kernels::concepts::band::interface::BandServicePort;
-use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
+use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use instrumentation::Instruments;
 
-/// Use the binding recorder throughout the request.
-pub(crate) fn new<'scan, I, P>(kit: &'scan I, paths: P) -> impl BandServicePort + 'scan
+/// Install sorted-band dispatch and the worker's observer.
+pub fn new<I>(kit: I) -> impl BandBindingServicePort<Kit = I> + Clone + Send + Sync
 where
     I: Instruments,
-    P: BandPathsServicePort + 'scan,
 {
-    BandService::new(kit, paths)
+    BandService::new(kit)
 }

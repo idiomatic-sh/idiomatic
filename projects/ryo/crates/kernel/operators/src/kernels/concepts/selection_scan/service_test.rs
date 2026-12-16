@@ -174,7 +174,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let binding = crate::kernels::concepts::selection_scan::factory::new(
         kit.clone(),
-        crate::kernels::concepts::band_binding::factory::new(Off),
+        crate::kernels::concepts::band::factory::new(Off),
     );
     let good_state = &mut good.worker.frame_mut().scratch;
     let bad_state = &mut bad.worker.frame_mut().scratch;

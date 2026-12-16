@@ -965,6 +965,18 @@ physical_operation!(
     "ryo_operators::kernels::concepts::axis::service::run_filled"
 );
 physical_operation!(
+    SortedBand,
+    BandReplay,
+    "kernel.sorted-band",
+    "ryo_operators::kernels::concepts::band_paths::service::sorted"
+);
+physical_operation!(
+    PushedPair,
+    SelectReplay,
+    "kernel.pushed-pair",
+    "ryo_operators::kernels::concepts::band_paths::service::pushed"
+);
+physical_operation!(
     Pair,
     BandReplay,
     "kernel.run-pair",

@@ -20,7 +20,6 @@ use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServ
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::interface::CompareServicePort;
-use crate::compare::schema::ScalarCell;
 use crate::compare::types::FunctionItems;
 use crate::compare::types::PredicateOutcome;
 use crate::compare::types::Scalar;
@@ -30,10 +29,7 @@ use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::axis::interface::AxisServicePort;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_binding::schema::AxisRows;
-use crate::kernels::concepts::band::interface::BandServicePort;
-use crate::kernels::concepts::band::schema::{PairContext, PairPhase};
-use crate::kernels::concepts::band_binding::interface::BandBindingServicePort as _;
-use crate::kernels::concepts::band_worker::interface::BandWorkerServicePort;
+use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
 use crate::kernels::concepts::execute::schema::{
@@ -62,7 +58,6 @@ use crate::run::types::Publication;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::NodeAddress;
 use instrumentation::MeasurementCount;
-use ryo_table::table::types::RowNumber;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -479,35 +474,6 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
         self.policies.scans().sets().bind_sets(frame)
     }
 }
-impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
-    BandWorkerServicePort for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
-where
-    Self: ObservationServicePort,
-{
-    fn band<'scan, 'cols, S, E, F>(
-        &'scan self,
-        inputs: Option<[&'scan S; 2]>,
-        ctx: PairContext<'scan, S::Cursor<'cols>>,
-        eval: E,
-        emit: F,
-    ) -> impl BandServicePort + 'scan
-    where
-        'cols: 'scan,
-        S: TableRead + 'cols,
-        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
-        F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
-    {
-        let paths = crate::kernels::concepts::band_paths::factory::new(
-            self.operation_observer(),
-            inputs,
-            ctx,
-            eval,
-            emit,
-        );
-        self.policies.scans().selection().bands().bind(paths)
-    }
-}
-
 impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
     SelectionWorkerServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>

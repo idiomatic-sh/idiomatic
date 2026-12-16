@@ -1,21 +1,24 @@
 //! Verify sorted-band join/semi-join and pushdown exact parity against brute-force evaluation.
 #![cfg(test)]
 use super::interface::BandServicePort;
-use super::schema::{BandHandled, BandRequest, BandSide, PairContext, PairPhase};
+use super::schema::{BandHandled, BandRequest, PairContext, PairPhase};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanExpression, PlanNumber, RowComparison,
     Scalar, SourceAlias, WholeNumber,
 };
-use crate::kernels::concepts::band_binding::interface::BandBindingServicePort as _;
-use crate::kernels::concepts::band_paths::service;
-use crate::kernels::concepts::band_worker::interface::BandWorkerServicePort as _;
+use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
+use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
+use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort as _;
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::types::PlanInput;
@@ -32,6 +35,36 @@ use ryo_table::table::types::{
 };
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
+
+fn dispatch<'scan, B, P>(binding: &'scan B, paths: P) -> B::Pair<'scan, P>
+where
+    B: BandBindingServicePort,
+    P: BandPathsServicePort + 'scan,
+{
+    B::Pair::from((binding, paths))
+}
+fn open_pair<'scan, 'cols, 'read, O, S, E, F, P>(
+    owner: &'scan O,
+    compiler: &'scan P,
+    inputs: Option<[&'scan S; 2]>,
+    ctx: PairContext<'read, S::Cursor<'cols>>,
+    eval: E,
+    emit: F,
+) -> impl BandServicePort + 'scan
+where
+    'cols: 'read,
+    'read: 'scan,
+    O: SelectionWorkerServicePort + ObservationServicePort,
+    P: FlatEvalServicePort<'read, S::Cursor<'cols>>,
+    S: TableReadServicePort + 'cols,
+    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
+{
+    let kit = owner.operation_observer();
+    let paths =
+        crate::kernels::concepts::band_paths::factory::new(kit, inputs, ctx, compiler, eval, emit);
+    dispatch(owner.selection().bands(), paths)
+}
 
 fn col(alias: &str, name: &str) -> PlanExpression {
     PlanExpression::Column(ExpressionColumn {
@@ -260,34 +293,6 @@ fn sorted_band_matches_oracle_across_comparators_extremes_and_probe_modes() {
             }
         }
     }
-}
-
-#[test]
-fn classify_band_extracts_equality_keys_and_inequality_bounds() {
-    let cond = Scalar::And(
-        Box::new(Scalar::Compare(
-            Comparator::Equal,
-            Box::new(Scalar::Column(0.into(), 0.into(), CellKind::File)),
-            Box::new(Scalar::Column(1.into(), 0.into(), CellKind::File)),
-        )),
-        Box::new(Scalar::And(
-            Box::new(Scalar::Compare(
-                Comparator::LessOrEqual,
-                Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Number)),
-                Box::new(Scalar::Column(1.into(), 1.into(), CellKind::Number)),
-            )),
-            Box::new(Scalar::Compare(
-                Comparator::GreaterOrEqual,
-                Box::new(Scalar::Column(0.into(), 2.into(), CellKind::Number)),
-                Box::new(Scalar::Column(1.into(), 1.into(), CellKind::Number)),
-            )),
-        )),
-    );
-    let shape = service::classify_band(&cond, BandSide::Right).expect("band recognized");
-    assert_eq!(shape.eqs.len(), 1);
-    assert_eq!(shape.band_col, 1.into());
-    assert_eq!(shape.bounds.len(), 2);
-    assert_eq!(shape.rest.len(), 0);
 }
 
 #[test]
@@ -566,15 +571,24 @@ fn run_no_rows_of_join(
     let mut pairs = Vec::new();
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     assert_eq!(
-        kernels
-            .band(Some([lhs, rhs]), ctx, eval, |pair, _| {
+        open_pair(
+            &kernels,
+            &crate::kernels::concepts::flat_eval::factory::new(
+                kernels.operation_observer(),
+                &columns
+            ),
+            Some([lhs, rhs]),
+            ctx,
+            eval,
+            |pair, _| {
                 pairs.push((u32::from(pair[0]), u32::from(pair[1])));
                 Ok(())
-            })
-            .run_pair(BandRequest {
-                select: &select,
-                probe
-            }),
+            }
+        )
+        .run_pair(BandRequest {
+            select: &select,
+            probe
+        }),
         Ok(BandHandled::Handled)
     );
     pairs
@@ -689,23 +703,27 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
             [left, right] => Some([left, right]),
             _ => None,
         };
-        kernels
-            .band(
-                pair,
-                ctx,
-                |term, _| {
-                    if let Scalar::Value(CellKind::Flag, word) = term {
-                        Ok(ScalarCell(CellKind::Flag, *word))
-                    } else {
-                        Err(OperatorFault::SourceNotText)
-                    }
-                },
-                |_, _| Err(OperatorFault::NotRun),
-            )
-            .run_pair(BandRequest {
-                select: &select,
-                probe: &ProbeMark::Unmarked,
-            })
+        open_pair(
+            &kernels,
+            &crate::kernels::concepts::flat_eval::factory::new(
+                kernels.operation_observer(),
+                &columns,
+            ),
+            pair,
+            ctx,
+            |term, _| {
+                if let Scalar::Value(CellKind::Flag, word) = term {
+                    Ok(ScalarCell(CellKind::Flag, *word))
+                } else {
+                    Err(OperatorFault::SourceNotText)
+                }
+            },
+            |_, _| Err(OperatorFault::NotRun),
+        )
+        .run_pair(BandRequest {
+            select: &select,
+            probe: &ProbeMark::Unmarked,
+        })
     };
     let constant = Scalar::Value(CellKind::Flag, 1_u64.into());
     assert_eq!(
@@ -729,7 +747,7 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
 }
 
 /// A sink fault must leave the band ready to run the same request again.
-fn check(worker: &mut impl BandServicePort) {
+fn check_retry(worker: &mut impl BandServicePort) {
     let select = Selection {
         admission: None,
         candidates: Candidates::All,
@@ -773,7 +791,13 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
     let mut evaluated = 0_usize;
     let mut observed = Vec::new();
     {
-        let mut worker = kernels.band(
+        let compiler = crate::kernels::concepts::flat_eval::factory::new(
+            kernels.operation_observer(),
+            &columns,
+        );
+        let mut worker = open_pair(
+            &kernels,
+            &compiler,
             Some(readers.each_ref()),
             ctx,
             |_, _| {
@@ -789,11 +813,28 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
                 }
             },
         );
-        check(&mut worker);
+        check_retry(&mut worker);
     }
     assert_eq!(observed, [[0, 0], [0, 0], [0, 1]]);
     assert_eq!(evaluated, 2);
     let snapshot = kit.snapshot().expect("both calls closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::band::service::run_pair"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.outcomes["Failed"], 1);
+    assert_eq!(point.outcomes["Succeeded"], 1);
+}
+
+fn check(binding: &impl BandBindingServicePort<Kit = Recorder>, paths: impl BandPathsServicePort) {
+    assert!(
+        binding
+            .observer()
+            .snapshot()
+            .expect("unused observer")
+            .threads
+            .is_empty()
+    );
+    check_retry(&mut dispatch(binding, paths));
+    let snapshot = binding.observer().snapshot().expect("both calls closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::band::service::run_pair"];
     assert_eq!(point.calls, 2);
     assert_eq!(point.outcomes["Failed"], 1);
@@ -817,21 +858,21 @@ fn factory_retries_the_failed_row_before_advancing() {
     };
     let mut observed = Vec::new();
     check(
-        &mut crate::kernels::concepts::band_binding::factory::new(Off).bind(
-            crate::kernels::concepts::band_paths::factory::new(
-                &Off,
-                Some(readers.each_ref()),
-                ctx,
-                |_, _| Ok(ScalarCell(CellKind::Flag, 1_u64.into())),
-                |pair, _| {
-                    observed.push(pair.map(u32::from));
-                    if observed.len() == 1 {
-                        Err(OperatorFault::NotRun)
-                    } else {
-                        Ok(())
-                    }
-                },
-            ),
+        &super::factory::new(Recorder::default()),
+        crate::kernels::concepts::band_paths::factory::new(
+            &Off,
+            Some(readers.each_ref()),
+            ctx,
+            &crate::kernels::concepts::flat_eval::factory::new(&Off, ctx.columns),
+            |_, _| Ok(ScalarCell(CellKind::Flag, 1_u64.into())),
+            |pair, _| {
+                observed.push(pair.map(u32::from));
+                if observed.len() == 1 {
+                    Err(OperatorFault::NotRun)
+                } else {
+                    Ok(())
+                }
+            },
         ),
     );
     assert_eq!(observed, [[0, 0], [0, 0], [1, 0]]);

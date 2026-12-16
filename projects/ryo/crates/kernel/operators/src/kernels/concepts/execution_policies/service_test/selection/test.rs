@@ -10,7 +10,7 @@ use crate::kernels::concepts::selection_paths::service::SelectionPathsService;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
-use crate::kernels::concepts::{axis, band_binding, select, select_uniqueness, selection_scan};
+use crate::kernels::concepts::{axis, band, select, select_uniqueness, selection_scan};
 use crate::kernels::schema::SelectScratch;
 use crate::kernels::service::KernelsService;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
@@ -33,11 +33,19 @@ use std::sync::atomic::Ordering;
 struct RejectPair;
 
 impl BandBindingServicePort for RejectPair {
-    fn bind<'scan, P>(&'scan self, _paths: P) -> impl BandServicePort + 'scan
+    type Kit = Off;
+    fn observer(&self) -> &Off {
+        &Off
+    }
+    type Pair<'scan, P>
+        = &'scan RejectPair
     where
-        P: BandPathsServicePort + 'scan,
-    {
-        self
+        P: BandPathsServicePort + 'scan;
+}
+
+impl<'a, P> From<(&'a RejectPair, P)> for &'a RejectPair {
+    fn from((binding, _): (&'a RejectPair, P)) -> Self {
+        binding
     }
 }
 
@@ -86,11 +94,7 @@ impl<'scan, P: SelectionPathsServicePort> SelectionScanServicePort<'scan>
 
 #[test]
 fn selection_and_nested_pair_strategy_can_be_replaced_independently() {
-    let normal = product(selection_scan::factory::new(
-        Off,
-        band_binding::factory::new(Off),
-    ))
-    .unwrap();
+    let normal = product(selection_scan::factory::new(Off, band::factory::new(Off))).unwrap();
     assert_eq!(normal, [[5, 9], [5, 3], [2, 9], [2, 3]]);
     let rejected = product(selection_scan::factory::new(Off, RejectPair));
     assert_eq!(rejected, Err(OperatorFault::WrongBinding));

@@ -16,11 +16,13 @@ roles = ["expected"]
 sha256 = "daf32b8a3e2536cd6184820158d075ad1d85950e8801d4f1b571268747a8c549"
 
 [components]
+"kernel.pushed-pair" = "src/kernels/concepts/band_paths/service.rs"
 "kernel.open-candidates" = "src/operator_catalog/concepts/candidate_cursor/service.rs"
 "prepare.partitions" = "src/prepare/concepts/subgraph/service.rs"
 "prepare.stop-metadata" = "src/prepare/concepts/stop_meta/service.rs"
 
 [operations]
+"kernel.pushed-pair" = 1
 "kernel.open-candidates" = 1
 "prepare.partitions" = 1
 "prepare.stop-metadata" = 1
@@ -171,7 +173,15 @@ point = "ryo_operators::operator_catalog::concepts::candidate_cursor::service::o
 calls = 1
 counts = {}
 
+[[points]]
+operation = "kernel.pushed-pair"
+point = "ryo_operators::kernels::concepts::band_paths::service::pushed"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
+"kernel.pushed-pair" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.open-candidates" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "prepare.partitions" = ["partition-entries", "stop-dependencies", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "prepare.stop-metadata" = ["partition-entries", "stop-dependencies", "logical-row-count", "ordered-output-names", "ordered-cell-words"]

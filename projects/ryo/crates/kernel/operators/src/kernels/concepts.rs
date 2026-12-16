@@ -9,7 +9,6 @@ pub mod band;
 pub mod band_binding;
 /// Available algorithms over one pair of readers.
 pub mod band_paths;
-pub(crate) mod band_worker;
 pub(crate) mod base_kernel;
 pub(crate) mod binding;
 pub(crate) mod capture_kernel;

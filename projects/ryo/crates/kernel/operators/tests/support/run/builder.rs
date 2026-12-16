@@ -128,7 +128,7 @@ pub(crate) fn execution(
             ),
             ops::kernels::concepts::selection_scan::factory::new(
                 kit.clone(),
-                ops::kernels::concepts::band_binding::factory::new(kit),
+                ops::kernels::concepts::band::factory::new(kit),
             ),
         ),
         writers,
