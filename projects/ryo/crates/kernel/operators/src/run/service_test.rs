@@ -4,6 +4,7 @@ use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::types::OperatorName;
+use crate::prefix::interface::{PrefixSelectionServicePort as _, PrefixServicePort as _};
 use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::interface::RunServicePort;
@@ -22,7 +23,7 @@ use crate::{
     prepare::types::PlanInput, run::types::NodeRows,
 };
 use instrumentation::Off;
-use instrumentation::recording::Recorder;
+use instrumentation::recording::{Recorder, Snapshot};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
@@ -35,6 +36,7 @@ use ryo_table::table::types::{
     AnswerLocation, CellKind, CellWord, Count, PackedColumn, PopulationEquality, ShapeColumn,
     WordRenumbering,
 };
+use ryo_tree::tree_read::types::Presence;
 
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
@@ -72,6 +74,16 @@ pub(crate) mod test_tables;
 #[cfg(test)]
 #[path = "../../tests/support/run/builder.rs"]
 pub(crate) mod test_worker;
+
+/// Compare a borrowed recorder with all completed calls, including attribution.
+#[derive(Debug)]
+pub(in crate::run) struct Recording(pub(in crate::run) Snapshot);
+
+impl PartialEq<Recording> for Recorder {
+    fn eq(&self, other: &Recording) -> bool {
+        self.snapshot().as_ref() == Ok(&other.0)
+    }
+}
 
 /// Project a second node from the first over the given source rows.
 fn projections(
@@ -788,7 +800,7 @@ fn executes_only_the_requested_operation_in_the_requested_frame() {
         builder::prefix(Off, &tree),
         &Off,
     );
-    check_run(&mut super::factory::new(
+    check(&mut super::factory::new(
         crate::run_driver::factory::new(
             kernels,
             stops,
@@ -800,7 +812,7 @@ fn executes_only_the_requested_operation_in_the_requested_frame() {
     ));
 }
 
-fn check_run(service: &mut impl RunServicePort<Store>) {
+fn check(service: &mut impl RunServicePort<Store>) {
     let mut project = test_operations::workload(OperatorName::Project, 2, Off).unwrap();
     assert_eq!(
         file_run::new(service, &mut project.input, &mut project.context).as_of_excluding(
@@ -815,13 +827,35 @@ fn check_run(service: &mut impl RunServicePort<Store>) {
             .run(&project.plan, u32::MAX.into()),
         Err(OperatorFault::NotRun)
     );
-    assert_eq!(u64::from(service.counts().step_runs), 0);
+    assert_eq!(
+        service.prefix().has_matchers(&project.plan),
+        Presence::Absent
+    );
+    assert_eq!(
+        service.prefix().compiled_matcher_count(&project.plan),
+        0_usize.into()
+    );
+    assert_eq!(service.counts().step_runs, 0_u64.into());
+    let scratch = service.frame_mut().scratch.prefix.get_or_insert_default();
+    let before = scratch.active_epoch;
+    service.selection().begin_active_selection();
+    assert_ne!(
+        service
+            .frame()
+            .scratch
+            .prefix
+            .as_ref()
+            .unwrap()
+            .active_epoch,
+        before
+    );
     assert_eq!(
         file_run::new(service, &mut project.input, &mut project.context)
             .run(&project.plan, project.node),
         Ok(())
     );
-    assert_eq!(u64::from(service.counts().step_runs), 1);
+    assert_eq!(service.counts().step_runs, 1_u64.into());
+    assert_eq!(service.counts().nodes_made, 1_u64.into());
     service.request_ended();
     let mut ordered = test_operations::workload(OperatorName::AsOf, 3, Off).unwrap();
     assert_eq!(

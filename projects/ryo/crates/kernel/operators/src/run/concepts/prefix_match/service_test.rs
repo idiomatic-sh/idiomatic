@@ -1,7 +1,7 @@
 //! Unit proofs for `run::concepts::prefix_match::service` span/text resolution and condition eval.
 #![cfg(test)]
 use super::interface::PrefixMatchServicePort;
-use super::types::{AnchorChoice, ChildCountOutcome, GuardEvalCtx};
+use super::types::{AnchorChoice, AnchorSource, ChildCountOutcome, GuardEvalCtx};
 use super::types::{ConditionInput, SpanBytes};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::types::OpenFileBytes;
@@ -19,7 +19,7 @@ use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::types::PrefixPassInput;
 use crate::run::types::TextCarriage;
 use instrumentation::Off;
-use ryo_table::table::types::Position;
+use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
@@ -127,7 +127,24 @@ fn checks_the_same_token_through_the_worker_lookup_and_pattern_guards() {
     );
 }
 
+/// Register, posting count and whether candidates come from the kind index.
+#[derive(Debug, PartialEq, Eq)]
+struct AnchorSummary(PrefixReg, Count, bool);
+impl From<&AnchorChoice<'_>> for AnchorSummary {
+    fn from(choice: &AnchorChoice<'_>) -> Self {
+        Self(
+            choice.plan.anchor,
+            choice.count,
+            matches!(choice.source, AnchorSource::KindCodes),
+        )
+    }
+}
+
 fn check(service: &impl PrefixMatchServicePort, tree: &FileColumns) {
+    assert_eq!(
+        service.reader().presence_of(tree, 7.into()),
+        Presence::Absent
+    );
     let source = OpenFileBytes::from(b"abc".as_slice());
     let short = OpenFileBytes::from(b"ab".as_slice());
     let carriage = [TextCarriage::Omitted, TextCarriage::Carries];
@@ -206,26 +223,24 @@ fn check(service: &impl PrefixMatchServicePort, tree: &FileColumns) {
         EvalOutcome::Match
     );
     let pattern = child_pattern(child);
-    assert!(matches!(
-        service.select_rarest_anchor(&pattern, &[], PrefixEpoch(1), Presence::Present, &[]),
+    assert_eq!(
+        service
+            .select_rarest_anchor(&pattern, &[], PrefixEpoch(1), Presence::Present, &[])
+            .map(|choice| AnchorSummary::from(&choice)),
         Err(OperatorFault::WrongBinding)
-    ));
-    assert!(matches!(
-        service.select_rarest_anchor(
-            &pattern,
-            &[],
-            PrefixEpoch(1),
-            Presence::Present,
-            &[1.into()]
-        ),
-        Ok(AnchorChoice {
-            plan: AnchorPlan {
-                anchor: PrefixReg(0),
-                ..
-            },
-            ..
-        })
-    ));
+    );
+    assert_eq!(
+        service
+            .select_rarest_anchor(
+                &pattern,
+                &[],
+                PrefixEpoch(1),
+                Presence::Present,
+                &[1.into()]
+            )
+            .map(|choice| AnchorSummary::from(&choice)),
+        Ok(AnchorSummary(PrefixReg(0), 1.into(), true))
+    );
 }
 
 fn child_pattern(child: NodeCheck) -> TreePattern {

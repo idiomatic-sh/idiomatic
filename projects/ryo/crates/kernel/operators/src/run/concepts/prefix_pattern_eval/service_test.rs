@@ -177,7 +177,8 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
     );
     let recording = kit.snapshot().unwrap();
     let entry = &recording.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_pattern_eval::service::eval_pending_matcher"];
-    assert_eq!(entry.calls, 3);
+    assert_eq!(entry.calls, 4);
+    assert_eq!(entry.outcomes["Failed"], 1);
     assert_eq!(entry.counts["positions_out"], 2);
 }
 
@@ -188,9 +189,32 @@ fn check(
     scratch: &mut PrefixScratch,
 ) {
     let mut state = PatternState::from(&mut *scratch);
+    let drained = Vec::<PrefixMatcherId>::new();
+    assert_ne!(state.pattern_active, &drained);
     owner.prescreen_pattern_matchers(program, input, 3.into(), Presence::Absent, &mut state);
+    assert_eq!(state.pattern_active, &drained);
     assert_eq!(state.states[0].status, MatcherEvalStatus::PendingOwn);
-    assert_eq!(state.pattern_active.as_slice(), []);
+    let mut malformed = SyntaxPrefixProgram {
+        fingerprint: PrefixFingerprint(100),
+        matchers: program.matchers.clone(),
+        ..SyntaxPrefixProgram::default()
+    };
+    let MatcherPlan::TreePattern(pattern) = &mut malformed.matchers[0].plan else {
+        panic!("expected the parent-child pattern");
+    };
+    pattern.anchors = Box::new([]);
+    assert_eq!(
+        owner.eval_pending_matcher(
+            &malformed,
+            PrefixMatcherId(0),
+            input,
+            AnchorBudget::Unbounded,
+            &mut state
+        ),
+        Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(state.states[0].status, MatcherEvalStatus::PendingOwn);
+    assert_eq!(state.hit_positions.as_slice(), []);
     assert_eq!(
         owner.eval_pending_matcher(
             program,
@@ -285,7 +309,7 @@ fn fused_anchor_uses_only_hits_from_the_current_epoch_and_extent() {
     assert_eq!(choose(PrefixEpoch(4), Presence::Present), PrefixReg(1));
 }
 
-fn invalid_anchor_plan() -> MatcherPlan {
+pub(in crate::run::concepts) fn invalid_anchor_plan() -> MatcherPlan {
     let mut malformed = build_parent_child_pattern();
     malformed.anchors[0].anchor = PrefixReg(9);
     MatcherPlan::TreePattern(Box::new(malformed))

@@ -8,11 +8,12 @@ use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
 use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort;
-use crate::run::types::{WorkerStorage, WriterSlot};
+use crate::run::types::{NodeTable, PreparedShapeId, TableHandle, WorkerStorage, WriterSlot};
 use crate::test_dispatch;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::{operator_catalog::errors::OperatorFault, run::types::FileBuffers};
 use instrumentation::Off;
+use std::sync::Arc;
 
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
@@ -223,9 +224,10 @@ fn check_store(
         Err(OperatorFault::NotRun)
     );
     let slot = store.ensure_output_slot(scratch, WriterSlot::Output(node), &shape);
+    assert_eq!(slot, PreparedShapeId(0));
     assert_eq!(
-        slot,
-        store.ensure_output_slot(scratch, WriterSlot::Source, &shape)
+        store.ensure_output_slot(scratch, WriterSlot::Source, &shape),
+        PreparedShapeId(0)
     );
     assert_eq!(
         store.prepared_shape(scratch, node).unwrap().as_ref(),
@@ -278,14 +280,28 @@ fn check_store(
     );
     let mut retry = store.writer(scratch, node, 1.into()).unwrap();
     TableWriteServicePort::row(&mut retry, &[17.into()]);
-    assert_eq!(
-        store.finish_output(retry, Ok(())).unwrap().rows_as_words(),
-        [[17]]
-    );
+    let completed = store.finish_output(retry, Ok(())).unwrap();
+    let NodeTable::Materialized(TableHandle::Owned(published)) =
+        store.publish_output(Some(completed))
+    else {
+        panic!("the retry must publish an owned table");
+    };
+    assert_eq!(published.rows_as_words(), [[17]]);
     let temp = store
         .temporary_writer(scratch, WriterSlot::Source, &shape, 0.into())
         .unwrap();
-    assert_eq!(usize::from(temp.finish().rows()), 0);
+    let unused = temp.finish();
+    let address = Arc::as_ptr(unused.as_ref()).addr();
+    let _prior = PORTS.replace(Some(Vec::new()));
+    assert!(matches!(
+        store.publish_output(Some(unused)),
+        NodeTable::Empty
+    ));
+    assert!(matches!(store.publish_output(None), NodeTable::Empty));
+    assert_eq!(
+        PORTS.take().unwrap(),
+        [PortCall::Read(address), PortCall::Release(address)]
+    );
     let empty = store.empty_source(scratch, node, &shape).unwrap();
     assert_eq!(usize::from(empty.rows()), 0);
     assert_eq!(scratch.temporaries.len(), 1);

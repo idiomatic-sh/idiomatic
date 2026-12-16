@@ -6,6 +6,8 @@ use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::{
     DistinctRows, GroupHash, GroupIndex, Groups, Occurrence,
 };
+use crate::run::service_test::Recording;
+use instrumentation::recording::Snapshot;
 use ryo_table::table::schema::ColumnNumber;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -87,24 +89,18 @@ fn single_column_distinct_bijection_distinguishes_upper_32_bits() {
 fn encounter_order_and_collisions_preserve_the_original_row() {
     let kit = Recorder::default();
     let service = super::factory::new(kit.clone());
-    check_observer(&service);
     check(&service);
     let snapshot = kit.snapshot().expect("group observer closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::row_groups::service::first_rows"];
     assert_eq!(point.calls, 2);
+    assert_eq!(point.counts["rows_out"], 3);
 }
 
-fn check_observer(service: &impl ObservationServicePort<Kit = Recorder>) {
-    assert!(
-        service
-            .operation_observer()
-            .snapshot()
-            .unwrap()
-            .threads
-            .is_empty()
+fn check(service: &impl RowGroupsServicePort<Kit = Recorder>) {
+    assert_eq!(
+        service.operation_observer(),
+        &Recording(Snapshot::default())
     );
-}
-fn check(service: &impl RowGroupsServicePort) {
     let words = [
         CellWord::from(0_u64),
         CellWord::from(1_u64),
@@ -173,6 +169,12 @@ fn check(service: &impl RowGroupsServicePort) {
         projected.first_rows(&mut keys, [zero, two].into_iter(), &mut output),
         [zero]
     );
+    let recording = service
+        .operation_observer()
+        .snapshot()
+        .expect("both projections finished");
+    let point = &recording.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::row_groups::service::first_rows"];
+    assert_eq!(point.counts["rows_out"], 3);
 }
 
 /// Use the selected rows unchanged or deliberately limit projection at the sink.

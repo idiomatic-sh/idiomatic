@@ -120,11 +120,39 @@ where
         Ok(())
     );
     assert_eq!(scratch.states[2].status, MatcherEvalStatus::EmptyOwn);
+    // A malformed pending branch cannot settle the union or discard the other branch.
+    let mut malformed = alternatives();
+    malformed.fingerprint = PrefixFingerprint(2);
+    malformed.matchers[1].plan =
+        crate::run::concepts::prefix_pattern_eval::service_test::invalid_anchor_plan();
+    scratch.states[1].status = MatcherEvalStatus::PendingOwn;
+    scratch.states[2].status = MatcherEvalStatus::PendingOwn;
+    assert_eq!(
+        service.eval_pending_union(
+            &malformed,
+            PrefixMatcherId(2),
+            &input,
+            1.into(),
+            &mut PatternState::from(&mut scratch)
+        ),
+        Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(scratch.states[0].status, MatcherEvalStatus::EmptyOwn);
+    assert_eq!(scratch.states[1].status, MatcherEvalStatus::PendingOwn);
+    assert_eq!(scratch.states[2].status, MatcherEvalStatus::PendingOwn);
     scratch.states[1].status = MatcherEvalStatus::Fallback;
     scratch.states[2].status = MatcherEvalStatus::PendingOwn;
     scratch.union_active.push(PrefixMatcherId(2));
     service.prescreen_union_matchers(&program, UnionState::from(&mut scratch));
     assert_eq!(scratch.states[2].status, MatcherEvalStatus::Fallback);
+    check_materialization(service, union, &input);
+}
+
+fn check_materialization(
+    service: &impl PrefixUnionServicePort,
+    union: &PrefixMatcher,
+    input: &PrefixPassInput<'_>,
+) {
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),

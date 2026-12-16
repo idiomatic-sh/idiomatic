@@ -7,15 +7,7 @@ use crate::test_tables::Store;
 use instrumentation::recording::{PointSnapshot, Recorder, Snapshot, ThreadSnapshot};
 use std::collections::{BTreeMap, HashMap};
 
-/// Compare a borrowed recorder with all completed calls, including attribution.
-#[derive(Debug)]
-struct Recording(Snapshot);
-
-impl PartialEq<Recording> for Recorder {
-    fn eq(&self, other: &Recording) -> bool {
-        self.snapshot().as_ref() == Ok(&other.0)
-    }
-}
+use crate::run::service_test::Recording;
 
 #[test]
 fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {

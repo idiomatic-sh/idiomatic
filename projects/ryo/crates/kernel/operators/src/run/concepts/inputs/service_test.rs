@@ -10,6 +10,7 @@ use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
 use crate::run::concepts::inputs::schema::RelationSource;
 use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::interface::RunServicePort as _;
+use crate::run::service_test::Recording;
 use crate::run::types::RunPhase;
 use crate::test_tables::Store;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -19,6 +20,7 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use instrumentation::recording::Snapshot;
 use std::cell::OnceCell;
 
 #[test]
@@ -77,8 +79,9 @@ fn resolve_input_counts_only_open_readers_and_reports_rejected_acquisitions() {
 
 fn check<W>(service: &W)
 where
-    W: InputsServicePort,
+    W: InputsServicePort<Kit = Recorder>,
 {
+    assert_eq!(service.observer(), &Recording(Snapshot::default()));
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     work.plan.0.nodes.last_mut().unwrap().producers[0] = Producer::Supplied(0.into());
     let (driver, buffers) = work.worker.split_frame();
@@ -122,6 +125,13 @@ where
             .err(),
         Some(OperatorFault::Withheld(0.into()))
     );
+    let recording = service
+        .observer()
+        .snapshot()
+        .expect("all reader loans returned");
+    let point = &recording.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::inputs::service::resolve_input"];
+    assert_eq!(point.calls, 5);
+    assert_eq!(point.outcomes["Failed"], 4);
     assert!(fresh.get().is_none());
     assert_eq!(u64::from(run.rows_in), 2);
 }

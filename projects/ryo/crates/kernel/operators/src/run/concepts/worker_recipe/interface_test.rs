@@ -22,12 +22,14 @@ fn a_shared_recipe_survives_worker_local_storage_and_prepares_one_shape() {
             &mut work.context.dictionary,
         )
         .unwrap();
-    let node = &work.plan.as_ref()[work.node];
-    let shared = node.binding.as_ref().expect("graph binding");
+    let node = work.plan.0.nodes.last_mut().unwrap();
+    let shared = node.binding.take().expect("graph binding");
     let FileBuffers {
         mut store,
         mut scratch,
     } = FileBuffers::from(Store::<false>::default());
+    assert!(store.cached_recipe(&mut scratch, work.node, node).is_none());
+    assert_eq!(scratch.prepared_shapes.as_slice(), []);
     let local = store
         .store_recipe(&mut scratch, work.node, node, step)
         .unwrap();
@@ -37,8 +39,11 @@ fn a_shared_recipe_survives_worker_local_storage_and_prepares_one_shape() {
             .as_ref()
             .unwrap()
     ));
+    let worker_cached = store.cached_recipe(&mut scratch, work.node, node).unwrap();
+    assert!(Arc::ptr_eq(&local, &worker_cached));
+    node.binding = Some(Arc::clone(&shared));
     let cached = store.cached_recipe(&mut scratch, work.node, node).unwrap();
-    assert!(Arc::ptr_eq(shared, &cached));
+    assert!(Arc::ptr_eq(&shared, &cached));
     assert_eq!(
         scratch.prepared_shapes.as_slice(),
         std::slice::from_ref(&node.shape)
@@ -55,6 +60,8 @@ fn releasing_temporaries_preserves_tables_below_the_mark() {
     scratch
         .temporaries
         .push(TestTable::from_rows(&shape, &[&[3]]));
+    assert_eq!(store.output_rows(&NodeTable::Absent), 0_usize.into());
+    assert_eq!(store.output_rows(&NodeTable::Empty), 0_usize.into());
     let result = TestTable::from_rows(&shape, &[&[7], &[8]]);
     scratch.temporaries.push(result.clone());
     assert_eq!(

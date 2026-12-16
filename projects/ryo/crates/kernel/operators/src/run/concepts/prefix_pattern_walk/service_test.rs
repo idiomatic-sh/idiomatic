@@ -322,12 +322,6 @@ fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
 
 #[test]
 fn walk_uses_the_supplied_tree_lookup_for_the_current_extent() {
-    let tree = crate::builder::empty_tree();
-    let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
-    check(&super::factory::new(Off, pass));
-}
-
-fn check(service: &impl PrefixPatternWalkServicePort) {
     let mut tree = crate::builder::empty_tree();
     write_siblings(&mut tree);
     let input = PrefixPassInput {
@@ -349,15 +343,42 @@ fn check(service: &impl PrefixPatternWalkServicePort) {
         has_embedded: Presence::Present,
         file_epoch: PrefixEpoch(2),
     };
+    let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
+    check(&super::factory::new(Off, pass), frame);
+}
+
+fn check(service: &impl PrefixPatternWalkServicePort, frame: PatternEvalCtx<'_>) {
+    let input = frame.input;
     let pattern = token_pattern();
     let token = &pattern.nodes[0];
     let program = token_dispatch();
     let mut cache = PrefixKindDispatch::default();
+    // A different vocabulary must not reuse a compiled token posting.
+    assert_eq!(
+        service
+            .resolve_pattern_dispatch(&program, &[99.into()], &mut cache)
+            .node_codes,
+        Box::from([])
+    );
+    assert_eq!(
+        service
+            .resolve_pattern_dispatch(&program, input.kind_words, &mut cache)
+            .node_codes,
+        Box::from([2.into()])
+    );
     let dispatch = service.resolve_pattern_dispatch(&program, input.kind_words, &mut cache);
     assert!(std::ptr::eq(dispatch, &raw const program.pattern_dispatch));
     let mid = PrefixMatcherId(0);
+    assert_eq!(
+        service.pattern_node_codes(dispatch, mid, PrefixReg(0)),
+        &[2.into()]
+    );
+    assert_eq!(service.pattern_node_codes(dispatch, mid, PrefixReg(1)), &[]);
+    assert_eq!(
+        service.pattern_node_codes(dispatch, PrefixMatcherId(1), PrefixReg(0)),
+        &[]
+    );
     let codes = service.pattern_node_codes(dispatch, mid, PrefixReg(0));
-    assert_eq!(codes, &[2.into()]);
     let [root, left, right, first, last] = [0_u32, 1, 2, 3, 4].map(Position::from);
     assert_eq!(service.visible_positions(&frame, &[first, last]), &[first]);
     assert_eq!(service.count_codes_postings(&frame, codes), 1.into());
