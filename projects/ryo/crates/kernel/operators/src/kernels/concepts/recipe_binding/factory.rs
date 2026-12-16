@@ -24,7 +24,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
 
 /// Bind with the worker's recorder and its original catalog, comparison and projection choices.
-pub fn new<W>(worker: &W) -> impl RecipeBindingServicePort + '_
+pub(crate) fn new<W>(worker: &W) -> impl RecipeBindingServicePort + '_
 where
     W: KernelBindingServicePort
         + ObservationServicePort
