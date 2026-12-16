@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · graph ownership and worker contracts** · 2026-12-16
+
+- Local code at baa44df2a. Preparation owns graph edits. Execution has no mutable view, and only the snapshot owner can issue the validated handoff. After Opus review, three temporary production probes in the execution service at ab2ce48f7 failed to compile with E0616 or E0603. The unmodified control compiled. This closes an access path. No corrupted production output or performance gain was demonstrated.
+- Rendered the subconcept scaffold for selection access, paired columns and node publication. Updated their replay names and the exact ordered point expectation. Added checks for failed reader loans, retained source release on abort, frame reuse, pair input fallback and exact producer errors. Caller migrations stay in their own PRs.
+- Verified locally at baa44df2a. Strict Clippy, docs and Asymptote formatting passed. 1,024 unit tests, 37 behavioral contracts, 21 allocation checks, 6 positive compilation cases and 43 expected compiler failures passed. All 3,820 replay checks passed, including rejection of 255 wrong answers. Verified 155 component and 22 workflow selections independently.
+- Focused TM went from 378 to 364 Operators findings with zero suppressed. Shared contract checks account for 268 of the 364. Full workspace scans went from 6,015 findings at d61c9efa5 (397 Operators) to 5,975 at ab2ce48f7 (370 Operators), with 24 workspace suppressions. The later scan at 8b50f63d0 is pending. Keep workspace and focused results separate.
+- [Previous CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49807412935) failed at 9bc1de0ad in the language interface, including E0220 for R::Row in manifest/service.rs. The new push needs its own CI result. Continue with the remaining worker boundaries and independent contract expectations. No new suppressions.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · shared scalar selection and unary dispatch** · 2026-12-16
 
 - Locally verified 1fabd121e above published 920467f1c, including the preceding checkpoint. The worker supplies scalar selection to both kernels and stops. Unary operations borrow the worker, source and exclusive buffers through the binding. A pointer identity test covers the binding round trip. Separate replacement tests exercise the selected implementation. No caller changes.
