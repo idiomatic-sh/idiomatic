@@ -1,21 +1,31 @@
 //! Retain the caller's symbols and instruments across active table loans.
 use super::interface::UnaryBindingServicePort;
+use super::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
-use crate::kernels::concepts::unary::service::UnaryService;
+use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKernelServicePort as _;
+use crate::kernels::concepts::unary::interface::UnaryServicePort as _;
+use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
+use crate::kernels::concepts::unary_loan::interface::{
+    UnaryInputs, UnaryInputsServicePort, UnaryLoanServicePort,
+};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::RenderSyntaxArguments;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::schema::Shape;
 use ryo_table::table_read::interface::TableReadServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort;
 
 /// Immutable inputs reused by all unary calls.
 #[derive(Clone)]
-pub(super) struct UnaryBindingService<I, W, G, Graph> {
+pub(super) struct Policies<I, W, G, Graph> {
     /// Record operations on the caller's observer.
     instruments: I,
     /// Resolve and intern literals through the selected vocabulary.
@@ -26,35 +36,50 @@ pub(super) struct UnaryBindingService<I, W, G, Graph> {
     graph: Graph,
 }
 
+/// Exclusive inputs held until a dispatch mode is chosen.
+type Scan<'a, Source, File, Writer> = (&'a Source, &'a mut File, &'a mut Writer, UnaryScratch<'a>);
+
+/// Retain the configured policies across scans, then borrow the worker for one dispatch.
+#[derive(Clone)]
+pub(super) struct UnaryBindingService<Owner, Scan = ()> {
+    /// Policies at construction, or the selected worker during execution.
+    owner: Owner,
+    /// One exclusive set of live inputs, present only for an active dispatch.
+    scan: Scan,
+}
+
 impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph>
-    UnaryBindingService<I, W, G, Graph>
+    UnaryBindingService<Policies<I, W, G, Graph>>
 {
     /// Keep the observer and dictionary selected by this worker.
     pub(super) const fn new(instruments: I, words: W, groups: G, graph: Graph) -> Self {
         Self {
-            instruments,
-            words,
-            groups,
-            graph,
+            owner: Policies {
+                instruments,
+                words,
+                groups,
+                graph,
+            },
+            scan: (),
         }
     }
 }
 
 impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph> ObservationServicePort
-    for UnaryBindingService<I, W, G, Graph>
+    for UnaryBindingService<Policies<I, W, G, Graph>>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
-        &self.instruments
+        &self.owner.instruments
     }
 }
 
 impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph> BindingWordsServicePort
-    for UnaryBindingService<I, W, G, Graph>
+    for UnaryBindingService<Policies<I, W, G, Graph>>
 {
     type Words = W;
     fn literals(&self) -> &W {
-        &self.words
+        &self.owner.words
     }
 }
 
@@ -63,15 +88,15 @@ impl<
     W: InternServicePort,
     G: RowGroupsServicePort + ProjectionBindingServicePort,
     Graph: GraphIndexBindingServicePort,
-> UnaryBindingServicePort for UnaryBindingService<I, W, G, Graph>
+> UnaryBindingServicePort for UnaryBindingService<Policies<I, W, G, Graph>>
 {
     type Graph = Graph;
     fn graph_reads(&self) -> &Self::Graph {
-        &self.graph
+        &self.owner.graph
     }
 
     type Dispatch<'scan, Source, File, Writer>
-        = UnaryService<'scan, I, Self, Source, File, Writer>
+        = UnaryBindingService<&'scan Self, Scan<'scan, Source, File, Writer>>
     where
         Self: 'scan,
         Source: TableReadServicePort + 'scan,
@@ -80,13 +105,87 @@ impl<
 }
 
 impl<I: Instruments, W, G: RowGroupsServicePort, Graph> GroupWorkerServicePort
-    for UnaryBindingService<I, W, G, Graph>
+    for UnaryBindingService<Policies<I, W, G, Graph>>
 {
     type Groups = G;
     fn row_groups(&self) -> &Self::Groups {
-        self.instruments.measure_leaf(
+        self.owner.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::row_groups)).into(),
-            || &self.groups,
+            || &self.owner.groups,
         )
+    }
+}
+
+impl<'a, Worker, Source, File, Writer>
+    From<(
+        &'a Worker,
+        &'a Source,
+        &'a mut File,
+        &'a mut Writer,
+        UnaryScratch<'a>,
+    )> for UnaryBindingService<&'a Worker, Scan<'a, Source, File, Writer>>
+{
+    fn from(
+        (owner, source, file, writer, scratch): (
+            &'a Worker,
+            &'a Source,
+            &'a mut File,
+            &'a mut Writer,
+            UnaryScratch<'a>,
+        ),
+    ) -> Self {
+        Self {
+            owner,
+            scan: (source, file, writer, scratch),
+        }
+    }
+}
+
+impl<'a, Worker, Source, File, Writer> UnaryInputsServicePort<'a>
+    for UnaryBindingService<&'a Worker, Scan<'a, Source, File, Writer>>
+where
+    Writer: RowWriteServicePort,
+{
+    type Worker = Worker;
+    type Source = Source;
+    type File = File;
+    type Writer = Writer;
+
+    fn into_inputs(self) -> UnaryInputs<'a, Worker, Source, File, Writer> {
+        let (source, file, writer, scratch) = self.scan;
+        UnaryInputs {
+            owner: self.owner,
+            source,
+            file,
+            writer,
+            scratch,
+        }
+    }
+}
+
+/// Each mode consumes the same worker-selected loan.
+impl<'a, Worker, Source, File, Writer> UnaryDispatchServicePort
+    for UnaryBindingService<&'a Worker, Scan<'a, Source, File, Writer>>
+where
+    Self: UnaryLoanServicePort<'a, Writer = Writer>,
+    Writer: RowWriteServicePort,
+{
+    type Writer = Writer;
+    fn render(self, args: &RenderSyntaxArguments, shape: &Shape) -> Result<(), OperatorFault>
+    where
+        Self::Writer: TableWriteServicePort,
+    {
+        self.open().render_syntax(args, shape)
+    }
+    fn columns(self, step: UnaryStep<'_>, shape: &Shape) -> Result<(), OperatorFault>
+    where
+        Self::Writer: TableWriteServicePort,
+    {
+        self.open()
+            .execute_eager_unary(step.operation, step.recipe.as_ref(), shape)
+    }
+    fn rows(self, step: UnaryStep<'_>, context: &UnaryContext<'_>) -> Result<(), OperatorFault> {
+        self.open()
+            .execute_unary(context, step.operation, step.recipe.as_ref())
     }
 }

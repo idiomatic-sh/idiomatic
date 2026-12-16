@@ -1,6 +1,7 @@
 //! A wrong recipe cannot publish rows or interfere with the next file loan.
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
-use crate::kernels::concepts::unary::factory as unary;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use crate::kernels::types::PreparedStep;
@@ -21,6 +22,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::collections::BTreeMap;
 
@@ -72,7 +74,7 @@ fn rows_columns_and_render_preserve_written_order_and_refuse_incompatible_calls(
         (Trial::Render, &mut rendering),
     ] {
         check(
-            unary::new(
+            dispatch(
                 &owner,
                 &source,
                 &mut file,
@@ -92,6 +94,21 @@ fn rows_columns_and_render_preserve_written_order_and_refuse_incompatible_calls(
     for rejected in [bad_rows, bad_columns, bad_render] {
         assert_eq!(rejected.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     }
+}
+
+fn dispatch<'a, W, S, F>(
+    worker: &'a W,
+    source: &'a S,
+    file: &'a mut F,
+    writer: &'a mut TestWriter,
+    scratch: UnaryScratch<'a>,
+) -> impl UnaryDispatchServicePort<Writer = TestWriter> + 'a
+where
+    W: UnaryBindingServicePort,
+    S: TableReadServicePort,
+    F: FileResourcesServicePort,
+{
+    W::Dispatch::from((worker, source, file, writer, scratch))
 }
 
 #[derive(Clone, Copy)]

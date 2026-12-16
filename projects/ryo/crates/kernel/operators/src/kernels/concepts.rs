@@ -95,6 +95,7 @@ pub(crate) mod unary;
 pub mod unary_binding;
 /// Operations on a constructed single-source scan.
 pub mod unary_dispatch;
+pub(crate) mod unary_loan;
 pub mod union_kernel;
 pub(crate) mod words_kernel;
 pub mod worklist_kernel;

@@ -1,11 +1,15 @@
 //! Select a unary worker before its operation starts.
+use super::interface::UnaryServicePort;
 use super::service::UnaryService;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
-
 use crate::kernels::concepts::unary_binding::types::UnaryScratch;
-
+use crate::kernels::concepts::unary_loan::interface::{
+    UnaryInputs, UnaryInputsServicePort, UnaryLoanServicePort,
+};
+use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use instrumentation::Instruments;
 use ryo_table::table_read::interface::TableReadServicePort;
@@ -17,10 +21,13 @@ pub(crate) fn new<'a, I, Worker, Source, File, Writer>(
     file: &'a mut File,
     writer: &'a mut Writer,
     scratch: UnaryScratch<'a>,
-) -> UnaryService<'a, I, Worker, Source, File, Writer>
+) -> impl UnaryServicePort<'a, Worker = Worker, Source = Source, File = File, Writer = Writer>
++ GraphTraversalServicePort<'a, Kit = I>
++ 'a
 where
     I: Instruments,
     Worker: UnaryBindingServicePort<Kit = I> + BindingWordsServicePort,
+    Worker::Groups: ProjectionBindingServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
@@ -35,30 +42,24 @@ where
     )
 }
 
-impl<
-    'a,
-    Worker: UnaryBindingServicePort + BindingWordsServicePort,
-    Source: TableReadServicePort,
-    File: FileResourcesServicePort,
-    Writer: RowWriteServicePort,
->
-    From<(
-        &'a Worker,
-        &'a Source,
-        &'a mut File,
-        &'a mut Writer,
-        UnaryScratch<'a>,
-    )> for UnaryService<'a, Worker::Kit, Worker, Source, File, Writer>
+impl<'a, Loan> UnaryLoanServicePort<'a> for Loan
+where
+    Loan: UnaryInputsServicePort<
+            'a,
+            Worker: UnaryBindingServicePort<Groups: ProjectionBindingServicePort>
+                        + BindingWordsServicePort,
+            Source: TableReadServicePort,
+            File: FileResourcesServicePort,
+        >,
 {
-    fn from(
-        (worker, source, file, writer, scratch): (
-            &'a Worker,
-            &'a Source,
-            &'a mut File,
-            &'a mut Writer,
-            UnaryScratch<'a>,
-        ),
-    ) -> Self {
-        new(worker, source, file, writer, scratch)
+    fn open(self) -> impl UnaryServicePort<'a, Writer = Self::Writer> + 'a {
+        let UnaryInputs {
+            owner,
+            source,
+            file,
+            writer,
+            scratch,
+        } = self.into_inputs();
+        new(owner, source, file, writer, scratch)
     }
 }

@@ -1,6 +1,5 @@
 //! Worker dispatch must honor the caller's choice for every unary writer mode.
 use super::interface::UnaryBindingServicePort;
-use super::service::UnaryBindingService;
 use super::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -411,7 +410,7 @@ where
     I: Instruments,
     W: InternServicePort,
 {
-    UnaryBindingService::new(
+    super::factory::new(
         kit.clone(),
         words,
         crate::run::concepts::row_groups::factory::new(kit.clone()),

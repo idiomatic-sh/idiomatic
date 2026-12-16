@@ -17,11 +17,12 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::collections::BTreeMap;
+use std::ptr;
 
 mod columns;
 mod dispatch;
@@ -116,10 +117,11 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
         crate::kernels::concepts::unary_binding::service_test::worker(dictionaries, kit.clone());
     let mut writer = TestWriter::new(&shape);
     let mut numbers = Vec::new();
+    let source = table.reader();
     check(
         &mut super::factory::new(
             &owner,
-            &table.reader(),
+            &source,
             &mut file,
             &mut writer,
             UnaryScratch {
@@ -129,6 +131,8 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
             },
         ),
         &shape,
+        &owner,
+        &source,
     );
     assert_eq!(numbers.as_slice(), &[0.into(), 2.into()]);
     assert_eq!(writer.finish().rows_as_words(), vec![vec![7], vec![4]]);
@@ -145,9 +149,19 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
     );
 }
 
-fn check<'scan>(service: &mut impl UnaryServicePort<'scan, Writer = TestWriter>, shape: &Shape) {
-    let source = service.active_io().source;
-    assert_eq!(usize::from(source.rows()), 3);
+fn check<'scan, W, S>(
+    service: &mut impl UnaryServicePort<'scan, Worker = W, Source = S, Writer = TestWriter>,
+    shape: &Shape,
+    owner: &W,
+    source: &S,
+) where
+    W: 'scan,
+    S: TableReadServicePort,
+{
+    assert!(ptr::eq(service.worker(), owner));
+    let bound = service.active_io().source;
+    assert!(ptr::eq(bound, source));
+    assert_eq!(usize::from(bound.rows()), 3);
     let ctx = UnaryContext {
         shape,
         phase: RunPhase::File(1_u64.into()),
