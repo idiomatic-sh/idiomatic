@@ -55,6 +55,15 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[TM assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · ownership and operation parameters** · 2026-12-16
+
+- Local comparison with TM 0.1.8 on [Operators #1122 at 37d6aed0b](https://github.com/idiomatic-sh/idiomatic/commit/37d6aed0b). Both focused scans used identical Rust sources. Against the assets at dc1383a02, Operators moved from 322 to 431 findings. All 83 additional concrete selections or references concern one frame implementation. Another 26 indicate retained state passed to operations. No previous finding disappeared.
+- Full-workspace comparison isolating the construction change at the same commit and asset baseline went from 5,928 to 6,078 findings, retaining all previous findings and 24 suppressions. All 150 additions concern one frame type, 83 in Operators and 67 in its engine caller. The total excludes the separate operation parameter changes.
+- With that construction rule held fixed, the matched engine scans added 62 dependency parameter sites and lost none. These comprise 52 screening file handles, two screen plans, six source readers and two supplier slices. Counts include declarations, implementations and helpers. Two test-only file helpers are excluded.
+- Opus reviewed both rules. Additional scenarios check that inherent getters, owners with private state, unrelated imports and shadowed parameters stay valid. A directly retained worker record used under another parameter name remains subject to the worker boundary.
+- [CI for dc1383a02](https://github.com/idiomatic-sh/idiomatic/actions/runs/49831084857) passed root, Tastemaker and Asymptote. Ryo failed with E0220 in the language interface. Keep this on the consumer migration.
+- Local definition validation passed for all 402 versions. The [asset ledger](TASTEMAKER.md) distinguishes demonstrated fixes from open classification questions. No application changes or new suppressions. Keep the frame correction on #1122 and bind the engine dependencies in its own PR.
+
 **[TM assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · borrowed reader proof review** · 2026-12-16
 
 - [CI for 20aa04e41](https://github.com/idiomatic-sh/idiomatic/actions/runs/49804449301) passed root, Tastemaker and Asymptote. Ryo failed, including E0220 for the missing Row associated type in the language interface. Keep that migration on its consumer PR.

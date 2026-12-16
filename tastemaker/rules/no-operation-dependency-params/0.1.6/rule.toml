@@ -1,5 +1,5 @@
 description = "Keep reusable worker state and configured dependencies on constructed owners, out of operation parameters."
-why = "A caller supplies the worker's dependencies at composition time. A trait, its implementation and the helpers it calls should take only operation inputs. Check direct types, associated types, references, transparent wrappers and bounds attached to this function or its enclosing trait or impl. Scratch and WorkerState type suffixes and scratch and worker_state bindings identify reusable state even without configured roles. Configured parameter names also expose otherwise unconstrained generics. Follow conversions, associated bindings and unknown generic containers for supplied behavior. Leave PhantomData and nominal kit arguments passive. The record rule checks stored fields. Distinguish field-bearing item records outside item.rs with no implementation from executable items using local declarations and Cargo dependency bindings. Callbacks supply executable behavior. Check mutable generic inputs and trait objects for behavior, including non-marker supertraits. Exempt free composition functions in wiring modules while checking methods there. Receiverless transformations taking an existing owner are operations, including a Self nested in a generic request. A two-field worker can instead construct a distinct borrowed state by directly retaining a reference to its own field and the selected mutable buffer in a fresh Self. Require the From tuple, changed type arguments and both direct field assignments. This construction does not prove any operation on the resulting reader. Follow written bounds, imports, aliases and supertraits across files in each source root. Prefer matching module paths, retaining candidates when ambiguous. This syntax check does not perform macro expansion or compiler type resolution. Test guards are structural. A test atom is mandatory unless negated or inside a multi-branch choice. Feature combinations are not evaluated."
+why = "A caller supplies the worker's dependencies at composition time. A trait, its implementation and the helpers it calls should take only operation inputs. Check direct types, associated types, references, transparent wrappers and bounds attached to this function or its enclosing trait or impl. Scratch and WorkerState type suffixes and scratch and worker_state bindings identify reusable state even without configured roles. Follow a directly owned local state record from a canonical state field to its operation parameters across imports. Do not classify its type arguments as state. Configured parameter names also expose otherwise unconstrained generics. Follow conversions, associated bindings and unknown generic containers for supplied behavior. Leave PhantomData and nominal kit arguments passive. The record rule checks stored fields. Distinguish field-bearing item records outside item.rs with no implementation from executable items using local declarations and Cargo dependency bindings. Callbacks supply executable behavior. Treat a locally resolved interface.rs trait with receiver methods as a dependency even behind a shared loan. Check mutable generic inputs and trait objects for behavior, including non-marker supertraits. Exempt free composition functions in wiring modules while checking methods there. Receiverless transformations taking an existing owner are operations, including a Self nested in a generic request. A two-field worker can instead construct a distinct borrowed state by directly retaining a reference to its own field and the selected mutable buffer in a fresh Self. Require the From tuple, changed type arguments and both direct field assignments. This construction does not prove any operation on the resulting reader. Follow written bounds, imports, aliases and supertraits across files in each source root. Prefer matching module paths, retaining candidates when ambiguous. This syntax check does not perform macro expansion or compiler type resolution. Test guards are structural. A test atom is mandatory unless negated or inside a multi-branch choice. Feature combinations are not evaluated."
 
 query = '''
 param dependencies: set<string>;
@@ -236,7 +236,24 @@ let behavior-bounds = select l.src as subject from restrictions as l join behavi
 let inherited-behavior = select l.src as ty from self-constraints as l join behavior-bounds as r on l.dst = r.subject;
 let contracts = select l.subject as ty from behavior-bounds as l join nodes as r on l.subject = r.id where glob_any(r.kind,"{trait,dyn-trait-type}");
 let contract-types = union(left=contracts, right=inherited-behavior);
-let dependency-types = union(left=direct-types, right=contract-types);
+let instance-methods = select l.impl as owner from methods as l join receivers as r on l.id = r.id;
+let interfaces = select l.id as owner from catalog as l join instance-methods as r on l.id = r.owner where glob_any(l.file, "**/interface.rs");
+let binding-sites = select l.ty as ty, r.target as target from resolved-uses as l join access as r on l.ty = r.ty;
+let binding-ids = select ty as id from binding-sites;
+let generic-scopes = select owner as id from generics;
+let enclosing-generics = axis(from=binding-ids, relation="syntax-child", direction=ancestor, domain=generic-scopes);
+let in-scope = select l.id as ty, r.name as name from enclosing-generics as l join generics as r on l.related = r.owner;
+let shadowed = select l.ty as ty from binding-sites as l join in-scope as r on l.ty = r.ty and l.target = r.name;
+let local-bindings = antijoin(left=resolved-uses, right=shadowed, left-on=["ty"], right-on=["ty"]);
+let interface-types = select l.ty as ty from local-bindings as l join interfaces as r on l.owner = r.owner;
+let declared-types = union(left=direct-types, right=contract-types);
+let state-fields = select id from "defines" where kind = "property" and glob_any(name, "{scratch,*_scratch,worker_state,*_worker_state}");
+let retained = select r.id as ty from state-fields as l join children as r on l.id = r.parent where r.kind = "path-type";
+let retained-owners = select r.owner as owner from retained as l join local-bindings as r on l.ty = r.ty;
+let state-records = select l.owner as owner from retained-owners as l join records as r on l.owner = r.id;
+let state-types = select l.ty as ty from local-bindings as l join state-records as r on l.owner = r.owner;
+let declared-behavior = union(left=declared-types, right=interface-types);
+let dependency-types = union(left=declared-behavior, right=state-types);
 let known-configured = select l.src as subject from reach as l join dependency-types as r on l.dst = r.ty;
 let kit-types = select ty from access-names where leaf = "Instruments";
 let non-kits = antijoin(left=dependency-types, right=kit-types, left-on=["ty"], right-on=["ty"]);
@@ -1466,3 +1483,109 @@ impl<T: std::hash::Hash> local::Hash for Value<T> {
 }
 '''
 then.findings = [{ path = "src/value.rs", line = 2 }]
+
+[[scenarios]]
+id = "shared-interface"
+scenario = "A shared loan can supply executable behavior through a local interface, including an import alias, a where clause, an impl bound or an opaque argument."
+given.files.'src/source/interface.rs' = 'pub trait Feed: Sync { fn fetch(&self, key: u8) -> u8; }'
+given.files.'src/job/service.rs' = '''
+use crate::source::interface::Feed as Input;
+struct Job<T>(T);
+impl<T: Input> Job<T> {
+    fn new(source: T) -> Self { Self(source) }
+    fn read<O>(&self, source: &O) -> u8 where O: Input { source.fetch(0) }
+    fn inherited(&self, source: &T) -> u8 { source.fetch(0) }
+    fn opaque(&self, source: &impl Input) -> u8 { source.fetch(0) }
+    fn injected(&self, key: u8) -> u8 { self.0.fetch(key) }
+}
+'''
+then.findings = [
+  { path = "src/job/service.rs", line = 5 },
+  { path = "src/job/service.rs", line = 6 },
+  { path = "src/job/service.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "shared-data"
+scenario = "A passive borrow, a marker, a static operation or an unrelated crate with a same-named interface does not supply a collaborator."
+given.files.'other/src/source/interface.rs' = 'pub trait Feed { fn fetch(&self) -> u8; }'
+given.files.'src/source/interface.rs' = 'pub trait Feed: Sync {} pub trait Tag { fn tag() -> usize; }'
+given.files.'src/job/service.rs' = '''
+use crate::source::interface::{Feed, Tag};
+struct Data(u8);
+struct Job;
+impl Job {
+    fn run<T: Feed, U: Tag>(&self, row: &Data, view: &T, key: &U, bytes: &impl AsRef<[u8]>) {}
+}
+'''
+
+[[scenarios]]
+id = "retained-local-state"
+scenario = "A record retained as worker state remains worker state when another operation takes it under a different name."
+given.files.'src/owner/types.rs' = '''
+pub struct Pages<T>(Vec<T>);
+pub struct Owner<T> { scratch: Pages<T> }
+'''
+given.files.'src/compute/interface.rs' = '''
+use crate::owner::types::Pages as Blocks;
+trait Compute<T> {
+    fn run(&self, storage: &mut Blocks<T>);
+    fn inspect(&self, data: &Blocks<T>);
+}
+'''
+given.files.'src/compute/service.rs' = '''
+use crate::owner::types::Pages;
+fn append<T>(output: &mut Pages<T>) {}
+struct Job<T>(Pages<T>);
+impl<T> Job<T> {
+    fn new(input: Pages<T>) -> Self { Self(input) }
+}
+'''
+then.findings = [
+  { path = "src/compute/interface.rs", line = 3 },
+  { path = "src/compute/interface.rs", line = 4 },
+  { path = "src/compute/service.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "retained-state-is-nominal"
+scenario = "Retaining a container does not make its contents dependencies. A name shared with another module or crate does not make data into state."
+given.files.'src/internal/types.rs' = '''
+pub struct Page;
+pub struct Book;
+struct Owner { scratch: Vec<Page>, worker_state: Book }
+fn edit(row: &mut Page, result: &mut Vec<Page>) {}
+'''
+given.files.'src/request/types.rs' = 'pub struct Book;'
+given.files.'src/request/service.rs' = 'use crate::request::types::Book; fn read(input: &Book) {}'
+given.files.'other/src/service.rs' = 'struct Book; fn write(output: &mut Book) {}'
+
+[[scenarios]]
+id = "unrelated-bindings"
+scenario = "An external import and a generic parameter can share the spelling of local state or a local interface."
+given.files.'src/input/interface.rs' = 'pub trait Feed { fn fetch(&self) -> u8; }'
+given.files.'src/owner/types.rs' = 'pub struct Region; struct Worker { worker_state: Region }'
+given.files.'src/job/service.rs' = '''
+use external::Feed;
+use external::Region as Selection;
+fn run<O: Feed>(value: &O, selection: &Selection) {}
+fn pick<Region>(value: &Region) {}
+'''
+
+[[scenarios]]
+id = "accessors-are-not-interfaces"
+scenario = "A record with an inherent getter in the interface module and an owner with private storage are not themselves interface traits or retained records."
+given.files.'src/input/interface.rs' = '''
+pub struct Key(u8);
+impl Key { pub fn value(&self) -> u8 { self.0 } }
+'''
+given.files.'src/input/types.rs' = '''
+pub struct Pool(Vec<u8>);
+pub struct Owner { scratch: Pool }
+'''
+given.files.'src/job/service.rs' = '''
+use crate::input::interface::Key;
+use crate::input::types::Owner;
+fn read(input: &Key) -> u8 { input.value() }
+fn owner_size(input: &Owner) -> usize { std::mem::size_of_val(input) }
+'''

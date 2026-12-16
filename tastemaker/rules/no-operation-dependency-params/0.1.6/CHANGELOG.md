@@ -1,3 +1,7 @@
+## 0.1.6
+
+Identify local interfaces by receiver methods in interface.rs, including shared loans through aliases and generic bounds. Follow directly retained state records when parameters use a different label. Exclude unrelated imports and shadowing generic parameters.
+
 ## 0.1.5
 
 Treat a standard Hash implementation’s Hasher parameter as a per-call accumulator. Keep other generic collaborators on their constructed owner.

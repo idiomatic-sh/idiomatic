@@ -1,5 +1,5 @@
 description = "Only the owning component’s factory constructs a concrete collaborator. Consumers use contracts."
-why = "A component factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. A type parameter belongs to its declaring item and its associated items. An enum can prove its variant in the same lexical module, through an explicit inline module or a resolved Self type. For explicit imports through crate, super or super::super, require a unique chain of unconditional flat file modules from src/lib.rs to the consumer and to the exact enum. Package layouts with custom library roots or mod.rs need separate evidence. An imported enum proves its own type only at a resolved binding and its values only at exact declared variants. Keep constructor calls, suffix checks, alternate roots, redirects, re-exports and uncertain bindings visible. Local imports can shadow a parameter in their enclosing block. The head of a trait bound names a contract. Check the types supplied to that contract separately, including associated type bindings. A lifetime-bearing associated type may name its local operation when a reciprocal role implementation substitutes its owner for Self. Require both roles to resolve to declarations in the same module. Match the owner’s type tokens in order and require each argument position to forward a declared lifetime, Self or a type parameter. A reverse lifetime must be anonymous or declared on that implementation. For a private operation storing a shared owner borrow directly or inside Option, require the exact specialization in the field and both signatures of one local From conversion. A generic operation may instead retain a shared reference to a declared associated type of its worker. Require Self at the owner position, the worker contract on the conversion parameter and that parameter at the head of both input tuples. The conversion must directly pass a getter on this worker as the first constructor argument. Match the getter’s shared result to the projected type. Match the tuple position, declared lifetime, generic slots and receiving role. Resolve From and Option within the module. A competing binding or unresolved glob prevents proof through the prelude. Other concrete selections in the same items remain subject to the factory boundary. Only the same written unary visitor bound on a forwarded parameter can repeat the owner. This checks the written relationship and does not infer borrowing or type equivalence. An associated declaration can also map two roles declared in the same lexical module (both visible at most to the parent module) when a receiver method in that implementation directly emits the associated handle. Require an unqualified local declaration, a matching implementation, and only forwarded lifetimes and type parameters. Reject associated dependencies in parameters, generic bounds, where clauses, associated constants and receiverless results on the same resolved owner, including qualified projections. Keep nested roles visible. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. A unique unconditional record declared in the source module can supply its own type and value only when every matching role owner resolves to a declaration in a different package. Preserve selections through qualified external names, shadowing imports and the implementation suffixes. A crate-qualified variant requires the exact linked data enum and member. For a projected record alias in a block, require all matching implementations to bind to explicitly package-restricted records in another package. Accept only resolved declarations or imports from linked sibling modules for that proof. A projected record must have one active binding without competing imports. A matching unit struct in another package does not establish the identity of an external path. Outside these proofs, identical leaf names can still match across crates. For macro arguments that the Rust provider can parse, anchor each path reference at its written token so that the same scope and factory checks apply. This syntax check does not resolve inferred types, opaque macro grammars or paths generated by macro expansion."
+why = "A component factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations for shared and exclusive references. Follow parentheses and references to the outer type only. Generic arguments and data borrowed in a trait argument remain independent. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. A type parameter belongs to its declaring item and its associated items. An enum can prove its variant in the same lexical module, through an explicit inline module or a resolved Self type. For explicit imports through crate, super or super::super, require a unique chain of unconditional flat file modules from src/lib.rs to the consumer and to the exact enum. Package layouts with custom library roots or mod.rs need separate evidence. An imported enum proves its own type only at a resolved binding and its values only at exact declared variants. Keep constructor calls, suffix checks, alternate roots, redirects, re-exports and uncertain bindings visible. Local imports can shadow a parameter in their enclosing block. The head of a trait bound names a contract. Check the types supplied to that contract separately, including associated type bindings. A lifetime-bearing associated type may name its local operation when a reciprocal role implementation substitutes its owner for Self. Require both roles to resolve to declarations in the same module. Match the owner’s type tokens in order and require each argument position to forward a declared lifetime, Self or a type parameter. A reverse lifetime must be anonymous or declared on that implementation. For a private operation storing a shared owner borrow directly or inside Option, require the exact specialization in the field and both signatures of one local From conversion. A generic operation may instead retain a shared reference to a declared associated type of its worker. Require Self at the owner position, the worker contract on the conversion parameter and that parameter at the head of both input tuples. The conversion must directly pass a getter on this worker as the first constructor argument. Match the getter’s shared result to the projected type. Match the tuple position, declared lifetime, generic slots and receiving role. Resolve From and Option within the module. A competing binding or unresolved glob prevents proof through the prelude. Other concrete selections in the same items remain subject to the factory boundary. Only the same written unary visitor bound on a forwarded parameter can repeat the owner. This checks the written relationship and does not infer borrowing or type equivalence. An associated declaration can also map two roles declared in the same lexical module (both visible at most to the parent module) when a receiver method in that implementation directly emits the associated handle. Require an unqualified local declaration, a matching implementation, and only forwarded lifetimes and type parameters. Reject associated dependencies in parameters, generic bounds, where clauses, associated constants and receiverless results on the same resolved owner, including qualified projections. Keep nested roles visible. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. A unique unconditional record declared in the source module can supply its own type and value only when every matching role owner resolves to a declaration in a different package. Preserve selections through qualified external names, shadowing imports and the implementation suffixes. A crate-qualified variant requires the exact linked data enum and member. For a projected record alias in a block, require all matching implementations to bind to explicitly package-restricted records in another package. Accept only resolved declarations or imports from linked sibling modules for that proof. A projected record must have one active binding without competing imports. A matching unit struct in another package does not establish the identity of an external path. Outside these proofs, identical leaf names can still match across crates. For macro arguments that the Rust provider can parse, anchor each path reference at its written token so that the same scope and factory checks apply. This syntax check does not resolve inferred types, opaque macro grammars or paths generated by macro expansion."
 
 query = '''
 param roles: set<string>;
@@ -28,7 +28,12 @@ let test-impls = axis(from=tests, relation="syntax-child", direction=descendant,
 let non-test-modules = antijoin(left=declarations, right=test-impls, left-on=["id"], right-on=["related"]);
 let impls = antijoin(left=non-test-modules, right=tests, left-on=["id"], right-on=["id"]);
 let parts = select l.id as impl, r.child as child, r.ordinal as pos from impls as l join "syntax-child" as r on l.id = r.parent;
-let headers = select l.impl as impl, l.pos as pos, r.id as ty from parts as l join nodes as r on l.child = r.id where r.kind = "path-type";
+let owner-shells = select id from nodes where kind = "ref-type" or kind = "paren-type";
+let owner-steps = select l.id as src, r.child as dst from owner-shells as l join "syntax-child" as r on l.id = r.parent;
+let owner-chains = closure(edges=owner-steps, source="src", destination="dst");
+let wrapped-parts = select l.impl as impl, r.dst as child, l.pos as pos from parts as l join owner-chains as r on l.child = r.src;
+let header-parts = union(left=parts, right=wrapped-parts);
+let headers = select l.impl as impl, l.pos as pos, r.id as ty from header-parts as l join nodes as r on l.child = r.id where r.kind = "path-type";
 let paths = select l.impl as impl, l.pos as pos, r.child as id from headers as l join "syntax-child" as r on l.ty = r.parent;
 let written = select l.impl as impl, l.pos as pos, r.file as file, r.target as target from paths as l join "reference" as r on l.id = r.occurrence;
 let imports = select file, binding, target from "static-import";
@@ -3795,3 +3800,102 @@ impl<'a, P: PoolPort, T> From<(&'a P, &'a T)> for View<'a, P, T> {
 impl<P: PoolPort, T> ReadPort for View<'_, P, T> {}
 '''
 then.findings = [{ path = "crates/sample/src/service.rs", line = 4 }]
+
+[[scenarios]]
+id = "exclusive-role-receiver"
+scenario = "An exclusive implementation identifies the collaborator at fields, constructors, operation arguments and local construction."
+given.files.'crates/demo/src/provider/service.rs' = '''
+struct Journal<T>(T);
+impl<T> AppendServicePort for &mut Journal<T> {}
+'''
+given.files.'crates/demo/src/client/service.rs' = '''
+use crate::provider::service::Journal as Sink;
+struct Client<'a> { sink: &'a mut Sink<Entry> }
+impl<'a> Client<'a> {
+    fn new(sink: &'a mut Sink<Entry>) -> Self { Self { sink } }
+    fn write(&self, sink: &mut Sink<Entry>) {}
+    fn open() { let _ = Sink::<Entry>::from(entries); }
+}
+'''
+then.findings = [
+  { path = "crates/demo/src/client/service.rs", line = 2 },
+  { path = "crates/demo/src/client/service.rs", line = 4 },
+  { path = "crates/demo/src/client/service.rs", line = 5 },
+  { path = "crates/demo/src/client/service.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "borrowed-role-owner"
+scenario = "Nested parentheses, shared references and direct imports resolve to the outer implementation only."
+given.files.'crates/demo/src/provider/adapter.rs' = '''
+use crate::read::ReadOutboundPort as Source;
+use crate::stores::Ledger as Bound;
+impl<'a> Source for &'a (&'a Bound<Record>) {}
+'''
+given.files.'crates/demo/src/client/service.rs' = '''
+fn open() {
+    let _ = Ledger::default();
+    let _ = Record::default();
+}
+'''
+then.findings = [{ path = "crates/demo/src/client/service.rs", line = 2 }]
+
+[[scenarios]]
+id = "borrowed-roles-keep-parameters-generic"
+scenario = "Forwarding a borrowed generic role or borrowing data in a trait argument does not choose a concrete implementation."
+given.files.'crates/demo/src/provider/service.rs' = '''
+impl<T: ReadServicePort> ReadServicePort for &mut T {}
+impl From<&Input<ForeignPort>> for &Row {}
+impl ReadServicePort for &Box<Packet> {}
+'''
+given.files.'crates/demo/src/client/service.rs' = '''
+struct Client<T: ReadServicePort> { reader: T }
+fn open() {
+    let _ = Row::default();
+    let _ = Input::new();
+    let _ = Box::new(Packet::default());
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "consumer-chooses-borrowed-collaborators"
+scenario = "A consumer may initialize itself but cannot choose a different role in its constructor or lazily in an operation."
+given.files.'crates/demo/src/source/service.rs' = '''
+impl FetchServicePort for &Shared {}
+impl StoreOutboundPort for &mut Durable {}
+'''
+given.files.'crates/demo/src/order/service.rs' = '''
+struct OrderService;
+impl OrderService {
+    fn new() -> Self {
+        let _ = Shared::default();
+        Self
+    }
+}
+impl OrderServicePort for OrderService {
+    fn execute(&mut self) { let _ = Durable::from(settings); }
+}
+'''
+then.findings = [
+  { path = "crates/demo/src/order/service.rs", line = 4 },
+  { path = "crates/demo/src/order/service.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "consumer-owns-injected-ports"
+scenario = "Store an injected service and adapter by their contracts. Constructing a per-call data record is independent."
+given.files.'crates/demo/src/source/service.rs' = '''
+impl FetchServicePort for &Shared {}
+impl StoreOutboundPort for &mut Durable {}
+'''
+given.files.'crates/demo/src/order/service.rs' = '''
+struct OrderService<F, S> { fetch: F, store: S }
+impl<F: FetchServicePort, S: StoreOutboundPort> OrderService<F, S> {
+    fn new(fetch: F, store: S) -> Self { Self { fetch, store } }
+}
+impl<F: FetchServicePort, S: StoreOutboundPort> OrderServicePort for OrderService<F, S> {
+    fn execute(&mut self) { self.store.save(Row::from(self.fetch.read())); }
+}
+'''
+then.findings = []

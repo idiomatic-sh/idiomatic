@@ -1,3 +1,7 @@
+## 0.3.14
+
+Check operation inputs for behavior supplied through shared local interfaces.
+
 # idiomatic-rust 0.3.13
 
 Require canonical Rust imports while preserving lexical macro scope and opaque, allocation-preserving path transfer.
