@@ -2,13 +2,12 @@
 use super::interface::KeyedServicePort;
 use super::schema::{PairEquijoinColumns, ProbeEligibility};
 use crate::compare::types::Scalar;
-use crate::operator_catalog::collections::operators::select::types::{
-    Candidates, Multiplicity, Selection,
-};
+use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns, SharedItems,
 };
+use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::LogicalProgram;
@@ -307,35 +306,44 @@ fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
 
 fn check(service: &impl KeyedServicePort<Store>) {
     let numeric = [
-        crate::test_dispatch::numeric_shape(2),
-        crate::test_dispatch::numeric_shape(1),
+        crate::test_dispatch::numeric_shape(3),
+        crate::test_dispatch::numeric_shape(4),
     ];
-    let selection = Selection {
+    let planner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let bind = |condition| Selection {
         admission: None,
-        candidates: Candidates::Pair {
-            left: 1.into(),
-            right: 0.into(),
-        },
+        candidates: planner.plan_candidates(&condition, 2.into()),
         multiplicity: Multiplicity::All,
-        condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
-        values: Vec::new(),
+        condition,
+        values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Number)],
     };
+    let selection = bind(Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 2.into(), CellKind::Number)),
+        Box::new(Scalar::Column(1.into(), 3.into(), CellKind::Number)),
+    ));
+    // The ordinal names the probed partner. The opposite source drives the join.
     assert_eq!(
         service.pair_equijoin_columns(&selection, 0.into(), &numeric),
         Some(PairEquijoinColumns {
-            kept: 0.into(),
-            partner: 1.into()
+            kept: 3.into(),
+            partner: 2.into()
         })
     );
     assert_eq!(
         service.pair_equijoin_columns(&selection, 1.into(), &numeric),
         Some(PairEquijoinColumns {
-            kept: 1.into(),
-            partner: 0.into()
+            kept: 2.into(),
+            partner: 3.into()
         })
     );
     assert_eq!(
         service.pair_equijoin_columns(&selection, 1.into(), &numeric[..1]),
+        None
+    );
+    let no_key = bind(Scalar::Value(CellKind::Flag, 1_u64.into()));
+    assert_eq!(
+        service.pair_equijoin_columns(&no_key, 0.into(), &numeric),
         None
     );
     let plan = PreparedProgram::default();

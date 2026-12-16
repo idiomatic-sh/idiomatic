@@ -10,7 +10,7 @@ use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
-use crate::kernels::concepts::select_order::interface::SelectOrderServicePort as _;
+use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
@@ -25,13 +25,14 @@ use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::types::NativeExtent;
+use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
+use rustc_hash::FxHashSet;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
-use std::ptr;
 
 use crate::compare::types::FunctionItems;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
@@ -594,8 +595,57 @@ fn counted_outputs_preserve_the_writer_contract_and_count_every_loan() {
     assert_eq!(writers.calls.load(Ordering::Relaxed), 7);
 }
 
+/// Prefer probing the left input when the caller gives no preference.
+#[derive(Clone)]
+struct LeftDefault<O> {
+    inner: O,
+    calls: Arc<AtomicUsize>,
+}
+
+impl<O: SelectOrderServicePort> SelectOrderServicePort for LeftDefault<O> {
+    fn partner_ordinal(&self, probe: &ProbeMark) -> SourceOrdinal {
+        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
+        match probe {
+            ProbeMark::Unmarked => 0.into(),
+            ProbeMark::Probed(_) | ProbeMark::Filtered(_) => self.inner.partner_ordinal(probe),
+        }
+    }
+    fn kept_ordinal(&self, partner: SourceOrdinal) -> SourceOrdinal {
+        self.inner.kept_ordinal(partner)
+    }
+    fn order_pair_readers<R>(&self, partner: SourceOrdinal, kept: R, matched: R) -> [R; 2] {
+        self.inner.order_pair_readers(partner, kept, matched)
+    }
+    fn choose_pair_partner(
+        &self,
+        program: &PreparedProgram,
+        node: &BoundNode,
+        fills: &FxHashSet<RelationInput>,
+        condition: BoundCondition<'_>,
+        probe: &ProbeMark,
+    ) -> SourceOrdinal {
+        let preference = ProbeMark::Probed(self.partner_ordinal(probe));
+        self.inner
+            .choose_pair_partner(program, node, fills, condition, &preference)
+    }
+    fn choose_paired_first(
+        &self,
+        program: &PreparedProgram,
+        node: &BoundNode,
+        fills: &FxHashSet<RelationInput>,
+    ) -> SourceOrdinal {
+        self.inner.choose_paired_first(program, node, fills)
+    }
+}
+
 #[test]
-fn selected_order_obeys_both_explicit_probe_sides() {
+fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
+    let calls = Arc::new(AtomicUsize::default());
+    let inner = crate::kernels::concepts::select_order::factory::new(Off);
+    assert_eq!(
+        inner.partner_ordinal(&ProbeMark::Unmarked),
+        SourceOrdinal::from(1)
+    );
     let scans = builder::execution(Off, ryo_symbols::factory::new(Off));
     check(&super::factory::new(
         Off,
@@ -604,11 +654,18 @@ fn selected_order_obeys_both_explicit_probe_sides() {
             Off,
             crate::run::concepts::native_tables::factory::new(Off),
         ),
-        EmptyNative(Arc::new(AtomicUsize::new(0))),
-        crate::kernels::concepts::select_order::factory::new(Off),
+        crate::run::concepts::native_keyed::factory::new(
+            Off,
+            crate::run::concepts::native_tables::factory::new(Off),
+        ),
+        LeftDefault {
+            inner,
+            calls: Arc::clone(&calls),
+        },
         scans.scans().clone(),
         crate::run::concepts::writers::factory::new(Off),
     ));
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
 }
 
 fn check(service: &impl ExecutionPoliciesServicePort) {
@@ -636,6 +693,16 @@ fn check(service: &impl ExecutionPoliciesServicePort) {
             .order_pair_readers(1.into(), "left", "right"),
         ["left", "right"]
     );
-    let retained = service.native();
-    assert!(ptr::eq(retained, service.native()));
+    let partner = service.order().partner_ordinal(&ProbeMark::Unmarked);
+    assert_eq!(partner, SourceOrdinal::from(0));
+    assert_eq!(
+        service.order().kept_ordinal(partner),
+        SourceOrdinal::from(1)
+    );
+    assert_eq!(
+        service
+            .order()
+            .order_pair_readers(partner, [11_u64, 13], [17_u64, 19]),
+        [[17_u64, 19], [11_u64, 13]]
+    );
 }
