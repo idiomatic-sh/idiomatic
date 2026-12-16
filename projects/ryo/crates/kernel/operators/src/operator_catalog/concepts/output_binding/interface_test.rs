@@ -313,7 +313,10 @@ fn refused_base_temporary_is_released_once_by_the_demand_session() {
     check_refusal(&crate::run::concepts::worker_recipe::factory::new(Off));
 }
 
-fn check_refusal<W: WorkerRecipeServicePort>(policy: &W) {
+fn check_refusal<W>(policy: &W)
+where
+    W: WorkerRecipeServicePort,
+{
     let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let refusing = RejectOutputs(&worker, Cell::new(0));
     let mut buffers = FileBuffers::from(Store::<true>::default());
