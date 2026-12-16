@@ -303,7 +303,8 @@ impl<'a, S: TableRead> CandidateCursorService<'a, S> {
         I: Instruments,
     {
         let BoundScan { path, mode } = bound;
-        let scan = kit.measure(concat!(module_path!(), "::open").into(), || match path {
+        let point = concat!(module_path!(), stringify!(::open)).into();
+        let scan = kit.measure(point, || match path {
             Path::Literal {
                 source,
                 column,

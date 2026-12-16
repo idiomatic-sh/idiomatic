@@ -14,7 +14,54 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{KeyReach, RowHit, RowNumber};
 
-fn check(scan: &mut impl CandidateCursorServicePort, hit: RowHit, expected: &[&[u32]]) {
+fn check(scan: &mut impl CandidateCursorServicePort) {
+    let first = [RowNumber::from(0), RowNumber::from(0)];
+    let second = [RowNumber::from(0), RowNumber::from(1)];
+    let next_driver = [RowNumber::from(1), RowNumber::from(0)];
+    assert_eq!(
+        scan.next_candidate(RowHit::Miss),
+        Ok(Some(first.as_slice()))
+    );
+    assert_eq!(
+        scan.next_candidate(RowHit::Miss),
+        Ok(Some(second.as_slice()))
+    );
+    assert_eq!(
+        scan.next_candidate(RowHit::Hit),
+        Ok(Some(next_driver.as_slice()))
+    );
+    assert_eq!(scan.next_candidate(RowHit::Hit), Ok(None));
+    assert_eq!(scan.next_candidate(RowHit::Miss), Ok(None));
+}
+
+#[test]
+fn a_hit_after_a_miss_skips_only_the_remaining_partners() {
+    let shape = test_dispatch::numeric_shape(1);
+    let left = TestTable::from_rows(&shape, &[&[7], &[7]]);
+    let right = TestTable::from_rows(&shape, &[&[7], &[7], &[7]]);
+    let inputs = [left.reader(), right.reader()];
+    let pair = Candidates::Pair {
+        left: 0.into(),
+        right: 0.into(),
+    };
+    let request = Request {
+        inputs: &inputs,
+        candidates: &pair,
+        probe: &ProbeMark::Probed(1.into()),
+        reaches: [KeyReach::EveryPiece; 2],
+        phase: PairPhase::CrossFile,
+    };
+    let all = Request {
+        candidates: &Candidates::All,
+        ..request
+    };
+    let paired = BoundScan::try_from(request).unwrap();
+    let cartesian = BoundScan::try_from(all).unwrap();
+    check(&mut super::factory::new(&Off, paired));
+    check(&mut super::factory::new(&Off, cartesian));
+}
+
+fn check_rows(scan: &mut impl CandidateCursorServicePort, hit: RowHit, expected: &[&[u32]]) {
     let mut previous = RowHit::Miss;
     for &row in expected {
         let ordinals = row.iter().copied().map(RowNumber::from).collect::<Vec<_>>();
@@ -87,7 +134,7 @@ fn pair_access_paths_preserve_order_and_only_stop_after_a_probe_hit() {
             )),
         }
         let mut cursor = super::factory::new(&Off, scan);
-        check(
+        check_rows(
             &mut cursor,
             RowHit::Hit,
             &[&[0, 0], &[0, 2], &[2, 3], &[3, 0], &[3, 2]],
@@ -112,8 +159,8 @@ fn pair_access_paths_preserve_order_and_only_stop_after_a_probe_hit() {
             }
             let mut probed_cursor = super::factory::new(&Off, probe);
             match hit {
-                RowHit::Hit => check(&mut probed_cursor, hit, &[&[0, 0], &[3, 2], &[0, 3]]),
-                RowHit::Miss => check(
+                RowHit::Hit => check_rows(&mut probed_cursor, hit, &[&[0, 0], &[3, 2], &[0, 3]]),
+                RowHit::Miss => check_rows(
                     &mut probed_cursor,
                     hit,
                     &[&[0, 0], &[2, 0], &[3, 2], &[0, 3], &[2, 3]],
@@ -157,8 +204,8 @@ fn literal_and_member_scans_emit_source_ordinals_only_once() {
                 .unwrap(),
             )
         };
-        check(&mut open(&literal), RowHit::Hit, &[&[0], &[2]]);
-        check(&mut open(&member), RowHit::Hit, &[&[0], &[1], &[2]]);
+        check_rows(&mut open(&literal), RowHit::Hit, &[&[0], &[2]]);
+        check_rows(&mut open(&member), RowHit::Hit, &[&[0], &[1], &[2]]);
         let invalid = Candidates::Pair {
             left: 0.into(),
             right: 0.into(),
@@ -204,7 +251,7 @@ fn cartesian_hit_only_skips_the_selected_partner_and_keeps_authored_order() {
                     &[&[0, 0], &[1, 0], &[0, 1], &[1, 1], &[0, 2], &[1, 2]]
                 }
             };
-            check(&mut cursor, hit, expected);
+            check_rows(&mut cursor, hit, expected);
         }
     }
     let snapshot = kit.snapshot().expect("closed scans");
