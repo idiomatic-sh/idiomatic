@@ -1,5 +1,5 @@
 //! Verify keyed antijoin probes and restricted as-of evaluation.
-use super::interface::KeyedServicePort as _;
+use super::interface::KeyedServicePort;
 use super::schema::ProbeEligibility;
 
 use crate::operands::types::{
@@ -11,7 +11,7 @@ use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::run::interface::RunServicePort;
 use crate::run::types::FileBuffers;
-use crate::run::types::RunPhase;
+use crate::run::types::{AdmittedSubjects, RunPhase};
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs, Work};
 use crate::{
@@ -288,23 +288,36 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), Oper
 #[test]
 fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
     let kit = Recorder::default();
-    let plan = PreparedProgram::default();
     let buffers = FileBuffers::from(Store::<false>::default());
-    let service = super::factory::new(&kit, &buffers);
-    let decide = |rows: usize| {
-        service.pair_probe_eligibility(
-            &plan,
-            &RunPhase::File(0.into()),
-            0.into(),
-            0.into(),
-            rows.into(),
-        )
-    };
-    assert!(matches!(decide(128), Err(OperatorFault::MissingInput)));
-    assert!(matches!(decide(129), Ok(ProbeEligibility::Skip)));
+    check(&super::factory::new(&kit, &buffers));
     let snapshot = kit.snapshot().expect("both eligibility checks complete");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility"];
     assert_eq!(point.calls, 2);
     assert_eq!(point.outcomes["Failed"], 1);
     assert_eq!(point.outcomes["Skip"], 1);
+}
+
+fn check(service: &impl KeyedServicePort<Store>) {
+    let plan = PreparedProgram::default();
+    let file = RunPhase::File(0.into());
+    let after = RunPhase::AfterLastFile(AdmittedSubjects(&[]));
+    let node = PlanNodeId::from(0);
+    let column = 0.into();
+    // The size guard must run before dereferencing the nonexistent producer.
+    assert_eq!(
+        service.pair_probe_eligibility(&plan, &file, node, column, 128.into()),
+        Err(OperatorFault::MissingInput)
+    );
+    assert_eq!(
+        service.pair_probe_eligibility(&plan, &file, node, column, 129.into()),
+        Ok(ProbeEligibility::Skip)
+    );
+    assert!(matches!(
+        service.pair_probe_target(&plan, &file, node, column, 1.into()),
+        Err(OperatorFault::MissingInput)
+    ));
+    assert!(matches!(
+        service.pair_probe_target(&plan, &after, node, column, 1.into()),
+        Ok(None)
+    ));
 }

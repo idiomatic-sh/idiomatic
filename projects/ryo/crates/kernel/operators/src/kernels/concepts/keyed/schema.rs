@@ -117,7 +117,7 @@ pub(crate) struct PairEquijoinColumns {
 }
 
 /// Whether a derived partner node merits keyed restriction pushdown before extracting keys.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProbeEligibility {
     /// Proceed with keyed restriction pushdown.
     Eligible,

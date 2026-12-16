@@ -110,9 +110,9 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
             Pairing::Nearest(AsOfBound::After),
         ] {
             let mut writer = TestWriter::new(&output_shape);
-            let _old = PORTS.replace(Some(Vec::new()));
+            let bindings = crate::builder::paired_columns(Off);
+            let _prior = crate::test_kernels::PriorTrace(PORTS.replace(Some(Vec::new())));
             {
-                let bindings = crate::builder::paired_columns(Off);
                 let left_reader = store.read(&left);
                 let right_reader = store.read(&right);
                 let mut active = bindings.paired(&left_reader, &right_reader, [], &mut writer);
@@ -212,9 +212,9 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
         })
         .expect("valid projection");
         let mut writer = TestWriter::new(&output_shape);
-        let _old = PORTS.replace(Some(Vec::new()));
+        let bindings = crate::builder::paired_columns(Off);
+        let _prior = crate::test_kernels::PriorTrace(PORTS.replace(Some(Vec::new())));
         {
-            let bindings = crate::builder::paired_columns(Off);
             let left_reader = store.read(&left);
             let right_reader = store.read(&right);
             let mut active = bindings.paired(&left_reader, &right_reader, [], &mut writer);
@@ -314,9 +314,9 @@ fn as_of_with_excluded_files_binds_each_column_once() {
     let store = Store::<true>::default();
     let excluded = [CellWord::from(1)];
     let mut writer = TestWriter::new(&output_shape);
-    let _old = PORTS.replace(Some(Vec::new()));
+    let bindings = crate::builder::paired_columns(Off);
+    let _prior = crate::test_kernels::PriorTrace(PORTS.replace(Some(Vec::new())));
     {
-        let bindings = crate::builder::paired_columns(Off);
         let left_reader = store.read(&left);
         let right_reader = store.read(&right);
         let mut active = bindings.paired(&left_reader, &right_reader, [], &mut writer);
@@ -374,9 +374,9 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
     let store = Store::<true>::default();
     let excluded = [CellWord::from(1)];
     let mut n_writer = TestWriter::new(&n_out_shape);
-    let _old = PORTS.replace(Some(Vec::new()));
+    let bindings = crate::builder::paired_columns(Off);
+    let _prior = crate::test_kernels::PriorTrace(PORTS.replace(Some(Vec::new())));
     {
-        let bindings = crate::builder::paired_columns(Off);
         let left_reader = store.read(&n_left);
         let right_reader = store.read(&n_right);
         let mut active = bindings.paired(&left_reader, &right_reader, [], &mut n_writer);
