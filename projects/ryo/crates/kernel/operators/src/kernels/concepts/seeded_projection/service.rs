@@ -100,7 +100,7 @@ impl<I: Instruments, D: TableColumnsServicePort, C: ColumnReadServicePort, S: Ta
                             continue;
                         }
                         let residual = residuals.as_ref().map(|cursor| cursor.at(number));
-                        SeededWalk::new(kit, &mut *scratch, columns, |reached| {
+                        SeededWalk::new(&mut *scratch, columns, |reached| {
                             if residual
                                 .is_some_and(|key| key != reached || u64::from(key) == u64::MAX)
                             {

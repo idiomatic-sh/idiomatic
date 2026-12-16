@@ -361,9 +361,7 @@ pub(crate) fn cached_reach(scratch: &GraphScratch) -> [RowCount; 2] {
 }
 
 /// One seeded lookup. The sink consumes discoveries as they are made.
-pub(crate) struct SeededWalk<'a, I, C, F> {
-    /// Recorder selected by the seeded projection.
-    kit: &'a I,
+pub(crate) struct SeededWalk<'a, C, F> {
     /// The index and its cached row positions.
     scratch: &'a mut GraphScratch,
     /// Cursors opened once for all origins.
@@ -371,16 +369,14 @@ pub(crate) struct SeededWalk<'a, I, C, F> {
     /// Projection for this driving row.
     emit: F,
 }
-impl<'a, I: Instruments, C: ColumnReadServicePort, F: FnMut(CellWord)> SeededWalk<'a, I, C, F> {
+impl<'a, C: ColumnReadServicePort, F: FnMut(CellWord)> SeededWalk<'a, C, F> {
     /// Borrow the opened cursors and the projection for one driving row.
     pub(crate) const fn new(
-        kit: &'a I,
         scratch: &'a mut GraphScratch,
         columns: &'a GraphColumns<C>,
         emit: F,
     ) -> Self {
         Self {
-            kit,
             scratch,
             columns,
             emit,
@@ -393,56 +389,50 @@ impl<'a, I: Instruments, C: ColumnReadServicePort, F: FnMut(CellWord)> SeededWal
         origin: CellWord,
     ) -> Result<(), GraphFault> {
         let Self {
-            kit,
             scratch,
             columns,
             mut emit,
         } = self;
-        kit.measure_leaf(
-            concat!(module_path!(), stringify!(::reachable_from)).into(),
-            || {
-                if partition.len() != columns.keys.as_ref().len() {
-                    return Err(GraphFault::ShapeMismatch);
-                }
-                let Some(group) = Option::<RowNumber>::from(PartitionProbe(
-                    &scratch.edges.groups,
-                    columns.keys.as_ref(),
-                    partition,
-                )) else {
-                    return Ok(());
-                };
-                let Some(&slot) = scratch
-                    .edges
-                    .starts
-                    .get(&PartitionedVertex(group, Vertex(origin)))
-                else {
-                    return Ok(());
-                };
-                let to = &columns.destination;
-                if let Some(range) = scratch.runs.get(&slot) {
-                    for &row in scratch
-                        .reached_rows
-                        .get(usize::from(range.start)..usize::from(range.end))
-                        .ok_or(GraphFault::ShapeMismatch)?
-                    {
-                        emit(to.at(row));
-                    }
-                    return Ok(());
-                }
-                let start = scratch.reached_rows.len();
-                DepthFirst::new(&scratch.edges, &mut scratch.walk, to, |word, position| {
-                    if let Some(row) = position {
-                        scratch.reached_rows.push(row);
-                    }
-                    emit(word);
-                })
-                .walk(group, origin, Destinations::Reachable)?;
-                let _previous = scratch
-                    .runs
-                    .insert(slot, start.into()..scratch.reached_rows.len().into());
-                Ok(())
-            },
-        )
+        if partition.len() != columns.keys.as_ref().len() {
+            return Err(GraphFault::ShapeMismatch);
+        }
+        let Some(group) = Option::<RowNumber>::from(PartitionProbe(
+            &scratch.edges.groups,
+            columns.keys.as_ref(),
+            partition,
+        )) else {
+            return Ok(());
+        };
+        let Some(&slot) = scratch
+            .edges
+            .starts
+            .get(&PartitionedVertex(group, Vertex(origin)))
+        else {
+            return Ok(());
+        };
+        let to = &columns.destination;
+        if let Some(range) = scratch.runs.get(&slot) {
+            for &row in scratch
+                .reached_rows
+                .get(usize::from(range.start)..usize::from(range.end))
+                .ok_or(GraphFault::ShapeMismatch)?
+            {
+                emit(to.at(row));
+            }
+            return Ok(());
+        }
+        let start = scratch.reached_rows.len();
+        DepthFirst::new(&scratch.edges, &mut scratch.walk, to, |word, position| {
+            if let Some(row) = position {
+                scratch.reached_rows.push(row);
+            }
+            emit(word);
+        })
+        .walk(group, origin, Destinations::Reachable)?;
+        let _previous = scratch
+            .runs
+            .insert(slot, start.into()..scratch.reached_rows.len().into());
+        Ok(())
     }
 }
 
@@ -568,71 +558,67 @@ impl<'r, I: Instruments, T: TableColumnsServicePort> GraphIndexServicePort
             source,
             scratch,
         } = self;
-        kit.measure_result(
-            concat!(module_path!(), stringify!(::index_graph)).into(),
-            || {
-                scratch.runs.clear();
-                scratch.reached_rows.clear();
-                let edges = &mut scratch.edges;
-                edges.partition_columns.clear();
-                for name in partitions {
-                    let position = graph_ordinal(shape, name)?;
-                    edges.partition_columns.push(position);
-                }
-                let mut opened = OpenedColumns::default();
-                let origin = graph_ordinal(shape, endpoints.start)?;
-                let from = source.open_column(&mut opened, origin);
-                let destination = graph_ordinal(shape, endpoints.end)?;
-                let to = source.open_column(&mut opened, destination);
-                scratch.partition_kinds.clear();
-                scratch.partition_kinds.extend(
-                    edges
-                        .partition_columns
-                        .iter()
-                        .map(|&column| source.kind(column)),
-                );
-                let columns = GraphColumns {
-                    keys: source.bind_columns(&mut opened, &edges.partition_columns),
-                    endpoints: [source.kind(origin), source.kind(destination)],
-                    destination: to,
-                };
-                let last = last_row(source.rows())?;
+        kit.measure(crate::kernels::constants::ADJACENCY.into(), || {
+            scratch.runs.clear();
+            scratch.reached_rows.clear();
+            let edges = &mut scratch.edges;
+            edges.partition_columns.clear();
+            for name in partitions {
+                let position = graph_ordinal(shape, name)?;
+                edges.partition_columns.push(position);
+            }
+            let mut opened = OpenedColumns::default();
+            let origin = graph_ordinal(shape, endpoints.start)?;
+            let from = source.open_column(&mut opened, origin);
+            let destination = graph_ordinal(shape, endpoints.end)?;
+            let to = source.open_column(&mut opened, destination);
+            scratch.partition_kinds.clear();
+            scratch.partition_kinds.extend(
+                edges
+                    .partition_columns
+                    .iter()
+                    .map(|&column| source.kind(column)),
+            );
+            let columns = GraphColumns {
+                keys: source.bind_columns(&mut opened, &edges.partition_columns),
+                endpoints: [source.kind(origin), source.kind(destination)],
+                destination: to,
+            };
+            let last = last_row(source.rows())?;
 
-                edges.groups.groups.clear();
+            edges.groups.groups.clear();
 
-                edges.starts.clear();
-                edges.start_order.clear();
-                edges.fixed.clear();
-                for outgoing in &mut edges.outgoing {
-                    outgoing.clear();
-                }
-                if let Some(last) = last {
-                    for row in (0..=u32::from(last)).map(RowNumber::from) {
-                        let group =
-                            PartitionRow(&mut edges.groups, columns.keys.as_ref(), row).first();
-                        let from = Vertex(from.at(row));
-                        let key = PartitionedVertex(group, from);
-                        if destinations == Destinations::Fixed && from.0 == to.at(row) {
-                            let _: bool = edges.fixed.insert(key);
-                        }
-                        let slot = if let Some(&slot) = edges.starts.get(&key) {
-                            slot
-                        } else {
-                            let slot = NodeSlot(edges.starts.len());
-                            let _: Option<NodeSlot> = edges.starts.insert(key, slot);
-                            edges.start_order.push(key);
-                            if slot.0 == edges.outgoing.len() {
-                                edges.outgoing.push(Vec::new());
-                            }
-                            slot
-                        };
-                        write_slot(&mut edges.outgoing, slot)?.push(row);
+            edges.starts.clear();
+            edges.start_order.clear();
+            edges.fixed.clear();
+            for outgoing in &mut edges.outgoing {
+                outgoing.clear();
+            }
+            if let Some(last) = last {
+                for row in (0..=u32::from(last)).map(RowNumber::from) {
+                    let group = PartitionRow(&mut edges.groups, columns.keys.as_ref(), row).first();
+                    let from = Vertex(from.at(row));
+                    let key = PartitionedVertex(group, from);
+                    if destinations == Destinations::Fixed && from.0 == to.at(row) {
+                        let _: bool = edges.fixed.insert(key);
                     }
+                    let slot = if let Some(&slot) = edges.starts.get(&key) {
+                        slot
+                    } else {
+                        let slot = NodeSlot(edges.starts.len());
+                        let _: Option<NodeSlot> = edges.starts.insert(key, slot);
+                        edges.start_order.push(key);
+                        if slot.0 == edges.outgoing.len() {
+                            edges.outgoing.push(Vec::new());
+                        }
+                        slot
+                    };
+                    write_slot(&mut edges.outgoing, slot)?.push(row);
                 }
+            }
 
-                Ok(columns)
-            },
-        )
+            Ok(columns)
+        })
     }
 }
 
@@ -645,29 +631,25 @@ impl<I: Instruments, T: TableColumnsServicePort> ComponentEdgesServicePort
         endpoints: Endpoints<'_>,
         shape: &Shape,
     ) -> Result<impl Iterator<Item = DirectedEdge>, GraphFault> {
-        self.kit.measure_result(
-            concat!(module_path!(), stringify!(::component_edges)).into(),
-            || {
-                let start = graph_ordinal(shape, endpoints.start)?;
-                let end = graph_ordinal(shape, endpoints.end)?;
-                if self.source.kind(start) != self.source.kind(end) {
-                    return Err(GraphFault::ShapeMismatch);
+        // The cycles item times the entire scan, including consumption of these lazy cursors.
+        let start = graph_ordinal(shape, endpoints.start)?;
+        let end = graph_ordinal(shape, endpoints.end)?;
+        if self.source.kind(start) != self.source.kind(end) {
+            return Err(GraphFault::ShapeMismatch);
+        }
+        let last = last_row(self.source.rows())?;
+        let from = self.source.column(start);
+        let to = self.source.column(end);
+        Ok(last
+            .into_iter()
+            .flat_map(|row| 0..=u32::from(row))
+            .map(move |ordinal| {
+                let row = RowNumber::from(ordinal);
+                DirectedEdge {
+                    origin: Vertex(from.at(row)),
+                    successor: Vertex(to.at(row)),
                 }
-                let last = last_row(self.source.rows())?;
-                let from = self.source.column(start);
-                let to = self.source.column(end);
-                Ok(last
-                    .into_iter()
-                    .flat_map(|row| 0..=u32::from(row))
-                    .map(move |ordinal| {
-                        let row = RowNumber::from(ordinal);
-                        DirectedEdge {
-                            origin: Vertex(from.at(row)),
-                            successor: Vertex(to.at(row)),
-                        }
-                    }))
-            },
-        )
+            }))
     }
 }
 impl<W: ObservationServicePort> GraphReadBindingServicePort for W {

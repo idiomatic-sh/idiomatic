@@ -1736,8 +1736,7 @@ where
             let driving = self.take_primary()?;
             let e_slot = OnceCell::new();
             let edges = self.pull_ready(target.closure_id, 0.into(), &e_slot)?;
-            let start = self.kit.enter(crate::kernels::constants::ADJACENCY.into());
-            let indexed =
+            let destination =
                 <<O::Scans as ScanBindingsServicePort>::Unary as GraphReadBindingServicePort>::Index::from((
                     self.owner.policies().scans().single_source(),
                     &edges,
@@ -1751,9 +1750,7 @@ where
                     &[],
                     target.edge_shape,
                     Destinations::Reachable,
-                );
-            self.kit.leave(start, &[]);
-            let destination = indexed?;
+                )?;
             let buffers = &mut *self.run.buffers;
             let out = buffers
                 .store

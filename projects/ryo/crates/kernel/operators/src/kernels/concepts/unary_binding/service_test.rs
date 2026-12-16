@@ -215,10 +215,13 @@ fn graph_items_use_the_selected_dispatch_once_and_propagate_its_refusal() {
 
 #[test]
 fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
-    for (kind, operation) in [
-        (OperatorName::Closure, "index_graph"),
-        (OperatorName::Follow, "index_graph"),
-        (OperatorName::Cycles, "component_edges"),
+    for (kind, point) in [
+        (OperatorName::Closure, "operators.kernel.closure.adjacency"),
+        (OperatorName::Follow, "operators.kernel.closure.adjacency"),
+        (
+            OperatorName::Cycles,
+            "ryo_operators::operator_catalog::collections::operators::cycles::item::run",
+        ),
     ] {
         let kit = Recorder::default();
         let unary = super::factory::new(
@@ -237,7 +240,11 @@ fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
         }
         let snapshot = kit.snapshot().expect("graph scan closed");
         let points = &snapshot.threads[&std::thread::current().id()].points;
-        let point = format!("ryo_operators::kernels::concepts::traversal::service::{operation}");
-        assert_eq!(points[point.as_str()].calls, 1, "{kind:?}");
+        assert_eq!(points[point].calls, 1, "{kind:?}");
+        assert!(
+            !points.contains_key(
+                "ryo_operators::kernels::concepts::traversal::service::component_edges"
+            )
+        );
     }
 }

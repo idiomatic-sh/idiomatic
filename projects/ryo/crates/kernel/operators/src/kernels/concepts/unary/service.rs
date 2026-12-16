@@ -106,10 +106,7 @@ impl<'a, I: Instruments, Worker, Source, File, Writer>
 impl<'scan, I: Instruments, Worker, Source, File, Writer> UnaryServicePort<'scan>
     for UnaryService<'scan, I, Worker, Source, File, Writer>
 where
-    Worker: ObservationServicePort
-        + BindingWordsServicePort
-        + GroupWorkerServicePort
-        + GraphReadBindingServicePort,
+    Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
@@ -354,10 +351,7 @@ where
 impl<I: Instruments, Worker, Source, File, Writer> UnaryDispatchServicePort
     for UnaryService<'_, I, Worker, Source, File, Writer>
 where
-    Worker: ObservationServicePort
-        + BindingWordsServicePort
-        + GroupWorkerServicePort
-        + GraphReadBindingServicePort,
+    Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
