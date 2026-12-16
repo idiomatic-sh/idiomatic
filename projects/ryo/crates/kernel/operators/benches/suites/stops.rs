@@ -36,10 +36,9 @@ use ryo_operators::stop_file::interface::StopFileServicePort as _;
 use ryo_operators::stops::interface::StopsServicePort;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
-    compare::concepts::scalar_selection,
-    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
-    prepare::types::PlanInput, stops::types::StopAnswer,
+    prepare::types::PlanInput, scalar_selection,
+    scalar_selection::interface::ScalarSelectionServicePort, stops::types::StopAnswer,
 };
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,

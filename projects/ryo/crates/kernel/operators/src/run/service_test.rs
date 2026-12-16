@@ -14,6 +14,7 @@ use crate::run::types::WordSlot;
 use crate::run::types::{
     ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
 };
+use crate::run_driver::interface::RunDriverServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::steps::types::PlanNodeId;
 use crate::test_streams::all_selected;
@@ -878,10 +879,10 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
 }
 
 /// Assemble the same worker for the baseline and fused prefix paths.
-fn prefix_worker(
+fn prefix_driver(
     prefix: impl PrefixServicePort,
     instruments: impl Instruments,
-) -> impl RunServicePort<Store> {
+) -> impl RunDriverServicePort<Store> {
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
     let functions = kernels.selected_functions().clone();
     let stops = crate::stops::factory::new(
@@ -893,13 +894,21 @@ fn prefix_worker(
         prefix,
         &instruments,
     );
-    crate::run::factory::new(
-        crate::run_driver::factory::new(
-            kernels,
-            stops,
-            builder::evaluator(instruments.clone()),
-            instruments.clone(),
-        ),
+    crate::run_driver::factory::new(
+        kernels,
+        stops,
+        builder::evaluator(instruments.clone()),
+        instruments,
+    )
+}
+
+/// Pair the selected traversal policy with a fresh store for each differential run.
+fn prefix_worker(
+    prefix: impl PrefixServicePort,
+    instruments: impl Instruments,
+) -> impl RunServicePort<Store> {
+    super::factory::new(
+        prefix_driver(prefix, instruments.clone()),
         Store::<false>::default(),
         instruments,
     )
@@ -908,7 +917,12 @@ fn prefix_worker(
 #[test]
 fn executes_only_the_requested_operation_in_the_requested_frame() {
     let tree = builder::empty_tree();
-    check(&mut prefix_worker(builder::prefix(Off, &tree), Off));
+    let driver = prefix_driver(builder::prefix(Off, &tree), Off);
+    check(&mut super::factory::new(
+        driver,
+        Store::<false>::default(),
+        Off,
+    ));
 }
 
 fn check(service: &mut impl RunServicePort<Store>) {

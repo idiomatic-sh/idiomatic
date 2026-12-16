@@ -40,7 +40,7 @@ use crate::render_rows::interface::RenderRowsServicePort;
 use crate::render_rows::types::RenderOutcome;
 use crate::render_rows::types::RenderRequest;
 use crate::run::interface::RunServicePort as _;
-use crate::run::service_test::prefix_worker;
+use crate::run::service_test;
 use crate::run::types::{
     FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
     TextCarriage,
@@ -522,7 +522,7 @@ fn assert_multihop_parity_with_instruments(
     instruments: impl Instruments,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(instruments.clone(), run.tree);
-    let mut buf_on = prefix_worker(prefix.clone(), instruments);
+    let mut buf_on = service_test::prefix_worker(prefix.clone(), instruments);
     let shape = PreparedNode::from((run.program, run.root)).shape;
 
     let mut res_on = MultiResources {
@@ -577,7 +577,7 @@ fn assert_multihop_parity_with_instruments(
         edge_extent: run.edge_extent,
         filled_edges: run.filled_edges.clone(),
     };
-    let mut buf_off = prefix_worker(builder::prefix(Off, run.tree), Off);
+    let mut buf_off = service_test::prefix_worker(builder::prefix(Off, run.tree), Off);
     let out_off = file_run::new(&mut buf_off, &mut in_off, &mut res_off).run(run.program, run.root);
     let out_off =
         out_off.map(|()| extract_canonical_rows(buf_off.table(run.root), shape, &res_off.symbols));

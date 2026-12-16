@@ -5,9 +5,9 @@ use super::service::KernelsService;
 use super::types::SelectionPolicies;
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 
 use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;

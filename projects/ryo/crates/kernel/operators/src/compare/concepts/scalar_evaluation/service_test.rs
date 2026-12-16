@@ -18,9 +18,9 @@ use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::test_tables::{TestCursor, TestTable};
 use crate::test_worker::Context;
 use crate::{
-    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort as _,
     compare::interface::CompareServicePort as _, compare::types::Function,
     compare::types::PredicateOutcome, operator_catalog::errors::OperatorFault,
+    scalar_selection::interface::ScalarSelectionServicePort as _,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -268,7 +268,7 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let items = crate::compare::concepts::scalar_selection::factory::new(Off);
+    let items = crate::scalar_selection::factory::new(Off);
     let worker = crate::compare::factory::new(crate::builder::evaluation(items.clone(), &Off), Off);
     let binder = RejectPrefix(Cell::new(0));
     let columns: &[Vec<TestCursor<'_>>] = &[];

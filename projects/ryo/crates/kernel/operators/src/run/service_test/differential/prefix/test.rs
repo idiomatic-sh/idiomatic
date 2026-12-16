@@ -40,7 +40,7 @@ use crate::render_rows::interface::RenderRowsServicePort;
 use crate::render_rows::types::RenderOutcome;
 use crate::render_rows::types::RenderRequest;
 use crate::run::interface::RunServicePort;
-use crate::run::service_test::prefix_worker;
+use crate::run::service_test;
 use crate::run::types::{
     ColoringFingerprint, FactRows, FieldWords, FrameColoring, FrameSlot, HeldRows, NativeExtent,
     NodeRows, NodeTable, PrefixPassInput, RunPhase, SlotColoring, TextCarriage,
@@ -605,7 +605,7 @@ fn assert_prefix_parity(
     run: &ParityRun<'_, impl TreeReadServicePort>,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(Off, run.tree);
-    let mut buf_on = prefix_worker(prefix.clone(), Off);
+    let mut buf_on = service_test::prefix_worker(prefix.clone(), Off);
     let shape = PreparedNode::from((run.program, run.root)).shape;
     let filled_vec = match run.antijoin_table {
         Some(tbl) => vec![TestTable::from_rows(&elements_shape(), &[]), tbl.clone()],
@@ -649,7 +649,7 @@ fn assert_prefix_parity(
     let out_on =
         out_on.map(|()| extract_decoded_rows(buf_on.table(run.root), shape, &res_on.symbols));
 
-    let mut buf_off = prefix_worker(prefix.clone(), Off);
+    let mut buf_off = service_test::prefix_worker(prefix.clone(), Off);
 
     let mut res_off = SynthResources {
         dictionaries: ryo_symbols::factory::new(Off),
@@ -1359,7 +1359,7 @@ fn build_coloring_tree() -> impl TreeReadServicePort {
     tree
 }
 fn coloring_worker(tree: &impl TreeReadServicePort) -> impl RunServicePort<Store> {
-    prefix_worker(builder::prefix(Off, tree), Off)
+    service_test::prefix_worker(builder::prefix(Off, tree), Off)
 }
 
 #[test]

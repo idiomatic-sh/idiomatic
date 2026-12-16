@@ -24,12 +24,12 @@ use crate::compare::concepts::expression_binding::interface::ExpressionBindingSe
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::types::{BoundComparison, Function, LiteralText, PredicateOutcome};
 use crate::match_binding::interface::{MatchBindingServicePort, MatcherConstructorServicePort};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;

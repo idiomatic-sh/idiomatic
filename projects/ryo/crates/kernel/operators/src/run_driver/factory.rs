@@ -16,7 +16,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// ```compile_fail,E0271
 /// use instrumentation::Off;
 /// use ryo_operators::kernels::interface::KernelsServicePort;
-/// use ryo_operators::compare::concepts::scalar_selection;
+/// use ryo_operators::scalar_selection;
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// struct OtherSelection;
 /// fn mismatched<Store: WorkerTablesServicePort, K: KernelsServicePort<Store, Selection = OtherSelection>>(kernels: K,prefix:impl ryo_operators::prefix::interface::PrefixServicePort) {

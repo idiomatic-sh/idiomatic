@@ -1,6 +1,5 @@
 //! The selected predicate policy must reach real literal and alternative binding.
 use instrumentation::Off;
-use ryo_operators::compare::concepts::scalar_selection;
 use ryo_operators::compare::concepts::{
     glob_matching,
     glob_matching::interface::GlobMatchingServicePort,
@@ -8,10 +7,10 @@ use ryo_operators::compare::concepts::{
     glob_pattern::interface::GlobPatternServicePort,
     glob_pattern::types::{GlobText, OwnedGlobText, TextGlobProgram},
 };
+use ryo_operators::scalar_selection;
 use ryo_operators::{
-    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::interface::CompareServicePort, compare::types::Function,
-    compare::types::PredicateOutcome,
+    compare::types::PredicateOutcome, scalar_selection::interface::ScalarSelectionServicePort,
 };
 
 /// Use the suffix implementation when an authored query asks for a prefix.

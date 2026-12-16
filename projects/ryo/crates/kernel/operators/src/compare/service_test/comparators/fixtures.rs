@@ -1,10 +1,10 @@
 //! Shared worker fixture for comparator unit tests.
 use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;

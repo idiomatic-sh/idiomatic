@@ -1,6 +1,5 @@
 //! Verify demanded node evaluation helpers and step counts.
 use super::interface::EvaluateServicePort;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
@@ -22,6 +21,7 @@ use crate::run::types::{
     FrameSlot, NodeRows, NodeTable, RunPhase, SlotDirty, TableHandle, WorkerStorage,
 };
 use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::steps::types::PlanNodeId;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;

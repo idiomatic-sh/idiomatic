@@ -2,7 +2,6 @@
 use crate::builder;
 use crate::tables::Store;
 use instrumentation::Off;
-use ryo_operators::compare::concepts::scalar_selection;
 use ryo_operators::compare::types::{
     Comparator, ExpressionColumn, PlanConstant, PlanExpression, RowComparison, SourceAlias,
 };
@@ -12,6 +11,7 @@ use ryo_operators::operands::types::{
 use ryo_operators::operator_catalog::types::{OperatorCall, SelectArguments};
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::run::types::FileBuffers;
+use ryo_operators::scalar_selection;
 use ryo_operators::stop_file::interface::StopFileServicePort as _;
 use ryo_operators::stops::types::StopAnswer;
 use ryo_relations::catalog::types::Relation;

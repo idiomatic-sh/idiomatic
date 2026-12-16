@@ -3,7 +3,6 @@ use super::interface::RecipeBindingServicePort;
 use super::service::RecipeBindingService;
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
@@ -17,6 +16,7 @@ use crate::operator_catalog::concepts::operator_bindings::interface::OperatorBin
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::PreparedProgram;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;

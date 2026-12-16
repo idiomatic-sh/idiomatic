@@ -15,7 +15,7 @@ roles = ["expected"]
 sha256 = "03b1740f64596ad6848ef03955a8a8ef8217d92eff77381c94908838ad7ab2e6"
 
 [components]
-"compare.select-suffix" = "src/compare/concepts/scalar_selection/service.rs"
+"compare.select-suffix" = "src/scalar_selection/service.rs"
 "scalar.ends_with.bind" = "src/compare/collections/functions/ends_with/item.rs"
 
 [operations]
@@ -30,7 +30,7 @@ counts = {}
 
 [[points]]
 operation = "compare.select-suffix"
-point = "ryo_operators::compare::concepts::scalar_selection::service::select"
+point = "ryo_operators::scalar_selection::service::select"
 calls = 1
 counts = {}
 

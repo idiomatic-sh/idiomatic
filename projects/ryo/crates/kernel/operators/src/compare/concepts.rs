@@ -12,8 +12,6 @@ pub(crate) mod scalar_dispatch;
 /// Evaluate prepared scalar operations.
 pub mod scalar_evaluation;
 pub(crate) mod scalar_literals;
-/// Caller-selected scalar operations.
-pub mod scalar_selection;
 pub(crate) mod scalar_values;
 /// Access the current dictionary and file path.
 pub mod scalar_words;

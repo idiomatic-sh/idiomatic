@@ -6,7 +6,6 @@ use instrumentation::{Instruments, Off};
 use op::prepare::interface::PrepareServicePort as _;
 use op::prepare::types::PlanInput::Node;
 use ryo_operators as op;
-use ryo_operators::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::ExpressionPair;
@@ -39,6 +38,7 @@ use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeTable;
+use ryo_operators::scalar_selection::interface::ScalarSelectionServicePort;
 use ryo_operators::stops::interface::StopsServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{

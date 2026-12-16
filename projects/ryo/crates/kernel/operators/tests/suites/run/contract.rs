@@ -28,7 +28,6 @@ use ops::{
     prepare::interface::PrepareServicePort as _,
 };
 use ryo_operators as ops;
-use ryo_operators::compare::concepts::scalar_selection;
 use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
@@ -38,8 +37,8 @@ use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgram
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::scalar_selection;
 use ryo_operators::{
-    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionCall,
     compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
     compare::types::SourceAlias, operands::types::CountMark, operands::types::EdgeKeys,
@@ -51,6 +50,7 @@ use ryo_operators::{
     operator_catalog::types::RowsArguments, operator_catalog::types::SelectArguments,
     prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
     prepare::types::StepScope, run::types::NodeTable,
+    scalar_selection::interface::ScalarSelectionServicePort,
 };
 use ryo_replay::{Capture, OperationId, RecordingKit};
 use ryo_symbols::intern::interface::InternServicePort;

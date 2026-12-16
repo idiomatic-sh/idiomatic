@@ -1,8 +1,6 @@
 //! A file mismatch can only prove emptiness while the file is open.
 use crate::tables::{Store, TestTable};
 use instrumentation::Off;
-use ryo_operators::compare::concepts::scalar_selection;
-use ryo_operators::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use ryo_operators::compare::types::Scalar;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::operator_catalog::types::OperatorCall;
@@ -11,6 +9,8 @@ use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::prepare::types::{BoundNode, PreparedProgram};
 use ryo_operators::prepare::types::{PlanInput, PreparedNode};
 use ryo_operators::run::types::FileBuffers;
+use ryo_operators::scalar_selection;
+use ryo_operators::scalar_selection::interface::ScalarSelectionServicePort;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::stop_file::interface::StopFileServicePort;
 use ryo_operators::stops::concepts::decision::interface::DecisionServicePort;

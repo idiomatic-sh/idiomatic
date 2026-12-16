@@ -3,7 +3,6 @@ use super::interface::{RowConstructorServicePort, ScalarEvaluationServicePort};
 use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::constants::DYNAMIC_PATTERN_CACHE_CAP;
@@ -28,6 +27,7 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::scalar_match::interface::ScalarMatchServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;

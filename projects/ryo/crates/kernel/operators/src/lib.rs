@@ -51,6 +51,8 @@ pub mod run_driver;
 pub mod scalar_bindings;
 /// Test bound predicates using the current file dictionary.
 pub mod scalar_match;
+/// Select scalar implementations for comparisons, kernel execution and stop decisions.
+pub mod scalar_selection;
 /// Persist and restore prepared graphs and their compiled syntax prefixes.
 pub mod snapshot;
 /// Ordinals and relation inputs in an authored or prepared plan.

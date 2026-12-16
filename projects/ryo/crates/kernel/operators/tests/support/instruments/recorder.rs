@@ -8,11 +8,10 @@ use ryo_operators as ops;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::{
-    compare::concepts::scalar_selection, compare::interface::CompareServicePort as _,
-    operator_catalog::errors::OperatorFault,
+    compare::interface::CompareServicePort as _, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
-    prepare::types::PlanInput, run::types::NodeTable,
+    prepare::types::PlanInput, run::types::NodeTable, scalar_selection,
 };
 use ryo_replay::{Capture, Suite};
 use std::collections::{BTreeMap, BTreeSet};

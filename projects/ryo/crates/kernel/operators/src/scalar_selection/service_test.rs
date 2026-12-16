@@ -13,10 +13,7 @@ fn native_selection_preserves_names_and_uses_the_supplied_observer() {
     }));
     assert_eq!(
         events,
-        Calls(
-            "ryo_operators::compare::concepts::scalar_selection::service::select",
-            4
-        )
+        Calls("ryo_operators::scalar_selection::service::select", 4)
     );
 }
 

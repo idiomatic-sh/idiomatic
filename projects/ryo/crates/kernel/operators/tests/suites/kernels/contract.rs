@@ -5,11 +5,11 @@ use crate::{
 };
 use instrumentation::{Off, recording::Recorder};
 use ryo_operators::{
-    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     kernels::interface::KernelsServicePort,
     operator_catalog::types::{OperatorCall, ProjectArguments},
     prepare::types::PlanInput,
     run::types::NodeTable,
+    scalar_selection::interface::ScalarSelectionServicePort,
 };
 use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
 

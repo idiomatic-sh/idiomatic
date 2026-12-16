@@ -1,9 +1,9 @@
 //! Select the historical prefix and suffix operations and check their identities separately.
-use super::compare::{PredicateInput, prefix_inputs};
+use super::compare::{self, PredicateInput};
 use crate::fixtures;
-use ryo_operators::compare::concepts::scalar_selection;
-use ryo_operators::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use ryo_operators::compare::types::Function;
+use ryo_operators::scalar_selection;
+use ryo_operators::scalar_selection::interface::ScalarSelectionServicePort;
 use ryo_replay::{
     Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError, Suite,
@@ -11,7 +11,7 @@ use ryo_replay::{
 use std::path::Path;
 
 /// Only the selected leaf can claim these calls.
-const POINT: &str = "ryo_operators::compare::concepts::scalar_selection::service::select";
+const POINT: &str = "ryo_operators::scalar_selection::service::select";
 
 /// Register both historical directions so a constant selector cannot pass.
 pub(crate) fn register(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
@@ -51,7 +51,7 @@ impl<S: ScalarSelectionServicePort + 'static> ReplayCase<RecordingKit, S>
         kit: S,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (rows, answers) =
-            prefix_inputs(capture, <Self as ReplayCase<RecordingKit, S>>::OPERATION)?;
+            compare::prefix_inputs(capture, <Self as ReplayCase<RecordingKit, S>>::OPERATION)?;
         // Each saved answer distinguishes prefix from suffix on the same two spellings.
         let expected = rows
             .iter()

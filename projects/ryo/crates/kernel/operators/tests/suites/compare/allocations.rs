@@ -3,9 +3,9 @@ use crate::builder::Context;
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::compare::concepts::scalar_selection;
 use ryo_operators::match_binding::interface::MatchBindingServicePort as _;
 use ryo_operators::scalar_match::interface::ScalarMatchServicePort as _;
+use ryo_operators::scalar_selection;
 use ryo_operators::{
     compare::interface::CompareServicePort as _, compare::types::Function,
     compare::types::PredicateOutcome,

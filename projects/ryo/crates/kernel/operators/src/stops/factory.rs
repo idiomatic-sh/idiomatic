@@ -1,8 +1,8 @@
 //! Select the early-empty policy for one worker.
 use super::interface::StopsServicePort;
 use super::service::StopsService;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::stops::concepts::decision::interface::DecisionServicePort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;

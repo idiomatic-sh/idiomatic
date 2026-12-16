@@ -17,14 +17,13 @@ use ryo_operators::prepare::types::RuleDemands;
 use ryo_operators::prepare::types::{LogicalCapacity, LogicalProgram, SubjectScope};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    compare::concepts::scalar_selection, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
-    operator_catalog::types::ProjectArguments, prepare::interface::PrepareServicePort,
-    prepare::types::Demand, prepare::types::LogicalNode, prepare::types::PlanInput,
-    prepare::types::PlanInputList, prepare::types::PreparedProgram, prepare::types::StepScope,
-    run::types::NodeTable, snapshot::interface::SnapshotServicePort,
-    snapshot::types::PartitionSubgraphSnapshot, snapshot::types::PreparedSnapshot,
-    steps::types::PlanNodeId,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
+    prepare::interface::PrepareServicePort, prepare::types::Demand, prepare::types::LogicalNode,
+    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::PreparedProgram,
+    prepare::types::StepScope, run::types::NodeTable, scalar_selection,
+    snapshot::interface::SnapshotServicePort, snapshot::types::PartitionSubgraphSnapshot,
+    snapshot::types::PreparedSnapshot, steps::types::PlanNodeId,
 };
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::Relation;

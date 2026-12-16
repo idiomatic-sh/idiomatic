@@ -8,7 +8,6 @@ use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
@@ -54,6 +53,7 @@ use crate::run::types::{FileBuffers, NodeTable};
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{PORTS, PortCall, Store, TestReader, TestTable};
 use crate::test_worker;
@@ -106,10 +106,7 @@ where
             kit.clone(),
         ),
         crate::compare::factory::new(
-            crate::builder::evaluation(
-                crate::compare::concepts::scalar_selection::factory::new(kit.clone()),
-                &kit,
-            ),
+            crate::builder::evaluation(crate::scalar_selection::factory::new(kit.clone()), &kit),
             kit.clone(),
         ),
         crate::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
@@ -651,10 +648,7 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
     let owner = KernelsService::new(
         &crate::builder::operator_catalog(Off),
         crate::compare::factory::new(
-            crate::builder::evaluation(
-                crate::compare::concepts::scalar_selection::factory::new(Off),
-                &Off,
-            ),
+            crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
             Off,
         ),
         RejectSelect(words),
@@ -787,10 +781,7 @@ fn bind(
     let kernels = super::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
         &crate::builder::operator_catalog(Off),
         crate::compare::factory::new(
-            crate::builder::evaluation(
-                crate::compare::concepts::scalar_selection::factory::new(Off),
-                &Off,
-            ),
+            crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
             Off,
         ),
         binder,

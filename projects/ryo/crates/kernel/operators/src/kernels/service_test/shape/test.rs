@@ -38,10 +38,7 @@ fn projection_binds_and_reads_the_named_source_column() {
     >(
         &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
         crate::compare::factory::new(
-            crate::builder::evaluation(
-                crate::compare::concepts::scalar_selection::factory::new(Off),
-                &Off,
-            ),
+            crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
             Off,
         ),
         crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
