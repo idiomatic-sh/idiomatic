@@ -1,5 +1,4 @@
 //! File results shadow the request memo only while the file is open.
-use super::concepts::inputs::service as inputs;
 use super::types::{NodeTable, TableHandle};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::types::Publication;
@@ -16,7 +15,7 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
     let node = 4.into();
     let constant = TestTable::from_rows(&test_dispatch::numeric_shape(1), &[&[7]]);
     assert!(matches!(
-        inputs::stored(&worker.scratch, node),
+        <&NodeTable<_>>::from((&worker.scratch, node)),
         NodeTable::Absent
     ));
     driver.install(
@@ -32,7 +31,7 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
         StepScope::PerFile,
     );
     assert!(matches!(
-        inputs::stored(&worker.scratch, node),
+        <&NodeTable<_>>::from((&worker.scratch, node)),
         NodeTable::Empty
     ));
     driver.install(
@@ -48,13 +47,13 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
     assert_eq!(measured.outcomes["FirstWrite"], 2);
     assert_eq!(measured.outcomes["Overwritten"], 1);
     worker.ended();
-    let NodeTable::Materialized(restored) = inputs::stored(&worker.scratch, node) else {
+    let NodeTable::Materialized(restored) = <&NodeTable<_>>::from((&worker.scratch, node)) else {
         panic!("missing constant")
     };
     assert_eq!(restored.as_ref().rows_as_words(), [[7]]);
     worker.request_ended();
     assert!(matches!(
-        inputs::stored(&worker.scratch, node),
+        <&NodeTable<_>>::from((&worker.scratch, node)),
         NodeTable::Absent
     ));
 }

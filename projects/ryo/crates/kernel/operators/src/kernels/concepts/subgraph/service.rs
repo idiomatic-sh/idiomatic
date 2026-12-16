@@ -8,6 +8,7 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_DRIVER_ROWS;
 use crate::prepare::types::{Consumers, PartitionTarget, PreparedProgram};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::types::FrameSlot;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase};
 use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
@@ -28,11 +29,7 @@ where
 {
     let state = &buffers.scratch;
     for &node in nodes {
-        let slot = crate::run::concepts::inputs::service::frame_slot_of(
-            &state.coloring,
-            &state.protected,
-            node,
-        );
+        let slot = FrameSlot::from((&state.coloring, &state.protected, node));
         let slot_idx = usize::try_from(slot.0).unwrap_or(usize::MAX);
         if let Some(entry) = state.frame.get(slot_idx)
             && !matches!(entry.value, NodeTable::Absent)

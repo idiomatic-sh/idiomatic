@@ -1,9 +1,13 @@
-//! Verify frame input resolution supplies relation and producer rows.
-use super::interface::InputsServicePort as _;
-use super::service::lent_relation;
+//! The `inputs` service's behavior through its contract.
+
+use super::interface::InputsServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernels::types::Evaluation;
+use crate::prepare::types::Demand;
 use crate::prepare::types::Producer;
+use crate::relation_fill::interface::RelationFillServicePort as _;
+use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
+use crate::run::concepts::inputs::schema::RelationSource;
 use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::RunPhase;
@@ -20,15 +24,15 @@ use std::cell::OnceCell;
 #[test]
 fn reads_lent_relation_inputs_for_union() {
     let mut work = test_operations::workload(OperatorName::Union, 3, Off).expect("union workload");
-    assert!(
-        lent_relation(
+    assert!(matches!(
+        RelationSource::from((
             &work.plan,
             work.node,
             &work.worker.frame().scratch,
             &RunPhase::File(0.into())
-        )
-        .is_none()
-    );
+        )),
+        RelationSource::Node
+    ));
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let mut driver = crate::run::factory::new(
         crate::run_driver::factory::new(
@@ -58,6 +62,19 @@ fn resolve_input_counts_only_open_readers_and_reports_rejected_acquisitions() {
         kit.clone(),
         crate::run::concepts::native_tables::factory::new(kit.clone()),
     );
+    check(&inputs);
+    let snapshot = kit.snapshot().expect("all input attempts closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    let measured = &points["ryo_operators::run::concepts::inputs::service::resolve_input"];
+    assert_eq!(measured.calls, 5);
+    assert_eq!(measured.outcomes["Succeeded"], 1);
+    assert_eq!(measured.outcomes["Failed"], 4);
+}
+
+fn check<W>(service: &W)
+where
+    W: InputsServicePort,
+{
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     work.plan.0.nodes.last_mut().unwrap().producers[0] = Producer::Supplied(0.into());
     let (driver, buffers) = work.worker.split_frame();
@@ -76,37 +93,56 @@ fn resolve_input_counts_only_open_readers_and_reports_rejected_acquisitions() {
     };
     let slot = OnceCell::new();
     assert!(matches!(
-        inputs.resolve_input(&mut run, u32::MAX.into(), 0.into(), &slot),
+        W::Reader::from((service, &mut run)).resolve_input(u32::MAX.into(), 0.into(), &slot),
         Err(OperatorFault::NotRun)
     ));
     assert!(matches!(
-        inputs.resolve_input(&mut run, work.node, 1.into(), &slot),
+        W::Reader::from((service, &mut run)).resolve_input(work.node, 1.into(), &slot),
         Err(OperatorFault::MissingInput)
     ));
     assert!(slot.get().is_none());
     assert!(matches!(
-        inputs.resolve_input(&mut run, work.node, 0.into(), &slot),
+        W::Reader::from((service, &mut run)).resolve_input(work.node, 0.into(), &slot),
         Ok(ResolvedInput::Ready(_))
     ));
     assert_eq!(u64::from(run.rows_in), 2);
     assert!(matches!(
-        inputs.resolve_input(&mut run, work.node, 0.into(), &slot),
+        W::Reader::from((service, &mut run)).resolve_input(work.node, 0.into(), &slot),
         Err(OperatorFault::WrongBinding)
     ));
     run.inputs.tables.clear();
     let fresh = OnceCell::new();
     assert_eq!(
-        inputs
-            .resolve_input(&mut run, work.node, 0.into(), &fresh)
+        W::Reader::from((service, &mut run))
+            .resolve_input(work.node, 0.into(), &fresh)
             .err(),
         Some(OperatorFault::Withheld(0.into()))
     );
     assert!(fresh.get().is_none());
     assert_eq!(u64::from(run.rows_in), 2);
-    let snapshot = kit.snapshot().expect("all input attempts closed");
-    let points = &snapshot.threads[&std::thread::current().id()].points;
-    let measured = &points["ryo_operators::run::concepts::inputs::service::resolve_input"];
-    assert_eq!(measured.calls, 5);
-    assert_eq!(measured.outcomes["Succeeded"], 1);
-    assert_eq!(measured.outcomes["Failed"], 4);
+}
+
+#[test]
+fn a_scoped_provider_refusal_does_not_prevent_a_second_fill() {
+    let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
+    work.input.fail_next_fill = true;
+    let (_driver, buffers) = work.worker.split_frame();
+    let relation = 0.into();
+    let refused = crate::relation_fill::factory::new(
+        &mut work.input,
+        buffers.writes(),
+        &mut work.context.dictionary,
+    );
+    assert_eq!(
+        refused.fill(relation, &Demand::Exists),
+        Err(OperatorFault::Fill(
+            String::from("relation provider refused").into()
+        ))
+    );
+    let retry = crate::relation_fill::factory::new(
+        &mut work.input,
+        buffers.writes(),
+        &mut work.context.dictionary,
+    );
+    assert_eq!(retry.fill(relation, &Demand::Exists), Ok(()));
 }

@@ -1,4 +1,4 @@
-//! One physical source, before the driver requests its rows.
+//! Named domain data and its conversions.
 use crate::prepare::types::PreparedProgram;
 use crate::steps::types::{PlanNodeId, RelationInput};
 use ryo_table::table::schema::Shape;

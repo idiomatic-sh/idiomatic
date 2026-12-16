@@ -3,6 +3,8 @@ pub mod evaluate;
 pub(crate) mod frame_accounting;
 pub(in crate::run) mod frame_storage;
 pub mod group_keys;
+pub mod input_reader;
+pub(crate) mod input_store;
 pub mod inputs;
 pub mod native_keyed;
 pub mod native_probe;

@@ -10,7 +10,6 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort;
-use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::schema::SlotReplacement;
@@ -67,12 +66,12 @@ impl<I: Instruments> EvaluateServicePort for EvaluateService<I> {
                         "writing PlanNodeId({node:?}) after static release in same file"
                     );
                 }
-                let slot = inputs::frame_slot_of(&state.coloring, &state.protected, node);
+                let slot = FrameSlot::from((&state.coloring, &state.protected, node));
                 buffers.store.replace_frame(state, slot, node, value)
             }
         };
         if overwritten == SlotReplacement::Overwritten {
-            inputs::clear_known(&mut state.known, &mut state.known_epoch);
+            buffers.store.clear_known(state);
         }
         kit.outcome(point, overwritten.into());
         kit.leave(start, &[]);
@@ -201,13 +200,27 @@ impl<S: Tables> FrameAccountingServicePort for S {
     }
 }
 impl<S: Tables> FrameStorageServicePort for S {
+    fn clear_known(&mut self, state: &mut WorkerStorage<Self::Table, Self::Prepared>) {
+        let epoch = &mut state.known_epoch;
+        let known = &mut state.known;
+        let next = epoch.0.wrapping_add(1);
+        if next == 0 {
+            for entry in known {
+                entry.epoch = StopEpoch(0);
+            }
+            *epoch = StopEpoch(1);
+        } else {
+            *epoch = StopEpoch(next);
+        }
+    }
+
     fn release_frame_slot(
         &mut self,
         state: &mut WorkerStorage<Self::Table, Self::Prepared>,
         node: PlanNodeId,
     ) {
         let slot_idx =
-            usize::try_from(inputs::frame_slot_of(&state.coloring, &state.protected, node).0)
+            usize::try_from(FrameSlot::from((&state.coloring, &state.protected, node)).0)
                 .unwrap_or(usize::MAX);
         if let Some(entry) = state.frame.get_mut(slot_idx)
             && entry.owner == node
@@ -277,7 +290,7 @@ impl<S: Tables> FrameStorageServicePort for S {
                 SlotReplacement::FirstWrite
             }
         } else {
-            frame.resize_with(slot_idx, inputs::absent_slot_entry);
+            frame.resize_with(slot_idx, FrameSlotEntry::default);
             frame.push(FrameSlotEntry {
                 owner: if is_present {
                     node

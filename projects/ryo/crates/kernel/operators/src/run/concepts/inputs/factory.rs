@@ -1,4 +1,4 @@
-//! Resolve physical inputs with the selected native reader.
+//! Bind caller-selected dependencies behind the component contract.
 use super::interface::InputsServicePort;
 use super::service::InputsService;
 use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
@@ -8,7 +8,7 @@ use instrumentation::Instruments;
 pub fn new<I>(
     instruments: I,
     tables: impl NativeTablesServicePort + Send + Sync + Clone,
-) -> impl InputsServicePort + Clone + Send + Sync
+) -> impl InputsServicePort<Kit = I> + Clone + Send + Sync
 where
     I: Instruments,
 {

@@ -13,11 +13,14 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, TreeForm,
 };
+use crate::run::concepts::input_store::interface::InputStoreServicePort as _;
+use crate::run::concepts::inputs::schema::InputCount;
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
 use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
 use crate::run::concepts::native_tables::schema::{BucketBudget, NativeProjection, NativeWidth};
 use crate::run::concepts::native_tables::schema::{BucketMaterialize, BucketScan, BucketedTable};
+use crate::run::types::FrameSlot;
 use crate::run::types::{NativeExtent, NodeTable, RunPhase, WorkerStorage, WriterSlot};
 use crate::steps::types::NodeAddress;
 use crate::steps::types::SourceOrdinal;
@@ -185,12 +188,7 @@ impl<'p, 'b, T, P>
                     return Self::Deferred;
                 }
                 let slot_idx = usize::try_from(
-                    crate::run::concepts::inputs::service::frame_slot_of(
-                        &scratch.coloring,
-                        &scratch.protected,
-                        *base_id,
-                    )
-                    .0,
+                    FrameSlot::from((&scratch.coloring, &scratch.protected, *base_id)).0,
                 )
                 .unwrap_or(usize::MAX);
                 let cached = match scratch.frame.get(slot_idx) {
@@ -435,9 +433,8 @@ where
                 return Ok(BucketedScan::Declined);
             }
         };
-        let reader =
-            crate::run::concepts::inputs::service::read_held(&run.buffers.store, slot, table)?;
-        crate::run::concepts::inputs::service::count_input(&mut run.rows_in, reader.rows());
+        let reader = run.buffers.store.read_held(slot, table)?;
+        run.rows_in = InputCount::from((run.rows_in, reader.rows())).0;
         Ok(BucketedScan::Matched(BucketedReader { reader, column }))
     }
 }
@@ -566,9 +563,8 @@ where
             .tables
             .bind(run.buffers, run.inputs, run.resources)
             .project(projection, extent, file, &matched)?;
-        let reader =
-            crate::run::concepts::inputs::service::read_held(&run.buffers.store, slot, result)?;
-        crate::run::concepts::inputs::service::count_input(&mut run.rows_in, reader.rows());
+        let reader = run.buffers.store.read_held(slot, result)?;
+        run.rows_in = InputCount::from((run.rows_in, reader.rows())).0;
         Ok(NativePartner::Matched(reader))
     }
 }

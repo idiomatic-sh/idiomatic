@@ -49,6 +49,11 @@ use crate::operator_catalog::collections::operators::select::types::Multiplicity
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::prepare::types::PreparedProgram;
+use crate::relation_fill::interface::RelationFillServicePort as _;
+use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
+use crate::run::concepts::input_store::interface::InputStoreServicePort as _;
+use crate::run::concepts::inputs::schema::InputCount;
+use crate::run::concepts::inputs::schema::RelationSource;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
@@ -113,7 +118,6 @@ use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::evaluate::service as evaluate;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::inputs::interface::InputsServicePort;
-use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::native_keyed::schema::BucketedScan;
@@ -553,7 +557,7 @@ where
         }
         if let Some(Producer::Node(id)) = node.producers.get(usize::from(kept_ord))
             && let NodeTable::Materialized(table) =
-                crate::run::concepts::inputs::service::stored(&self.run.buffers.scratch, *id)
+                <&NodeTable<_>>::from((&self.run.buffers.scratch, *id))
         {
             return Some(table.as_ref());
         }
@@ -583,15 +587,17 @@ where
             return Err(OperatorFault::MissingInput);
         };
         if let Producer::Node(id) = source
-            && inputs::lent_relation(
-                self.run.program,
-                id,
-                &self.run.buffers.scratch,
-                &self.run.inputs.phase(),
-            )
-            .is_none()
             && matches!(
-                inputs::stored(&self.run.buffers.scratch, id),
+                RelationSource::from((
+                    self.run.program,
+                    id,
+                    &self.run.buffers.scratch,
+                    &self.run.inputs.phase(),
+                )),
+                RelationSource::Node
+            )
+            && matches!(
+                <&NodeTable<_>>::from((&self.run.buffers.scratch, id)),
                 NodeTable::Absent
             )
         {
@@ -791,23 +797,33 @@ where
     where
         Store: 't,
     {
-        match self
-            .resolver
-            .resolve_input(self.run, owner, ordinal, slot)?
-        {
+        let resolved = Resolver::Reader::from((self.resolver, &mut *self.run))
+            .resolve_input(owner, ordinal, slot)?;
+        match resolved {
             ResolvedInput::Ready(reader) => Ok(reader),
             ResolvedInput::Fact(fact) => {
                 let reader = if self.run.buffers.scratch.fills.contains(&fact.relation) {
-                    inputs::read_filled_fact(self.run.buffers, self.run.inputs, fact, slot)?
-                } else {
-                    let start = self.kit.enter(crate::run::constants::FILL.into());
-                    let filled = inputs::fill_and_read_fact(
-                        self.run.buffers,
-                        self.run.inputs,
-                        self.run.resources,
+                    self.run.buffers.store.read_filled_fact(
                         fact,
                         slot,
-                    );
+                        self.run.inputs.facts(fact.relation),
+                    )?
+                } else {
+                    let start = self.kit.enter(crate::run::constants::FILL.into());
+                    let filled = P::Fill::from((
+                        &mut *self.run.inputs,
+                        self.run.buffers.writes(),
+                        self.run.resources.symbols(),
+                    ))
+                    .fill(fact.relation, fact.into())
+                    .and_then(|()| {
+                        self.run.buffers.store.read_new_fact(
+                            &mut self.run.buffers.scratch,
+                            fact,
+                            slot,
+                            self.run.inputs.facts(fact.relation),
+                        )
+                    });
                     let rows = filled
                         .as_ref()
                         .map_or(0, |reader| usize::from(reader.rows()));
@@ -820,11 +836,12 @@ where
                     );
                     filled?
                 };
-                inputs::count_input(&mut self.run.rows_in, reader.rows());
+                self.run.rows_in = InputCount::from((self.run.rows_in, reader.rows())).0;
                 Ok(reader)
             }
             ResolvedInput::Node(producer) => {
-                inputs::open_node_input(self.run, owner, ordinal, producer, slot)
+                Resolver::Reader::from((self.resolver, &mut *self.run))
+                    .open_node_input(owner, ordinal, producer, slot)
             }
         }
     }
@@ -854,7 +871,7 @@ where
     ) -> Result<Option<PlanNodeId>, OperatorFault> {
         if let Some(reader) = self.run.primary_reader.as_ref() {
             if state.primary_counted == PrimaryCount::Pending {
-                inputs::count_input(&mut self.run.rows_in, reader.rows());
+                self.run.rows_in = InputCount::from((self.run.rows_in, reader.rows())).0;
                 state.primary_counted = PrimaryCount::Counted;
             }
             return Ok(None);
@@ -2445,7 +2462,7 @@ where
         for ord in 0..count {
             if let Some(Producer::Node(id)) = node.producers.get(ord)
                 && matches!(
-                    crate::run::concepts::inputs::service::stored(&self.run.buffers.scratch, *id),
+                    <&NodeTable<_>>::from((&self.run.buffers.scratch, *id)),
                     NodeTable::Empty
                 )
             {

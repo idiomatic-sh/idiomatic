@@ -16,7 +16,6 @@ use crate::prepare::constants::{
 use crate::prepare::types::{
     BoundNode, PreparedProgram, RelationOverflow, StepScope, StopDeps, StopFlags,
 };
-use crate::run::concepts::inputs::service as inputs;
 use crate::run::types::FileBuffers;
 use crate::run::types::{
     EmptyRelationMask, KnownStop, NodeTable, OverflowEpoch, RunPhase, StopEpoch,
@@ -78,6 +77,18 @@ impl<
             resources,
         }
     }
+    /// Stop only when an existing result is logically or physically empty.
+    fn stored_stop(&self, node: PlanNodeId) -> StopAnswer {
+        match <&NodeTable<_>>::from((&self.buffers.scratch, node)) {
+            NodeTable::Empty => StopAnswer::Empty,
+            NodeTable::Materialized(table)
+                if usize::from(self.buffers.store.read(table.as_ref()).rows()) == 0 =>
+            {
+                StopAnswer::Empty
+            }
+            NodeTable::Absent | NodeTable::Materialized(_) => StopAnswer::Proceed,
+        }
+    }
 }
 impl<
     I: Instruments,
@@ -93,7 +104,7 @@ impl<
     fn known(&mut self, program: &PreparedProgram, node: PlanNodeId, file: CellWord) -> StopAnswer {
         let index = NodeAddress::from(node).0;
         let bound = Index::index(program.as_ref(), node);
-        match crate::run::concepts::inputs::service::stored(&self.buffers.scratch, node) {
+        match <&NodeTable<_>>::from((&self.buffers.scratch, node)) {
             NodeTable::Empty => return StopAnswer::Empty,
             NodeTable::Materialized(table) => {
                 return if usize::from(StoredReadServicePort::rows(
@@ -278,19 +289,19 @@ impl<
     fn needs_stored(&self, bound: &BoundNode) -> StopAnswer {
         let empty = match &bound.stop_deps {
             StopDeps::None => false,
-            StopDeps::One(id) => inputs::stored_stop(self.buffers, *id) == StopAnswer::Empty,
+            StopDeps::One(id) => self.stored_stop(*id) == StopAnswer::Empty,
             StopDeps::AnyTwo(first, second) => {
-                inputs::stored_stop(self.buffers, *first) == StopAnswer::Empty
-                    || inputs::stored_stop(self.buffers, *second) == StopAnswer::Empty
+                self.stored_stop(*first) == StopAnswer::Empty
+                    || self.stored_stop(*second) == StopAnswer::Empty
             }
             StopDeps::AnyMany(ids) => ids
                 .iter()
-                .any(|&id| inputs::stored_stop(self.buffers, id) == StopAnswer::Empty),
+                .any(|&id| self.stored_stop(id) == StopAnswer::Empty),
             StopDeps::AllOf(ids) => {
                 !ids.is_empty()
                     && ids
                         .iter()
-                        .all(|&id| inputs::stored_stop(self.buffers, id) == StopAnswer::Empty)
+                        .all(|&id| self.stored_stop(id) == StopAnswer::Empty)
             }
         };
         if empty {
@@ -315,7 +326,7 @@ impl<
             RunPhase::AfterLastFile(_) => StopAnswer::Proceed,
             RunPhase::File(file) => {
                 let bound = Index::index(program.as_ref(), node);
-                match crate::run::concepts::inputs::service::stored(&self.buffers.scratch, node) {
+                match <&NodeTable<_>>::from((&self.buffers.scratch, node)) {
                     NodeTable::Empty => StopAnswer::Empty,
                     NodeTable::Materialized(table) => {
                         if usize::from(StoredReadServicePort::rows(

@@ -15,10 +15,13 @@ use crate::prepare::types::BoundNode;
 use crate::prepare::types::Producer;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
+use crate::relation_fill::interface::RelationFillServicePort as _;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::evaluate::service as evaluate;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
-use crate::run::concepts::inputs::service as inputs;
+use crate::run::concepts::input_store::interface::InputStoreServicePort as _;
+use crate::run::concepts::inputs::schema::RelationSource;
+use crate::run::types::FrameSlot;
 use crate::run::types::OperatorsPoint;
 use std::cell::OnceCell;
 
@@ -212,7 +215,7 @@ where
         let mark = Count::from(self.buffers.scratch.temporaries.len());
         let cached = excluded.is_none()
             && !matches!(
-                inputs::stored(&self.buffers.scratch, node),
+                <&NodeTable<_>>::from((&self.buffers.scratch, node)),
                 NodeTable::Absent
             );
         let outcome = if cached {
@@ -285,26 +288,37 @@ where
     where
         Store: 't,
     {
-        let reader = if let Some(source) = inputs::lent_relation(
+        let reader = if let RelationSource::Lent(source) = RelationSource::from((
             program,
             producer,
             &self.buffers.scratch,
             &self.inputs.phase(),
-        ) {
+        )) {
             if self.buffers.scratch.fills.contains(&source.relation) {
-                inputs::read_filled_fact(self.buffers, self.inputs, source, slot)?
+                self.buffers.store.read_filled_fact(
+                    source,
+                    slot,
+                    self.inputs.facts(source.relation),
+                )?
             } else {
                 let fill = self
                     .driver
                     .instruments
                     .enter(crate::run::constants::FILL.into());
-                let filled = inputs::fill_and_read_fact(
-                    self.buffers,
-                    self.inputs,
-                    self.resources,
-                    source,
-                    slot,
-                );
+                let filled = P::Fill::from((
+                    &mut *self.inputs,
+                    self.buffers.writes(),
+                    self.resources.symbols(),
+                ))
+                .fill(source.relation, source.into())
+                .and_then(|()| {
+                    self.buffers.store.read_new_fact(
+                        &mut self.buffers.scratch,
+                        source,
+                        slot,
+                        self.inputs.facts(source.relation),
+                    )
+                });
                 let rows_filled = filled
                     .as_ref()
                     .map_or(RowCount::from(0), StoredReadServicePort::rows);
@@ -318,7 +332,7 @@ where
             match self.buffers.table(producer) {
                 NodeTable::Empty => return Ok(None),
                 NodeTable::Absent => return Err(OperatorFault::NotRun),
-                NodeTable::Materialized(tbl) => inputs::read_held(&self.buffers.store, slot, tbl)?,
+                NodeTable::Materialized(tbl) => self.buffers.store.read_held(slot, tbl)?,
             }
         };
 
@@ -473,15 +487,9 @@ where
             if producer.lifetime != StepScope::PerFile {
                 continue;
             }
-            let slot_idx = usize::try_from(
-                crate::run::concepts::inputs::service::frame_slot_of(
-                    &state.coloring,
-                    &state.protected,
-                    input,
-                )
-                .0,
-            )
-            .unwrap_or(usize::MAX);
+            let slot_idx =
+                usize::try_from(FrameSlot::from((&state.coloring, &state.protected, input)).0)
+                    .unwrap_or(usize::MAX);
             if let Some(entry) = state.frame.get_mut(slot_idx)
                 && entry.owner == input
                 && matches!(entry.value, NodeTable::Materialized(_))

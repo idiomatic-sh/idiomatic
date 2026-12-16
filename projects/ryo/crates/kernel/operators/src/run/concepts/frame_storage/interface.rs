@@ -7,6 +7,8 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Replace frame slots and release owned tables through this worker's selected store.
 pub(in crate::run) trait FrameStorageServicePort: Tables + Sized {
+    /// Invalidate memoized stop answers without releasing the retained slots.
+    fn clear_known(&mut self, state: &mut WorkerStorage<Self::Table, Self::Prepared>);
     /// Evict a node only if it still owns its slot, returning owned tables to this worker.
     fn release_frame_slot(
         &mut self,

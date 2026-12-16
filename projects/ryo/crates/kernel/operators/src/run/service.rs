@@ -16,14 +16,14 @@ use crate::prefix::interface::PrefixServicePort;
 use crate::prefix::types::{PrefixKindDispatch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::PrefixFingerprint;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
-use crate::run::concepts::inputs::service as inputs;
-use crate::run::concepts::inputs::service::absent_slot_entry;
 use crate::run::concepts::prefix_eval;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::constants::{
     SOFT_CAP_FRAME_DIRTY, SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ, SOFT_CAP_GRAPH_EDGES, SOFT_CAP_LINES,
     SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES, SOFT_CAP_TEMPORARIES,
 };
+use crate::run::types::FrameSlot;
+use crate::run::types::FrameSlotEntry;
 use crate::run::types::{
     EmptyRelationMask as RunEmptyRelationMask, FileBuffers, FrameColoring, NodeRows, NodeTable,
     OverflowEpoch as RunOverflowEpoch, RunCounts, TableHandle,
@@ -156,7 +156,7 @@ where
     }
     fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S> {
         let FrameLoan(frame): FrameLoan<&FileBuffers<S>> = self.into();
-        match inputs::stored(&frame.scratch, node) {
+        match <&NodeTable<_>>::from((&frame.scratch, node)) {
             NodeTable::Absent => NodeRows::Absent,
             NodeTable::Empty => NodeRows::Empty,
             NodeTable::Materialized(value) => {
@@ -166,7 +166,7 @@ where
     }
     fn table(&self, node: PlanNodeId) -> NodeTable<S::Table> {
         let FrameLoan(frame): FrameLoan<&FileBuffers<S>> = self.into();
-        match inputs::stored(&frame.scratch, node) {
+        match <&NodeTable<_>>::from((&frame.scratch, node)) {
             NodeTable::Absent => NodeTable::Absent,
             NodeTable::Empty => NodeTable::Empty,
             NodeTable::Materialized(value) => NodeTable::Materialized(value.as_ref().clone()),
@@ -175,7 +175,7 @@ where
     fn seed(&mut self, node: PlanNodeId, value: S::Table) {
         let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
         let state = &mut frame.scratch;
-        inputs::clear_known(&mut state.known, &mut state.known_epoch);
+        frame.store.clear_known(state);
         let _replaced = frame.store.replace_constant(
             state,
             node,
@@ -200,7 +200,7 @@ where
         frame.store.clear_dirty(state);
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
-        inputs::clear_known(&mut state.known, &mut state.known_epoch);
+        frame.store.clear_known(state);
         if let Some(prefix) = state.prefix.as_deref_mut() {
             clear_file(prefix);
         }
@@ -210,7 +210,7 @@ where
         };
         state.frame.clear();
         state.frame.shrink_to(target_len);
-        state.frame.resize_with(target_len, absent_slot_entry);
+        state.frame.resize_with(target_len, FrameSlotEntry::default);
         state.coloring = coloring;
     }
     fn ended(&mut self) {
@@ -235,7 +235,7 @@ where
         let graph_cap = Count::from(SOFT_CAP_GRAPH);
         shrink_worklist(&mut state.worklist, graph_cap);
         shrink_ordered_dfs(&mut state.ordered_walk, graph_cap);
-        inputs::clear_known(&mut state.known, &mut state.known_epoch);
+        frame.store.clear_known(state);
         if let Some(prefix) = state.prefix.as_deref_mut() {
             end_file_and_shrink(prefix);
         }
@@ -254,7 +254,7 @@ where
         state.fills.clear();
         state.empty_fills_mask = RunEmptyRelationMask(0);
         state.empty_fills_overflow = RunOverflowEpoch(0);
-        inputs::clear_known(&mut state.known, &mut state.known_epoch);
+        frame.store.clear_known(state);
         if let Some(prefix) = state.prefix.as_deref_mut() {
             clear_file(prefix);
         }
@@ -275,11 +275,11 @@ where
         let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
         let state = &mut frame.scratch;
         for &node in nodes {
-            let old_slot = inputs::frame_slot_of(&state.coloring, &state.protected, node);
+            let old_slot = FrameSlot::from((&state.coloring, &state.protected, node));
             if !state.protected.insert(node) {
                 continue;
             }
-            let new_slot = inputs::frame_slot_of(&state.coloring, &state.protected, node);
+            let new_slot = FrameSlot::from((&state.coloring, &state.protected, node));
             if old_slot != new_slot {
                 let old_idx = usize::try_from(old_slot.0).unwrap_or(usize::MAX);
                 if let Some(entry) = state.frame.get_mut(old_idx)
@@ -316,7 +316,7 @@ where
         let original_released = std::mem::take(&mut state.released_nodes);
         let known = std::mem::take(&mut state.known);
         let known_epoch = state.known_epoch;
-        inputs::clear_known(&mut state.known, &mut state.known_epoch);
+        frame.store.clear_known(state);
         let prefix = state.prefix.get_or_insert_default().as_mut();
         prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| visit(self)));

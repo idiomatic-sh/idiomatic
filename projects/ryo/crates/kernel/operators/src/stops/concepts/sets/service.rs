@@ -8,6 +8,7 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram, TreeForm};
 use crate::prepare::types::{BoundSource, Producer};
+use crate::run::concepts::input_store::interface::InputStoreServicePort as _;
 use crate::run::concepts::inputs::types::FactSource;
 use crate::run::concepts::native_keyed::schema::TreeSource;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent};
@@ -305,13 +306,10 @@ impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsService<'a,
         if !self.buffers.scratch.fills.contains(&source.relation) {
             return Ok(None);
         }
-        crate::run::concepts::inputs::service::read_filled_fact(
-            self.buffers,
-            self.inputs,
-            source,
-            slot,
-        )
-        .map(Some)
+        self.buffers
+            .store
+            .read_filled_fact(source, slot, self.inputs.facts(source.relation))
+            .map(Some)
     }
 
     /// Probe one source column for a literal symbol against its native field or already-filled relation.

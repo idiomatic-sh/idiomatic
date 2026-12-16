@@ -1,28 +1,27 @@
-//! Resolve one physical source through the installed worker.
+//! The `inputs` contract.
+
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::Evaluation;
-use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::concepts::inputs::types::ResolvedInput;
-use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use crate::run::concepts::input_reader::interface::InputReaderServicePort;
+use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use std::cell::OnceCell;
 
-/// Resolve inputs before any upstream work or relation fill.
+/// Resolve all producers with the worker's selected native reader and recorder.
 pub trait InputsServicePort {
-    /// Resolve an input ordinal as far as possible without invoking `Run::run` or instrumented fills.
-    ///
-    /// # Errors
-    /// Returns the original resolution fault if the requested source is unavailable.
-    fn resolve_input<'p, 't, D, S, P, R>(
-        &self,
-        run: &mut Evaluation<'p, D, S, P, R>,
-        owner: PlanNodeId,
-        ordinal: SourceOrdinal,
-        slot: &'t OnceCell<S::Table>,
-    ) -> Result<ResolvedInput<'p, S::Reader<'t>>, OperatorFault>
+    /// Worker instrumentation shared with the borrowed reader.
+    type Kit: Instruments;
+    /// Retain the same observer for each acquired input.
+    fn observer(&self) -> &Self::Kit;
+    /// Borrow the active evaluation for the duration of one input acquisition.
+    type Reader<'a, 'p, D, S, P, R>: InputReaderServicePort<'p, S>
+        + From<(&'a Self, &'a mut Evaluation<'p, D, S, P, R>)>
+        + 'a
     where
-        S: Tables + 't,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort;
+        Self: 'a,
+        'p: 'a,
+        D: 'p,
+        S: Tables + 'p,
+        P: PlanInputsServicePort<S> + 'p,
+        R: FileResourcesServicePort + 'p;
 }
