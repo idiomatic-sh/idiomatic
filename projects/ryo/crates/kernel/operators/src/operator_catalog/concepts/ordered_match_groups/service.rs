@@ -15,7 +15,7 @@ use crate::operator_catalog::concepts::columns::schema::{LowOrdinal, RowNumbers}
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::schema::{
-    Key, KeyCell, KeyFields, Part, SemanticKey,
+    Key, KeyCell, KeyFields, OrderedKeyPart, SemanticKey,
 };
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -125,12 +125,12 @@ impl<'a, 'scan, R: TableColumns> OrderedSource<'a, 'scan, R> {
         column: ColumnNumber,
         kind: CellKind,
         dictionary: &Dictionary,
-    ) -> Result<Vec<OrderedKey<Part<'_>>>, OperatorFault> {
+    ) -> Result<Vec<OrderedKey<OrderedKeyPart<'_>>>, OperatorFault> {
         let cursor = self.rows.open_column(self.opened, column);
         let mut ordered = Vec::with_capacity(usize::from(self.rows.rows()));
         for point in self.points()? {
             let word = cursor.at(point.row);
-            let key = Part::try_from(KeyCell(dictionary, kind, word))?;
+            let key = OrderedKeyPart::try_from(KeyCell(dictionary, kind, word))?;
             ordered.push(OrderedKey { key, point });
         }
         ordered.sort_unstable();

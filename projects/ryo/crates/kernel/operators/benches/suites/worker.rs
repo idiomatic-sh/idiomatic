@@ -25,7 +25,7 @@ use ryo_operators::kernels::concepts::projection_writer::interface::ProjectionWr
 use ryo_operators::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use ryo_operators::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use ryo_operators::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
-use ryo_operators::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
+use ryo_operators::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
 use ryo_operators::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use ryo_operators::kernels::concepts::unary_binding::types::{
     UnaryContext, UnaryScratch, UnaryStep,
@@ -215,7 +215,7 @@ impl<'a, T: SelectionScanServicePort<'a>> SelectionScanServicePort<'a> for Selec
     fn observer(&self) -> &'a Self::Kit {
         self.0.observer()
     }
-    fn empty_input(&self) -> ScanInputs {
+    fn empty_input(&self) -> ScanReadiness {
         self.1
             .measure("operators.scan.empty_input".into(), || self.0.empty_input())
     }
@@ -225,7 +225,7 @@ impl<'a, T: SelectionScanServicePort<'a>> SelectionScanServicePort<'a> for Selec
     }
 }
 impl<T: SelectionPathsServicePort> SelectionPathsServicePort for Scan<T> {
-    fn empty_input(&self) -> ScanInputs {
+    fn empty_input(&self) -> ScanReadiness {
         self.0.empty_input()
     }
     fn run_select_pair(&mut self, spec: SelectSpec<'_>) -> Result<BandHandled, OperatorFault> {

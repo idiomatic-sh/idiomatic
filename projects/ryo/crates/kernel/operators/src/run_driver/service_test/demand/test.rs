@@ -1,6 +1,6 @@
 //! Exercise the internal transitions that the public file runner keeps private.
 use super::super::super::concepts::demand::interface::DemandServicePort;
-use super::super::super::service::{DemandService, RunDriverService};
+use super::super::super::service::{DemandChainService, RunDriverService};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
@@ -62,7 +62,7 @@ fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault
     );
     let mut frame = FileBuffers::from(Store::<false>::default());
     check(
-        &mut DemandService::from((&driver, &mut frame, &mut work.input, &mut work.context)),
+        &mut DemandChainService::from((&driver, &mut frame, &mut work.input, &mut work.context)),
         &work.plan,
         &driver,
     )?;
@@ -72,7 +72,7 @@ fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault
     };
     assert_eq!(first.rows_as_words(), [[17], [31]]);
     release(
-        &mut DemandService::from((&driver, &mut frame, &mut work.input, &mut work.context)),
+        &mut DemandChainService::from((&driver, &mut frame, &mut work.input, &mut work.context)),
         &work.plan,
     );
     assert!(matches!(frame.table(0.into()), NodeTable::Absent));

@@ -10,7 +10,7 @@ use crate::prepare::types::{PreparedProgram, StepScope};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::Publication;
-use crate::run::types::WordSlot;
+use crate::run::types::WordBindingSlot;
 use crate::run::types::{
     ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
 };
@@ -219,15 +219,18 @@ fn only_publishing_the_first_dictionary_records_the_worker_write() {
     let slot = FillWriterServicePort::filled(fill).unwrap();
     let tables = ryo_table::factory::new(Off, IndexSpare::default());
     // Merely borrowing a write does not install a map or count a publication.
-    assert!(matches!(worker.word_slot(&slot), WordSlot::Vacant(_)));
-    let WordSlot::Vacant(write) = worker.word_slot(&slot) else {
+    assert!(matches!(
+        worker.word_slot(&slot),
+        WordBindingSlot::Vacant(_)
+    ));
+    let WordBindingSlot::Vacant(write) = worker.word_slot(&slot) else {
         panic!("unused word slot must remain vacant");
     };
     write(tables.word_map(
         WordRenumbering(&[29.into(), 53.into()]),
         tables.reserved_words(CellWord::from(99)),
     ));
-    assert!(matches!(worker.word_slot(&slot), WordSlot::Bound));
+    assert!(matches!(worker.word_slot(&slot), WordBindingSlot::Bound));
     assert_eq!(
         worker.as_ref().bound(&slot).rows_as_words(),
         [[53], [29], [53]]
@@ -515,7 +518,7 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let raw = buffers.store.raw(&slot);
     assert_eq!(raw.cell(0.into(), 0.into()), 1.into());
     let tables = ryo_table::factory::new(Off, IndexSpare::default());
-    let WordSlot::Vacant(bind) = buffers.word_slot(&slot) else {
+    let WordBindingSlot::Vacant(bind) = buffers.word_slot(&slot) else {
         panic!("new slot must be unbound");
     };
     bind(tables.word_map(
@@ -523,7 +526,7 @@ fn worker_storage_retains_column_order_and_bind_identity() {
         tables.reserved_words(CellWord::from(99)),
     ));
     assert!(
-        matches!(buffers.word_slot(&slot), WordSlot::Bound),
+        matches!(buffers.word_slot(&slot), WordBindingSlot::Bound),
         "the same slot is bound only once"
     );
     let mapped = buffers.store.bound(&slot);

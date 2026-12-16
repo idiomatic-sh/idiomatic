@@ -2,7 +2,7 @@
 use super::interface::SelectionPathsServicePort;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::schema::{BandHandled, PairPhase};
-use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
+use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
 use crate::kernels::schema::SelectScratch;
 use crate::operator_catalog::collections::operators::select::types::{
@@ -37,7 +37,7 @@ fn check(
         phase: PairPhase::CrossFile,
         reaches: [KeyReach::EveryPiece; 2],
     };
-    assert_eq!(paths.empty_input(), ScanInputs::Ready);
+    assert_eq!(paths.empty_input(), ScanReadiness::Ready);
     assert_eq!(paths.run_select_pair(spec), Ok(BandHandled::Fallback));
     recipe.values[0] = Scalar::Column(1.into(), 0.into(), CellKind::Number);
     let invalid = SelectSpec {
@@ -138,7 +138,7 @@ fn check_pair(paths: &mut impl SelectionPathsServicePort, args: &SelectArguments
         phase: PairPhase::CrossFile,
         reaches: [KeyReach::EveryPiece; 2],
     };
-    assert_eq!(paths.empty_input(), ScanInputs::Ready);
+    assert_eq!(paths.empty_input(), ScanReadiness::Ready);
     assert_eq!(
         paths.run_select_pair(invalid),
         Err(OperatorFault::ShapeMismatch)

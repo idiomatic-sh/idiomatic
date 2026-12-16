@@ -1,6 +1,6 @@
 //! Verify semantic key cell ordering and symbol bounds checking.
 use super::interface::OrderedMatchKeysServicePort;
-use super::schema::{Key, KeyCell, KeyFields, Part, SemanticKey};
+use super::schema::{Key, KeyCell, KeyFields, OrderedKeyPart, SemanticKey};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, OrderedMatchRows, OrderedRow, SignedWord,
 };
@@ -34,7 +34,7 @@ fn orders_symbols_lexically_and_numbers_signed() {
     let alpha = CellWord::from(u64::from(u32::from(
         fixture_words.intern(&mut dict, b"alpha".as_slice().into()),
     )));
-    let part = |kind, word| Part::try_from(KeyCell(&dict, kind, word)).unwrap();
+    let part = |kind, word| OrderedKeyPart::try_from(KeyCell(&dict, kind, word)).unwrap();
     assert!(part(CellKind::Symbol, alpha) < part(CellKind::Symbol, zebra));
 
     let neg = CellWord::from((-5_i64).cast_unsigned());
@@ -80,7 +80,7 @@ fn orders_symbols_lexically_and_numbers_signed() {
 
     let bad_words = [CellWord::from(999_u64)];
     assert!(matches!(
-        Part::try_from(KeyCell(&dict, CellKind::Symbol, bad_words[0])),
+        OrderedKeyPart::try_from(KeyCell(&dict, CellKind::Symbol, bad_words[0])),
         Err(OperatorFault::ShapeMismatch)
     ));
     let bad_cols = [SliceColumn(&bad_words)];

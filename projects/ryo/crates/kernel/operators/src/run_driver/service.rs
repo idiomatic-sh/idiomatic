@@ -22,7 +22,7 @@ use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
-use crate::run::concepts::inputs::schema::RelationSource;
+use crate::run::concepts::inputs::schema::ProducerLoan;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::recipe_session::schema::RecipeLookup;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
@@ -102,7 +102,7 @@ where
         self.stops.prefix()
     }
     type Demand<'a, P, R>
-        = DemandService<'a, Self, Store, P, R>
+        = DemandChainService<'a, Self, Store, P, R>
     where
         Self: 'a,
         Store: 'a,
@@ -111,7 +111,7 @@ where
 }
 
 /// The active driver holds the exclusive worker frame for a complete demand chain.
-pub(super) struct DemandService<'a, D: ObservationServicePort, S: Tables, P, R> {
+pub(super) struct DemandChainService<'a, D: ObservationServicePort, S: Tables, P, R> {
     /// Policies shared by recursive requests.
     driver: &'a D,
     /// Recorder borrowed from this driver for the entire demand chain.
@@ -129,10 +129,10 @@ impl<
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> DemandService<'a, D, S, P, R>
+> DemandChainService<'a, D, S, P, R>
 {
     /// Retain the worker's observer and file borrows for this demand chain.
-    fn new<I>(
+    pub(super) fn new<I>(
         instruments: &'a I,
         driver: &'a D,
         buffers: &'a mut FileBuffers<S>,
@@ -158,7 +158,8 @@ impl<
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> From<(&'a D, &'a mut FileBuffers<S>, &'a mut P, &'a mut R)> for DemandService<'a, D, S, P, R>
+> From<(&'a D, &'a mut FileBuffers<S>, &'a mut P, &'a mut R)>
+    for DemandChainService<'a, D, S, P, R>
 {
     fn from(
         (driver, buffers, inputs, resources): (&'a D, &'a mut FileBuffers<S>, &'a mut P, &'a mut R),
@@ -173,7 +174,7 @@ impl<
     }
 }
 impl<Store, K, T, E, I, P, R> FileRunServicePort
-    for DemandService<'_, RunDriverService<K, T, E, I>, Store, P, R>
+    for DemandChainService<'_, RunDriverService<K, T, E, I>, Store, P, R>
 where
     Store: Tables,
     K: KernelsServicePort<Store>,
@@ -239,7 +240,7 @@ where
 }
 
 impl<Store, K, T, E, I, P, R> DemandServicePort<Store>
-    for DemandService<'_, RunDriverService<K, T, E, I>, Store, P, R>
+    for DemandChainService<'_, RunDriverService<K, T, E, I>, Store, P, R>
 where
     Store: Tables,
     K: KernelsServicePort<Store>,
@@ -336,7 +337,7 @@ where
     where
         Store: 't,
     {
-        let reader = if let RelationSource::Lent(source) = RelationSource::from((
+        let reader = if let ProducerLoan::Lent(source) = ProducerLoan::from((
             program,
             producer,
             &self.buffers.scratch,

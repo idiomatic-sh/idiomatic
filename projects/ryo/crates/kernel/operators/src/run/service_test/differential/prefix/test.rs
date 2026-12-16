@@ -42,8 +42,8 @@ use crate::render_rows::types::RenderRequest;
 use crate::run::interface::RunServicePort;
 use crate::run::service_test;
 use crate::run::types::{
-    ColoringFingerprint, FactRows, FieldWords, FrameColoring, FrameSlot, HeldRows, NativeExtent,
-    NodeRows, NodeTable, PrefixPassInput, RunPhase, SlotColoring, TextCarriage,
+    ColoringFingerprint, FactRows, FrameColoring, FrameSlot, HeldRows, NativeExtent, NodeRows,
+    NodeTable, PrefixPassInput, RunPhase, SlotColoring, TextCarriage, TraversalFieldWords,
 };
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
@@ -220,8 +220,8 @@ impl<T: TreeReadServicePort> PlanInputsServicePort<Store> for SynthInputs<'_, T>
     fn kind_words(&self) -> &[CellWord] {
         self.kind_words
     }
-    fn field_words(&self) -> FieldWords<'_> {
-        FieldWords::Fixed(&[])
+    fn field_words(&self) -> TraversalFieldWords<'_> {
+        TraversalFieldWords::Fixed(&[])
     }
     fn native_extent(&self, relation: RelationInput) -> NativeExtent {
         if u32::from(relation) == 0 {

@@ -12,7 +12,7 @@ use ryo_table::table::types::{CellWord, Count};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 
 /// Borrow the source only for the lifetime of the scan.
-pub(super) struct Relation<'a, T: TableColumns> {
+pub(super) struct LatticeRelation<'a, T: TableColumns> {
     /// Relation whose state spellings stay in place.
     table: &'a T,
     /// Retained index reused across scans.
@@ -40,17 +40,17 @@ impl<I: Instruments> WorklistLatticeServicePort for WorklistLatticeService<I, ()
         &self.kit
     }
     type Session<'a, T: TableColumns + 'a>
-        = WorklistLatticeService<&'a I, Relation<'a, T>>
+        = WorklistLatticeService<&'a I, LatticeRelation<'a, T>>
     where
         Self: 'a;
 }
 impl<'a, I: Instruments, T: TableColumns + 'a> From<(&'a I, &'a T, &'a mut Lattice)>
-    for WorklistLatticeService<&'a I, Relation<'a, T>>
+    for WorklistLatticeService<&'a I, LatticeRelation<'a, T>>
 {
     fn from((kit, table, index): (&'a I, &'a T, &'a mut Lattice)) -> Self {
         Self {
             kit,
-            active: Relation {
+            active: LatticeRelation {
                 table,
                 index,
                 bounds: None,
@@ -59,7 +59,7 @@ impl<'a, I: Instruments, T: TableColumns + 'a> From<(&'a I, &'a T, &'a mut Latti
     }
 }
 impl<'a, I: Instruments, T: TableColumns + 'a> WorklistLatticeSessionServicePort
-    for WorklistLatticeService<&'a I, Relation<'a, T>>
+    for WorklistLatticeService<&'a I, LatticeRelation<'a, T>>
 {
     fn read_lattice(
         &mut self,

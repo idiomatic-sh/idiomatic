@@ -42,8 +42,8 @@ use crate::render_rows::types::RenderRequest;
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test;
 use crate::run::types::{
-    FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
-    TextCarriage,
+    FactRows, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase, TextCarriage,
+    TraversalFieldWords,
 };
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
@@ -196,8 +196,8 @@ impl<T: TreeReadServicePort> PlanInputsServicePort<Store> for MultiInputs<'_, T>
     fn kind_words(&self) -> &[CellWord] {
         self.kind_words
     }
-    fn field_words(&self) -> FieldWords<'_> {
-        FieldWords::Fixed(self.field_words)
+    fn field_words(&self) -> TraversalFieldWords<'_> {
+        TraversalFieldWords::Fixed(self.field_words)
     }
     fn native_extent(&self, relation: RelationInput) -> NativeExtent {
         match u32::from(relation) {

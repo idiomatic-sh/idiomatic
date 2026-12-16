@@ -15,7 +15,7 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
-use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
+use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::concepts::{axis, band, select, select_uniqueness, selection_scan};
 use crate::kernels::schema::SelectScratch;
@@ -115,7 +115,7 @@ impl<'scan, P: SelectionPathsServicePort> SelectionScanServicePort<'scan>
     fn observer(&self) -> &'scan Off {
         self.0
     }
-    fn empty_input(&self) -> ScanInputs {
+    fn empty_input(&self) -> ScanReadiness {
         self.1.empty_input()
     }
     fn scan(mut self, spec: SelectSpec<'_>) -> Result<(), OperatorFault> {

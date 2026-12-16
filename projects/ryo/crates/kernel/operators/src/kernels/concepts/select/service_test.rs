@@ -1,6 +1,6 @@
 //! Verify select kernel execution on worker buffers.
 use super::interface::SelectServicePort;
-use super::types::{AccessPath, Admission, CandidateSource};
+use super::types::{AccessPath, CandidateSource, PredicateAdmission};
 use crate::compare::types::Comparator;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -162,7 +162,7 @@ fn selection_only_probes_an_available_index() {
 
 fn check(service: &impl SelectServicePort) {
     assert_eq!(
-        service.build_selection(CandidateSource::Scan, Admission::Admitted),
+        service.build_selection(CandidateSource::Scan, PredicateAdmission::Admitted),
         AccessPath::Scan
     );
     assert_eq!(
@@ -171,7 +171,7 @@ fn check(service: &impl SelectServicePort) {
                 column: 0.into(),
                 key: 1.into()
             },
-            Admission::Deferred
+            PredicateAdmission::Deferred
         ),
         AccessPath::Probe
     );
@@ -181,9 +181,13 @@ fn check(service: &impl SelectServicePort) {
 #[derive(Clone)]
 struct ScanOnly;
 impl SelectServicePort for ScanOnly {
-    fn build_selection(&self, source: CandidateSource, admission: Admission) -> AccessPath {
+    fn build_selection(
+        &self,
+        source: CandidateSource,
+        admission: PredicateAdmission,
+    ) -> AccessPath {
         assert!(matches!(source, CandidateSource::Literal { .. }));
-        assert_eq!(admission, Admission::Admitted);
+        assert_eq!(admission, PredicateAdmission::Admitted);
         AccessPath::Scan
     }
 }

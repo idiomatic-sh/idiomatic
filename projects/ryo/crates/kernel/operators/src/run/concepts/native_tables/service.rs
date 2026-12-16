@@ -12,7 +12,7 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::TreeForm;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
-use crate::run::types::{FieldWords, FileBuffers, NativeExtent, TextCarriage};
+use crate::run::types::{FileBuffers, NativeExtent, TextCarriage, TraversalFieldWords};
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
 use ryo_table::table::schema::ColumnNumber;
@@ -330,7 +330,7 @@ where
                     }
                 }
                 let field_words = match inputs.field_words() {
-                    FieldWords::Fixed(words) | FieldWords::File(words) => words,
+                    TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
                 };
                 for (code, word) in field_words.iter().enumerate() {
                     let target = LiteralWord(u64::from(*word));
@@ -503,7 +503,7 @@ where
             (TreeForm::Edges, 2) => u64::from(u32::from(Element::from((tree, at)).ordinal)).into(),
             (TreeForm::Edges, 3) => {
                 let fields = match inputs.field_words() {
-                    FieldWords::Fixed(words) | FieldWords::File(words) => words,
+                    TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
                 };
                 let Some(&word) =
                     fields.get(usize::from(u16::from(Element::from((tree, at)).field)))

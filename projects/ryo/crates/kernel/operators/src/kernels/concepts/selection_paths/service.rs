@@ -13,7 +13,7 @@ use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
-use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
+use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::schema::SelectScratch;
 use crate::operands::types::FileDomain;
@@ -310,12 +310,12 @@ where
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
 {
-    fn empty_input(&self) -> ScanInputs {
+    fn empty_input(&self) -> ScanReadiness {
         self.inputs
             .iter()
             .position(|reader| usize::from(reader.rows()) == 0)
-            .map_or(ScanInputs::Ready, |ordinal| {
-                ScanInputs::Empty(ordinal.into())
+            .map_or(ScanReadiness::Ready, |ordinal| {
+                ScanReadiness::Empty(ordinal.into())
             })
     }
     /// Execute a two-source select using sorted-band or pushdown equijoin when eligible.

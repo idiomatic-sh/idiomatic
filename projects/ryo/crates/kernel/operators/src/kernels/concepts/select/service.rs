@@ -1,6 +1,6 @@
 //! Choose a safe access path for the compiled selection.
 use super::interface::SelectServicePort;
-use super::types::{AccessPath, Admission, CandidateSource};
+use super::types::{AccessPath, CandidateSource, PredicateAdmission};
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use instrumentation::Instruments;
 impl From<&Candidates> for CandidateSource {
@@ -38,7 +38,11 @@ impl<I: Instruments> SelectService<I> {
 }
 
 impl<I: Instruments> SelectServicePort for SelectService<I> {
-    fn build_selection(&self, source: CandidateSource, admission: Admission) -> AccessPath {
+    fn build_selection(
+        &self,
+        source: CandidateSource,
+        admission: PredicateAdmission,
+    ) -> AccessPath {
         let kit = &self.kit;
         let point = concat!(module_path!(), stringify!(::build_selection)).into();
         let start = kit.enter(point);
@@ -49,8 +53,8 @@ impl<I: Instruments> SelectServicePort for SelectService<I> {
             | CandidateSource::Pair { .. } => AccessPath::Probe,
         };
         let outcome = match admission {
-            Admission::Deferred => stringify!(Deferred),
-            Admission::Admitted => stringify!(Admitted),
+            PredicateAdmission::Deferred => stringify!(Deferred),
+            PredicateAdmission::Admitted => stringify!(Admitted),
         };
         kit.outcome(point, outcome.into());
         kit.leave(start, &[]);

@@ -11,7 +11,7 @@ use crate::prepare::types::{BoundSource, Producer};
 use crate::run::concepts::input_store::interface::InputStoreServicePort as _;
 use crate::run::concepts::inputs::types::FactSource;
 use crate::run::concepts::native_keyed::schema::TreeSource;
-use crate::run::types::{FieldWords, FileBuffers, NativeExtent};
+use crate::run::types::{FileBuffers, NativeExtent, TraversalFieldWords};
 use crate::steps::types::SourceOrdinal;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use crate::stops::types::{FactPredicate, StopAnswer};
@@ -233,7 +233,7 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
     /// A field name is present only when this file both names its code and has an edge using it.
     fn absent_field(&self, word: CellWord) -> StopAnswer {
         let names = match self.frame.inputs.field_words() {
-            FieldWords::Fixed(words) | FieldWords::File(words) => words,
+            TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
         };
         if names.iter().enumerate().any(|(code, name)| {
             *name == word
@@ -249,7 +249,7 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
     /// Check in a single `field_words()` scan whether every word in `set` is absent from the tree.
     fn absent_field_set(&self, set: &SymbolSet) -> StopAnswer {
         let names = match self.frame.inputs.field_words() {
-            FieldWords::Fixed(words) | FieldWords::File(words) => words,
+            TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
         };
         if names.iter().enumerate().any(|(code, name)| {
             MembershipHit::from((set, *name)) == MembershipHit::Present
@@ -265,7 +265,7 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
     /// Check in a single `field_words()` scan whether every literal symbol in `items` is absent.
     fn absent_field_items(&self, items: &[Scalar]) -> StopAnswer {
         let names = match self.frame.inputs.field_words() {
-            FieldWords::Fixed(words) | FieldWords::File(words) => words,
+            TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
         };
         if names.iter().enumerate().any(|(code, name)| {
             items

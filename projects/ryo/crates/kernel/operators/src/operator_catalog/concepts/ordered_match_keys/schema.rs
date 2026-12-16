@@ -120,9 +120,9 @@ pub(crate) struct KeyFields<'a, C> {
 
 /// The original ordered comparison for one column; its value exists only during comparison.
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum Part<'a> {
+pub(crate) enum OrderedKeyPart<'a> {
     /// Borrowed UTF-8 or arbitrary symbol bytes.
-    Text(Spelling<'a>),
+    Text(OrderedSpelling<'a>),
     /// A signed numeric cell.
     Number(SignedWord),
     /// All other table cell kinds compare by their stored word.
@@ -131,23 +131,25 @@ pub(crate) enum Part<'a> {
 
 /// Bytes are compared lexicographically, including reserved and non-UTF8 spellings.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Spelling<'a>(pub &'a [u8]);
+pub(crate) struct OrderedSpelling<'a>(pub &'a [u8]);
 
 /// Symbol ranges are checked before admitting a key to the ordered index.
 struct ValidatedCell<'a>(&'a Dictionary, CellKind, CellWord);
 
-impl<'a> From<ValidatedCell<'a>> for Part<'a> {
+impl<'a> From<ValidatedCell<'a>> for OrderedKeyPart<'a> {
     fn from(ValidatedCell(dictionary, kind, word): ValidatedCell<'a>) -> Self {
         match kind {
-            CellKind::Symbol => Part::Text(Spelling(
+            CellKind::Symbol => OrderedKeyPart::Text(OrderedSpelling(
                 TextBytes::from(&dictionary[LowOrdinal::from(word).0.into()]).into(),
             )),
-            CellKind::Number => Part::Number(SignedWord(u64::from(word).cast_signed())),
-            CellKind::File | CellKind::Node | CellKind::Span | CellKind::Flag => Part::Word(word),
+            CellKind::Number => OrderedKeyPart::Number(SignedWord(u64::from(word).cast_signed())),
+            CellKind::File | CellKind::Node | CellKind::Span | CellKind::Flag => {
+                OrderedKeyPart::Word(word)
+            }
         }
     }
 }
-impl<'a> TryFrom<KeyCell<'a>> for Part<'a> {
+impl<'a> TryFrom<KeyCell<'a>> for OrderedKeyPart<'a> {
     type Error = OperatorFault;
     fn try_from(KeyCell(dictionary, kind, word): KeyCell<'a>) -> Result<Self, Self::Error> {
         if kind == CellKind::Symbol && u64::from(word) >= u64::from(TextCount::from(dictionary)) {
@@ -192,7 +194,7 @@ impl<Cursor: ColumnRead> Ord for SemanticKey<'_, Cursor> {
             .iter()
             .zip(self.kinds)
             .map(|(&column, &kind)| {
-                Part::from(ValidatedCell(self.symbols, kind, column.at(self.key.row)))
+                OrderedKeyPart::from(ValidatedCell(self.symbols, kind, column.at(self.key.row)))
             });
         let right = other
             .key
@@ -200,7 +202,7 @@ impl<Cursor: ColumnRead> Ord for SemanticKey<'_, Cursor> {
             .iter()
             .zip(other.kinds)
             .map(|(&column, &kind)| {
-                Part::from(ValidatedCell(other.symbols, kind, column.at(other.key.row)))
+                OrderedKeyPart::from(ValidatedCell(other.symbols, kind, column.at(other.key.row)))
             });
         left.cmp(right)
     }

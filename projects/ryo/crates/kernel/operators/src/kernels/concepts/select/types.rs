@@ -32,7 +32,7 @@ pub enum CandidateSource {
 
 /// Whether the condition was admitted when binding the selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Admission {
+pub enum PredicateAdmission {
     /// The predicate bound successfully.
     Admitted,
     /// The predicate carries a diagnostic for later evaluation.

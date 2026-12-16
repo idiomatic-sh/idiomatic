@@ -1,5 +1,5 @@
 //! Dispatch a selection over its bound projection paths.
-use super::types::{ScanInputs, SelectSpec};
+use super::types::{ScanReadiness, SelectSpec};
 use crate::kernels::concepts::band::schema::BandHandled;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
@@ -39,7 +39,7 @@ impl<'scan, W: ObservationServicePort, P: SelectionPathsServicePort> SelectionSc
     fn observer(&self) -> &'scan W::Kit {
         self.kit
     }
-    fn empty_input(&self) -> ScanInputs {
+    fn empty_input(&self) -> ScanReadiness {
         self.paths.empty_input()
     }
     fn scan(mut self, spec: SelectSpec<'_>) -> Result<(), OperatorFault> {

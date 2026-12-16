@@ -1,7 +1,7 @@
 //! The `inputs` service.
 
 use super::interface::InputsServicePort;
-use super::schema::{InputCount, RelationSource};
+use super::schema::{InputCount, ProducerLoan};
 use super::types::{FactSource, ResolvedInput};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::Evaluation;
@@ -140,7 +140,7 @@ impl<
                 };
                 let result = match source {
                     Producer::Node(id) => {
-                        if let RelationSource::Lent(fact) = RelationSource::from((
+                        if let ProducerLoan::Lent(fact) = ProducerLoan::from((
                             run.program,
                             id,
                             &run.buffers.scratch,

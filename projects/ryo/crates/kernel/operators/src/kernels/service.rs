@@ -20,7 +20,7 @@ use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServ
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
-use crate::kernels::concepts::select::types::{AccessPath, Admission};
+use crate::kernels::concepts::select::types::{AccessPath, PredicateAdmission};
 use crate::kernels::concepts::select_uniqueness::{
     schema::BoundProjectionFacts, types::RowDelivery,
 };
@@ -331,9 +331,9 @@ impl<
         let SelectionPolicies { planner, access } = &self.select;
         let candidates = planner.plan_candidates(&condition, shapes.len().into());
         let state = if admission.is_some() {
-            Admission::Deferred
+            PredicateAdmission::Deferred
         } else {
-            Admission::Admitted
+            PredicateAdmission::Admitted
         };
         let candidates = match access.build_selection((&candidates).into(), state) {
             AccessPath::Scan => Candidates::All,

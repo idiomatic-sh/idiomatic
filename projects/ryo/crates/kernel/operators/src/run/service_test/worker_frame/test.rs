@@ -3,7 +3,7 @@ use super::super::test_worker;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::{factory, interface::EvaluateServicePort as _};
 use crate::run::interface::RunServicePort;
-use crate::run::types::WordSlot;
+use crate::run::types::WordBindingSlot;
 use crate::run::types::{
     ColoringFingerprint, FileBuffers, FrameColoring, FrameSlot, NodeRows, NodeTable, Publication,
     SlotColoring,
@@ -51,7 +51,7 @@ where
     TableFillServicePort::column(&mut fill, vec![1.into(), 0.into()]);
     let slot = FillWriterServicePort::filled(fill).unwrap();
     let tables = ryo_table::factory::new(Off, IndexSpare::default());
-    let WordSlot::Vacant(bind) = service.word_slot(&slot) else {
+    let WordBindingSlot::Vacant(bind) = service.word_slot(&slot) else {
         panic!("new slot must be unbound");
     };
     bind(tables.word_map(
@@ -59,7 +59,7 @@ where
         tables.reserved_words(CellWord::from(99)),
     ));
     assert!(
-        matches!(service.word_slot(&slot), WordSlot::Bound),
+        matches!(service.word_slot(&slot), WordBindingSlot::Bound),
         "the existing word map must be reused"
     );
     // Request seeds live outside the two per-file node ordinals.

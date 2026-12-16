@@ -30,7 +30,7 @@ use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::InputCount;
-use crate::run::concepts::inputs::schema::RelationSource;
+use crate::run::concepts::inputs::schema::ProducerLoan;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::recipe_session::schema::RecipeLookup;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
@@ -188,13 +188,13 @@ where
         };
         if let Producer::Node(id) = source
             && matches!(
-                RelationSource::from((
+                ProducerLoan::from((
                     self.run.program,
                     id,
                     &self.run.buffers.scratch,
                     &self.run.inputs.phase(),
                 )),
-                RelationSource::Node
+                ProducerLoan::Node
             )
             && matches!(
                 <&NodeTable<_>>::from((&self.run.buffers.scratch, id)),

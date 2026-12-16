@@ -12,7 +12,7 @@ use crate::relation_fill::interface::RelationFillServicePort as _;
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
-use crate::run::concepts::inputs::schema::RelationSource;
+use crate::run::concepts::inputs::schema::ProducerLoan;
 use crate::run::concepts::inputs::types::{FactSource, ResolvedInput};
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::Recording;
@@ -38,13 +38,13 @@ use std::cell::OnceCell;
 fn reads_lent_relation_inputs_for_union() {
     let mut work = test_operations::workload(OperatorName::Union, 3, Off).expect("union workload");
     assert!(matches!(
-        RelationSource::from((
+        ProducerLoan::from((
             &work.plan,
             work.node,
             &work.worker.frame().scratch,
             &RunPhase::File(0.into())
         )),
-        RelationSource::Node
+        ProducerLoan::Node
     ));
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let functions = kernels.selected_functions().clone();

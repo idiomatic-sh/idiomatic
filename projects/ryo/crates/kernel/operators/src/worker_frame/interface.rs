@@ -1,5 +1,5 @@
 //! Worker frame operations that do not expose mutable store access.
-use crate::run::types::{FrameColoring, NodeRows, NodeTable, RunCounts, WordSlot};
+use crate::run::types::{FrameColoring, NodeRows, NodeTable, RunCounts, WordBindingSlot};
 use crate::steps::types::PlanNodeId;
 use crate::worker_write::interface::WorkerWriteServicePort;
 use ryo_table::table::types::WordMap;
@@ -89,7 +89,10 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
         S: 'a;
     /// Offer a one-shot write only if this slot still needs its word map.
     /// Build the map after receiving the write so a bound slot needs no work.
-    fn word_slot<'a>(&'a mut self, slot: &'a S::Validated) -> WordSlot<impl FnOnce(WordMap) + 'a>
+    fn word_slot<'a>(
+        &'a mut self,
+        slot: &'a S::Validated,
+    ) -> WordBindingSlot<impl FnOnce(WordMap) + 'a>
     where
         S: 'a;
 }

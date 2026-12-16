@@ -24,12 +24,12 @@ use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::prefix_pattern_eval::types::PatternState;
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::Recording;
-use crate::run::types::FieldWords;
 use crate::run::types::FileBuffers;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::PrefixPassInput;
 use crate::run::types::TextCarriage;
+use crate::run::types::TraversalFieldWords;
 use crate::run::types::WorkerStorage;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::Context;
@@ -276,7 +276,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         kind_words: work.input.kind_words(),
         text_kinds: work.input.text_kinds(),
         field_words: match work.input.field_words() {
-            FieldWords::Fixed(words) | FieldWords::File(words) => words,
+            TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
         },
     };
 

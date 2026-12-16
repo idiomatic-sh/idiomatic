@@ -1,9 +1,9 @@
 //! Lifetime and access of a worker's table handles.
 use super::constants::ROWS_IN;
 use super::interface::RunServicePort;
-use super::schema::RestrictedFrame;
+use super::schema::SuspendedFrame;
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
-use super::types::{OperatorsPoint, WordSlot};
+use super::types::{OperatorsPoint, WordBindingSlot};
 use crate::compare::constants::{
     SOFT_CAP_DYNAMIC_LOCAL, SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS, SOFT_CAP_TESTED_PAGES,
 };
@@ -380,7 +380,7 @@ where
         let entry_epoch = state.known_epoch;
         let prefix = state.prefix.get_or_insert_default().as_mut();
         prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
-        RestrictedFrame {
+        SuspendedFrame {
             worker: self,
             coloring,
             protection,
@@ -393,29 +393,34 @@ where
             entry_epoch,
         }
     }
-    fn word_slot<'a>(&'a mut self, slot: &'a S::Validated) -> WordSlot<impl FnOnce(WordMap) + 'a>
+    fn word_slot<'a>(
+        &'a mut self,
+        slot: &'a S::Validated,
+    ) -> WordBindingSlot<impl FnOnce(WordMap) + 'a>
     where
         S: 'a,
     {
         match self.borrow_mut().store.words_bound(slot) {
-            WordBinding::Bound => WordSlot::Bound,
-            WordBinding::Unbound => WordSlot::Vacant(move |map| self.publish_words(slot, map)),
+            WordBinding::Bound => WordBindingSlot::Bound,
+            WordBinding::Unbound => {
+                WordBindingSlot::Vacant(move |map| self.publish_words(slot, map))
+            }
         }
     }
 }
 
-impl<S: Tables, W: BorrowMut<FileBuffers<S>>> Deref for RestrictedFrame<'_, S, W> {
+impl<S: Tables, W: BorrowMut<FileBuffers<S>>> Deref for SuspendedFrame<'_, S, W> {
     type Target = W;
     fn deref(&self) -> &W {
         self.worker
     }
 }
-impl<S: Tables, W: BorrowMut<FileBuffers<S>>> DerefMut for RestrictedFrame<'_, S, W> {
+impl<S: Tables, W: BorrowMut<FileBuffers<S>>> DerefMut for SuspendedFrame<'_, S, W> {
     fn deref_mut(&mut self) -> &mut W {
         self.worker
     }
 }
-impl<S: Tables, W: BorrowMut<FileBuffers<S>>> Drop for RestrictedFrame<'_, S, W> {
+impl<S: Tables, W: BorrowMut<FileBuffers<S>>> Drop for SuspendedFrame<'_, S, W> {
     fn drop(&mut self) {
         let active = self.worker.borrow_mut();
         let restored = &mut active.scratch;

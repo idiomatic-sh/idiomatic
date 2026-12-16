@@ -31,7 +31,7 @@ pub struct TestFrame<'a, D, S: WorkerTablesServicePort> {
 /// State of the selected word slot. A vacant slot permits exactly one publication.
 #[must_use = "publish the map when the word slot is vacant"]
 #[derive(Debug)]
-pub enum WordSlot<Write> {
+pub enum WordBindingSlot<Write> {
     /// The original map must be reused.
     Bound,
     /// Finish the first binding before using the frame again.
@@ -117,7 +117,7 @@ pub struct AdmittedSubjects<'a>(pub &'a [CellWord]);
 
 /// Field words supplied for the current traversal.
 #[derive(Debug)]
-pub enum FieldWords<'a> {
+pub enum TraversalFieldWords<'a> {
     /// Words common to all files.
     Fixed(&'a [CellWord]),
     /// Field words allocated in the current file dictionary.

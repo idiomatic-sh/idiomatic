@@ -81,7 +81,7 @@ impl<'p, T, P>
         PlanNodeId,
         &WorkerStorage<T, P>,
         &RunPhase<'_>,
-    )> for RelationSource<'p>
+    )> for ProducerLoan<'p>
 {
     fn from(
         (program, id, buffers, phase): (
@@ -125,7 +125,7 @@ impl<'p> From<FactSource<'p>> for &'p Demand {
 /// Input row count after a saturating addition to the measured total.
 pub(crate) struct InputCount(pub(crate) CountAmount);
 /// Whether the current phase can lend an unmaterialized provider table directly.
-pub(crate) enum RelationSource<'a> {
+pub(crate) enum ProducerLoan<'a> {
     /// An unmaterialized relation is available for file-local evaluation.
     Lent(FactSource<'a>),
     /// Evaluate the normal node path instead.

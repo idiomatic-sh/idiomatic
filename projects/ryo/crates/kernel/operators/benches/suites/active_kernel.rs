@@ -27,7 +27,7 @@ use op::kernels::concepts::partition_filter::interface::PartitionFilterServicePo
 use op::kernels::concepts::partition_probe::interface::PartitionProbeServicePort;
 use op::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use op::kernels::concepts::select::interface::SelectServicePort;
-use op::kernels::concepts::select::types::{AccessPath, Admission, CandidateSource};
+use op::kernels::concepts::select::types::{AccessPath, CandidateSource, PredicateAdmission};
 use op::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use op::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use op::kernels::concepts::select_uniqueness::types::{ProjectionFacts, RowDelivery};
@@ -487,7 +487,11 @@ impl<P: ExecutionPoliciesServicePort> SelectOrderServicePort for Trace<P> {
     }
 }
 impl<T: SelectServicePort> SelectServicePort for Trace<T> {
-    fn build_selection(&self, source: CandidateSource, admission: Admission) -> AccessPath {
+    fn build_selection(
+        &self,
+        source: CandidateSource,
+        admission: PredicateAdmission,
+    ) -> AccessPath {
         self.kit
             .measure("operators.policy.build_selection".into(), || {
                 self.inner.build_selection(source, admission)

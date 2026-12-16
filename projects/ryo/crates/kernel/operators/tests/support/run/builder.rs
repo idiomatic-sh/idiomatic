@@ -66,12 +66,12 @@ use ryo_operators::render_rows::types::RenderOutcome;
 use ryo_operators::render_rows::types::RenderRequest;
 use ryo_operators::run::types::AdmittedSubjects;
 use ryo_operators::run::types::FactRows;
-use ryo_operators::run::types::FieldWords;
 use ryo_operators::run::types::HeldRows;
 use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeTable;
 use ryo_operators::run::types::RunPhase;
 use ryo_operators::run::types::TextCarriage;
+use ryo_operators::run::types::TraversalFieldWords;
 use ryo_operators::scalar_selection;
 use ryo_operators::scalar_selection::interface::ScalarSelectionServicePort;
 use ryo_operators::steps::types::PlanNodeId;
@@ -397,8 +397,8 @@ impl<Tree: TreeReadServicePort, const COUNTED: bool, const DIRECT: bool>
     fn kind_words(&self) -> &[CellWord] {
         self.grammar_kinds.vocabulary_words()
     }
-    fn field_words(&self) -> FieldWords<'_> {
-        FieldWords::File(self.grammar_fields.vocabulary_words())
+    fn field_words(&self) -> TraversalFieldWords<'_> {
+        TraversalFieldWords::File(self.grammar_fields.vocabulary_words())
     }
     fn native_extent(&self, _: RelationInput) -> NativeExtent {
         self.extent

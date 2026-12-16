@@ -34,7 +34,7 @@ use ryo_operators::run::concepts::worker_output::interface::WorkerOutputServiceP
 use ryo_operators::run::concepts::worker_output::types::WrittenTable;
 use ryo_operators::run::concepts::writers::interface::WritersServicePort;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::run::types::{FrameColoring, FrameSlot, SlotColoring, WordSlot};
+use ryo_operators::run::types::{FrameColoring, FrameSlot, SlotColoring, WordBindingSlot};
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
@@ -1374,11 +1374,11 @@ impl<
             .ok_or_else(|| fixtures::err("word map already consumed"))?;
         let worker = &mut state.worker;
         let slot = &state.slot;
-        let WordSlot::Vacant(write) = worker.word_slot(slot) else {
+        let WordBindingSlot::Vacant(write) = worker.word_slot(slot) else {
             return Err(fixtures::err("fresh slot was already bound"));
         };
         write(map);
-        if !matches!(worker.word_slot(slot), WordSlot::Bound) {
+        if !matches!(worker.word_slot(slot), WordBindingSlot::Bound) {
             return Err(fixtures::err("bound slot accepted another word map"));
         }
         Ok(worker.as_ref().bound(slot))

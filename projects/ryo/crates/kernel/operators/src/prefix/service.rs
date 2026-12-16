@@ -30,7 +30,8 @@ use crate::run::concepts::prefix_union::interface::{
 };
 use crate::run::concepts::prefix_union::types::UnionMaterialize;
 use crate::run::types::{
-    FieldWords, FileBuffers, NativeExtent, NodeTable, PrefixPassInput, RunPhase, WorkerStorage,
+    FileBuffers, NativeExtent, NodeTable, PrefixPassInput, RunPhase, TraversalFieldWords,
+    WorkerStorage,
 };
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
@@ -543,7 +544,7 @@ impl<
             (MatcherEvalStatus::PendingOwn, NativeExtent::Own)
             | (MatcherEvalStatus::PendingWhole, NativeExtent::Whole) => {
                 let field_words = match inputs.field_words() {
-                    FieldWords::Fixed(words) | FieldWords::File(words) => words,
+                    TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
                 };
                 let pass_in = PrefixPassInput {
                     tree: inputs.tree(),
@@ -628,69 +629,71 @@ impl<
 
         let point = super::constants::TRY_MATERIALIZE.into();
         let start = kit.enter(point);
-        let answer =
-            (|| {
-                let mid = usize::try_from(binding.matcher.0).unwrap_or(usize::MAX);
-                let Some(matcher) = prefix.matchers.get(mid) else {
-                    return Ok(PrefixResolution::Fallback);
-                };
-                let Some(scratch) = buffers.scratch.prefix.as_deref() else {
-                    return Ok(PrefixResolution::Fallback);
-                };
-                let Some(&entry) = scratch.states.get(mid) else {
-                    return Ok(PrefixResolution::Fallback);
-                };
-                if entry.epoch != scratch.file_epoch
-                    || scratch.evaluated_fingerprint != prefix.fingerprint
+        let answer = (|| {
+            let mid = usize::try_from(binding.matcher.0).unwrap_or(usize::MAX);
+            let Some(matcher) = prefix.matchers.get(mid) else {
+                return Ok(PrefixResolution::Fallback);
+            };
+            let Some(scratch) = buffers.scratch.prefix.as_deref() else {
+                return Ok(PrefixResolution::Fallback);
+            };
+            let Some(&entry) = scratch.states.get(mid) else {
+                return Ok(PrefixResolution::Fallback);
+            };
+            if entry.epoch != scratch.file_epoch
+                || scratch.evaluated_fingerprint != prefix.fingerprint
+            {
+                return Ok(PrefixResolution::Fallback);
+            }
+            let PrefixResolution::Ready(extent) = B::Extents::from(|rel| inputs.native_extent(rel))
+                .resolve_matcher_extent(prefix, matcher)
+            else {
+                return Ok(PrefixResolution::Fallback);
+            };
+            let columns = HitColumns {
+                tree: inputs.tree(),
+                kind_words: inputs.kind_words(),
+                text_kinds: inputs.text_kinds(),
+                field_words: match inputs.field_words() {
+                    TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
+                },
+            };
+            if let MatcherPlan::Union(branches) = &matcher.plan {
+                if matches!(
+                    (entry.status, extent),
+                    (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
+                        | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole)
+                ) {
+                    return Ok(PrefixResolution::Ready(NodeTable::Empty));
+                }
+                if entry.status == MatcherEvalStatus::Fallback
+                    || binding.mode != PrefixMaterializeMode::Direct
                 {
                     return Ok(PrefixResolution::Fallback);
                 }
-                let PrefixResolution::Ready(extent) =
-                    B::Extents::from(|rel| inputs.native_extent(rel))
-                        .resolve_matcher_extent(prefix, matcher)
-                else {
-                    return Ok(PrefixResolution::Fallback);
-                };
-                let columns = HitColumns {
-                    tree: inputs.tree(),
-                    kind_words: inputs.kind_words(),
-                    text_kinds: inputs.text_kinds(),
-                    field_words: match inputs.field_words() {
-                        FieldWords::Fixed(words) | FieldWords::File(words) => words,
-                    },
-                };
-                if let MatcherPlan::Union(branches) = &matcher.plan {
-                    if matches!(
-                        (entry.status, extent),
-                        (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
-                            | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole)
-                    ) {
-                        return Ok(PrefixResolution::Ready(NodeTable::Empty));
-                    }
-                    if entry.status == MatcherEvalStatus::Fallback
-                        || binding.mode != PrefixMaterializeMode::Direct
-                    {
-                        return Ok(PrefixResolution::Fallback);
-                    }
-                    let ctx = UnionMaterialize {
-                        program,
-                        node,
-                        branches,
-                        extent,
-                        file,
-                    };
-                    return B::Writer::from((&self.owner.unions, &mut buffers.store, resources))
-                        .materialize_union(&ctx, &mut buffers.scratch, &columns);
-                }
-                let source = MatchSource {
-                    file,
+                let ctx = UnionMaterialize {
+                    program,
+                    node,
+                    branches,
                     extent,
-                    columns,
-                    initial: entry,
+                    file,
                 };
-                U::Writer::from((&self.owner.tables, &mut buffers.store, resources))
-                    .materialize_prefix(program, node, &mut buffers.scratch, source)
-            })();
+                return B::Writer::from((&self.owner.unions, &mut buffers.store, resources))
+                    .materialize_union(&ctx, &mut buffers.scratch, &columns);
+            }
+            let source = MatchSource {
+                file,
+                extent,
+                columns,
+                initial: entry,
+            };
+            U::Writer::from((&self.owner.tables, &mut buffers.store, resources)).materialize_prefix(
+                program,
+                node,
+                &mut buffers.scratch,
+                source,
+            )
+        })();
         let outcome = match &answer {
             Ok(PrefixResolution::Fallback) => stringify!(Fallback),
             Ok(PrefixResolution::Ready(NodeTable::Empty)) => stringify!(Empty),

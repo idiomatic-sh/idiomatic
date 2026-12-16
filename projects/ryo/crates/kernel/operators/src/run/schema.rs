@@ -16,7 +16,7 @@ use std::borrow::BorrowMut;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 
 /// The suspended frame belongs to this loan, including on an early return or unwind.
-pub(super) struct RestrictedFrame<'a, S: Tables, W: BorrowMut<FileBuffers<S>>> {
+pub(super) struct SuspendedFrame<'a, S: Tables, W: BorrowMut<FileBuffers<S>>> {
     /// The worker executing the restricted request.
     pub(super) worker: &'a mut W,
     /// Caller-owned bindings restored on exit.

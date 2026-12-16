@@ -1,6 +1,6 @@
 //! A reader admitted by the select item is projected onto the supplied destination.
 use super::interface::SelectionScanServicePort;
-use super::types::{ScanInputs, SelectSpec};
+use super::types::{ScanReadiness, SelectSpec};
 use crate::compare::types::Scalar;
 use crate::compare::types::SourceAlias;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -71,7 +71,7 @@ fn projects_the_bound_source_in_encounter_order() {
             scratch,
         ),
     );
-    assert_eq!(service.empty_input(), ScanInputs::Ready);
+    assert_eq!(service.empty_input(), ScanReadiness::Ready);
     assert_eq!(service.scan(spec), Ok(()));
     assert_eq!(writer.finish().rows_as_words(), [[8], [2], [8]]);
     let empty = TestTable::from_rows(&shape, &[]);
@@ -92,7 +92,7 @@ fn projects_the_bound_source_in_encounter_order() {
             empty_scratch,
         ),
     );
-    assert_eq!(empty_scan.empty_input(), ScanInputs::Empty(0.into()));
+    assert_eq!(empty_scan.empty_input(), ScanReadiness::Empty(0.into()));
     assert_eq!(empty_scan.select_rows(spec), Ok(()));
     assert_eq!(
         empty_writer.finish().rows_as_words(),
@@ -154,8 +154,8 @@ fn check<'a>(
         select: &invalid_recipe,
         ..spec
     };
-    assert_eq!(admitted.empty_input(), ScanInputs::Ready);
-    assert_eq!(empty.empty_input(), ScanInputs::Empty(1.into()));
+    assert_eq!(admitted.empty_input(), ScanReadiness::Ready);
+    assert_eq!(empty.empty_input(), ScanReadiness::Empty(1.into()));
     assert_eq!(empty.select_rows(spec), Ok(()));
     assert_eq!(admitted.scan(spec), Ok(()));
     assert_eq!(invalid.scan(malformed), Err(OperatorFault::MissingInput));

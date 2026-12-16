@@ -33,7 +33,7 @@ use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::run::types::TextCarriage;
 use crate::run::types::WorkerStorage;
-use crate::run::types::{FieldWords, NativeExtent};
+use crate::run::types::{NativeExtent, TraversalFieldWords};
 use crate::steps::types::PlanNodeId;
 use crate::test_dispatch;
 use crate::test_tables::{Store, TestTable};
@@ -169,7 +169,7 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
         kind_words: work.input.kind_words(),
         text_kinds: work.input.text_kinds(),
         field_words: match work.input.field_words() {
-            FieldWords::Fixed(words) | FieldWords::File(words) => words,
+            TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
         },
     };
 
