@@ -5,7 +5,7 @@ use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort as _;
 use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort;
-use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
+use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as ExecutionBinding;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::traversal;
@@ -27,7 +27,7 @@ use crate::plan_inputs::interface::PlanInputsServicePort as _;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
-use crate::run::concepts::writers::interface::WritersServicePort as _;
+use crate::run::concepts::writers::interface::WritersServicePort as Writers;
 use crate::run::service as execution;
 use crate::run::types::NativeExtent;
 use crate::run::types::RunPhase;
@@ -42,7 +42,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// The worker selects the dispatch type before a table is opened.
 type UnaryDispatch<'a, Worker, Source, File, Writer> =
-    <<Worker as ExecutionBindingServicePort>::Unary as UnaryBindingServicePort>::Dispatch<
+    <<Worker as ExecutionBinding>::Unary as UnaryBindingServicePort>::Dispatch<
         'a,
         Source,
         File,
@@ -328,25 +328,26 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
     {
         let worker = self.worker();
         let run = self.frame();
-        let result = {
-            let prepared = run
-                .buffers
-                .store
-                .prepared_shape(&run.buffers.scratch, run.node)?;
-            let mut out = worker
-                .writers()
-                .output(&mut run.buffers.store, prepared, 0.into());
-            let outcome = worker
-                .axis::<S, _, _>(
-                    source,
-                    domain.as_ref().into(),
-                    edge_rows.into(),
-                    run.inputs,
-                    &mut out,
-                )
-                .run_axis(run.program, node, args);
-            out.finish_lazy(outcome)?.into()
-        };
+        let result =
+            {
+                let prepared = run
+                    .buffers
+                    .store
+                    .prepared_shape(&run.buffers.scratch, run.node)?;
+                let mut out = <<T::Worker as ExecutionBinding>::Writers as Writers>::Writer::from(
+                    (worker.writers(), &mut run.buffers.store, prepared, 0.into()),
+                );
+                let outcome = worker
+                    .axis::<S, _, _>(
+                        source,
+                        domain.as_ref().into(),
+                        edge_rows.into(),
+                        run.inputs,
+                        &mut out,
+                    )
+                    .run_axis(run.program, node, args);
+                out.finish_lazy(outcome)?.into()
+            };
         execution::publish_optional(run, result);
         Ok(())
     }
@@ -419,11 +420,13 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                     let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                         return Err(OperatorFault::NotRun);
                     };
-                    let mut out = worker.writers().output(
-                        &mut run.buffers.store,
-                        prepared,
-                        lazy_room(&node.call, source.rows()),
-                    );
+                    let mut out =
+                        <<T::Worker as ExecutionBinding>::Writers as Writers>::Writer::from((
+                            worker.writers(),
+                            &mut run.buffers.store,
+                            prepared,
+                            lazy_room(&node.call, source.rows()),
+                        ));
                     let ctx = UnaryContext {
                         shape,
                         phase,

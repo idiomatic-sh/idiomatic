@@ -148,9 +148,8 @@ where
                         .buffers
                         .store
                         .prepared_shape(&run.buffers.scratch, run.node)?;
-                    let mut out = self
-                        .writers
-                        .output(&mut run.buffers.store, prepared, 0.into());
+                    let mut out =
+                        W::Writer::from((self.writers, &mut run.buffers.store, prepared, 0.into()));
                     let outcome = self.paired.paired(left, right, [], &mut out).write_as_of(
                         arguments,
                         left_shape,
@@ -181,9 +180,8 @@ where
                 .buffers
                 .store
                 .prepared_shape(&run.buffers.scratch, run.node)?;
-            let mut out = self
-                .writers
-                .output(&mut run.buffers.store, prepared, 0.into());
+            let mut out =
+                W::Writer::from((self.writers, &mut run.buffers.store, prepared, 0.into()));
             let outcome = self
                 .paired
                 .paired(left, right, [], &mut out)
@@ -230,9 +228,8 @@ where
                 .buffers
                 .store
                 .prepared_shape(&run.buffers.scratch, run.node)?;
-            let mut out = self
-                .writers
-                .output(&mut run.buffers.store, prepared, 0.into());
+            let mut out =
+                W::Writer::from((self.writers, &mut run.buffers.store, prepared, 0.into()));
             let outcome = match expected {
                 RowHit::Miss => self
                     .paired
@@ -316,9 +313,7 @@ where
             .buffers
             .store
             .prepared_shape(&run.buffers.scratch, run.node)?;
-        let mut out = self
-            .writers
-            .output(&mut run.buffers.store, prepared, 0.into());
+        let mut out = W::Writer::from((self.writers, &mut run.buffers.store, prepared, 0.into()));
         let answer = self.paired.paired(left, right, [], &mut out).antijoin(
             arguments,
             AntijoinShapes {

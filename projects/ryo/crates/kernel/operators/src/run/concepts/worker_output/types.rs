@@ -8,12 +8,3 @@ pub enum WrittenTable<T> {
     /// The table belongs to the caller.
     Materialized(T),
 }
-
-impl<T> From<WrittenTable<T>> for Option<T> {
-    fn from(output: WrittenTable<T>) -> Self {
-        match output {
-            WrittenTable::Empty => None,
-            WrittenTable::Materialized(table) => Some(table),
-        }
-    }
-}

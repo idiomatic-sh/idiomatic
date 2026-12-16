@@ -25,17 +25,22 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
 use crate::compare::types::FunctionItems;
+use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
+use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writers::interface::WritersServicePort;
 use crate::run::types::NodeTable;
 use crate::test_tables::{Store, TestTable};
 use crate::{builder, test_operations};
 use instrumentation::Off;
-use ryo_table::table::types::RowCount;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellWord, RowCount, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_fill::interface::TableFillServicePort;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 mod pairs;
@@ -363,17 +368,67 @@ struct CountingOutputs<W> {
 }
 
 impl<W: WritersServicePort> WritersServicePort for CountingOutputs<W> {
-    fn output<'a, S>(
-        &'a self,
-        store: &'a mut S,
-        shape: &'a S::Prepared,
-        room: RowCount,
-    ) -> impl WorkerOutputServicePort<Table = S::Table> + 'a
+    type Writer<'a, S>
+        = CountedOutput<W::Writer<'a, S>>
     where
-        S: Tables,
-    {
-        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
-        self.inner.output(store, shape, room)
+        Self: 'a,
+        S: Tables + 'a;
+}
+
+struct CountedOutput<T>(T);
+
+impl<'a, W: WritersServicePort, S: Tables>
+    From<(&'a CountingOutputs<W>, &'a mut S, &'a S::Prepared, RowCount)>
+    for CountedOutput<W::Writer<'a, S>>
+{
+    fn from(
+        (policy, store, shape, room): (
+            &'a CountingOutputs<W>,
+            &'a mut S,
+            &'a S::Prepared,
+            RowCount,
+        ),
+    ) -> Self {
+        let _previous = policy.calls.fetch_add(1, Ordering::Relaxed);
+        Self(W::Writer::from((&policy.inner, store, shape, room)))
+    }
+}
+
+impl<T: WorkerOutputServicePort> WorkerOutputServicePort for CountedOutput<T> {
+    type Table = T::Table;
+    fn finish_lazy(
+        self,
+        outcome: Result<(), OperatorFault>,
+    ) -> Result<WrittenTable<Self::Table>, OperatorFault> {
+        self.0.finish_lazy(outcome)
+    }
+    fn finish_lazy_table(
+        self,
+        outcome: Result<(), OperatorFault>,
+    ) -> Result<Self::Table, OperatorFault> {
+        self.0.finish_lazy_table(outcome)
+    }
+}
+
+impl<T: ProjectionWriterServicePort> ProjectionWriterServicePort for CountedOutput<T> {
+    fn projection(&mut self) -> &mut impl TableFillServicePort {
+        self.0.projection()
+    }
+}
+impl<T: RowWriteServicePort> RowWriteServicePort for CountedOutput<T> {
+    fn row(&mut self, cells: &[CellWord]) {
+        self.0.row(cells);
+    }
+    fn append(&mut self, from: &impl TableColumnsServicePort) {
+        self.0.append(from);
+    }
+    fn gather(
+        &mut self,
+        from: &impl TableColumnsServicePort,
+        rows: &[RowNumber],
+        columns: &[ColumnNumber],
+    ) {
+        self.0.gather(from, rows, columns);
     }
 }
 

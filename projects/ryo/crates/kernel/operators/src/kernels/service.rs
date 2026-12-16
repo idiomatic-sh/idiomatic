@@ -121,7 +121,7 @@ use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::native_keyed::schema::NativePartner;
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
-use crate::run::concepts::writers::interface::WritersServicePort as _;
+use crate::run::concepts::writers::interface::WritersServicePort;
 use crate::run::service as run;
 use crate::run::types::{NodeRows, NodeTable, RunPhase, TableHandle, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
@@ -973,54 +973,51 @@ where
                 return Err(OperatorFault::WrongOperation);
             };
             let state = &mut buffers.scratch;
-            let slot_res = state
+            let prepared = state
                 .prepared
                 .get(&id)
                 .and_then(|slot| state.prepared_shapes.get(slot.0))
-                .ok_or(OperatorFault::NotRun);
-            match slot_res {
-                Ok(prepared) => {
-                    let mut next_readers = Vec::with_capacity(handles.len());
-                    for (index, slot) in handles.iter().enumerate() {
-                        let table = if index == source {
-                            Some(&filtered)
-                        } else {
-                            slot.get()
-                        };
-                        if let Some(input) = table {
-                            next_readers.push(buffers.store.read(input));
-                        }
-                    }
-                    let mut out =
-                        self.owner
-                            .writers()
-                            .output(&mut buffers.store, prepared, 0.into());
-                    let scratch = SelectScratch {
-                        seen: &mut state.projected,
-                        answers: &mut state.answers,
-                    };
-                    let paths = O::Paths::from((
-                        self.owner,
-                        next_readers.as_slice(),
-                        self.run.resources,
-                        &mut out,
-                        scratch,
-                    ));
-                    let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((
-                        self.owner.selection(),
-                        paths,
-                    ))
-                    .select_rows(SelectSpec {
-                        select: selection,
-                        args: selection_key.arguments,
-                        bucketed: [None, None],
-                        phase: PairPhase::SingleFile,
-                        reaches: [KeyReach::EveryPiece; 2],
-                    });
-                    out.finish_lazy_table(outcome)
+                .ok_or(OperatorFault::NotRun)?;
+            let mut next_readers = Vec::with_capacity(handles.len());
+            for (index, slot) in handles.iter().enumerate() {
+                let table = if index == source {
+                    Some(&filtered)
+                } else {
+                    slot.get()
+                };
+                if let Some(input) = table {
+                    next_readers.push(buffers.store.read(input));
                 }
-                Err(fault) => Err(fault),
             }
+            let mut out = <O::Writers as WritersServicePort>::Writer::from((
+                self.owner.writers(),
+                &mut buffers.store,
+                prepared,
+                0.into(),
+            ));
+            let scratch = SelectScratch {
+                seen: &mut state.projected,
+                answers: &mut state.answers,
+            };
+            let paths = O::Paths::from((
+                self.owner,
+                next_readers.as_slice(),
+                self.run.resources,
+                &mut out,
+                scratch,
+            ));
+            let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((
+                self.owner.selection(),
+                paths,
+            ))
+            .select_rows(SelectSpec {
+                select: selection,
+                args: selection_key.arguments,
+                bucketed: [None, None],
+                phase: PairPhase::SingleFile,
+                reaches: [KeyReach::EveryPiece; 2],
+            });
+            out.finish_lazy_table(outcome)
         })();
         buffers.store.release(filtered);
         result.map(Some)
@@ -1060,10 +1057,12 @@ where
             let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                 return Err(OperatorFault::NotRun);
             };
-            let mut out =
-                self.owner
-                    .writers()
-                    .output(&mut self.run.buffers.store, prepared, 0.into());
+            let mut out = <O::Writers as WritersServicePort>::Writer::from((
+                self.owner.writers(),
+                &mut self.run.buffers.store,
+                prepared,
+                0.into(),
+            ));
             let scratch = SelectScratch {
                 seen: &mut state.projected,
                 answers: &mut state.answers,
@@ -1331,10 +1330,12 @@ where
         let readers = self
             .order
             .order_pair_readers(frame.other_source, filtered_read, other_read);
-        let mut out = self
-            .owner
-            .writers()
-            .output(&mut self.run.buffers.store, prepared, 0.into());
+        let mut out = <O::Writers as WritersServicePort>::Writer::from((
+            self.owner.writers(),
+            &mut self.run.buffers.store,
+            prepared,
+            0.into(),
+        ));
         let scratch = SelectScratch {
             seen: &mut st.projected,
             answers: &mut st.answers,
@@ -1621,10 +1622,12 @@ where
                 return Err(OperatorFault::NotRun);
             };
             let filtered_read = self.run.buffers.store.read(filtered_source);
-            let mut out =
-                self.owner
-                    .writers()
-                    .output(&mut self.run.buffers.store, prepared, 0.into());
+            let mut out = <O::Writers as WritersServicePort>::Writer::from((
+                self.owner.writers(),
+                &mut self.run.buffers.store,
+                prepared,
+                0.into(),
+            ));
             let scratch = SelectScratch {
                 seen: &mut st.projected,
                 answers: &mut st.answers,

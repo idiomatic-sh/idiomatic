@@ -5,13 +5,11 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Select how the worker opens prepared outputs throughout a request.
 pub trait WritersServicePort {
-    /// Lend one output from the active store for the lifetime of this kernel.
-    fn output<'a, S>(
-        &'a self,
-        store: &'a mut S,
-        shape: &'a S::Prepared,
-        room: RowCount,
-    ) -> impl WorkerOutputServicePort<Table = S::Table> + 'a
+    /// Each writer borrows the selected policy, active store and prepared shape until publication.
+    type Writer<'a, S>: WorkerOutputServicePort<Table = S::Table>
+        + From<(&'a Self, &'a mut S, &'a S::Prepared, RowCount)>
+        + 'a
     where
-        S: Tables;
+        Self: 'a,
+        S: Tables + 'a;
 }

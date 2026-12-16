@@ -10,7 +10,12 @@ use op::operator_catalog::interface::OperatorCatalogServicePort as _;
 use ryo_operators as op;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort as _;
+use ryo_operators::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
+use ryo_operators::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
+use ryo_operators::run::concepts::worker_output::types::WrittenTable;
+use ryo_operators::run::concepts::writers::interface::WritersServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::{FrameColoring, FrameSlot, SlotColoring};
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
@@ -1131,4 +1136,111 @@ pub(crate) fn worker_write_answers(bencher: Bencher<'_, '_>, size: u32) {
         "answer words and positions must agree with independent rows"
     );
     bencher.bench_local(write);
+}
+
+/// Publish the archived union through the two supported output protocols.
+pub(crate) struct OutputReplay;
+
+/// A restored union and the selected sink for its row and column batches.
+pub(crate) struct Publication<W> {
+    /// Policy selected by the benchmark root.
+    policy: W,
+    /// Store used by both writers.
+    store: Store,
+    /// Original input to publication.
+    source: TestTable,
+    /// Prepared physical schema.
+    layout: Shape,
+    /// Workload measurement.
+    kit: RecordingKit,
+    /// Size of the restored input.
+    input: MeasurementCount,
+}
+
+impl<
+    Words: InternServicePort,
+    Tree: TreeReadServicePort,
+    D: RunServicePort<Store> + 'static,
+    Bind: FnOnce(Words, Invocation) -> Result<(Work<Tree, Words, D>, Oracle), OperatorFault>,
+    W: WritersServicePort + 'static,
+> ReplayCase<RecordingKit, ((RecordingKit, Words, Bind), W)> for OutputReplay
+{
+    const OPERATION: OperationId = OperationId::new("run.output");
+    type Prepared = Publication<W>;
+    type Expected = Oracle;
+    type Output<'a>
+        = Result<NodeTable<TestTable>, OperatorFault>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        ((kit, dictionaries, bind), policy): ((RecordingKit, Words, Bind), W),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let data = fixtures::invocation(capture, false, OperationId::new("run.output"))?;
+        let (mut work, expected) = bind(dictionaries, data).map_err(fixtures::err)?;
+        let NodeTable::Materialized(source) = builder::execute(&mut work).map_err(fixtures::err)?
+        else {
+            return Err(fixtures::err("union produced no input for publication"));
+        };
+        let shape = Shape::from(
+            source
+                .names()
+                .zip(0_u32..)
+                .map(|(name, ordinal)| ShapeColumn {
+                    name: name.to_owned().into(),
+                    kind: source.kind(ordinal.into()),
+                })
+                .collect::<Vec<_>>(),
+        );
+        let mut store = Store::default();
+        let layout = store.prepare(&shape);
+        let input = MeasurementCount {
+            name: "rows_in".into(),
+            value: u64::try_from(usize::from(source.rows()))
+                .map_err(fixtures::err)?
+                .into(),
+        };
+        Ok(Preparation {
+            prepared: Publication {
+                policy,
+                store,
+                source,
+                layout,
+                kit,
+                input,
+            },
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.kit.measure_with_counts(
+            "operators.run.output".into(),
+            std::slice::from_ref(&state.input),
+            || {
+                let room = state.source.rows();
+                let mut rows =
+                    W::Writer::from((&state.policy, &mut state.store, &state.layout, room));
+                rows.append(&state.source.reader());
+                let WrittenTable::Materialized(table) = rows.finish_lazy(Ok(()))? else {
+                    return Err(OperatorFault::NotRun);
+                };
+                let columns =
+                    Vec::try_from(table).map_err(|_shared| OperatorFault::WrongBinding)?;
+                let mut batch =
+                    W::Writer::from((&state.policy, &mut state.store, &state.layout, room));
+                let projection = batch.projection();
+                for column in columns {
+                    projection.column(column);
+                }
+                batch.finish_lazy_table(Ok(())).map(NodeTable::Materialized)
+            },
+        )
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        fixtures::verify(expected, actual, checks);
+    }
 }

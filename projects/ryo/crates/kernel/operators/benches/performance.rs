@@ -4,7 +4,7 @@ use fixtures::DirectKernel;
 use instrumentation::{Instruments, Off};
 use ordered_study::Study;
 use ryo_operators::compare::types::FunctionItems;
-use ryo_operators::run::concepts::row_groups;
+use ryo_operators::run::concepts::{row_groups, writers};
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     operator_catalog::types::OperatorName, snapshot::interface::SnapshotServicePort,
@@ -34,8 +34,8 @@ use suites::prepare::{
     Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
 };
 use suites::run::{
-    BoundItemReplay, NestedAnti, PartitionReplay, PlacesReplay, Probe, Restrict, UnionReplay,
-    WorkerFrameReplay, WorkerWriteReplay,
+    BoundItemReplay, NestedAnti, OutputReplay, PartitionReplay, PlacesReplay, Probe, Restrict,
+    UnionReplay, WorkerFrameReplay, WorkerWriteReplay,
 };
 use suites::run_driver::RunDriverReplay;
 use suites::snapshot::SnapshotReplay;
@@ -190,12 +190,7 @@ fn replay() -> Result<(), ReplayError> {
         (kit, row_groups::factory::new(Off))
     })?;
     suite.run_corpus_matrix_with::<UnionReplay, _>(&run_dir, bind_worker)?;
-    let bind_union = |kit| {
-        let (kit, words) = fixtures::bind_words(kit);
-        (kit, words, run::restore_union::<_>)
-    };
-    suite.run_corpus_matrix_with::<WorkerFrameReplay, _>(&run_dir, bind_union)?;
-    suite.run_corpus_matrix_with::<WorkerWriteReplay, _>(&run_dir, bind_union)?;
+    transfer_replays(&mut suite, &run_dir)?;
     suite.run_corpus_matrix_with::<BoundItemReplay<true>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<BoundItemReplay<false>, _>(&run_dir, bind_scan)?;
     selection_replays(&mut suite, &kernels_dir)?;
@@ -600,4 +595,18 @@ fn plan_snapshots(kit: impl Instruments) -> impl SnapshotServicePort + Clone + S
     let tables = ryo_table::factory::new(kit.clone(), IndexSpare::default());
     let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
     builder::worker(kit, trees.lookup().clone()).snapshots()
+}
+
+/// Select the worker and output policies independently of union reconstruction.
+fn transfer_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    let bind_union = |kit| {
+        let (kit, words) = fixtures::bind_words(kit);
+        (kit, words, run::restore_union::<_>)
+    };
+    suite.run_corpus_matrix_with::<WorkerFrameReplay, _>(directory, bind_union)?;
+    suite.run_corpus_matrix_with::<WorkerWriteReplay, _>(directory, bind_union)?;
+    suite.run_corpus_matrix_with::<OutputReplay, _>(directory, |kit| {
+        (bind_union(kit), writers::factory::new(Off))
+    })?;
+    Ok(())
 }

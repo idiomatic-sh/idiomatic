@@ -26,7 +26,7 @@ pub(super) struct WritersService<I> {
     instruments: I,
 }
 
-impl<I> WritersService<I> {
+impl<I: Instruments> WritersService<I> {
     /// Install the worker recorder.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
@@ -34,27 +34,26 @@ impl<I> WritersService<I> {
 }
 
 impl<I: Instruments> WritersServicePort for WritersService<I> {
-    fn output<'a, S>(
-        &'a self,
-        store: &'a mut S,
-        shape: &'a S::Prepared,
-        room: RowCount,
-    ) -> impl WorkerOutputServicePort<Table = S::Table> + 'a
+    type Writer<'a, S>
+        = WorkerOutputService<'a, I, S>
     where
-        S: Tables,
-    {
-        Output {
-            instruments: &self.instruments,
-            store,
-            shape,
-            room,
-            inner: None,
-        }
+        Self: 'a,
+        S: Tables + 'a;
+}
+
+impl<'a, I: Instruments, S: Tables>
+    From<(&'a WritersService<I>, &'a mut S, &'a S::Prepared, RowCount)>
+    for WorkerOutputService<'a, I, S>
+{
+    fn from(
+        (policy, store, shape, room): (&'a WritersService<I>, &'a mut S, &'a S::Prepared, RowCount),
+    ) -> Self {
+        Self::new(&policy.instruments, store, shape, room)
     }
 }
 
 /// Output bound to one worker store and its recording scope.
-struct Output<'a, I, S: Tables> {
+pub(super) struct WorkerOutputService<'a, I, S: Tables> {
     /// Installed operation recorder.
     instruments: &'a I,
     /// Store owning this output and any partial result.
@@ -67,16 +66,36 @@ struct Output<'a, I, S: Tables> {
     inner: Option<S::Writer>,
 }
 
-impl<I: Instruments, S: Tables> Output<'_, I, S> {
-    /// Open the store writer once, on the first nonempty write or projection.
-    #[inline]
-    fn open(&mut self) -> &mut S::Writer {
-        self.inner
-            .get_or_insert_with(|| self.store.write(self.shape, self.room))
+impl<'a, I: Instruments, S: Tables> WorkerOutputService<'a, I, S> {
+    /// Borrow the active store while deferring physical allocation to the first write.
+    pub(super) const fn new(
+        instruments: &'a I,
+        store: &'a mut S,
+        shape: &'a S::Prepared,
+        room: RowCount,
+    ) -> Self {
+        Self {
+            instruments,
+            store,
+            shape,
+            room,
+            inner: None,
+        }
     }
 }
 
-impl<I: Instruments, S: Tables> WorkerOutputServicePort for Output<'_, I, S> {
+/// Open one backing writer on demand, retaining it for the remaining batches.
+#[inline]
+fn open<'w, I, S>(output: &'w mut WorkerOutputService<'_, I, S>) -> &'w mut S::Writer
+where
+    S: Tables,
+{
+    output
+        .inner
+        .get_or_insert_with(|| output.store.write(output.shape, output.room))
+}
+
+impl<I: Instruments, S: Tables> WorkerOutputServicePort for WorkerOutputService<'_, I, S> {
     type Table = S::Table;
     fn finish_lazy(
         self,
@@ -104,10 +123,10 @@ impl<I: Instruments, S: Tables> WorkerOutputServicePort for Output<'_, I, S> {
     }
 }
 
-impl<I: Instruments, S: Tables> RowWriteServicePort for Output<'_, I, S> {
+impl<I: Instruments, S: Tables> RowWriteServicePort for WorkerOutputService<'_, I, S> {
     #[inline]
     fn row(&mut self, cells: &[CellWord]) {
-        TableWriteServicePort::row(self.open(), cells);
+        TableWriteServicePort::row(open(self), cells);
     }
 
     #[inline]
@@ -120,7 +139,7 @@ impl<I: Instruments, S: Tables> RowWriteServicePort for Output<'_, I, S> {
         if rows.is_empty() && self.inner.is_none() {
             return;
         }
-        RowWriteServicePort::gather(self.open(), from, rows, columns);
+        RowWriteServicePort::gather(open(self), from, rows, columns);
     }
 
     #[inline]
@@ -128,14 +147,14 @@ impl<I: Instruments, S: Tables> RowWriteServicePort for Output<'_, I, S> {
         if usize::from(from.rows()) == 0 && self.inner.is_none() {
             return;
         }
-        RowWriteServicePort::append(self.open(), from);
+        RowWriteServicePort::append(open(self), from);
     }
 }
 
-impl<I: Instruments, S: Tables> ProjectionWriterServicePort for Output<'_, I, S> {
+impl<I: Instruments, S: Tables> ProjectionWriterServicePort for WorkerOutputService<'_, I, S> {
     #[inline]
     fn projection(&mut self) -> &mut impl TableFillServicePort {
-        self.open()
+        open(self)
     }
 }
 
@@ -275,6 +294,15 @@ impl<S: Tables> WriterStoreServicePort for S {
                 self.release(table);
                 Err(fault)
             }
+        }
+    }
+}
+
+impl<T> From<WrittenTable<T>> for Option<T> {
+    fn from(output: WrittenTable<T>) -> Self {
+        match output {
+            WrittenTable::Empty => None,
+            WrittenTable::Materialized(table) => Some(table),
         }
     }
 }

@@ -1,5 +1,5 @@
 //! Verify temporary table writers and empty source allocation.
-use super::interface::WritersServicePort as _;
+use super::interface::WritersServicePort;
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
@@ -14,9 +14,24 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::RowCount;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_fill::interface::TableFillServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+
+fn output<'a, W, S>(
+    writers: &'a W,
+    store: &'a mut S,
+    shape: &'a S::Prepared,
+    room: RowCount,
+) -> W::Writer<'a, S>
+where
+    W: WritersServicePort,
+    S: Tables,
+{
+    W::Writer::from((writers, store, shape, room))
+}
 
 #[test]
 fn allocates_temporary_and_empty_tables() {
@@ -93,8 +108,8 @@ fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
     let shape = test_dispatch::numeric_shape(1);
     for written in [false, true] {
         for outcome in [Ok(()), Err(OperatorFault::DuplicateOrder)] {
-            check(
-                writers.output(&mut store, &shape, 1.into()),
+            check_publication(
+                output(&writers, &mut store, &shape, 1.into()),
                 written,
                 outcome,
             );
@@ -113,12 +128,12 @@ fn projection_batches_share_the_same_lazy_output() {
     let mut store = Store::<false>::default();
     let shape = test_dispatch::numeric_shape(2);
     let writers = super::factory::new(Off);
-    let unopened = writers.output(&mut store, &shape, 2.into());
+    let unopened = output(&writers, &mut store, &shape, 2.into());
     assert!(matches!(
         unopened.finish_lazy(Ok(())).unwrap(),
         WrittenTable::Empty
     ));
-    let mut writer = writers.output(&mut store, &shape, 2.into());
+    let mut writer = output(&writers, &mut store, &shape, 2.into());
     check_projection(&mut writer);
     let result = Option::<TestTable>::from(writer.finish_lazy(Ok(())).unwrap()).unwrap();
     assert_eq!(result.rows_as_words(), [[13, 7], [11, 5]]);
@@ -136,7 +151,7 @@ fn check_projection(writer: &mut impl ProjectionWriterServicePort) {
     sink.column(right);
 }
 
-fn check(
+fn check_publication(
     mut writer: impl WorkerOutputServicePort<Table = TestTable>,
     written: bool,
     outcome: Result<(), OperatorFault>,
@@ -165,7 +180,7 @@ fn materialized_outputs_open_empty_tables_only_on_success() {
     let shape = test_dispatch::numeric_shape(1);
     for written in [false, true] {
         for outcome in [Ok(()), Err(OperatorFault::DuplicateOrder)] {
-            let mut writer = writers.output(&mut store, &shape, 1.into());
+            let mut writer = output(&writers, &mut store, &shape, 1.into());
             if written {
                 check_rows(&mut writer, &shape);
             } else {
@@ -259,4 +274,75 @@ fn check_store(
     assert_eq!(usize::from(empty.rows()), 0);
     assert_eq!(scratch.temporaries.len(), 1);
     assert_eq!(scratch.prepared_shapes.len(), 1);
+}
+
+#[test]
+fn selected_writer_preserves_independent_publications_and_faults() {
+    let service = super::factory::new(Off);
+    check(&service);
+}
+
+fn check<W>(service: &W)
+where
+    W: WritersServicePort,
+{
+    let mut store = Store::<false>::default();
+    let shape = test_dispatch::numeric_shape(2);
+    let room = RowCount::from(2);
+    let source = TestTable::from_rows(&shape, &[&[3, 5], &[7, 11]]);
+    let reader = source.reader();
+    let empty = W::Writer::from((service, &mut store, &shape, room));
+    assert_eq!(
+        empty
+            .finish_lazy_table(Ok(()))
+            .map(|table| (usize::from(table.width()), usize::from(table.rows()))),
+        Ok((2, 0))
+    );
+    let mut rows = W::Writer::from((service, &mut store, &shape, room));
+    rows.row(&[13.into(), 17.into()]);
+    assert_eq!(
+        rows.finish_lazy_table(Ok(()))
+            .map(|table| table.rows_as_words()),
+        Ok(vec![vec![13, 17]])
+    );
+    let mut gathered = W::Writer::from((service, &mut store, &shape, room));
+    gathered.gather(&reader, &[1.into(), 0.into()], &[1.into(), 0.into()]);
+    assert_eq!(
+        gathered
+            .finish_lazy_table(Ok(()))
+            .map(|table| table.rows_as_words()),
+        Ok(vec![vec![11, 7], vec![5, 3]])
+    );
+    let mut appended = W::Writer::from((service, &mut store, &shape, room));
+    appended.append(&reader);
+    assert_eq!(
+        appended
+            .finish_lazy(Ok(()))
+            .map(|table| Option::<TestTable>::from(table).map(|table| table.rows_as_words())),
+        Ok(Some(vec![vec![3, 5], vec![7, 11]]))
+    );
+    let mut columns = W::Writer::from((service, &mut store, &shape, room));
+    columns.projection().column(vec![19.into(), 23.into()]);
+    columns.projection().column(vec![29.into(), 31.into()]);
+    assert_eq!(
+        columns
+            .finish_lazy_table(Ok(()))
+            .map(|table| table.rows_as_words()),
+        Ok(vec![vec![19, 29], vec![23, 31]])
+    );
+    let mut partial = W::Writer::from((service, &mut store, &shape, room));
+    partial.row(&[13.into(), 17.into()]);
+    assert_eq!(
+        partial
+            .finish_lazy_table(Err(OperatorFault::WrongBinding))
+            .map(|table| table.rows_as_words()),
+        Err(OperatorFault::WrongBinding)
+    );
+    let failed = W::Writer::from((service, &mut store, &shape, room));
+    assert_eq!(
+        failed
+            .finish_lazy(Err(OperatorFault::NotRun))
+            .map(|table| Option::<TestTable>::from(table).map(|table| table.rows_as_words())),
+        Err(OperatorFault::NotRun)
+    );
 }

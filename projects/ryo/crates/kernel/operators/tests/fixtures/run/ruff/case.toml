@@ -45,6 +45,8 @@ stop-bind-project = "src/stops/service.rs"
 stop-project = "src/stops/concepts/decision/service.rs"
 
 [operations]
+# Publish the restored union via row and column batches.
+"run.output" = 1
 "run.group-keys" = 1
 "kernel.active" = 1
 "kernel_prepare.shape" = 1
@@ -376,6 +378,12 @@ calls = 1
 counts = { rows_in = 72 }
 
 [[points]]
+operation = "run.output"
+point = "operators.run.output"
+calls = 1
+counts = { rows_in = 72 }
+
+[[points]]
 operation = "worker.frame"
 point = "operators.worker.frame"
 calls = 1
@@ -395,6 +403,7 @@ calls = 1
 counts = { rows_in = 17 }
 
 [expected_outputs]
+"run.output" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.group-keys" = ["bulk-rows", "incremental-rows", "field-rows", "group-counts", "membership"]
 "kernel.active" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel_prepare.shape" = ["ordered-output-names"]
