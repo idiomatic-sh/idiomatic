@@ -4,6 +4,8 @@ use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
+use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort;
 use crate::run::types::{PreparedShapeId, WorkerStorage, WriterSlot};
 use crate::steps::types::PlanNodeId;
@@ -17,8 +19,42 @@ use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
+/// Retain the writer selection and recorder across kernel invocations.
+#[derive(Clone)]
+pub(super) struct WritersService<I> {
+    /// Recorder chosen for the worker.
+    instruments: I,
+}
+
+impl<I> WritersService<I> {
+    /// Install the worker recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> WritersServicePort for WritersService<I> {
+    fn output<'a, S>(
+        &'a self,
+        store: &'a mut S,
+        shape: &'a S::Prepared,
+        room: RowCount,
+    ) -> impl WorkerOutputServicePort<Table = S::Table> + 'a
+    where
+        S: Tables,
+    {
+        Output {
+            instruments: &self.instruments,
+            store,
+            shape,
+            room,
+            inner: None,
+        }
+    }
+}
+
 /// Output bound to one worker store and its recording scope.
-pub(super) struct WritersService<'a, I, S: Tables> {
+struct Output<'a, I, S: Tables> {
     /// Installed operation recorder.
     instruments: &'a I,
     /// Store owning this output and any partial result.
@@ -31,22 +67,7 @@ pub(super) struct WritersService<'a, I, S: Tables> {
     inner: Option<S::Writer>,
 }
 
-impl<'a, I: Instruments, S: Tables> WritersService<'a, I, S> {
-    /// Bind the prepared shape without opening storage.
-    pub(super) const fn new(
-        instruments: &'a I,
-        store: &'a mut S,
-        shape: &'a S::Prepared,
-        room: RowCount,
-    ) -> Self {
-        Self {
-            instruments,
-            store,
-            shape,
-            room,
-            inner: None,
-        }
-    }
+impl<I: Instruments, S: Tables> Output<'_, I, S> {
     /// Open the store writer once, on the first nonempty write or projection.
     #[inline]
     fn open(&mut self) -> &mut S::Writer {
@@ -55,17 +76,20 @@ impl<'a, I: Instruments, S: Tables> WritersService<'a, I, S> {
     }
 }
 
-impl<I: Instruments, S: Tables> WritersServicePort for WritersService<'_, I, S> {
+impl<I: Instruments, S: Tables> WorkerOutputServicePort for Output<'_, I, S> {
     type Table = S::Table;
     fn finish_lazy(
         self,
         outcome: Result<(), OperatorFault>,
-    ) -> Result<Option<Self::Table>, OperatorFault> {
+    ) -> Result<WrittenTable<Self::Table>, OperatorFault> {
         self.instruments.measure_result(
             concat!(module_path!(), stringify!(::finish_lazy)).into(),
             || match self.inner {
-                Some(writer) => self.store.finish_output(writer, outcome).map(Some),
-                None => outcome.map(|()| None),
+                Some(writer) => self
+                    .store
+                    .finish_output(writer, outcome)
+                    .map(WrittenTable::Materialized),
+                None => outcome.map(|()| WrittenTable::Empty),
             },
         )
     }
@@ -80,7 +104,7 @@ impl<I: Instruments, S: Tables> WritersServicePort for WritersService<'_, I, S> 
     }
 }
 
-impl<I: Instruments, S: Tables> RowWriteServicePort for WritersService<'_, I, S> {
+impl<I: Instruments, S: Tables> RowWriteServicePort for Output<'_, I, S> {
     #[inline]
     fn row(&mut self, cells: &[CellWord]) {
         TableWriteServicePort::row(self.open(), cells);
@@ -108,7 +132,7 @@ impl<I: Instruments, S: Tables> RowWriteServicePort for WritersService<'_, I, S>
     }
 }
 
-impl<I: Instruments, S: Tables> ProjectionWriterServicePort for WritersService<'_, I, S> {
+impl<I: Instruments, S: Tables> ProjectionWriterServicePort for Output<'_, I, S> {
     #[inline]
     fn projection(&mut self) -> &mut impl TableFillServicePort {
         self.open()

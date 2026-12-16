@@ -50,7 +50,7 @@ pub(in crate::kernels) mod partner_descent;
 pub(in crate::kernels) mod partner_probe;
 pub(crate) mod prefixes_kernel;
 pub(crate) mod project_kernel;
-pub(crate) mod projection_writer;
+pub mod projection_writer;
 pub(crate) mod rank_kernel;
 pub(crate) mod recipe;
 pub(crate) mod render_syntax_kernel;

@@ -1,8 +1,10 @@
 //! Verify temporary table writers and empty source allocation.
-use super::interface::WritersServicePort;
+use super::interface::WritersServicePort as _;
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
+use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort;
 use crate::run::types::{WorkerStorage, WriterSlot};
 use crate::test_dispatch;
@@ -86,12 +88,13 @@ fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
 #[test]
 fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
     let kit = Recorder::default();
+    let writers = super::factory::new(kit.clone());
     let mut store = Store::<true>::default();
     let shape = test_dispatch::numeric_shape(1);
     for written in [false, true] {
         for outcome in [Ok(()), Err(OperatorFault::DuplicateOrder)] {
             check(
-                super::factory::new(&kit, &mut store, &shape, 1.into()),
+                writers.output(&mut store, &shape, 1.into()),
                 written,
                 outcome,
             );
@@ -109,11 +112,15 @@ fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
 fn projection_batches_share_the_same_lazy_output() {
     let mut store = Store::<false>::default();
     let shape = test_dispatch::numeric_shape(2);
-    let unopened = super::factory::new(&Off, &mut store, &shape, 2.into());
-    assert!(unopened.finish_lazy(Ok(())).unwrap().is_none());
-    let mut writer = super::factory::new(&Off, &mut store, &shape, 2.into());
+    let writers = super::factory::new(Off);
+    let unopened = writers.output(&mut store, &shape, 2.into());
+    assert!(matches!(
+        unopened.finish_lazy(Ok(())).unwrap(),
+        WrittenTable::Empty
+    ));
+    let mut writer = writers.output(&mut store, &shape, 2.into());
     check_projection(&mut writer);
-    let result = writer.finish_lazy(Ok(())).unwrap().unwrap();
+    let result = Option::<TestTable>::from(writer.finish_lazy(Ok(())).unwrap()).unwrap();
     assert_eq!(result.rows_as_words(), [[13, 7], [11, 5]]);
 }
 
@@ -130,7 +137,7 @@ fn check_projection(writer: &mut impl ProjectionWriterServicePort) {
 }
 
 fn check(
-    mut writer: impl WritersServicePort<Table = TestTable>,
+    mut writer: impl WorkerOutputServicePort<Table = TestTable>,
     written: bool,
     outcome: Result<(), OperatorFault>,
 ) {
@@ -146,18 +153,19 @@ fn check(
         assert_eq!(trace, Vec::<PortCall>::new());
     }
     assert_eq!(
-        result.map(|table| table.map(|rows| rows.rows_as_words())),
+        result.map(|table| Option::<TestTable>::from(table).map(|rows| rows.rows_as_words())),
         outcome.map(|()| written.then(|| vec![vec![42]]))
     );
 }
 
 #[test]
 fn materialized_outputs_open_empty_tables_only_on_success() {
+    let writers = super::factory::new(Off);
     let mut store = Store::<true>::default();
     let shape = test_dispatch::numeric_shape(1);
     for written in [false, true] {
         for outcome in [Ok(()), Err(OperatorFault::DuplicateOrder)] {
-            let mut writer = super::factory::new(&Off, &mut store, &shape, 1.into());
+            let mut writer = writers.output(&mut store, &shape, 1.into());
             if written {
                 check_rows(&mut writer, &shape);
             } else {

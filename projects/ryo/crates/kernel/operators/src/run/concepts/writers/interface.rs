@@ -1,19 +1,17 @@
-//! Commit or discard the output of a lazy worker.
-use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
-use crate::operator_catalog::errors::OperatorFault;
+//! Bind a worker store to one physical or logical output.
+use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
+use ryo_table::table::types::RowCount;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Complete one write, returning partially written tables to their owning store on failure.
-pub(crate) trait WritersServicePort: ProjectionWriterServicePort {
-    /// Finished output retained by the worker.
-    type Table;
-    /// Leave an empty output unallocated when the caller can publish it logically.
-    fn finish_lazy(
-        self,
-        outcome: Result<(), OperatorFault>,
-    ) -> Result<Option<Self::Table>, OperatorFault>;
-    /// Supply a physical table even when no rows were emitted.
-    fn finish_lazy_table(
-        self,
-        outcome: Result<(), OperatorFault>,
-    ) -> Result<Self::Table, OperatorFault>;
+/// Select how the worker opens prepared outputs throughout a request.
+pub trait WritersServicePort {
+    /// Lend one output from the active store for the lifetime of this kernel.
+    fn output<'a, S>(
+        &'a self,
+        store: &'a mut S,
+        shape: &'a S::Prepared,
+        room: RowCount,
+    ) -> impl WorkerOutputServicePort<Table = S::Table> + 'a
+    where
+        S: Tables;
 }

@@ -5,10 +5,11 @@ use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
+use crate::run::concepts::writers::interface::WritersServicePort;
 
 /// The policy set retained by a worker.
 #[derive(Clone)]
-pub(super) struct ExecutionPoliciesService<Evaluator, Resolver, Native, Order, Scans> {
+pub(super) struct ExecutionPoliciesService<Evaluator, Resolver, Native, Order, Scans, Writers> {
     /// Install completed node values.
     evaluator: Evaluator,
     /// Resolve a source before requesting upstream execution.
@@ -19,9 +20,11 @@ pub(super) struct ExecutionPoliciesService<Evaluator, Resolver, Native, Order, S
     order: Order,
     /// Selected physical scan services.
     scans: Scans,
+    /// Output policy for selection and single-input kernels.
+    writers: Writers,
 }
-impl<Evaluator, Resolver, Native, Order, Scans>
-    ExecutionPoliciesService<Evaluator, Resolver, Native, Order, Scans>
+impl<Evaluator, Resolver, Native, Order, Scans, Writers>
+    ExecutionPoliciesService<Evaluator, Resolver, Native, Order, Scans, Writers>
 {
     /// Preserve the selected instances across step borrows.
     pub(super) const fn new(
@@ -30,6 +33,7 @@ impl<Evaluator, Resolver, Native, Order, Scans>
         native: Native,
         order: Order,
         scans: Scans,
+        writers: Writers,
     ) -> Self {
         Self {
             evaluator,
@@ -37,6 +41,7 @@ impl<Evaluator, Resolver, Native, Order, Scans>
             native,
             order,
             scans,
+            writers,
         }
     }
 }
@@ -46,8 +51,9 @@ impl<
     Native: NativeKeyedServicePort + Clone + Send + Sync,
     Order: SelectOrderServicePort + Clone + Send + Sync,
     Scans: ScanBindingsServicePort + Clone + Send + Sync,
+    Writers: WritersServicePort + Clone + Send + Sync,
 > ExecutionPoliciesServicePort
-    for ExecutionPoliciesService<Evaluator, Resolver, Native, Order, Scans>
+    for ExecutionPoliciesService<Evaluator, Resolver, Native, Order, Scans, Writers>
 {
     type Evaluator = Evaluator;
     fn evaluator(&self) -> &Evaluator {
@@ -68,5 +74,9 @@ impl<
     type Scans = Scans;
     fn scans(&self) -> &Scans {
         &self.scans
+    }
+    type Writers = Writers;
+    fn writers(&self) -> &Self::Writers {
+        &self.writers
     }
 }

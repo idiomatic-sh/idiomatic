@@ -27,11 +27,14 @@ use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
+use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
+use crate::run::concepts::writers::interface::WritersServicePort;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
 use crate::test_tables::{Store, TestTable};
 use crate::{builder, test_operations};
 use instrumentation::Off;
+use ryo_table::table::types::RowCount;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 mod pairs;
@@ -183,9 +186,14 @@ pub(crate) fn configured(
             hierarchy,
             unary,
             paired.clone(),
-            crate::kernels::concepts::ordered_sets_binding::factory::new(Off, paired),
+            crate::kernels::concepts::ordered_sets_binding::factory::new(
+                Off,
+                paired,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
             selection_policy(),
         ),
+        crate::run::concepts::writers::factory::new(Off),
     )
 }
 
@@ -213,6 +221,7 @@ fn execute_with_bindings(
             sets,
             selection_policy(),
         ),
+        crate::run::concepts::writers::factory::new(Off),
     )
 }
 
@@ -221,6 +230,7 @@ fn run_configured(
     size: u32,
     native: impl NativeKeyedServicePort + Clone + Send + Sync,
     scans: impl ScanBindingsServicePort,
+    writers: impl WritersServicePort + Clone + Send + Sync,
 ) -> Result<NodeTable<TestTable>, OperatorFault> {
     let mut work = test_operations::workload(kind, size, Off)?;
     if kind == OperatorName::RenderSyntax {
@@ -239,6 +249,7 @@ fn run_configured(
         native,
         crate::kernels::concepts::select_order::factory::new(Off),
         scans,
+        writers,
     );
     let kernels = crate::kernels::factory::new(
         &builder::operator_catalog(Off),
@@ -299,10 +310,65 @@ fn policies(
                 grouping,
             ),
             paired.clone(),
-            crate::kernels::concepts::ordered_sets_binding::factory::new(Off, paired),
+            crate::kernels::concepts::ordered_sets_binding::factory::new(
+                Off,
+                paired,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
             selection,
         ),
+        crate::run::concepts::writers::factory::new(Off),
     )
 }
 
 mod selection;
+
+#[derive(Clone)]
+struct CountingOutputs<W> {
+    inner: W,
+    calls: Arc<AtomicUsize>,
+}
+
+impl<W: WritersServicePort> WritersServicePort for CountingOutputs<W> {
+    fn output<'a, S>(
+        &'a self,
+        store: &'a mut S,
+        shape: &'a S::Prepared,
+        room: RowCount,
+    ) -> impl WorkerOutputServicePort<Table = S::Table> + 'a
+    where
+        S: Tables,
+    {
+        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
+        self.inner.output(store, shape, room)
+    }
+}
+
+#[test]
+fn projection_and_selection_use_the_injected_output_policy() {
+    let policies = builder::execution(Off, ryo_symbols::factory::new(Off));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let writers = CountingOutputs {
+        inner: crate::run::concepts::writers::factory::new(Off),
+        calls: Arc::clone(&calls),
+    };
+    for kind in [OperatorName::Project, OperatorName::Select] {
+        let mut work = test_operations::workload(kind, 3, Off).unwrap();
+        let NodeTable::Materialized(expected) = builder::execute(&mut work).unwrap() else {
+            panic!("expected a materialized baseline")
+        };
+        let before = calls.load(Ordering::Relaxed);
+        let NodeTable::Materialized(actual) = run_configured(
+            kind,
+            3,
+            crate::run::concepts::native_keyed::factory::new(Off),
+            policies.scans().clone(),
+            writers.clone(),
+        )
+        .unwrap() else {
+            panic!("expected a materialized output")
+        };
+        assert_eq!(actual.rows_as_words(), expected.rows_as_words());
+        assert_eq!(calls.load(Ordering::Relaxed), before + 1);
+    }
+}

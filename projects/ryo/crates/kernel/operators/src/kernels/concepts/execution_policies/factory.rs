@@ -6,17 +6,19 @@ use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
+use crate::run::concepts::writers::interface::WritersServicePort;
 
 /// Bind the worker policies once before the first step.
 ///
 /// The caller selects the instruments of each policy. Pass clones of the same
 /// worker recorder to all factories to collect one complete trace.
-pub fn new<Evaluator, Resolver, Native, Order, Scans>(
+pub fn new<Evaluator, Resolver, Native, Order, Scans, Writers>(
     evaluator: Evaluator,
     resolver: Resolver,
     native: Native,
     order: Order,
     scans: Scans,
+    writers: Writers,
 ) -> impl ExecutionPoliciesServicePort
 where
     Evaluator: EvaluateServicePort + Clone + Send + Sync,
@@ -24,6 +26,7 @@ where
     Native: NativeKeyedServicePort + Clone + Send + Sync,
     Order: SelectOrderServicePort + Clone + Send + Sync,
     Scans: ScanBindingsServicePort + Clone + Send + Sync,
+    Writers: WritersServicePort + Clone + Send + Sync,
 {
-    ExecutionPoliciesService::new(evaluator, resolver, native, order, scans)
+    ExecutionPoliciesService::new(evaluator, resolver, native, order, scans, writers)
 }

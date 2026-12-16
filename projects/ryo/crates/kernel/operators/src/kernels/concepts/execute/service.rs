@@ -25,8 +25,8 @@ use crate::operator_catalog::types::{
 };
 use crate::plan_inputs::interface::PlanInputsServicePort as _;
 use crate::prepare::types::BoundNode;
+use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
-use crate::run::concepts::writers::factory as writers;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::service as execution;
 use crate::run::types::NativeExtent;
@@ -333,12 +333,9 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 .buffers
                 .store
                 .prepared_shape(&run.buffers.scratch, run.node)?;
-            let mut out = writers::new(
-                worker.operation_observer(),
-                &mut run.buffers.store,
-                prepared,
-                0.into(),
-            );
+            let mut out = worker
+                .writers()
+                .output(&mut run.buffers.store, prepared, 0.into());
             let outcome = worker
                 .axis::<S, _, _>(
                     source,
@@ -348,7 +345,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                     &mut out,
                 )
                 .run_axis(run.program, node, args);
-            out.finish_lazy(outcome)?
+            out.finish_lazy(outcome)?.into()
         };
         execution::publish_optional(run, result);
         Ok(())
@@ -422,8 +419,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                     let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                         return Err(OperatorFault::NotRun);
                     };
-                    let mut out = writers::new(
-                        worker.operation_observer(),
+                    let mut out = worker.writers().output(
                         &mut run.buffers.store,
                         prepared,
                         lazy_room(&node.call, source.rows()),
@@ -452,7 +448,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                         },
                         &ctx,
                     );
-                    out.finish_lazy(outcome)?
+                    out.finish_lazy(outcome)?.into()
                 };
                 execution::publish_optional(run, result);
                 Ok(())

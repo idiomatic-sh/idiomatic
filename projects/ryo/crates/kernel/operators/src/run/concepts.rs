@@ -18,6 +18,8 @@ pub mod prefix_pattern_walk;
 /// Combine syntax alternatives.
 pub mod prefix_union;
 pub mod row_groups;
+/// Finalize a scoped output once for publication or disposal.
+pub mod worker_output;
 pub(crate) mod worker_recipe;
 pub(crate) mod writer_store;
-pub(crate) mod writers;
+pub mod writers;

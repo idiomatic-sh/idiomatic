@@ -4,6 +4,7 @@ use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
+use crate::run::concepts::writers::interface::WritersServicePort;
 
 /// A worker uses the same collaborators throughout recursive evaluation.
 pub trait ExecutionPoliciesServicePort: Clone + Send + Sync {
@@ -27,4 +28,8 @@ pub trait ExecutionPoliciesServicePort: Clone + Send + Sync {
     type Scans: ScanBindingsServicePort;
     /// Borrow the same physical scan services across runs.
     fn scans(&self) -> &Self::Scans;
+    /// Output policy for selection and single-input kernels.
+    type Writers: WritersServicePort;
+    /// Open outputs using the worker's selected policy.
+    fn writers(&self) -> &Self::Writers;
 }

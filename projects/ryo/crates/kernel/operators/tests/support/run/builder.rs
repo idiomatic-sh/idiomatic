@@ -106,6 +106,7 @@ pub(crate) fn execution(
 ) -> impl ExecutionPoliciesServicePort {
     let tables = ops::run::concepts::native_tables::factory::new(kit.clone());
     let paired = paired_columns(kit.clone());
+    let writers = ops::run::concepts::writers::factory::new(kit.clone());
     ops::kernels::concepts::execution_policies::factory::new(
         ops::run::concepts::evaluate::factory::new(kit.clone()),
         ops::run::concepts::inputs::factory::new(kit.clone(), tables),
@@ -119,12 +120,17 @@ pub(crate) fn execution(
                 ops::run::concepts::row_groups::factory::new(kit.clone()),
             ),
             paired.clone(),
-            ops::kernels::concepts::ordered_sets_binding::factory::new(kit.clone(), paired),
+            ops::kernels::concepts::ordered_sets_binding::factory::new(
+                kit.clone(),
+                paired,
+                writers.clone(),
+            ),
             ops::kernels::concepts::selection_scan::factory::new(
                 kit.clone(),
                 ops::kernels::concepts::band_binding::factory::new(kit),
             ),
         ),
+        writers,
     )
 }
 

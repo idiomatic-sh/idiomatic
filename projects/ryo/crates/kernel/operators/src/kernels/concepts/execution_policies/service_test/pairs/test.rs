@@ -101,6 +101,7 @@ fn run(
 fn traversal_and_membership_use_their_own_selected_readers() {
     let traversal = Arc::new(AtomicUsize::default());
     let membership = Arc::new(AtomicUsize::default());
+    let outputs = Arc::new(AtomicUsize::default());
     let frames = Arc::new(AtomicUsize::default());
     let direct = TracePairs {
         inner: builder::paired_columns(Off),
@@ -111,7 +112,14 @@ fn traversal_and_membership_use_their_own_selected_readers() {
         calls: Arc::clone(&membership),
     };
     let sets = TraceSets {
-        inner: crate::kernels::concepts::ordered_sets_binding::factory::new(Off, nested),
+        inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
+            Off,
+            nested,
+            super::super::CountingOutputs {
+                inner: crate::run::concepts::writers::factory::new(Off),
+                calls: Arc::clone(&outputs),
+            },
+        ),
         calls: Arc::clone(&frames),
     };
     let walked = run(OperatorName::OrderedDfs, direct.clone(), sets.clone()).unwrap();
@@ -119,6 +127,7 @@ fn traversal_and_membership_use_their_own_selected_readers() {
     assert_eq!(traversal.load(Ordering::Relaxed), 1);
     assert_eq!(membership.load(Ordering::Relaxed), 0);
     assert_eq!(frames.load(Ordering::Relaxed), 0);
+    assert_eq!(outputs.load(Ordering::Relaxed), 0);
 
     let NodeTable::Materialized(common) = run(OperatorName::Intersection, direct, sets).unwrap()
     else {
@@ -128,6 +137,7 @@ fn traversal_and_membership_use_their_own_selected_readers() {
     assert_eq!(traversal.load(Ordering::Relaxed), 1);
     assert_eq!(membership.load(Ordering::Relaxed), 1);
     assert_eq!(frames.load(Ordering::Relaxed), 1);
+    assert_eq!(outputs.load(Ordering::Relaxed), 1);
 }
 
 /// A caller can refuse ordered comparisons without changing either source reader.
@@ -166,7 +176,11 @@ impl OrderedPairServicePort for RefuseGroups {
 #[test]
 fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
     let direct = builder::paired_columns(Off);
-    let normal = crate::kernels::concepts::ordered_sets_binding::factory::new(Off, direct.clone());
+    let normal = crate::kernels::concepts::ordered_sets_binding::factory::new(
+        Off,
+        direct.clone(),
+        crate::run::concepts::writers::factory::new(Off),
+    );
     let NodeTable::Materialized(rows) = run(OperatorName::AsOf, direct.clone(), normal).unwrap()
     else {
         panic!("expected paired output")
@@ -178,7 +192,11 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
     );
     let calls = Arc::new(AtomicUsize::default());
     let replacement = TraceSets {
-        inner: crate::kernels::concepts::ordered_sets_binding::factory::new(Off, rejected),
+        inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
+            Off,
+            rejected,
+            crate::run::concepts::writers::factory::new(Off),
+        ),
         calls: Arc::clone(&calls),
     };
     assert!(matches!(
