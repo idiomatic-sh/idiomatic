@@ -1,17 +1,18 @@
 //! Verify named positions and partition columns on deliberately reordered readers.
 use super::interface::WorklistColumnsServicePort;
+use super::interface::WorklistColumnsSessionServicePort as _;
 use super::schema::WorklistColumns;
 use crate::operator_catalog::collections::operators::worklist::item_test;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::test_dispatch;
 use crate::test_tables::{TestTable, TestWriter};
 use instrumentation::Off;
-use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
-use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 /// First row of every bound column in declaration order.
 #[derive(Debug, PartialEq, Eq)]
@@ -23,10 +24,10 @@ struct Projection {
     kinds: [CellKind; 2],
 }
 
-impl<R: TableColumnsServicePort, E: TableColumnsServicePort> From<&WorklistColumns<'_, R, E>>
-    for Projection
+impl<R: ColumnRead, E: ColumnRead, RK: AsRef<[R]>, EK: AsRef<[E]>>
+    From<&WorklistColumns<R, E, RK, EK>> for Projection
 {
-    fn from(fields: &WorklistColumns<'_, R, E>) -> Self {
+    fn from(fields: &WorklistColumns<R, E, RK, EK>) -> Self {
         let [root] = fields.root_keys.as_ref() else {
             panic!("expected one root key")
         };
@@ -43,11 +44,12 @@ impl<R: TableColumnsServicePort, E: TableColumnsServicePort> From<&WorklistColum
     }
 }
 
-fn check<'scan>(
-    service: &mut impl WorklistColumnsServicePort<'scan>,
-    roots: &Shape,
-    edges: &Shape,
-) {
+fn check<'scan, B, C>(worker: &'scan B, pair: C, roots: &Shape, edges: &Shape)
+where
+    B: WorklistColumnsServicePort,
+    C: ColumnsServicePort<'scan, 0> + 'scan,
+{
+    let mut service = B::Session::from((worker.columns_policy(), pair));
     let args = item_test::declaration();
     let root_keys = [2.into()];
     let edge_keys = [5.into()];
@@ -105,13 +107,8 @@ fn source_and_transition_columns_keep_their_declared_roles() {
     let mut writer = TestWriter::new(&test_dispatch::numeric_shape(7));
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     check(
-        &mut super::factory::new(pairs::open(
-            &worker,
-            &left.reader(),
-            &right.reader(),
-            [],
-            &mut writer,
-        )),
+        &super::factory::new(Off),
+        pairs::open(&worker, &left.reader(), &right.reader(), [], &mut writer),
         &roots,
         &edges,
     );

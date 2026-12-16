@@ -1,6 +1,8 @@
 //! Open the physical worklist columns only after the lattice has been validated.
 use super::interface::WorklistColumnsServicePort;
+use super::interface::WorklistColumnsSessionServicePort;
 use super::schema::WorklistColumns;
+use crate::kernels::concepts::columns::schema::BoundCursors;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
@@ -10,26 +12,57 @@ use crate::operator_catalog::types::WorklistArguments;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 
-/// Own the session so projection and later row reads use the same physical columns.
-pub(super) struct WorklistColumnsService<'scan, I, C> {
-    /// Recorder selected with the original pair.
-    kit: &'scan I,
-    /// Reader pair and transition writer.
-    columns: C,
+/// Native projections retain narrow keys inline on each side.
+type BoundFields<'a, C> = WorklistColumns<
+    <<C as ColumnsServicePort<'a, 0>>::Left as TableColumns>::Cursor<'a>,
+    <<C as ColumnsServicePort<'a, 0>>::Right as TableColumns>::Cursor<'a>,
+    BoundCursors<<<C as ColumnsServicePort<'a, 0>>::Left as TableColumns>::Cursor<'a>>,
+    BoundCursors<<<C as ColumnsServicePort<'a, 0>>::Right as TableColumns>::Cursor<'a>>,
+>;
+/// A configured worker lends its observer to each active columns session.
+#[derive(Clone)]
+pub(super) struct WorklistColumnsService<I, A> {
+    /// Observer chosen at worker assembly.
+    kit: I,
+    /// Input borrowed during a scan, empty between scans.
+    active: A,
 }
-impl<'scan, I: Instruments, C> WorklistColumnsService<'scan, I, C> {
-    /// Retain both readers without opening a column yet.
-    pub(super) const fn new(kit: &'scan I, columns: C) -> Self {
-        Self { kit, columns }
+impl<I: Instruments> WorklistColumnsService<I, ()> {
+    /// Configure this worker before opening its first scan.
+    pub(super) const fn new(kit: I) -> Self {
+        Self { kit, active: () }
     }
 }
-impl<'scan, I: Instruments, C: ColumnsServicePort<'scan, 0>> WorklistColumnsServicePort<'scan>
-    for WorklistColumnsService<'scan, I, C>
+impl<I: Instruments> WorklistColumnsServicePort for WorklistColumnsService<I, ()> {
+    type Policy = I;
+    fn columns_policy(&self) -> &I {
+        &self.kit
+    }
+    type Session<'a, C: ColumnsServicePort<'a, 0> + 'a>
+        = WorklistColumnsService<&'a I, C>
+    where
+        Self: 'a;
+}
+impl<'a, I: Instruments, C: ColumnsServicePort<'a, 0> + 'a> From<(&'a I, C)>
+    for WorklistColumnsService<&'a I, C>
+{
+    fn from((kit, columns): (&'a I, C)) -> Self {
+        Self {
+            kit,
+            active: columns,
+        }
+    }
+}
+impl<'a, I: Instruments, C: ColumnsServicePort<'a, 0> + 'a> WorklistColumnsSessionServicePort<'a>
+    for WorklistColumnsService<&'a I, C>
 {
     type Pair = C;
+    type RootKeys = BoundCursors<<C::Left as TableColumns>::Cursor<'a>>;
+    type EdgeKeys = BoundCursors<<C::Right as TableColumns>::Cursor<'a>>;
     fn pair(&mut self) -> &mut C {
-        &mut self.columns
+        &mut self.active
     }
     fn bind_worklist(
         &mut self,
@@ -38,11 +71,11 @@ impl<'scan, I: Instruments, C: ColumnsServicePort<'scan, 0>> WorklistColumnsServ
         edge_shape: &Shape,
         root_keys: &[ColumnNumber],
         edge_keys: &[ColumnNumber],
-    ) -> Result<WorklistColumns<'scan, C::Left, C::Right>, OperatorFault> {
+    ) -> Result<BoundFields<'a, C>, OperatorFault> {
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::bind_worklist)).into(),
             || {
-                let pair = self.columns.active_pair();
+                let pair = self.active.active_pair();
                 let roots = pair.left;
                 let edges = pair.right;
                 let (mut root_opened, mut edge_opened) =

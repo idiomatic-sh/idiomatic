@@ -8,7 +8,7 @@ use ryo_table::table::{
 
 /// State retained by one worker between graph runs, including its validated transition index.
 #[derive(Default, Debug)]
-pub(crate) struct WorkQueue {
+pub struct WorkQueue {
     /// Reusable order and least upper bounds.
     pub(crate) lattice: Lattice,
     /// Per-root traversal state cleared before each independently seeded walk.

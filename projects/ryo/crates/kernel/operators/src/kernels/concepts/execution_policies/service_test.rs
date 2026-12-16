@@ -10,8 +10,10 @@ use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::scan_bindings::interface::TraversalPolicies;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
 use crate::kernels::types::SelectionPolicies;
@@ -340,6 +342,17 @@ pub(crate) fn configured(
     hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
     unary: impl UnaryBindingServicePort + Clone + Send + Sync,
 ) -> Result<NodeTable<TestTable>, OperatorFault> {
+    with_worklist(kind, size, native, hierarchy, unary, builder::worklist(Off))
+}
+/// Exercise a caller-selected worklist through the entire run driver.
+pub(crate) fn with_worklist(
+    kind: OperatorName,
+    size: u32,
+    native: impl NativeKeyedServicePort + Clone + Send + Sync,
+    hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
+    unary: impl UnaryBindingServicePort + Clone + Send + Sync,
+    worklist: impl WorklistKernelServicePort,
+) -> Result<NodeTable<TestTable>, OperatorFault> {
     let paired = builder::paired_columns(Off);
     run_configured(
         kind,
@@ -347,7 +360,10 @@ pub(crate) fn configured(
         native,
         crate::kernels::concepts::scan_bindings::factory::new(
             Off,
-            hierarchy,
+            TraversalPolicies {
+                hierarchy,
+                worklist,
+            },
             unary,
             paired.clone(),
             crate::kernels::concepts::ordered_sets_binding::factory::new(
@@ -386,7 +402,10 @@ fn execute_with_bindings(
         native,
         crate::kernels::concepts::scan_bindings::factory::new(
             Off,
-            hierarchy,
+            TraversalPolicies {
+                hierarchy,
+                worklist: builder::worklist(Off),
+            },
             unary,
             paired,
             sets,
@@ -497,7 +516,10 @@ fn policies(
         crate::kernels::concepts::select_order::factory::new(Off),
         crate::kernels::concepts::scan_bindings::factory::new(
             Off,
-            hierarchy,
+            TraversalPolicies {
+                hierarchy,
+                worklist: builder::worklist(Off),
+            },
             crate::kernels::concepts::unary_binding::factory::new(
                 Off,
                 ryo_symbols::factory::new(Off),

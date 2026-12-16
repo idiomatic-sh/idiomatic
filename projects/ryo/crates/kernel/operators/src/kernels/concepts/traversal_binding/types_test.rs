@@ -1,5 +1,5 @@
 //! A loan must retain the selected readers and advance the worker's original frontier.
-use super::types::{OrderedLoanService, QueueLoanService};
+use super::types::{OrderedLoanService, QueueLoan};
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use ryo_table::table::types::RowNumber;
@@ -24,7 +24,7 @@ fn queue_loan_keeps_lattice_and_column_sources_distinct() {
     queue.walk.roots.push(root);
     let columns = [edge];
     let lattice = [transition];
-    let loan = QueueLoanService::from((&columns, &lattice, &mut queue));
+    let loan = QueueLoan::from((&columns, &lattice, &mut queue));
     assert!(std::ptr::eq(loan.columns, &raw const columns));
     assert!(std::ptr::eq(loan.lattice, &raw const lattice));
     assert_eq!(loan.queue.walk.roots, [root]);

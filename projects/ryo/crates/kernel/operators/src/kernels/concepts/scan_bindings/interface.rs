@@ -5,6 +5,7 @@ use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePor
 use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 
 /// Select the service that opens each kind of physical scan.
 pub trait ScanBindingsServicePort: Clone + Send + Sync {
@@ -32,4 +33,17 @@ pub trait ScanBindingsServicePort: Clone + Send + Sync {
     type Partitions: PartitionBindingServicePort;
     /// Borrow the same policy when a suspended probe resumes.
     fn partitions(&self) -> &Self::Partitions;
+    /// Finite lattice, frontier and column bindings.
+    type Worklist: WorklistKernelServicePort;
+    /// Retain the selected propagation strategy for the worker.
+    fn worklist(&self) -> &Self::Worklist;
+}
+
+/// Traversal algorithms chosen independently of the per-file readers.
+#[derive(Clone, Debug)]
+pub struct TraversalPolicies<Axis, Worklist> {
+    /// Follow a hierarchy axis.
+    pub hierarchy: Axis,
+    /// Propagate state transitions.
+    pub worklist: Worklist,
 }

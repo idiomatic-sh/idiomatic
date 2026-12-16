@@ -1,16 +1,19 @@
 //! Retain the selected scan implementations for the lifetime of this worker.
 use super::interface::ScanBindingsServicePort;
+use super::interface::TraversalPolicies;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use instrumentation::Instruments;
 
 /// The caller's physical scan bindings.
 #[derive(Clone)]
-pub(super) struct ScanBindingsService<I, Axis, Unary, Paired, Sets, Selection, Partitions> {
+pub(super) struct ScanBindingsService<I, Axis, Unary, Paired, Sets, Selection, Partitions, Worklist>
+{
     /// Recorder selected by the worker composition root.
     instruments: I,
     /// Hierarchy traversal.
@@ -25,14 +28,16 @@ pub(super) struct ScanBindingsService<I, Axis, Unary, Paired, Sets, Selection, P
     selection: Selection,
     /// Binding for partition probes and ordered gather operations.
     partitions: Partitions,
+    /// Worklist algorithms bound at worker construction.
+    worklist: Worklist,
 }
-impl<I: Instruments, Axis, Unary, Paired, Sets, Selection, Partitions>
-    ScanBindingsService<I, Axis, Unary, Paired, Sets, Selection, Partitions>
+impl<I: Instruments, Axis, Unary, Paired, Sets, Selection, Partitions, Worklist>
+    ScanBindingsService<I, Axis, Unary, Paired, Sets, Selection, Partitions, Worklist>
 {
     /// Store each selected binder once.
-    pub(super) const fn new(
+    pub(super) fn new(
         instruments: I,
-        hierarchy: Axis,
+        traversals: TraversalPolicies<Axis, Worklist>,
         single_source: Unary,
         paired_columns: Paired,
         sets: Sets,
@@ -41,12 +46,13 @@ impl<I: Instruments, Axis, Unary, Paired, Sets, Selection, Partitions>
     ) -> Self {
         Self {
             instruments,
-            hierarchy,
+            hierarchy: traversals.hierarchy,
             single_source,
             paired_columns,
             sets,
             selection,
             partitions,
+            worklist: traversals.worklist,
         }
     }
 }
@@ -58,8 +64,9 @@ impl<
     Sets: OrderedSetsBindingServicePort + Clone + Send + Sync,
     Selection: SelectionBindingServicePort + Clone + Send + Sync,
     Partitions: PartitionBindingServicePort + Clone + Send + Sync,
+    Worklist: WorklistKernelServicePort,
 > ScanBindingsServicePort
-    for ScanBindingsService<I, Axis, Unary, Paired, Sets, Selection, Partitions>
+    for ScanBindingsService<I, Axis, Unary, Paired, Sets, Selection, Partitions, Worklist>
 {
     type Axis = Axis;
     fn hierarchy(&self) -> &Axis {
@@ -87,5 +94,9 @@ impl<
     type Partitions = Partitions;
     fn partitions(&self) -> &Partitions {
         &self.partitions
+    }
+    type Worklist = Worklist;
+    fn worklist(&self) -> &Worklist {
+        &self.worklist
     }
 }

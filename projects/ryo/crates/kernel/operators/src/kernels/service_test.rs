@@ -24,12 +24,15 @@ use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
+use crate::kernels::concepts::traversal_binding::types::QueueLoan;
+use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::kernels::types::PreparedStep;
 use crate::kernels::types::SelectionPolicies;
 use crate::kernels::types::{Evaluation, KernelOutcome};
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorItems;
@@ -62,6 +65,8 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::cell::OnceCell;
 use std::ops::Index;
@@ -770,4 +775,16 @@ where
     R: FileResourcesServicePort,
 {
     K::Active::from((worker, driver, inputs, resources, buffers, None, run))
+}
+/// Borrow all three selected services for one physical dispatch.
+pub(crate) fn open_worklist<'a, B, C, K>(
+    worker: &'a B,
+    loan: QueueLoan<'a, C, K>,
+) -> B::Session<'a, C, K>
+where
+    B: WorklistKernelServicePort,
+    C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+    K: TableColumnsServicePort,
+{
+    B::Session::from((worker.propagation_policy(), loan))
 }

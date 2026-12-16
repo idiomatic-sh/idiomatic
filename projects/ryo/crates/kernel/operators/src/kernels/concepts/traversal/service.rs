@@ -3,8 +3,10 @@ use super::interface::TraversalServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort as _;
 use crate::kernels::concepts::traversal_binding::interface::{
-    OrderedLoanServicePort as _, QueueLoanServicePort as _, TraversalBindingServicePort,
+    OrderedLoanServicePort as _, TraversalBindingServicePort,
 };
+use crate::kernels::concepts::traversal_binding::types::QueueLoan;
+use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::kernels::types::Evaluation;
 
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
@@ -187,9 +189,11 @@ where
                     .writer(&mut run.buffers.scratch, run.node, roots.rows())?;
             let queue = &mut run.buffers.scratch.worklist;
             let columns = T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
-            T::Queue::from((columns, lattice, queue))
-                .work_queue()
-                .run_worklist(arguments, shapes, positions)?;
+            <T::Worklist as WorklistKernelServicePort>::Session::from((
+                worker.worklist_policy().propagation_policy(),
+                QueueLoan::from((columns, lattice, queue)),
+            ))
+            .run_worklist(arguments, shapes, positions)?;
             out.finish()
         };
         run.output = run.buffers.store.publish_output(Some(result));

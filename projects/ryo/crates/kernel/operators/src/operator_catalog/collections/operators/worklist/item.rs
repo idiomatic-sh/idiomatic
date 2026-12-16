@@ -1,5 +1,5 @@
 //! Schema and execution point for the catalog worklist operator.
-use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
+use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelSessionServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::schema::{NamedField, SelectedFields, StepShape};
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort;
@@ -84,7 +84,9 @@ fn shape(arguments: &WorklistArguments, shapes: &[&Shape]) -> Result<Shape, Oper
 
 item!(WorklistItem, Worklist, WorklistArguments);
 
-impl<'scan, Kernel: WorklistKernelServicePort<'scan>> WorklistExecutionServicePort for Kernel {
+impl<'scan, Kernel: WorklistKernelSessionServicePort<'scan>> WorklistExecutionServicePort
+    for Kernel
+{
     fn run_worklist(
         &mut self,
         arguments: &WorklistArguments,

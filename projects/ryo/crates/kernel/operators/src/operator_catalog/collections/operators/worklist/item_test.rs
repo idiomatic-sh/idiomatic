@@ -1,6 +1,8 @@
 //! Historical queued-walk and finite lattice checks through the real column-based execution.
 use super::types::WorkQueue;
 use crate::cases::Recipe;
+use crate::kernels::concepts::traversal_binding::interface::TraversalBindingServicePort as _;
+use crate::kernels::concepts::traversal_binding::types::QueueLoan;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
@@ -85,25 +87,19 @@ fn execute(
     let bound_table = TestTable::from_rows(&lattice_shape, lattice);
     let mut queue = WorkQueue::default();
     let bound_reader = bound_table.reader();
-    let order = crate::operator_catalog::concepts::worklist_lattice::factory::new(
-        &Off,
-        &bound_reader,
-        &mut queue.lattice,
-    );
-    crate::kernels::concepts::worklist_kernel::factory::new(
-        crate::operator_catalog::concepts::worklist_columns::factory::new(pairs::open(
-            &worker,
-            &root_table.reader(),
-            &edge_table.reader(),
-            [],
-            &mut out,
+    crate::test_kernels::open_worklist(
+        worker.worklist_policy(),
+        QueueLoan::from((
+            pairs::open(
+                &worker,
+                &root_table.reader(),
+                &edge_table.reader(),
+                [],
+                &mut out,
+            ),
+            &bound_reader,
+            &mut queue,
         )),
-        order,
-        crate::operator_catalog::concepts::worklist_traversal::factory::new(
-            &Off,
-            &mut queue.traversal,
-        ),
-        &mut queue.walk,
     )
     .run_worklist(
         &declaration,

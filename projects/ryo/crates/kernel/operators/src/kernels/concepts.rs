@@ -89,7 +89,7 @@ pub mod storage;
 pub(crate) mod subtree_class_kernel;
 pub(crate) mod subtree_signatures;
 pub(crate) mod traversal;
-pub(crate) mod traversal_binding;
+pub mod traversal_binding;
 pub(crate) mod unary;
 /// Configure the implementation of single-source operations.
 pub mod unary_binding;
@@ -97,7 +97,7 @@ pub mod unary_binding;
 pub mod unary_dispatch;
 pub mod union_kernel;
 pub(crate) mod words_kernel;
-pub(crate) mod worklist_kernel;
+pub mod worklist_kernel;
 
 /// Retained worker policies.
 pub(crate) mod worker_policies;

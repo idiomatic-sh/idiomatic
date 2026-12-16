@@ -14,6 +14,7 @@ use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePor
 use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
 use crate::kernels::concepts::partition_binding::schema::SlotAvailability;
 use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort as _;
+use crate::kernels::concepts::scan_bindings::interface::TraversalPolicies;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort as _;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
@@ -57,6 +58,7 @@ fn selected_bindings_are_retained_across_operations() {
     let paired = selected.paired_columns();
     let sets = selected.sets();
     let selection = selected.selection();
+    let worklist = selected.worklist();
     let partitions = selected.partitions();
     check(selected);
     assert!(ptr::eq(selected, policies.scans()));
@@ -66,6 +68,7 @@ fn selected_bindings_are_retained_across_operations() {
     assert!(ptr::eq(sets, selected.sets()));
     assert!(ptr::eq(selection, selected.selection()));
     assert!(ptr::eq(partitions, selected.partitions()));
+    assert!(ptr::eq(worklist, selected.worklist()));
 }
 
 #[test]
@@ -78,7 +81,10 @@ fn scans_reach_the_independently_selected_policies() {
     let partitions = Recorder::default();
     check(&super::factory::new(
         Off,
-        crate::kernels::concepts::axis::factory::new(axis.clone()),
+        TraversalPolicies {
+            hierarchy: crate::kernels::concepts::axis::factory::new(axis.clone()),
+            worklist: builder::worklist(Off),
+        },
         crate::kernels::concepts::unary_binding::factory::new(
             Off,
             ryo_symbols::factory::new(Off),

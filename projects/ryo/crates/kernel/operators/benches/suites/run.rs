@@ -337,6 +337,20 @@ impl<
             shapes.push(shape);
             tables.push(data);
         }
+        if let OperatorCall::Worklist(arguments) = &call {
+            let output = catalog
+                .shape(&call, &shapes.iter().collect::<Vec<_>>())
+                .map_err(fixtures::err)?;
+            super::run_driver::check_worklist(
+                &builder::worklist(Off),
+                &builder::paired_columns(Off),
+                arguments,
+                &shapes,
+                &tables,
+                &output,
+                &expected.rows,
+            )?;
+        }
         let count = u32::try_from(tables.len()).map_err(fixtures::err)?;
         let sources = (0..count)
             .map(|id| PlanInput::Relation(id.into()))

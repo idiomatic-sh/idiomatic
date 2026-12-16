@@ -11,21 +11,16 @@ use crate::compare::interface::CompareServicePort;
 
 use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
-use crate::kernels::concepts::traversal_binding::interface::{
-    OrderedLoanServicePort, QueueLoanServicePort, TraversalBindingServicePort,
-};
-use crate::kernels::concepts::traversal_binding::types::{OrderedLoanService, QueueLoanService};
+use crate::kernels::concepts::traversal_binding::interface::OrderedLoanServicePort;
+use crate::kernels::concepts::traversal_binding::types::OrderedLoanService;
 use crate::operator_catalog::collections::operators::interface::{
     OperatorBindings, OperatorSelection,
 };
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort;
-use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
-use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort;
 use crate::operator_catalog::types::OperatorCall;
 use instrumentation::Instruments;
-use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
@@ -70,62 +65,11 @@ where
     )
 }
 
-impl<Compare, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
-    TraversalBindingServicePort
-    for KernelsService<Compare, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
-{
-    type Ordered<'a, L, R, W>
-        = OrderedLoanService<'a, Self::Pair<'a, L, R, W, 0>>
-    where
-        Self: 'a,
-        L: TableColumnsServicePort + 'a,
-        R: TableColumnsServicePort + 'a,
-        W: RowWriteServicePort + TableWriteServicePort + 'a;
-    /// The lattice can have a different physical reader from either column source.
-    type Queue<'a, L, R, W, K>
-        = QueueLoanService<'a, Self::Pair<'a, L, R, W, 0>, K>
-    where
-        Self: 'a,
-        L: TableColumnsServicePort + 'a,
-        R: TableColumnsServicePort + 'a,
-        W: RowWriteServicePort + TableWriteServicePort + 'a,
-        K: TableColumnsServicePort + 'a;
-}
-
 impl<'a, C> OrderedLoanServicePort for OrderedLoanService<'a, C>
 where
     C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
 {
     fn ordered(self) -> impl OrderedDfsExecutionServicePort {
         crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(self.columns, self.walk)
-    }
-}
-impl<'a, C, K> QueueLoanServicePort for QueueLoanService<'a, C, K>
-where
-    C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
-    K: TableColumnsServicePort + 'a,
-{
-    fn work_queue(self) -> impl WorklistExecutionServicePort {
-        let Self {
-            columns,
-            lattice,
-            queue,
-        } = self;
-        let kit = columns.recorder();
-        let order = crate::operator_catalog::concepts::worklist_lattice::factory::new(
-            kit,
-            lattice,
-            &mut queue.lattice,
-        );
-        let frontier = crate::operator_catalog::concepts::worklist_traversal::factory::new(
-            kit,
-            &mut queue.traversal,
-        );
-        crate::kernels::concepts::worklist_kernel::factory::new(
-            crate::operator_catalog::concepts::worklist_columns::factory::new(columns),
-            order,
-            frontier,
-            &mut queue.walk,
-        )
     }
 }

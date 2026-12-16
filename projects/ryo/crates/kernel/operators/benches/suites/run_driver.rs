@@ -1,15 +1,23 @@
 //! Replay the run driver and observe its active kernel dispatch in worker workflows.
 use crate::builder::{self, Work};
 use crate::fixtures::{self, Oracle, PartitionGraph, Services};
+use crate::tables::TestWriter;
 use crate::tables::{Store, TestTable};
 use instrumentation::Instruments;
 use ryo_operators::active_kernel::interface::ActiveKernelServicePort;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernel_prepare::interface::OperatorShapeServicePort;
+use ryo_operators::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use ryo_operators::kernels::concepts::traversal_binding::types::QueueLoan;
+use ryo_operators::kernels::concepts::worklist_kernel::interface::{
+    WorklistKernelServicePort, WorklistKernelSessionServicePort as _,
+};
 use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::kernels::types::{KernelOutcome, KernelRun, PreparedStep};
+use ryo_operators::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::WorklistArguments;
 use ryo_operators::operator_catalog::types::{OperatorCall, OperatorName};
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
@@ -26,6 +34,7 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::marker::PhantomData;
@@ -309,4 +318,46 @@ impl WorkerCase for DifferencePolicy {
     fn observer(kit: RecordingKit) -> RecordingKit {
         kit
     }
+}
+
+/// Check the selected kernel independently of the plan and item dispatch before timing.
+/// The historical replay still checks the full worker, schema and dictionary.
+pub(super) fn check_worklist<B, P>(
+    worker: &B,
+    pair: &P,
+    arguments: &WorklistArguments,
+    shapes: &[Shape],
+    tables: &[TestTable],
+    output: &Shape,
+    expected: &[Vec<u64>],
+) -> Result<(), ReplayError>
+where
+    B: WorklistKernelServicePort,
+    P: PairedBindingServicePort,
+{
+    let ([roots, edges, lattice], [root_shape, edge_shape, lattice_shape]) = (tables, shapes)
+    else {
+        return Err(fixtures::err(
+            "expected roots, edges and lattice in declaration order",
+        ));
+    };
+    let mut queue = WorkQueue::default();
+    let mut writer = TestWriter::new(output);
+    {
+        let left = roots.reader();
+        let right = edges.reader();
+        let bounds = lattice.reader();
+        let columns = P::Pair::from((pair.pair_policy(), &left, &right, [], &mut writer));
+        let loan = QueueLoan::from((columns, &bounds, &mut queue));
+        let mut kernel = B::Session::from((worker.propagation_policy(), loan));
+        kernel
+            .write_worklist(arguments, root_shape, edge_shape, lattice_shape)
+            .map_err(fixtures::err)?;
+    }
+    if writer.finish().rows_as_words() != expected {
+        return Err(fixtures::err(
+            "direct worklist rows differ from the captured answer",
+        ));
+    }
+    Ok(())
 }

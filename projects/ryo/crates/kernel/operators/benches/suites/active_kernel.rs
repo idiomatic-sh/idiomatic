@@ -174,6 +174,10 @@ impl<P: ExecutionPoliciesServicePort> ExecutionPoliciesServicePort for Trace<P> 
     }
 }
 impl<P: ExecutionPoliciesServicePort> ScanBindingsServicePort for Trace<P> {
+    type Worklist = <P::Scans as ScanBindingsServicePort>::Worklist;
+    fn worklist(&self) -> &Self::Worklist {
+        self.inner.scans().worklist()
+    }
     type Axis = <P::Scans as ScanBindingsServicePort>::Axis;
     fn hierarchy(&self) -> &Self::Axis {
         self.kit.measure("operators.policy.hierarchy".into(), || {

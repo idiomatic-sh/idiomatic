@@ -9,10 +9,12 @@ use ops::kernel_prepare::interface::KernelPrepareServicePort;
 use ops::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use ops::kernels::concepts::scan_bindings::interface::TraversalPolicies;
 use ops::kernels::concepts::select::interface::SelectServicePort;
 use ops::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use ops::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use ops::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use ops::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use ops::operator_catalog::collections::operators::interface::{
     OperatorBindings, OperatorSelection,
 };
@@ -162,7 +164,10 @@ pub(crate) fn execution_with_scans(
         ops::kernels::concepts::select_order::factory::new(kit.clone()),
         ops::kernels::concepts::scan_bindings::factory::new(
             kit.clone(),
-            axis,
+            TraversalPolicies {
+                hierarchy: axis,
+                worklist: worklist(kit.clone()),
+            },
             unary,
             paired.clone(),
             ops::kernels::concepts::ordered_sets_binding::factory::new(
@@ -881,5 +886,15 @@ pub(crate) fn evaluator(kit: impl Instruments) -> impl EvaluateServicePort + Clo
     ops::run::concepts::evaluate::factory::new(
         kit.clone(),
         ops::run::concepts::worker_recipe::factory::new(kit),
+    )
+}
+
+/// Choose each worklist policy before the scan opens its first table.
+pub(crate) fn worklist(kit: impl Instruments) -> impl WorklistKernelServicePort {
+    ops::kernels::concepts::worklist_kernel::factory::new(
+        kit.clone(),
+        ops::operator_catalog::concepts::worklist_columns::factory::new(kit.clone()),
+        ops::operator_catalog::concepts::worklist_lattice::factory::new(kit.clone()),
+        ops::operator_catalog::concepts::worklist_traversal::factory::new(kit),
     )
 }
