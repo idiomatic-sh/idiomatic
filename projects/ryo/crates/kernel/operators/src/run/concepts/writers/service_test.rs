@@ -276,6 +276,12 @@ fn check_store(
             .map(|table| table.rows_as_words()),
         Err(OperatorFault::DuplicateOrder)
     );
+    let mut retry = store.writer(scratch, node, 1.into()).unwrap();
+    TableWriteServicePort::row(&mut retry, &[17.into()]);
+    assert_eq!(
+        store.finish_output(retry, Ok(())).unwrap().rows_as_words(),
+        [[17]]
+    );
     let temp = store
         .temporary_writer(scratch, WriterSlot::Source, &shape, 0.into())
         .unwrap();

@@ -604,6 +604,9 @@ fn an_unchanged_restriction_preserves_the_live_stop_and_its_storage() {
     work.worker.with_restricted_frame(|inner| {
         assert!(inner.frame().scratch.known.is_empty());
         assert!(matches!(inner.table(0.into()), NodeTable::Materialized(_)));
+        inner.with_restricted_frame(|nested| {
+            assert!(matches!(nested.table(0.into()), NodeTable::Materialized(_)));
+        });
     });
     let after = &work.worker.frame().scratch;
     assert_eq!(after.known_epoch, epoch);
@@ -615,6 +618,7 @@ fn an_unchanged_restriction_preserves_the_live_stop_and_its_storage() {
 #[test]
 fn an_unwinding_restriction_keeps_the_new_seed_and_invalidates_the_old_stop() {
     let (schema, mut work) = seeded_projection();
+    let epoch = work.worker.frame().scratch.known_epoch;
     let failure = std::panic::catch_unwind(AssertUnwindSafe(|| {
         work.worker.with_restricted_frame(|inner| {
             inner.with_restricted_frame(|nested| {
@@ -625,6 +629,7 @@ fn an_unwinding_restriction_keeps_the_new_seed_and_invalidates_the_old_stop() {
     }))
     .unwrap_err();
     assert_eq!(failure.downcast_ref::<&str>(), Some(&"abort after seed"));
+    assert_ne!(work.worker.frame().scratch.known_epoch, epoch);
     assert_eq!(stop(&mut work), StopAnswer::Proceed);
     assert_eq!(
         published(test_worker::execute(&mut work).unwrap()).unwrap(),

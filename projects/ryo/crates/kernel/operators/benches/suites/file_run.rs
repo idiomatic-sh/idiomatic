@@ -674,6 +674,9 @@ impl<
             .ok_or_else(|| fixtures::err("root kind missing from grammar"))?
             .clone();
         let [first, second] = input.selected;
+        if root_kind == first || root_kind == second {
+            return Err(fixtures::err("native axis needs a distinct root candidate"));
+        }
         let select = kind_select([root_kind, first, second]);
         let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
         let words = input.kinds.map(|name| {
