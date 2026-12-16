@@ -213,7 +213,7 @@ pub fn located(spans: Vec<SpannedFinding>, source: Option<SourceView<'_>>) -> Ve
 /// Every source read by the reporting stages: the files of findings placed in them, of comments that may hold an ignore,
 /// and of contracts whose comparison reads their text. An import is spelled from the rows, so no file is read for one; a
 /// file whose comments hold no ignore, or whose contract is compared by its rows alone, is not read either. Nor is a file in `skip`,
-/// which has what it had when it was last settled and is as it was, unless a contract is compared by its text.
+/// which has the same incoming findings, source digest and contract inputs.
 #[must_use]
 pub fn source_paths(
     plan: &Plan,
@@ -237,15 +237,18 @@ pub fn source_paths(
                 .filter(|path| !skip.contains(*path))
                 .cloned(),
         )
-        .chain(compared_paths(plan, judged))
+        .chain(
+            compared_paths(plan, judged)
+                .into_iter()
+                .filter(|path| !skip.contains(path)),
+        )
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
 }
 
-/// The files a report need not settle again: each has before its ignores the findings it had when it was last settled, and no
-/// template places it, whose comparison with its content may have changed whatever the file holds. A report that answers for a part
-/// of the workspace settles every file again.
+/// The files reusable from rule answers alone. A placed target also needs the dependency
+/// fingerprint from `track_contracts` before its previous report is safe to reuse.
 #[must_use]
 pub fn reusable_paths(
     plan: &Plan,
@@ -272,7 +275,30 @@ pub fn reusable_paths(
         .collect()
 }
 
-/// The files whose text comparing a contract reads: they are read whatever else is known of them.
+/// Extend the incoming fingerprints with everything a template comparison consumes.
+/// The check store has already verified each candidate's source digest and known rules.
+/// A changed finding from another file, a new rendering, or missing comparison rows
+/// must still invalidate that target. Chain all contracts before deciding on reuse.
+pub fn track_contracts(
+    plan: &Plan,
+    judged: &Judged,
+    incoming: &mut BTreeMap<RepoPath, Fingerprint>,
+) {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    for contract in &plan.contracts {
+        let mut hash = DefaultHasher::new();
+        let before = incoming.get(&contract.target);
+        (before, contract, judged.comments.get(&contract.target)).hash(&mut hash);
+        for path in [&contract.target, &contract.rendered] {
+            judged.data.get(path).hash(&mut hash);
+            judged.unread.contains(path).hash(&mut hash);
+            judged.dropped.contains(path).hash(&mut hash);
+        }
+        let _ = incoming.insert(contract.target.clone(), Fingerprint(hash.finish()));
+    }
+}
+
+/// Targets whose comparisons require source text when their results cannot be reused.
 #[must_use]
 fn compared_paths(plan: &Plan, judged: &Judged) -> BTreeSet<RepoPath> {
     let compared = Compared {

@@ -325,6 +325,7 @@ fn succeeds() {
     a_file_that_has_what_it_had_is_not_read_again();
     an_allow_pattern_that_does_not_compile_is_refused();
     injected_sources_change_identity();
+    contract_dependencies();
     unreadable_contract_target_reports_unknown();
     run(CASES, Word::Succeeds, |scenario| {
         Ok::<_, Failure>(subject(scenario))
@@ -667,6 +668,73 @@ fn injected_sources_change_identity() {
         report.findings[0].fingerprint
     };
     assert_ne!(identity("a=1"), identity("long_name=42"));
+}
+
+/// A target's own digest can be stable while its rendering or incoming rule answers change.
+fn contract_dependencies() {
+    use tastemaker_values::domain::contracts::types::{
+        Contract, RenderedContent, TemplateIdentity,
+    };
+    use tastemaker_values::domain::definitions::types::Exactness;
+    use tastemaker_values::domain::files::types::FileText;
+    let target = RepoPath("demo/file.txt".into());
+    let plan = |text: &str| Plan {
+        contracts: vec![Contract {
+            target: target.clone(),
+            rendered: RepoPath("rendered/demo/file.txt".into()),
+            text: RenderedContent(text.into()),
+            identity: TemplateIdentity("demo".into()),
+            exact: Exactness::Verbatim,
+        }],
+        ..Plan::default()
+    };
+    let check = |plan: &Plan, reuse: &Reuse, read: bool| {
+        report(
+            Reported {
+                plan,
+                answers: Answers::default(),
+                findings: Vec::new(),
+                within: &[],
+                reuse,
+            },
+            &|wanted| {
+                assert_eq!(
+                    wanted,
+                    if read {
+                        std::slice::from_ref(&target)
+                    } else {
+                        &[]
+                    }
+                );
+                Ok::<_, std::convert::Infallible>(SourceFiles(
+                    wanted
+                        .iter()
+                        .map(|path| {
+                            (
+                                path.clone(),
+                                super::service::source(FileText("actual\n".into())),
+                            )
+                        })
+                        .collect(),
+                ))
+            },
+            &sets,
+            &|_| Fingerprint(1),
+        )
+        .unwrap_or_else(|error| panic!("report: {error}"))
+    };
+    let first = check(&plan("expected\n"), &Reuse::default(), true);
+    assert_eq!(first.findings.len(), 1);
+    let reuse = Reuse {
+        incoming: first.sourced.clone(),
+        findings: first.findings.clone(),
+        suppressed: first.suppressed.clone(),
+    };
+    assert_eq!(check(&plan("expected\n"), &reuse, false), first);
+    let corrected = check(&plan("actual\n"), &reuse, true);
+    assert!(corrected.findings.is_empty());
+    assert_eq!(corrected, check(&plan("actual\n"), &Reuse::default(), true));
+    assert!(check(&Plan::default(), &reuse, false).findings.is_empty());
 }
 
 /// Application-level `mismatches` reports `#unknown` when `read` returns `None`, never substituting empty text.

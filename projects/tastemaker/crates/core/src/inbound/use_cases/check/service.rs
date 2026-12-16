@@ -161,13 +161,18 @@ pub(super) fn reusable(
         .sourced
         .iter()
         .filter(|was| {
+            // Both inventories are stored in path order. Looking up each target by a
+            // linear scan makes reuse quadratic once every template has a fingerprint.
             let digested = |files: &[CheckedFile]| {
                 files
-                    .iter()
-                    .find(|file| file.path == was.path)
-                    .map(|file| file.digest.clone())
+                    .binary_search_by(|file| file.path.cmp(&was.path))
+                    .map_or(None, |index| {
+                        files.get(index).map(|file| file.digest.clone())
+                    })
             };
-            digested(current).is_some() && digested(current) == digested(&kept.files)
+            digested(current).is_some_and(|digest| {
+                !digest.0.is_empty() && digested(&kept.files).as_ref() == Some(&digest)
+            })
         })
         .map(|was| (RepoPath(was.path.0.clone()), was.incoming))
         .collect();
