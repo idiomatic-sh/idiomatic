@@ -16,7 +16,6 @@ use ryo_table::table::interface::TableServicePort as _;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::io;
 use std::io::{Error as IoError, Result as IoResult, Write as _};
-use std::num::NonZeroU64;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use suites::active_kernel::{self, ActiveKernelReplay, NestedPolicies, OrderedPolicies};
@@ -31,7 +30,7 @@ use suites::kernels::{
     IsolatedReplay, OpenCandidates, Pair, PhysicalOperation, Projection, PushedPair, ResolveInput,
     SelectReplay, SelectionPair, SelectionScan, SortedBand,
 };
-use suites::operator_catalog::{BindingsReplay, CatalogReplay, GROUPS, OCCURRENCES};
+use suites::operator_catalog::{BindingsReplay, CatalogReplay, ScanIntervals, SourceIntervals};
 use suites::prefix::{HitReplay, PrefixMatchReplay, PrefixReplay, PrefixTarget, StagesReplay};
 use suites::prepare::{
     BandPolicies, BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions,
@@ -44,7 +43,7 @@ use suites::run::{
 };
 use suites::run_driver::{
     self, AsOfPolicy, DifferencePolicy, DirectKernel, Lookup, OrderedMatchPolicy, PartitionReplay,
-    RunDriverReplay, Vacancy, WorkerCase,
+    RunDriverReplay, Vacancy,
 };
 use suites::snapshot::SnapshotReplay;
 use suites::stops::FileGateReplay;
@@ -130,37 +129,36 @@ struct GroupLookups;
 impl PhysicalOperation<CaptureReplay> for GroupLookups {
     const ISOLATED: OperationId = OperationId::new("capture.match-groups");
     const CALLS: u64 = 16;
-    const POINT: Option<&'static str> = Some(GROUPS);
+    const POINT: Option<&'static str> = Some(run_driver::GROUPS);
 }
-/// The historical source table has six live spans.
-struct SourceIntervals;
-impl WorkerCase for SourceIntervals {
-    const OPERATION: OperationId = OperationId::new("source-matches.occurrences");
-    const KIND: OperatorName = OperatorName::SourceMatches;
-    const CALLS: NonZeroU64 = NonZeroU64::new(6).expect("six captured spans");
-    type Observer = ComponentKit;
-    fn observer(kit: RecordingKit) -> ComponentKit {
-        kit.at_batch_point(OCCURRENCES)
-    }
+/// Inclusive lookup time includes traversal. The walk replay selects only the
+/// inner span on a separate run, so the two measurements must not be added.
+struct DictionaryLookup;
+impl PhysicalOperation<CaptureReplay> for DictionaryLookup {
+    const ISOLATED: OperationId = OperationId::new("capture.lookup");
+    const CALLS: u64 = 16;
+    const POINT: Option<&'static str> = Some(run_driver::LOOKUP);
 }
-/// Observe only the selected dictionary or source interval call.
-fn capture_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), ReplayError> {
-    fact_selection::fact_replay(suite, kernels_dir)?;
-    let capture_worker = |kit| {
-        fixtures::bind_scan(
-            builder::empty_tree(),
-            fixtures::bind_words(kit),
-            run_driver::capture_worker,
-        )
+/// The capture fixture has 16 distinct valid paths. Each takes one top-level walk.
+struct SplitPaths;
+impl PhysicalOperation<CaptureReplay> for SplitPaths {
+    const ISOLATED: OperationId = OperationId::new("capture.walk");
+    const CALLS: u64 = 16;
+    const POINT: Option<&'static str> = Some(run_driver::WALK);
+}
+/// Register item and service measurements against the same independent answers.
+fn capture_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    let paths = Capture::manifest(&directory.join("capture"));
+    let spans = Capture::manifest(&directory.join("source-matches"));
+    let bind = |kit| {
+        let words = fixtures::bind_words(kit);
+        fixtures::bind_scan(builder::empty_tree(), words, run_driver::capture_worker)
     };
-    suite.run_with::<IsolatedReplay<CaptureReplay, GroupLookups>, _>(
-        &Capture::manifest(&kernels_dir.join("capture")),
-        capture_worker,
-    )?;
-    suite.run_with::<HistoricalWorkerReplay<SourceIntervals>, _>(
-        &Capture::manifest(&kernels_dir.join("source-matches")),
-        capture_worker,
-    )
+    suite.run_with::<IsolatedReplay<CaptureReplay, GroupLookups>, _>(&paths, bind)?;
+    suite.run_with::<IsolatedReplay<CaptureReplay, DictionaryLookup>, _>(&paths, bind)?;
+    suite.run_with::<IsolatedReplay<CaptureReplay, SplitPaths>, _>(&paths, bind)?;
+    suite.run_with::<HistoricalWorkerReplay<ScanIntervals>, _>(&spans, bind)?;
+    suite.run_with::<HistoricalWorkerReplay<SourceIntervals>, _>(&spans, bind)
 }
 /// Restore and check the measured service and hot-operator boundaries.
 fn replay() -> Result<(), ReplayError> {
@@ -171,6 +169,7 @@ fn replay() -> Result<(), ReplayError> {
     function_file::register(&mut suite)?;
     let scalar_manifest = Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
     run::historical_worker_replays(&mut suite, &kernels_dir)?;
+    fact_selection::fact_replay(&mut suite, &kernels_dir)?;
     capture_replays(&mut suite, &kernels_dir)?;
     paired_policies(&mut suite, &kernels_dir)?;
     let bind_scan = |kit| {

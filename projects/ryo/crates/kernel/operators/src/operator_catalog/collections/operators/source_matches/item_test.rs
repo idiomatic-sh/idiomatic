@@ -1,11 +1,12 @@
 //! Observe physical source spans, dictionary growth and refusal before the next row.
 use crate::cases::Recipe;
-use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::operator_catalog::concepts::occurrence_sink;
+use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkServicePort as OccurrenceSink;
+
 use crate::operands::types::CapturedText;
 use crate::operands::types::OptionalColumn;
-use crate::operator_catalog::concepts::occurrence_sink::interface::{
-    OccurrenceSinkService, OccurrenceSinkServicePort as _,
-};
+use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkSessionServicePort as _;
 use crate::operator_catalog::concepts::occurrence_sink::types::{
     FollowingByte, OccurrenceRow, SourceInterval,
 };
@@ -140,8 +141,8 @@ fn domain_source_matches_service_test_refuses() {
     };
     let mut deliveries = 0_usize;
     let mut fields = vec![0.into(); 5];
-    let failed = OccurrenceSinkService::from((
-        &OccurrenceSinkService::default(),
+    let failed = open_sink((
+        &occurrence_sink::factory::new(Off),
         &regex,
         &mut resources,
         |_: &[CellWord]| {
@@ -177,8 +178,8 @@ fn domain_source_matches_service_test_refuses() {
         &Err(OperatorFault::Interrupted),
         &failed,
     );
-    let overflow = OccurrenceSinkService::from((
-        &OccurrenceSinkService::default(),
+    let overflow = open_sink((
+        &occurrence_sink::factory::new(Off),
         &regex,
         &mut resources,
         |_: &[CellWord]| panic!("overflow must precede delivery"),
@@ -250,8 +251,8 @@ fn matched(
     let mut rows = Vec::new();
     let mut visits = 0;
     let mut fields = vec![0.into(); if capture.is_some() { 2 } else { 1 }];
-    let outcome = OccurrenceSinkService::from((
-        &OccurrenceSinkService::default(),
+    let outcome = open_sink((
+        &occurrence_sink::factory::new(Off),
         &regex,
         &mut resources,
         |row: &[CellWord]| {
@@ -428,4 +429,13 @@ fn extra_capture_texts_keep_the_declared_order_and_preserve_unmatched_slots() {
             [8, 1, packed(5, 6), 3, id(b"c"), id(b"")],
         ]
     );
+}
+
+fn open_sink<'a, S, F, E>(input: (&'a S, &'a Regex, &'a mut F, E)) -> S::Session<'a, F, E>
+where
+    S: OccurrenceSink,
+    F: FileResourcesServicePort + 'a,
+    E: FnMut(&[CellWord]) -> Result<(), OperatorFault>,
+{
+    S::Session::from(input)
 }

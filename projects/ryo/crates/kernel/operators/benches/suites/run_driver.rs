@@ -1,5 +1,21 @@
 //! Replay the run driver and observe its active kernel dispatch in worker workflows.
-use super::operator_catalog::ObservedCapture;
+use regex::bytes::Regex;
+use ryo_operators::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryServicePort as CaptureDictionary;
+use ryo_operators::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionarySessionServicePort;
+use ryo_operators::operator_catalog::concepts::capture_dictionary::types::{
+    CaptureLookup, SlotOrdinal,
+};
+use ryo_operators::operator_catalog::concepts::capture_walk::types::{
+    PathFragment, PatternFragment,
+};
+use ryo_operators::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkServicePort as OccurrenceSink;
+use ryo_operators::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkSessionServicePort;
+use ryo_operators::operator_catalog::concepts::occurrence_sink::types::{
+    OccurrenceRow, SourceInterval,
+};
+use ryo_operators::operator_catalog::types::SourceMatchesArguments;
+use ryo_table::table::types::CellKind;
+
 use crate::builder::{self, Work};
 use crate::fixtures::{self, Oracle, PartitionGraph, Services};
 use crate::tables::TestWriter;
@@ -18,9 +34,9 @@ use ryo_operators::kernels::concepts::worklist_kernel::interface::{
 use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::kernels::types::{KernelOutcome, KernelRun};
 use ryo_operators::operator_catalog::collections::operators::worklist::types::WorkQueue;
-use ryo_operators::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryService;
-use ryo_operators::operator_catalog::concepts::capture_walk::interface::CaptureWalkService;
-use ryo_operators::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
+use ryo_operators::operator_catalog::concepts::capture_dictionary;
+use ryo_operators::operator_catalog::concepts::capture_walk;
+use ryo_operators::operator_catalog::concepts::occurrence_sink;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::types::WorklistArguments;
 use ryo_operators::operator_catalog::types::{OperatorCall, OperatorName};
@@ -401,14 +417,130 @@ where
         kit.clone(),
         words.clone(),
         ObservedCapture(
-            CaptureDictionaryService(CaptureWalkService::default()),
+            capture_dictionary::factory::new(kit.clone(), capture_walk::factory::new(kit.clone())),
             kit.clone(),
         ),
-        ObservedCapture(OccurrenceSinkService::default(), kit.clone()),
+        ObservedCapture(occurrence_sink::factory::new(kit.clone()), kit.clone()),
     );
     fixtures::configured(
         kit.clone(),
         builder::prefix(kit.clone(), tree),
         builder::kernels_with_unary(words, kit, unary),
     )
+}
+
+/// Record outcomes on the worker's component clock without starting another span.
+#[derive(Clone)]
+struct ObservedCapture<P>(P, ComponentKit);
+/// One actual dictionary lookup on a cache miss.
+pub(crate) const GROUPS: &str =
+    "ryo_operators::operator_catalog::collections::operators::capture::item::match_groups";
+/// One lookup including any traversal of the selected spelling.
+pub(crate) const LOOKUP: &str =
+    "ryo_operators::operator_catalog::concepts::capture_dictionary::service::match_groups";
+/// One full traversal, regardless of recursion depth.
+pub(crate) const WALK: &str =
+    "ryo_operators::operator_catalog::concepts::capture_walk::service::walk";
+/// One actual scan of the input row's source interval.
+pub(super) const OCCURRENCES: &str =
+    "ryo_operators::operator_catalog::collections::operators::source_matches::item::occurrences";
+impl<D: CaptureDictionary> CaptureDictionary for ObservedCapture<D> {
+    type Kit = ComponentKit;
+    fn observer(&self) -> &ComponentKit {
+        &self.1
+    }
+    type Traversal = D::Traversal;
+    fn traversal(&self) -> &D::Traversal {
+        self.0.traversal()
+    }
+    type Session<'a, F: FileResourcesServicePort + 'a>
+        = ObservedCapture<D::Session<'a, F>>
+    where
+        Self: 'a;
+}
+impl<'a, D: CaptureDictionary, F: FileResourcesServicePort + 'a>
+    From<(
+        &'a ObservedCapture<D>,
+        &'a mut F,
+        PatternFragment<'a>,
+        PathFragment<'a>,
+        &'a [Option<SlotOrdinal>],
+    )> for ObservedCapture<D::Session<'a, F>>
+{
+    fn from(
+        (owner, file, pattern, separators, columns): (
+            &'a ObservedCapture<D>,
+            &'a mut F,
+            PatternFragment<'a>,
+            PathFragment<'a>,
+            &'a [Option<SlotOrdinal>],
+        ),
+    ) -> Self {
+        Self(
+            D::Session::from((&owner.0, file, pattern, separators, columns)),
+            owner.1.clone(),
+        )
+    }
+}
+impl<D: CaptureDictionarySessionServicePort> CaptureDictionarySessionServicePort
+    for ObservedCapture<D>
+{
+    type Traversal = D::Traversal;
+    fn match_groups(
+        &mut self,
+        key: CellWord,
+        kind: CellKind,
+    ) -> Result<CaptureLookup, OperatorFault> {
+        let result = self.0.match_groups(key, kind);
+        let outcome = match &result {
+            Ok(CaptureLookup::Examined(_)) => "Examined",
+            Ok(CaptureLookup::Unavailable) => "Unavailable",
+            Err(_) => "Refused",
+        };
+        self.1.outcome(GROUPS.into(), outcome.into());
+        result
+    }
+}
+impl<S: OccurrenceSink> OccurrenceSink for ObservedCapture<S> {
+    type Kit = ComponentKit;
+    fn observer(&self) -> &ComponentKit {
+        &self.1
+    }
+    type Session<'a, F: FileResourcesServicePort + 'a, E>
+        = ObservedCapture<S::Session<'a, F, E>>
+    where
+        Self: 'a,
+        E: FnMut(&[CellWord]) -> Result<(), OperatorFault>;
+}
+impl<
+    'a,
+    S: OccurrenceSink,
+    F: FileResourcesServicePort + 'a,
+    E: FnMut(&[CellWord]) -> Result<(), OperatorFault>,
+> From<(&'a ObservedCapture<S>, &'a Regex, &'a mut F, E)>
+    for ObservedCapture<S::Session<'a, F, E>>
+{
+    fn from((owner, regex, file, emit): (&'a ObservedCapture<S>, &'a Regex, &'a mut F, E)) -> Self {
+        Self(
+            S::Session::from((&owner.0, regex, file, emit)),
+            owner.1.clone(),
+        )
+    }
+}
+impl<S: OccurrenceSinkSessionServicePort> OccurrenceSinkSessionServicePort for ObservedCapture<S> {
+    fn occurrences(
+        self,
+        arguments: &SourceMatchesArguments,
+        search: SourceInterval<'_>,
+        row: OccurrenceRow<'_>,
+    ) -> Result<(), OperatorFault> {
+        let result = self.0.occurrences(arguments, search, row);
+        let outcome = if result.is_ok() {
+            "Completed"
+        } else {
+            "Refused"
+        };
+        self.1.outcome(OCCURRENCES.into(), outcome.into());
+        result
+    }
 }

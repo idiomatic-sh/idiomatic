@@ -1,5 +1,5 @@
 //! Retain the caller's symbols and instruments across active table loans.
-use super::interface::{CaptureDictionary, OccurrenceSink, UnaryBindingServicePort};
+use super::interface::UnaryBindingServicePort;
 use super::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -13,6 +13,8 @@ use crate::kernels::concepts::unary_loan::interface::{
     UnaryInputs, UnaryInputsServicePort, UnaryLoanServicePort,
 };
 use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryServicePort as CaptureDictionary;
+use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkServicePort as OccurrenceSink;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::RenderSyntaxArguments;

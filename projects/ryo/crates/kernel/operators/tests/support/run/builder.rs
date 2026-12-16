@@ -12,16 +12,16 @@ use ops::kernels::concepts::scan_bindings::interface::TraversalPolicies;
 use ops::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use ops::kernels::concepts::selection_access::interface::SelectionAccessServicePort;
 use ops::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
-use ops::kernels::concepts::unary_binding::interface::{
-    CaptureDictionary, OccurrenceSink, UnaryBindingServicePort,
-};
+use ops::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use ops::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use ops::operator_catalog::collections::operators::base::types::BaseWriter;
 use ops::operator_catalog::collections::operators::rows::types::RowsWriter;
 use ops::operator_catalog::collections::operators::union::types::UnionWriter;
-use ops::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryService;
-use ops::operator_catalog::concepts::capture_walk::interface::CaptureWalkService;
-use ops::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
+use ops::operator_catalog::concepts::capture_dictionary;
+use ops::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryServicePort as CaptureDictionary;
+use ops::operator_catalog::concepts::capture_walk;
+use ops::operator_catalog::concepts::occurrence_sink;
+use ops::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkServicePort as OccurrenceSink;
 use ops::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
 use ops::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
 use ops::operator_catalog::interface::OperatorCatalogServicePort;
@@ -134,10 +134,10 @@ pub(crate) fn unary(
     words: impl InternServicePort,
 ) -> impl UnaryBindingServicePort + Clone + Send + Sync {
     unary_with(
-        kit,
+        kit.clone(),
         words,
-        CaptureDictionaryService(CaptureWalkService::default()),
-        OccurrenceSinkService::default(),
+        capture_dictionary::factory::new(kit.clone(), capture_walk::factory::new(kit.clone())),
+        occurrence_sink::factory::new(kit),
     )
 }
 /// Supply the two selected capture policies to the normal worker factory.

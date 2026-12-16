@@ -1,52 +1,37 @@
 //! Resolve a file or dictionary entry and intern its selected captures.
-use super::types::{CaptureLookup, CaptureSpelling, SlotOrdinal};
-use crate::operator_catalog::concepts::capture_walk::interface::CaptureWalkServicePort;
-use crate::operator_catalog::concepts::capture_walk::types::{
-    PathFragment, PatternFragment, SlotRange,
-};
+use super::types::{CaptureLookup, SlotOrdinal};
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::operator_catalog::concepts::capture_walk::interface::CaptureWalkServicePort as CaptureTraversal;
+use crate::operator_catalog::concepts::capture_walk::types::{PathFragment, PatternFragment};
 use crate::operator_catalog::errors::OperatorFault;
+use instrumentation::Instruments;
 use ryo_table::table::types::{CellKind, CellWord};
 
-/// Reuse the configured traversal for every dictionary and file lookup.
-#[derive(Clone, Copy, Debug)]
-pub struct CaptureDictionaryService<Traversal>(pub Traversal);
+/// Bind one dictionary lookup session to a worker-selected strategy.
+pub trait CaptureDictionaryServicePort: Sized {
+    /// Instrumentation retained by this policy.
+    type Kit: Instruments;
+    /// Borrow the recorder for measurements at the operation boundary.
+    fn observer(&self) -> &Self::Kit;
+    /// Traversal selected for all dictionary sessions.
+    type Traversal: CaptureTraversal;
+    /// Borrow the traversal used to enumerate each spelling.
+    fn traversal(&self) -> &Self::Traversal;
 
-/// Exclusive file state and traversal selected for this dictionary.
-#[derive(Debug)]
-pub struct DictionaryScan<'a, Policy, File> {
-    /// Dictionary strategy retained by the worker.
-    pub(crate) policy: &'a Policy,
-    /// The active file and dictionary.
-    pub(crate) resources: &'a mut File,
-    /// Pattern prepared for this column.
-    pub(crate) pattern: PatternFragment<'a>,
-    /// Optional path separator characters.
-    pub(crate) separators: PathFragment<'a>,
-    /// Selected positions in the pattern.
-    pub(crate) captures: &'a [Option<SlotOrdinal>],
-    /// Backtracking stack reused across paths.
-    pub(crate) slots: Vec<SlotRange>,
-    /// Mutable copy for interning while borrowing the same dictionary.
-    pub(crate) spelling: CaptureSpelling,
-}
-
-/// Bind a splitting strategy to the active path and scratch stack.
-pub trait CaptureTraversal: Sized {
-    /// A traversal borrows the slot stack until the current path is exhausted.
-    type Walk<'a, Visit>: CaptureWalkServicePort
+    /// Reuse the same file and slot scratch through a complete column.
+    type Session<'a, File: FileResourcesServicePort + 'a>: CaptureDictionarySessionServicePort
         + From<(
             &'a Self,
+            &'a mut File,
+            PatternFragment<'a>,
             PathFragment<'a>,
-            PathFragment<'a>,
-            &'a mut Vec<SlotRange>,
-            Visit,
+            &'a [Option<SlotOrdinal>],
         )>
     where
-        Self: 'a,
-        Visit: FnMut(&[SlotRange]);
+        Self: 'a;
 }
 /// Resolve and intern the groups selected for this file.
-pub trait CaptureDictionaryServicePort {
+pub trait CaptureDictionarySessionServicePort {
     /// Slot assignment strategy used to enumerate each dictionary spelling.
     type Traversal: CaptureTraversal;
     /// Skip absent or non-UTF-8 spellings. Refuse invalid dictionary identifiers.
@@ -57,34 +42,4 @@ pub trait CaptureDictionaryServicePort {
         key: CellWord,
         kind: CellKind,
     ) -> Result<CaptureLookup, OperatorFault>;
-}
-
-impl<'a, Policy, File>
-    From<(
-        &'a Policy,
-        &'a mut File,
-        PatternFragment<'a>,
-        PathFragment<'a>,
-        &'a [Option<SlotOrdinal>],
-    )> for CaptureDictionaryService<DictionaryScan<'a, Policy, File>>
-{
-    fn from(
-        (policy, resources, pattern, separators, captures): (
-            &'a Policy,
-            &'a mut File,
-            PatternFragment<'a>,
-            PathFragment<'a>,
-            &'a [Option<SlotOrdinal>],
-        ),
-    ) -> Self {
-        Self(DictionaryScan {
-            policy,
-            resources,
-            pattern,
-            separators,
-            captures,
-            slots: Vec::new(),
-            spelling: CaptureSpelling::default(),
-        })
-    }
 }

@@ -1,5 +1,5 @@
 //! Worker dispatch must honor the caller's choice for every unary writer mode.
-use super::interface::{OccurrenceSink, UnaryBindingServicePort};
+use super::interface::UnaryBindingServicePort;
 use super::service::UnaryBindingService;
 use super::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
@@ -17,16 +17,18 @@ use crate::kernels::concepts::unary_loan::interface::UnaryInputsServicePort as _
 use crate::kernels::schema::GraphScratch;
 use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
-use crate::operator_catalog::concepts::capture_dictionary::interface::{
-    CaptureDictionaryService, CaptureTraversal,
-};
-use crate::operator_catalog::concepts::capture_walk::interface::CaptureWalkService;
-use crate::operator_catalog::concepts::capture_walk::interface::CaptureWalkServicePort;
+use crate::operator_catalog::concepts::capture_dictionary;
+use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryServicePort as CaptureDictionary;
+use crate::operator_catalog::concepts::capture_walk;
+use crate::operator_catalog::concepts::capture_walk::interface::CaptureWalkServicePort as CaptureTraversal;
+use crate::operator_catalog::concepts::occurrence_sink;
+use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkServicePort as OccurrenceSink;
+
+use crate::operator_catalog::concepts::capture_walk::interface::CaptureWalkSessionServicePort;
 use crate::operator_catalog::concepts::capture_walk::types::{
     PathFragment, PatternFragment, SlotRange,
 };
-use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
-use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkServicePort;
+use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkSessionServicePort;
 use crate::operator_catalog::concepts::occurrence_sink::types::{OccurrenceRow, SourceInterval};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
@@ -35,7 +37,7 @@ use crate::operator_catalog::types::{OperatorCall, OperatorName, RenderSyntaxArg
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
-use crate::run::service_test::Calls;
+use crate::run::service_test::{Calls, ScanRecorder};
 use crate::run::types::NodeTable;
 use crate::test_operations;
 use crate::test_tables::TestTable;
@@ -57,22 +59,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone)]
-struct RefuseUnary<G, Graph>(
-    Arc<AtomicUsize>,
-    G,
-    OperatorName,
-    Graph,
-    CaptureDictionaryService<CaptureWalkService>,
-    OccurrenceSinkService,
-);
-impl<G: RowGroupsServicePort, Graph> GroupWorkerServicePort for RefuseUnary<G, Graph> {
+struct RefuseUnary<G, Graph, D, O>(Arc<AtomicUsize>, G, OperatorName, Graph, D, O);
+impl<G: RowGroupsServicePort, Graph, D, O> GroupWorkerServicePort for RefuseUnary<G, Graph, D, O> {
     type Groups = G;
     fn row_groups(&self) -> &Self::Groups {
         &self.1
     }
 }
 
-impl<G, Graph> ObservationServicePort for RefuseUnary<G, Graph> {
+impl<G, Graph, D, O> ObservationServicePort for RefuseUnary<G, Graph, D, O> {
     type Kit = Off;
     fn operation_observer(&self) -> &Off {
         &Off
@@ -80,11 +75,15 @@ impl<G, Graph> ObservationServicePort for RefuseUnary<G, Graph> {
 }
 
 struct Refusal<W>(OperatorName, PhantomData<W>);
-impl<G: RowGroupsServicePort + ProjectionBinding, Graph: GraphIndexBindingServicePort>
-    UnaryBindingServicePort for RefuseUnary<G, Graph>
+impl<
+    G: RowGroupsServicePort + ProjectionBinding,
+    Graph: GraphIndexBindingServicePort,
+    D: CaptureDictionary,
+    O: OccurrenceSink,
+> UnaryBindingServicePort for RefuseUnary<G, Graph, D, O>
 {
-    type Dictionary = CaptureDictionaryService<CaptureWalkService>;
-    type Occurrences = OccurrenceSinkService;
+    type Dictionary = D;
+    type Occurrences = O;
     fn capture_dictionary(&self) -> &Self::Dictionary {
         &self.4
     }
@@ -105,9 +104,9 @@ impl<G: RowGroupsServicePort + ProjectionBinding, Graph: GraphIndexBindingServic
         Writer: RowWriteServicePort + 'scan;
 }
 
-impl<'scan, Source, File, W, G, Graph>
+impl<'scan, Source, File, W, G, Graph, D, O>
     From<(
-        &'scan RefuseUnary<G, Graph>,
+        &'scan RefuseUnary<G, Graph, D, O>,
         &'scan Source,
         &'scan mut File,
         &'scan mut W,
@@ -116,7 +115,7 @@ impl<'scan, Source, File, W, G, Graph>
 {
     fn from(
         (selection, _, _, _, _): (
-            &'scan RefuseUnary<G, Graph>,
+            &'scan RefuseUnary<G, Graph, D, O>,
             &'scan Source,
             &'scan mut File,
             &'scan mut W,
@@ -190,8 +189,8 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
                 Off,
                 crate::kernels::concepts::graph_read_binding::factory::new(Off),
             ),
-            CaptureDictionaryService(CaptureWalkService::default()),
-            OccurrenceSinkService::default(),
+            capture_dictionary::factory::new(Off, capture_walk::factory::new(Off)),
+            occurrence_sink::factory::new(Off),
         );
         let NodeTable::Materialized(table) = run(kind, native).unwrap() else {
             panic!("{kind:?} must emit all four source rows");
@@ -222,8 +221,8 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
                             Off,
                             crate::kernels::concepts::graph_read_binding::factory::new(Off)
                         ),
-                        CaptureDictionaryService(CaptureWalkService::default()),
-                        OccurrenceSinkService::default(),
+                        capture_dictionary::factory::new(Off, capture_walk::factory::new(Off)),
+                        occurrence_sink::factory::new(Off),
                     )
                 ),
                 Err(OperatorFault::WrongBinding)
@@ -246,8 +245,8 @@ fn projection_gathers_only_rows_returned_by_the_installed_grouping_policy() {
             kit.clone(),
             crate::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
         ),
-        CaptureDictionaryService(CaptureWalkService::default()),
-        OccurrenceSinkService::default(),
+        capture_dictionary::factory::new(kit.clone(), capture_walk::factory::new(kit.clone())),
+        occurrence_sink::factory::new(kit.clone()),
     );
     for (expected_calls, worker) in [(1, selected.clone()), (2, selected)] {
         let NodeTable::Materialized(table) = run(OperatorName::Project, worker).unwrap() else {
@@ -273,8 +272,8 @@ fn aggregate_partitions_use_the_installed_grouping_policy() {
             Off,
             crate::kernels::concepts::graph_read_binding::factory::new(Off),
         ),
-        CaptureDictionaryService(CaptureWalkService::default()),
-        OccurrenceSinkService::default(),
+        capture_dictionary::factory::new(Off, capture_walk::factory::new(Off)),
+        occurrence_sink::factory::new(Off),
     );
     let NodeTable::Materialized(table) = run(OperatorName::GroupCount, selected).unwrap() else {
         panic!("group count should publish two keys")
@@ -301,8 +300,8 @@ fn graph_items_use_the_selected_dispatch_once_and_propagate_its_refusal() {
                 Off,
                 crate::kernels::concepts::graph_read_binding::factory::new(Off),
             ),
-            CaptureDictionaryService(CaptureWalkService::default()),
-            OccurrenceSinkService::default(),
+            capture_dictionary::factory::new(Off, capture_walk::factory::new(Off)),
+            occurrence_sink::factory::new(Off),
         );
         assert!(
             matches!(run(kind, selection), Err(OperatorFault::WrongBinding)),
@@ -331,8 +330,8 @@ fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
                 kit.clone(),
                 crate::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
             ),
-            CaptureDictionaryService(CaptureWalkService::default()),
-            OccurrenceSinkService::default(),
+            capture_dictionary::factory::new(kit.clone(), capture_walk::factory::new(kit.clone())),
+            occurrence_sink::factory::new(kit.clone()),
         );
         let result = run(kind, unary).expect("graph scan succeeds");
         if kind == OperatorName::Closure {
@@ -359,7 +358,7 @@ fn check(
     service: &(
          impl UnaryBindingServicePort<
         Kit = Recorder,
-        Dictionary = CaptureDictionaryService<Skip>,
+        Dictionary: CaptureDictionary<Traversal = Skip>,
         Occurrences = Reject,
     > + Clone
          + Send
@@ -377,9 +376,12 @@ fn check(
     };
     assert_eq!(output.rows_as_words(), [[0, 1], [2, 3]]);
     assert_eq!(service.operation_observer(), &Calls(CLOSURE, 1));
-    assert_eq!(service.capture_dictionary(), &Visits(0));
+    assert_eq!(service.capture_dictionary().traversal(), &Visits(0));
     assert_eq!(service.occurrence_sink(), &Visits(0));
-    assert!(Arc::ptr_eq(&service.capture_dictionary().0.0, walks));
+    assert!(Arc::ptr_eq(
+        &service.capture_dictionary().traversal().0,
+        walks
+    ));
     assert!(Arc::ptr_eq(&service.occurrence_sink().0, matches));
     assert!(matches!(
         run(OperatorName::Capture, service.clone()),
@@ -394,7 +396,7 @@ fn check(
     ));
     assert_eq!(matches.load(Ordering::Relaxed), 1);
     assert_eq!(service.occurrence_sink(), &Visits(1));
-    assert_eq!(service.capture_dictionary(), &Visits(visits));
+    assert_eq!(service.capture_dictionary().traversal(), &Visits(visits));
     assert_eq!(walks.load(Ordering::Relaxed), visits);
 }
 
@@ -413,7 +415,7 @@ fn graph_observer_capture_traversal_and_occurrence_sink_are_independent() {
                 graph.clone(),
                 crate::kernels::concepts::graph_read_binding::factory::new(graph.clone()),
             ),
-            CaptureDictionaryService(Skip(Arc::clone(&walks))),
+            capture_dictionary::factory::new(scan.clone(), Skip(Arc::clone(&walks))),
             Reject(Arc::clone(&matches)),
         ),
         &walks,
@@ -488,8 +490,8 @@ fn native_unary_dispatch_propagates_the_selected_graph_readers_error_once() {
                 Off,
                 RefuseGraph(Arc::clone(&calls)),
             ),
-            CaptureDictionaryService(CaptureWalkService::default()),
-            OccurrenceSinkService::default(),
+            capture_dictionary::factory::new(Off, capture_walk::factory::new(Off)),
+            occurrence_sink::factory::new(Off),
         );
         assert_eq!(
             run(kind, unary).err(),
@@ -518,10 +520,10 @@ where
         crate::run::concepts::row_groups::factory::new(kit.clone(), ProjectWriter::default()),
         crate::kernels::concepts::graph_index_binding::factory::new(
             kit.clone(),
-            crate::kernels::concepts::graph_read_binding::factory::new(kit),
+            crate::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
         ),
-        CaptureDictionaryService(CaptureWalkService::default()),
-        OccurrenceSinkService::default(),
+        capture_dictionary::factory::new(kit.clone(), capture_walk::factory::new(kit.clone())),
+        occurrence_sink::factory::new(kit),
     )
 }
 
@@ -536,8 +538,8 @@ fn selected_projection_can_refuse_before_grouping() {
             Off,
             crate::kernels::concepts::graph_read_binding::factory::new(Off),
         ),
-        CaptureDictionaryService(CaptureWalkService::default()),
-        OccurrenceSinkService::default(),
+        capture_dictionary::factory::new(Off, capture_walk::factory::new(Off)),
+        occurrence_sink::factory::new(Off),
     );
     assert!(matches!(
         run(OperatorName::Project, worker),
@@ -586,6 +588,10 @@ fn binding_preserves_the_same_worker_source_and_exclusive_buffers() {
 struct Skip(Arc<AtomicUsize>);
 struct SkipWalk<'a>(&'a Skip);
 impl CaptureTraversal for Skip {
+    type Kit = Off;
+    fn observer(&self) -> &Off {
+        &Off
+    }
     type Walk<'a, Visit>
         = SkipWalk<'a>
     where
@@ -612,7 +618,7 @@ impl<'a, V>
         Self(skip)
     }
 }
-impl CaptureWalkServicePort for SkipWalk<'_> {
+impl CaptureWalkSessionServicePort for SkipWalk<'_> {
     fn walk(&mut self, _: PatternFragment<'_>, _: Count) {
         let _previous = self.0.0.fetch_add(1, Ordering::Relaxed);
     }
@@ -621,6 +627,10 @@ impl CaptureWalkServicePort for SkipWalk<'_> {
 struct Reject(Arc<AtomicUsize>);
 struct Rejected<'a>(&'a Reject);
 impl OccurrenceSink for Reject {
+    type Kit = Off;
+    fn observer(&self) -> &Off {
+        &Off
+    }
     type Session<'a, F: FileResourcesServicePort + 'a, E>
         = Rejected<'a>
     where
@@ -631,7 +641,7 @@ impl<'a, F, E> From<(&'a Reject, &'a Regex, &'a mut F, E)> for Rejected<'a> {
         Self(reject)
     }
 }
-impl OccurrenceSinkServicePort for Rejected<'_> {
+impl OccurrenceSinkSessionServicePort for Rejected<'_> {
     fn occurrences(
         self,
         _: &SourceMatchesArguments,
@@ -644,13 +654,69 @@ impl OccurrenceSinkServicePort for Rejected<'_> {
 }
 #[derive(Debug)]
 struct Visits(usize);
-impl PartialEq<Visits> for CaptureDictionaryService<Skip> {
+impl PartialEq<Visits> for Skip {
     fn eq(&self, other: &Visits) -> bool {
-        self.0.0.load(Ordering::Relaxed) == other.0
+        self.0.load(Ordering::Relaxed) == other.0
     }
 }
 impl PartialEq<Visits> for Reject {
     fn eq(&self, other: &Visits) -> bool {
         self.0.load(Ordering::Relaxed) == other.0
+    }
+}
+
+#[test]
+fn capture_policies_keep_their_independent_recorders_across_dispatch() {
+    const LOOKUP: &str =
+        "ryo_operators::operator_catalog::concepts::capture_dictionary::service::match_groups";
+    const WALK: &str = "ryo_operators::operator_catalog::concepts::capture_walk::service::walk";
+    const EMIT: &str =
+        "ryo_operators::operator_catalog::concepts::occurrence_sink::service::occurrences";
+    let lookups = Recorder::default();
+    let walks = Recorder::default();
+    let emissions = Recorder::default();
+    let unary = super::factory::new(
+        Off,
+        ryo_symbols::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
+        crate::kernels::concepts::graph_index_binding::factory::new(
+            Off,
+            crate::kernels::concepts::graph_read_binding::factory::new(Off),
+        ),
+        capture_dictionary::factory::new(
+            ScanRecorder {
+                scope: "dictionary",
+                events: lookups.clone(),
+            },
+            capture_walk::factory::new(ScanRecorder {
+                scope: "walk",
+                events: walks.clone(),
+            }),
+        ),
+        occurrence_sink::factory::new(ScanRecorder {
+            scope: "sink",
+            events: emissions.clone(),
+        }),
+    );
+    let dictionary = unary.capture_dictionary();
+    assert_eq!(dictionary.observer().scope, "dictionary");
+    assert_eq!(dictionary.traversal().observer().scope, "walk");
+    assert_eq!(unary.occurrence_sink().observer().scope, "sink");
+
+    // Four rows alternate two file keys. Each physical span is searched separately.
+    for kind in [OperatorName::Capture, OperatorName::SourceMatches] {
+        let NodeTable::Materialized(rows) = run(kind, unary.clone()).unwrap() else {
+            panic!("the fixture contains a match for each input");
+        };
+        assert_eq!(rows.rows_as_words().len(), 4);
+    }
+    for (events, counts) in [
+        (&lookups, [2, 0, 0]),
+        (&walks, [0, 2, 0]),
+        (&emissions, [0, 0, 4]),
+    ] {
+        for (point, calls) in [LOOKUP, WALK, EMIT].into_iter().zip(counts) {
+            assert_eq!(events, &Calls(point, calls));
+        }
     }
 }
