@@ -1,9 +1,9 @@
 //! Pure kernel readiness checks, pull planning, and standard operator execution over opened readers.
 use super::schema::{PullKind, PullRequest};
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
-use crate::kernels::concepts::axis::service as axis_kernel;
-use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort as _;
+use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort as _;
+use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as ExecutionBinding;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
@@ -40,6 +40,8 @@ use ryo_table::table::types::RowHit;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
+/// The worker's physical hierarchy selection.
+type Hierarchy<Worker> = <Worker as ExecutionBindingServicePort>::Hierarchy;
 /// The worker selects the dispatch type before a table is opened.
 type UnaryDispatch<'a, Worker, Source, File, Writer> =
     <<Worker as ExecutionBinding>::Unary as UnaryBindingServicePort>::Dispatch<
@@ -227,15 +229,13 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 Ok(Some(pull_request(0.into(), PullKind::Primary)))
             }
             Call::Axis(args) if primary_nonempty && count == 0 => {
+                let hierarchy = self.worker().hierarchy();
                 let run = self.frame();
-                let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
-                let coverage = axis_kernel::is_universal_tree_domain(
-                    run.program,
-                    node,
-                    args,
-                    run.inputs,
-                    extent,
+                let plan = <Hierarchy<T::Worker> as AxisBindingServicePort>::Plan::<'_, S, _>::from(
+                    (hierarchy, &*run.inputs),
                 );
+                let extent = plan.extent(run.program, node)?;
+                let coverage = plan.coverage(run.program, node, args, extent);
                 Ok((coverage != TreeDomainCoverage::Universal)
                     .then(|| pull_request(2.into(), PullKind::Standard)))
             }
@@ -246,8 +246,12 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                         .as_ref()
                         .is_some_and(|reader| usize::from(reader.rows()) > 0) =>
             {
+                let hierarchy = self.worker().hierarchy();
                 let run = self.frame();
-                let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
+                let plan = <Hierarchy<T::Worker> as AxisBindingServicePort>::Plan::<'_, S, _>::from(
+                    (hierarchy, &*run.inputs),
+                );
+                let extent = plan.extent(run.program, node)?;
                 Ok(matches!(extent, NativeExtent::Filled)
                     .then(|| pull_request(1.into(), PullKind::Standard)))
             }
@@ -337,15 +341,22 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 let mut out = <<T::Worker as ExecutionBinding>::Writers as Writers>::Writer::from(
                     (worker.writers(), &mut run.buffers.store, prepared, 0.into()),
                 );
-                let outcome = worker
-                    .axis::<S, _, _>(
-                        source,
-                        domain.as_ref().into(),
-                        edge_rows.into(),
-                        run.inputs,
-                        &mut out,
-                    )
-                    .run_axis(run.program, node, args);
+                let outcome = <Hierarchy<T::Worker> as AxisBindingServicePort>::Walk::<
+                    '_,
+                    '_,
+                    '_,
+                    S,
+                    _,
+                    _,
+                >::from((
+                    worker.hierarchy(),
+                    source,
+                    domain.as_ref().into(),
+                    edge_rows.into(),
+                    &*run.inputs,
+                    &mut out,
+                ))
+                .run_axis(run.program, node, args);
                 out.finish_lazy(outcome)?.into()
             };
         execution::publish_optional(run, result);

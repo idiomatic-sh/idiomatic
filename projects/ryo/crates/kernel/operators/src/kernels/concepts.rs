@@ -3,6 +3,7 @@ pub(crate) mod as_of_kernel;
 pub mod axis;
 pub mod axis_binding;
 pub(crate) mod axis_kernel;
+pub mod axis_plan;
 /// Two-source scan dispatch.
 pub mod band;
 /// Bind the selected two-source scan.

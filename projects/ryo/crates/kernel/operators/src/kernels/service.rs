@@ -26,9 +26,6 @@ use crate::compare::types::Scalar;
 use crate::compare::types::{BoundComparison, Function};
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
-use crate::kernels::concepts::axis::interface::AxisServicePort;
-use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
-use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
@@ -63,7 +60,8 @@ use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
-use crate::kernels::concepts::axis::service as axis_kernel;
+use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
+use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort as _;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::keyed::factory as keyed;
 use crate::kernels::concepts::keyed::interface::KeyedServicePort as _;
@@ -404,32 +402,6 @@ impl<
 }
 
 impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
-    AxisBindingServicePort
-    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
-{
-    fn axis<'scan, 'src, 'extra, S, P, W>(
-        &'scan self,
-        input: &'scan S::Reader<'src>,
-        domain: AxisRows<&'scan S::Reader<'extra>>,
-        edges: AxisRows<S::Reader<'extra>>,
-        inputs: &'scan P,
-        writer: &'scan mut W,
-    ) -> impl AxisServicePort<'scan> + 'scan
-    where
-        'src: 'scan,
-        'extra: 'scan,
-        S: Tables + 'src + 'extra,
-        P: PlanInputsServicePort<S>,
-        W: RowWriteServicePort,
-    {
-        self.policies
-            .scans()
-            .hierarchy()
-            .axis::<S, _, _>(input, domain, edges, inputs, writer)
-    }
-}
-
-impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
     PairedBindingServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
@@ -499,7 +471,6 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
 where
     Self: ObservationServicePort
         + KernelPrepareServicePort
-        + AxisBindingServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort
         + SelectionWorkerServicePort,
@@ -507,6 +478,10 @@ where
     type Writers = Policies::Writers;
     fn writers(&self) -> &Self::Writers {
         self.policies.writers()
+    }
+    type Hierarchy = <Policies::Scans as ScanBindingsServicePort>::Axis;
+    fn hierarchy(&self) -> &Self::Hierarchy {
+        self.policies.scans().hierarchy()
     }
     type Unary = <Policies::Scans as ScanBindingsServicePort>::Unary;
     fn unary(&self) -> &Self::Unary {
@@ -645,6 +620,7 @@ where
     fn missing_standard_node(&self, node: &BoundNode) -> Result<Option<PlanNodeId>, OperatorFault>
     where
         P: PlanInputsServicePort<Store>,
+        O: ExecutionBindingServicePort,
     {
         let primary_nonempty = self
             .run
@@ -672,14 +648,13 @@ where
                 ],
             ),
             OperatorCall::Axis(args) if primary_nonempty => {
-                let extent = axis_kernel::axis_extent(self.run.program, node, self.run.inputs)?;
-                if axis_kernel::is_universal_tree_domain(
-                    self.run.program,
-                    node,
-                    args,
-                    self.run.inputs,
-                    extent,
-                ) == TreeDomainCoverage::Universal
+                let plan = <O::Hierarchy as AxisBindingServicePort>::Plan::<'_, Store, P>::from((
+                    self.owner.hierarchy(),
+                    &*self.run.inputs,
+                ));
+                let extent = plan.extent(self.run.program, node)?;
+                if plan.coverage(self.run.program, node, args, extent)
+                    == TreeDomainCoverage::Universal
                 {
                     Ok(None)
                 } else {
@@ -2017,7 +1992,6 @@ where
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
-        + AxisBindingServicePort
         + ExecutionBindingServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort
@@ -2639,7 +2613,6 @@ where
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
-        + AxisBindingServicePort
         + ExecutionBindingServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort

@@ -1,5 +1,6 @@
 //! Enter the worker with one exclusive evaluation frame.
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::{
     concepts::kernel_execution::interface::KernelExecutionServicePort, types::Evaluation,
@@ -15,6 +16,10 @@ pub(crate) trait ExecutionBindingServicePort {
     type Writers: WritersServicePort;
     /// Borrow the output policy across store loans.
     fn writers(&self) -> &Self::Writers;
+    /// The caller-selected hierarchy policy.
+    type Hierarchy: AxisBindingServicePort;
+    /// Borrow the same policy for input planning and traversal.
+    fn hierarchy(&self) -> &Self::Hierarchy;
     /// The caller-selected single-input worker.
     type Unary: UnaryBindingServicePort;
     /// Borrow the unary worker for this invocation.

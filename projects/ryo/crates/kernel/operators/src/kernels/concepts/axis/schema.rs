@@ -61,8 +61,8 @@ impl Default for VisitedNodes {
     }
 }
 /// Whether an axis node's domain input covers every node reached over the native tree extent.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TreeDomainCoverage {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TreeDomainCoverage {
     /// Domain admits every reached node; domain materialization can be skipped.
     Universal,
     /// Domain may filter reached nodes; domain input must be evaluated.

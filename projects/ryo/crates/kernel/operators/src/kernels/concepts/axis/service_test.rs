@@ -1,7 +1,11 @@
 //! Verify axis traversal helpers execute over native and materialized hierarchies.
-use super::{interface::AxisServicePort, service};
-use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort as _;
+use super::{interface::AxisServicePort, schema::TreeDomainCoverage};
+use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
+use crate::kernels::concepts::axis_binding::schema::AxisRows;
+use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort as _;
+use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
 use crate::test_tables::{Store, TestReader, TestWriter};
 use crate::{
@@ -15,23 +19,51 @@ use ryo_table::{table::schema::Shape, table_write::interface::TableWriteServiceP
 use std::ops::Index;
 use std::thread;
 
+fn open<'a, 'src, 'extra, B, P>(
+    binding: &'a B,
+    input: &'a TestReader<'src>,
+    domain: AxisRows<&'a TestReader<'extra>>,
+    edges: AxisRows<TestReader<'extra>>,
+    inputs: &'a P,
+    out: &'a mut TestWriter,
+) -> B::Walk<'a, 'src, 'extra, Store, P, TestWriter>
+where
+    'src: 'a,
+    'extra: 'a,
+    B: AxisBindingServicePort,
+    P: PlanInputsServicePort<Store>,
+{
+    let axis =
+        B::Walk::<'_, '_, '_, Store, _, _>::from((binding, input, domain, edges, inputs, out));
+    assert!(std::ptr::eq(axis.observer(), binding.observer()));
+    axis
+}
+
+fn demand<B, P>(
+    binding: &B,
+    inputs: &P,
+    program: &crate::prepare::types::PreparedProgram,
+    bound: &BoundNode,
+) where
+    B: AxisBindingServicePort,
+    P: PlanInputsServicePort<Store>,
+{
+    let plan = B::Plan::<'_, Store, P>::from((binding, inputs));
+    let extent = plan.extent(program, bound).expect("axis extent resolves");
+    assert!(matches!(extent, NativeExtent::Filled));
+    assert!(matches!(
+        plan.coverage(program, bound, materialized_arguments(bound), extent),
+        TreeDomainCoverage::Filtered
+    ));
+}
 #[test]
 fn resolves_axis_extent_and_executes_axis_workload() {
     let mut work =
         test_operations::workload(OperatorName::Axis, 4, Off).expect("axis workload builds");
     let bound = Index::index(work.plan.as_ref(), work.node);
-    let extent =
-        service::axis_extent(&work.plan, bound, &work.input).expect("axis extent resolves");
-    let _links = service::tree_links::<Store, _, TestReader<'_>>(&work.input, NativeExtent::Own);
-    assert!(matches!(
-        extent,
-        NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole
-    ));
+    demand(&super::factory::new(Off), &work.input, &work.plan, bound);
     let output = test_worker::execute(&mut work).expect("axis executes");
-    assert!(matches!(
-        output,
-        NodeTable::Materialized(_) | NodeTable::Empty
-    ));
+    assert!(matches!(output, NodeTable::Materialized(_)));
 }
 
 #[test]
@@ -48,15 +80,15 @@ fn run_filled_reports_malformed_inputs_and_tree_only_directions() {
         let mut call = *args;
         call.direction = direction;
         let mut out = TestWriter::new(&bound.shape);
-        let result = kernels
-            .axis::<Store, _, _>(
-                &tables[0].reader(),
-                Some(&tables[2].reader()).into(),
-                Some(tables[1].reader()).into(),
-                &work.input,
-                &mut out,
-            )
-            .run_filled(&call, shapes);
+        let result = open(
+            kernels.hierarchy(),
+            &tables[0].reader(),
+            Some(&tables[2].reader()).into(),
+            Some(tables[1].reader()).into(),
+            &work.input,
+            &mut out,
+        )
+        .run_filled(&call, shapes);
         assert_eq!(out.finish().rows_as_words(), Vec::<Vec<u64>>::new());
         result
     };
@@ -104,11 +136,13 @@ fn materialized_arguments(node: &BoundNode) -> &AxisArguments {
 
 /// Check successful traversals and input validation on independently opened worker loans.
 fn check<'scan>(
-    walk: impl AxisServicePort<'scan>,
-    missing_edges: impl AxisServicePort<'scan>,
-    filled: impl AxisServicePort<'scan>,
-    malformed: impl AxisServicePort<'scan>,
+    walk: impl AxisServicePort<'scan, Kit = Recorder>,
+    missing_edges: impl AxisServicePort<'scan, Kit = Recorder>,
+    filled: impl AxisServicePort<'scan, Kit = Recorder>,
+    malformed: impl AxisServicePort<'scan, Kit = Recorder>,
 ) {
+    assert!(std::ptr::eq(walk.observer(), filled.observer()));
+    assert!(!std::ptr::eq(walk.observer(), missing_edges.observer()));
     // Prepare against empty tables so the only possible rows come from the bound readers.
     let fixture = test_operations::workload(OperatorName::Axis, 0, Off).unwrap();
     let program = &fixture.plan;
@@ -142,28 +176,32 @@ fn direct_and_dispatched_walks_agree_on_materialized_edges() {
     let selected = super::factory::new(kit.clone());
     let invalid = super::factory::new(rejected.clone());
     check(
-        selected.axis::<Store, _, _>(
+        open(
+            &selected,
             &input,
             Some(&domain).into(),
             Some(tables[1].reader()).into(),
             &work.input,
             &mut walk,
         ),
-        invalid.axis::<Store, _, _>(
+        open(
+            &invalid,
             &input,
             Some(&domain).into(),
             None.into(),
             &work.input,
             &mut missing,
         ),
-        selected.axis::<Store, _, _>(
+        open(
+            &selected,
             &input,
             Some(&domain).into(),
             Some(tables[1].reader()).into(),
             &work.input,
             &mut filled,
         ),
-        selected.axis::<Store, _, _>(
+        open(
+            &selected,
             &input,
             Some(&domain).into(),
             Some(tables[1].reader()).into(),
@@ -197,16 +235,16 @@ fn direct_and_dispatched_walks_agree_on_materialized_edges() {
     let args = materialized_arguments(node);
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let mut dispatched = TestWriter::new(&node.shape);
-    kernels
-        .axis::<Store, _, _>(
-            &input,
-            Some(&domain).into(),
-            Some(tables[1].reader()).into(),
-            &work.input,
-            &mut dispatched,
-        )
-        .walk(&work.plan, node, args)
-        .unwrap();
+    open(
+        kernels.hierarchy(),
+        &input,
+        Some(&domain).into(),
+        Some(tables[1].reader()).into(),
+        &work.input,
+        &mut dispatched,
+    )
+    .walk(&work.plan, node, args)
+    .unwrap();
     assert_eq!(dispatched.finish().rows_as_words(), expected);
     let after = kit.snapshot().expect("worker dispatch closed");
     let dispatched_point = &after.threads[&thread::current().id()].points["ryo_operators::kernels::concepts::axis::service::run_filled"];

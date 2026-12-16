@@ -3,8 +3,10 @@ use super::interface::ExecutionPoliciesServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernels::concepts::axis::interface::AxisServicePort;
+use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_binding::schema::AxisRows;
+use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
@@ -18,6 +20,7 @@ use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
+use crate::run::types::NativeExtent;
 use crate::steps::types::SourceOrdinal;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_table::table::schema::Shape;
@@ -110,22 +113,70 @@ struct RejectAxis {
 }
 
 impl AxisBindingServicePort for RejectAxis {
-    fn axis<'scan, 'src, 'extra, S, P, W>(
-        &'scan self,
-        _input: &'scan S::Reader<'src>,
-        _domain: AxisRows<&'scan S::Reader<'extra>>,
-        _edges: AxisRows<S::Reader<'extra>>,
-        _inputs: &'scan P,
-        _writer: &'scan mut W,
-    ) -> impl AxisServicePort<'scan> + 'scan
+    type Kit = Off;
+    fn observer(&self) -> &Off {
+        &self.kit
+    }
+    type Plan<'a, S, P>
+        = &'a Self
     where
+        Self: 'a,
+        S: Tables + 'a,
+        P: PlanInputsServicePort<S> + 'a;
+    type Walk<'scan, 'src, 'extra, S, P, W>
+        = &'scan Self
+    where
+        Self: 'scan,
         'src: 'scan,
         'extra: 'scan,
         S: Tables + 'src + 'extra,
-        P: PlanInputsServicePort<S>,
-        W: RowWriteServicePort,
-    {
-        self
+        P: PlanInputsServicePort<S> + 'scan,
+        W: RowWriteServicePort + 'scan;
+}
+impl<'a, P> From<(&'a RejectAxis, &'a P)> for &'a RejectAxis {
+    fn from((axis, _): (&'a RejectAxis, &'a P)) -> Self {
+        axis
+    }
+}
+impl<'a, R, E, P, W>
+    From<(
+        &'a RejectAxis,
+        &'a R,
+        AxisRows<&'a E>,
+        AxisRows<E>,
+        &'a P,
+        &'a mut W,
+    )> for &'a RejectAxis
+{
+    fn from(
+        (axis, ..): (
+            &'a RejectAxis,
+            &'a R,
+            AxisRows<&'a E>,
+            AxisRows<E>,
+            &'a P,
+            &'a mut W,
+        ),
+    ) -> Self {
+        axis
+    }
+}
+impl<S: Tables> AxisPlanServicePort<S> for &RejectAxis {
+    fn extent(
+        &self,
+        _program: &PreparedProgram,
+        _node: &BoundNode,
+    ) -> Result<NativeExtent, OperatorFault> {
+        Ok(NativeExtent::Filled)
+    }
+    fn coverage(
+        &self,
+        _program: &PreparedProgram,
+        _node: &BoundNode,
+        _args: &AxisArguments,
+        _extent: NativeExtent,
+    ) -> TreeDomainCoverage {
+        TreeDomainCoverage::Filtered
     }
 }
 
