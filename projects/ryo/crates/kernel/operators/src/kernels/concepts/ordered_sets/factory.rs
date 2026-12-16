@@ -11,7 +11,7 @@ use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Borrow the worker's selected operations for the lifetime of one frame.
-pub(crate) fn new<'scan, 'frame, I, O, B, D, S, P, R>(
+pub fn new<'scan, 'frame, I, O, B, D, S, P, R>(
     owner: &'scan O,
     paired: &'scan B,
     writers: &'scan impl WritersServicePort,
