@@ -55,6 +55,15 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · caller-selected scans and scalar evaluation** · 2026-12-16
+
+- [Focused scan on the integrated services](https://github.com/idiomatic-sh/idiomatic/commit/23a284013be368c53a162eb7d9465718b4575a0f) found 1,459 Operators findings, up 131 from 1,328. Four existing file-length suppressions remain. The crate factory has zero findings. The previous six choices now belong to the caller. The new public ports bring additional construction, interface, contract and replay obligations.
+- The largest groups are 349 operation dependency parameters, 312 contract proofs, 140 operations outside traits, 122 collaborators in data and 90 replay findings. Continue within Operators. Keep unrelated callers on their own branches. Divide further work by separate modules and keep one owner for shared worker assembly.
+- Selection and band strategies can be replaced independently. General selection rejects attempts to fetch a band strategy. Independent paired and ordered-set substitutions verify the selected route and the AsOf result. The unary dispatch borrows its source, file, writer and scratch together. Native and substituted eager, lazy, reordered and render cases check output and construction counts. A worker regression records one intern for two extension rows and resolves the resulting ID in the active file.
+- Opus review prompted sharing the selected symbol service in test construction, an exact call-count check and a nonidentity scalar selection test. The latter remaps StartsWith to GlobAny on both rows and files. A separate evaluate-cell replay exercises the scalar binding with independent results.
+- [Local verification](https://github.com/idiomatic-sh/idiomatic/commit/6c546065b544575ff48a6b7ae9c79cf2ba14ebfa) passed strict Clippy and rustdoc, Asymptote formatting, 787 unit tests, 19 allocation tests, 31 contracts, four scenarios, six documentation examples and all 38 compile-fail examples with zero diagnostic mismatches. The first integrated replay rejected eight unlisted measurements. The corrected inventories require the pair-selection and band paths and passed all 2,605 checks.
+- [Previous published CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49681690679) was in progress during verification. The workspace scan started on 23a284013 before the final measurement inventory update. Do not extrapolate a workspace total from this isolated scan.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · caller-selected binding and preparation** · 2026-12-16
 
 - [Checked revision](https://github.com/idiomatic-sh/idiomatic/commit/275bc94b9f6b81df9bf6e2d54f77643ae7168a7a) reduced the isolated Operators scan from 1,421 to 1,328 findings. Four existing file-length suppressions remain. This is a focused comparison. The last full workspace scan below is a separate measurement.
