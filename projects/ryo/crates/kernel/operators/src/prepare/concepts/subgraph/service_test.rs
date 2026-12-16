@@ -2,6 +2,7 @@
 use super::interface::SubgraphServicePort;
 use crate::prepare::schema::PartitionRoot;
 use crate::prepare::types::StaticPartitionEntry;
+use crate::prepare::types_test::edit_graph;
 
 use crate::operands::types::{
     CountMark, OrderComparison, OrderKind, ProbeMark, RowCondition, SelectSource, SelectedColumns,
@@ -308,8 +309,8 @@ fn check(subgraphs: &impl SubgraphServicePort, count: u32, expected: ProbeReacha
         expected
     );
 
-    plan.0.partition_subgraphs.clear();
-    for node in &mut plan.0.nodes {
+    edit_graph(&mut plan).partition_subgraphs.clear();
+    for node in &mut edit_graph(&mut plan).nodes {
         node.profile.probe_reachable = ProbeReachability::None;
     }
     let key = PartitionTarget {

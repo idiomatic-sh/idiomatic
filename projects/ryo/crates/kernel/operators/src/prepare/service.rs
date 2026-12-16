@@ -10,6 +10,7 @@ use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationSe
 use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort;
 use crate::prepare::concepts::subgraph::interface::SubgraphServicePort;
 use crate::prepare::interface::PrepareServicePort;
+use crate::prepare::types::PreparingGraph;
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, DirectRelationInput, EmissionMode, FaultRisk, InputNumber,
     InputSet, LogicalProgram, PreparedNode, PreparedOverview, PreparedProgram, Producer,
@@ -72,7 +73,7 @@ impl<
         let prefix = self
             .prefixes
             .compile_program(graph.as_ref(), kind_words, symbols);
-        graph.0.prefix = prefix;
+        PreparingGraph::from(&mut graph).0.prefix = prefix;
         Ok(graph)
     }
 
@@ -83,7 +84,7 @@ impl<
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<FxHashMap<PlanNodeId, OperatorFault>, OperatorFault> {
-        graph.0.compile_cache = Some(Mutex::default());
+        PreparingGraph::from(&mut *graph).0.compile_cache = Some(Mutex::default());
         let mut faults = FxHashMap::default();
         let outcome = (|| -> Result<(), OperatorFault> {
             for index in 0..graph.as_ref().nodes.len() {
@@ -112,9 +113,9 @@ impl<
             }
             Ok(())
         })();
-        graph.0.compile_cache = None;
+        PreparingGraph::from(&mut *graph).0.compile_cache = None;
         outcome?;
-        let nodes = &mut graph.0.nodes;
+        let nodes = &mut PreparingGraph::from(&mut *graph).0.nodes;
         for index in 0..nodes.len() {
             let upstream_fault = nodes.get(index).is_some_and(|node| {
                 node.profile.subgraph_may_fault == FaultRisk::Clean
@@ -179,7 +180,7 @@ fn record_step_result(
     result: Result<PreparedStep, OperatorFault>,
     faults: &mut FxHashMap<PlanNodeId, OperatorFault>,
 ) -> Result<(), OperatorFault> {
-    let record = graph
+    let record = PreparingGraph::from(&mut *graph)
         .0
         .nodes
         .get_mut(NodeAddress::from(id).0)

@@ -415,6 +415,13 @@ pub(crate) struct LogicalGraph<'p> {
 /// fn forged() -> PreparedProgram { PreparedProgram(todo!()) }
 /// ```
 ///
+/// Workers can inspect a graph, but they cannot borrow it for mutation.
+///
+/// ```compile_fail,E0616
+/// use ryo_operators::prepare::types::PreparedProgram;
+/// fn overwrite(plan: &mut PreparedProgram) { plan.0 = Default::default(); }
+/// ```
+///
 /// Even a caller that owns the plan cannot rewrite the restored graph.
 ///
 /// ```compile_fail,E0599
@@ -422,7 +429,13 @@ pub(crate) struct LogicalGraph<'p> {
 /// fn edit(plan: &mut PreparedProgram) { let _ = plan.as_mut(); }
 /// ```
 #[derive(Default, Debug)]
-pub struct PreparedProgram(pub(crate) BoundGraph);
+pub struct PreparedProgram(BoundGraph);
+
+/// Only preparation stages can borrow a program for mutation.
+pub(super) struct PreparingGraph<'a>(pub &'a mut BoundGraph);
+
+/// A validated snapshot can restore a program without gaining edit access.
+pub(crate) struct RestoredGraph(pub BoundGraph);
 
 /// Whether the logical program declared explicit rule emissions (`emit()`), making
 /// `Consumers::Single` safe to release immediately after its sole consumer finishes.

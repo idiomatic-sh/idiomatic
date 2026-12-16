@@ -10,6 +10,7 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::StopDeps;
 use crate::prepare::types::{PlanInput, PreparedProgram};
+use crate::prepare::types_test::edit_graph;
 use crate::run::interface::RunServicePort;
 use crate::run::service_test::Calls;
 use crate::run::types::FileBuffers;
@@ -115,7 +116,8 @@ fn check_unknown(upstream: bool) {
     let mut work = crate::test_operations::workload(OperatorName::Base, 1, Off).unwrap();
     let missing = PlanNodeId::from(u32::MAX);
     let node = if upstream {
-        work.plan.0.nodes[NodeAddress::from(work.node).0].stop_deps = StopDeps::One(missing);
+        edit_graph(&mut work.plan).nodes[NodeAddress::from(work.node).0].stop_deps =
+            StopDeps::One(missing);
         work.node
     } else {
         missing
@@ -158,7 +160,7 @@ fn check(policy: &(impl DecisionServicePort + ObservationServicePort<Kit = Recor
     work.input.fail_next_fill = true;
     let prefix = crate::builder::prefix(Off, &work.input.tree);
     let base = PlanNodeId::from(0);
-    let shape = &work.plan.0.nodes[0].shape;
+    let shape = &work.plan.as_ref().nodes[0].shape;
     work.worker.seed(base, TestTable::from_rows(shape, &[]));
     {
         let mut file = borrow_file(
@@ -249,7 +251,7 @@ fn recursive_proofs_for_a_stored_empty_producer_expire_after_replacement() {
         Off,
     );
     let prefix = crate::builder::prefix(Off, &work.input.tree);
-    let shape = &work.plan.0.nodes[0].shape;
+    let shape = &work.plan.as_ref().nodes[0].shape;
     work.worker.seed(0.into(), TestTable::from_rows(shape, &[]));
     {
         let mut file = borrow_file(
@@ -288,8 +290,8 @@ fn check_proofs(
     node: PlanNodeId,
     file: CellWord,
 ) {
-    let bound = &plan.0.nodes[NodeAddress::from(node).0];
-    let independent = &plan.0.nodes[1];
+    let bound = &plan.as_ref().nodes[NodeAddress::from(node).0];
+    let independent = &plan.as_ref().nodes[1];
     assert_eq!(proof.stored_stop(0.into()), StopAnswer::Empty);
     assert_eq!(proof.stored_stop(1.into()), StopAnswer::Proceed);
     assert_eq!(proof.needs_stored(bound), StopAnswer::Empty);

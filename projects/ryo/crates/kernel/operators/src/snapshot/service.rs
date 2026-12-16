@@ -10,7 +10,8 @@ use crate::prepare::concepts::step_snapshot::interface::StepSnapshotServicePort;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::concepts::step_snapshot::types::RestoredPools;
 use crate::prepare::types::{
-    BoundGraph, BoundNode, EmissionMode, PartitionTarget, PreparedProgram, StaticPartitionEntry,
+    BoundGraph, BoundNode, EmissionMode, PartitionTarget, PreparedProgram, RestoredGraph,
+    StaticPartitionEntry,
 };
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
@@ -184,7 +185,7 @@ impl<S: StepSnapshotServicePort, P: PrefixSnapshotServicePort, I: Instruments> S
                     prefix,
                     compile_cache: None,
                 };
-                Ok(PreparedProgram(graph))
+                Ok(RestoredGraph(graph).into())
             },
         )
     }

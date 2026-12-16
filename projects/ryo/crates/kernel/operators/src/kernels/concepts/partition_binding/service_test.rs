@@ -9,6 +9,7 @@ use crate::operands::types::{SelectItem, SharedItems};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::schema::PartitionRoot;
 use crate::prepare::types::StaticPartitionEntry;
+use crate::prepare::types_test::edit_graph;
 
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::LogicalProgram;
@@ -200,7 +201,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
     );
     // The emitted join has no downstream probe. Register its boundary as
     // a consumer would, keeping the graph independent of cost thresholds.
-    let previous = plan.0.partition_subgraphs.insert(
+    let previous = edit_graph(&mut plan).partition_subgraphs.insert(
         PartitionTarget {
             node: join_id,
             column: 0.into(),

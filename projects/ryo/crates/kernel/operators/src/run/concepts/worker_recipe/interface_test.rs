@@ -2,6 +2,7 @@
 use super::interface::WorkerRecipeServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::operator_catalog::types::OperatorName;
+use crate::prepare::types_test::edit_graph;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::recipe_session::schema::RecipeLookup;
 use crate::run::types::FileBuffers;
@@ -32,7 +33,7 @@ where
         )
         .unwrap();
     let address = NodeAddress::from(work.node).0;
-    let node = &mut work.plan.0.nodes[address];
+    let node = &mut edit_graph(&mut work.plan).nodes[address];
     let shared = node.binding.take().expect("graph binding");
     let mut buffers = FileBuffers::from(Store::<false>::default());
     assert!(matches!(

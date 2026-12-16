@@ -19,6 +19,7 @@ use crate::prepare::concepts::prefix::types::{
     SyntaxPrefixProgram, UnionBranch,
 };
 use crate::prepare::types::PlanInput;
+use crate::prepare::types_test::edit_graph;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::prefix_pattern_eval::types::PatternState;
 use crate::run::interface::RunServicePort as _;
@@ -235,7 +236,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         Off,
     )
     .unwrap();
-    work.plan.0.prefix.matchers = Box::from([PrefixMatcher {
+    edit_graph(&mut work.plan).prefix.matchers = Box::from([PrefixMatcher {
         relation: 0.into(),
         edges_relation: None,
         plan: MatcherPlan::SingleNode {
@@ -362,7 +363,7 @@ fn hits_own_text_uses_the_active_file_dictionary_for_the_union_cell() {
         work.context.find_word(b"name".as_slice().into()),
         TextLookup::Missing
     );
-    work.plan.0.prefix = alternatives();
+    edit_graph(&mut work.plan).prefix = alternatives();
     let branches = [UnionBranch {
         matcher: PrefixMatcherId(0),
         output: Box::from([PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Text)]),
@@ -383,7 +384,7 @@ fn hits_own_text_uses_the_active_file_dictionary_for_the_union_cell() {
     };
     let worker = work.worker.frame_mut();
     let scratch = worker.scratch.prefix.get_or_insert_default().as_mut();
-    scratch.evaluated_fingerprint = work.plan.0.prefix.fingerprint;
+    scratch.evaluated_fingerprint = work.plan.as_ref().prefix.fingerprint;
     scratch.hit_positions.push(1.into());
     scratch.states.push(MatcherFileState {
         epoch: scratch.file_epoch,
@@ -480,8 +481,9 @@ fn overlapping_all_kind_branches_emit_one_row_per_distinct_position() {
     tree.token(1.into(), 0.into(), 2.into(), 3.into());
     tree.leave_node(3.into());
     let _done = tree.finished();
-    work.plan.0.prefix = alternatives();
-    let MatcherPlan::SingleNode { required_kinds, .. } = &mut work.plan.0.prefix.matchers[1].plan
+    edit_graph(&mut work.plan).prefix = alternatives();
+    let MatcherPlan::SingleNode { required_kinds, .. } =
+        &mut edit_graph(&mut work.plan).prefix.matchers[1].plan
     else {
         panic!("expected a single-node branch");
     };
@@ -506,7 +508,7 @@ fn overlapping_all_kind_branches_emit_one_row_per_distinct_position() {
     };
     let worker = work.worker.frame_mut();
     let scratch = worker.scratch.prefix.get_or_insert_default();
-    scratch.evaluated_fingerprint = work.plan.0.prefix.fingerprint;
+    scratch.evaluated_fingerprint = work.plan.as_ref().prefix.fingerprint;
     scratch.states = vec![
         MatcherFileState {
             epoch: scratch.file_epoch,

@@ -5,6 +5,7 @@ use crate::operands::types::{CountMark, CountedRows, FileDomain, RowCondition};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::interface::DemandsServicePort;
+use crate::prepare::types::PreparingGraph;
 use crate::prepare::types::{
     BoundNode, BoundSource, Consumers, EmissionMode, FaultRisk, InternedShapeBucket,
     InternedShapeHash, InternedShapeIndex, InternedShapes, LogicalProgram, MultiplicityBlindness,
@@ -418,8 +419,11 @@ impl<
             || {
                 validate_ordinals(logical)?;
                 let mut graph = PreparedProgram::default();
-                graph.0.nodes.reserve_exact(logical.as_ref().nodes.len());
-                graph.0.emission = if logical.as_ref().emits.is_empty() {
+                PreparingGraph::from(&mut graph)
+                    .0
+                    .nodes
+                    .reserve_exact(logical.as_ref().nodes.len());
+                PreparingGraph::from(&mut graph).0.emission = if logical.as_ref().emits.is_empty() {
                     EmissionMode::AdHoc
                 } else {
                     EmissionMode::Declared
@@ -474,7 +478,7 @@ impl<
                         .into_iter()
                         .map(|shape_ref| intern_shape(&mut interned_shapes, shape_ref.clone()))
                         .collect();
-                    graph.0.nodes.push(BoundNode {
+                    PreparingGraph::from(&mut graph).0.nodes.push(BoundNode {
                         call: node.call.clone(),
                         summary,
                         shape: output,
@@ -638,7 +642,7 @@ fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &Logical
             }
         }
     }
-    let nodes = &mut graph.0.nodes;
+    let nodes = &mut PreparingGraph::from(&mut *graph).0.nodes;
     for index in (0..count).rev() {
         if emitted.get(index) != Some(&NodeEmission::Internal) {
             continue;
@@ -694,7 +698,7 @@ fn count_consumers(
         })
         .chain(logical.as_ref().emits.iter().map(|output| &output.node));
     for id in readers {
-        let node = graph
+        let node = PreparingGraph::from(&mut *graph)
             .0
             .nodes
             .get_mut(NodeAddress::from(*id).0)

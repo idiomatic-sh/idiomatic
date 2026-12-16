@@ -18,6 +18,7 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix::types::{PrefixDedup, UnionBranch};
 use crate::prepare::types::PlanInput;
+use crate::prepare::types_test::edit_graph;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::prefix_union::interface::{
@@ -393,7 +394,7 @@ fn speculative_anchor_fault_keeps_the_node_pending_and_preserves_prior_hits() {
     .unwrap();
 
     work.input.extent = NativeExtent::Own;
-    let prefix = &mut work.plan.0.prefix;
+    let prefix = &mut edit_graph(&mut work.plan).prefix;
     prefix.node_to_matcher = Box::new([Some(PrefixMatcherId(0))]);
     prefix.matchers = Box::new([PrefixMatcher {
         relation: 0.into(),
@@ -463,12 +464,12 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
         output: Box::new([]),
         dedup: PrefixDedup::None,
     };
-    work.plan.0.prefix.matchers = Box::new([
+    edit_graph(&mut work.plan).prefix.matchers = Box::new([
         matcher(MatcherPlan::TreePattern(Box::new(valid))),
         matcher(invalid_anchor_plan()),
         matcher(MatcherPlan::Union(Box::new([branch.clone()]))),
     ]);
-    let program = &work.plan.0.prefix;
+    let program = &work.plan.as_ref().prefix;
     let buffers = work.worker.frame_mut();
     let file = buffers.scratch.prefix.get_or_insert_default().as_mut();
     file.evaluated_fingerprint = program.fingerprint;

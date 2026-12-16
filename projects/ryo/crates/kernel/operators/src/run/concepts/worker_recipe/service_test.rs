@@ -6,6 +6,7 @@ use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::BoundNode;
+use crate::prepare::types_test::edit_graph;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort;
 use crate::run::concepts::recipe_session::schema::{RecipeHandle, RecipeLookup};
 use crate::run::interface::RunServicePort;
@@ -44,7 +45,7 @@ where
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let mut work = test_operations::workload(OperatorName::Project, 3, Off).unwrap();
     let id = work.node;
-    work.plan.0.nodes[NodeAddress::from(id).0].binding = None;
+    edit_graph(&mut work.plan).nodes[NodeAddress::from(id).0].binding = None;
     let node = &work.plan.as_ref()[id];
     let shapes = node.source_shapes.iter().collect::<Vec<_>>();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);

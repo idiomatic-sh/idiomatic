@@ -11,6 +11,7 @@ use crate::prepare::concepts::logical_program::interface::LogicalProgramServiceP
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{Gate, InputSet, StepScope, StepTest};
 use crate::prepare::types::{PreparedProgram, Producer};
+use crate::prepare::types_test::edit_graph;
 use crate::run::service_test::Calls;
 use crate::{operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName};
 use instrumentation::Off;
@@ -217,18 +218,18 @@ fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
         OperatorFault::ShapeMismatch
     );
     assert!(work.plan.as_ref().demands.is_empty());
-    work.plan.0.nodes[0].producers[0] = Producer::Node(missing);
+    edit_graph(&mut work.plan).nodes[0].producers[0] = Producer::Node(missing);
     assert_eq!(
         planner.collect_demands(&mut work.plan, &logical, &faults),
         Err(OperatorFault::MissingInput)
     );
-    work.plan.0.nodes[0].producers[0] = Producer::Relation(0.into());
-    work.plan.0.nodes[0].sources.clear();
+    edit_graph(&mut work.plan).nodes[0].producers[0] = Producer::Relation(0.into());
+    edit_graph(&mut work.plan).nodes[0].sources.clear();
     assert_eq!(
         planner.collect_demands(&mut work.plan, &logical, &faults),
         Err(OperatorFault::MissingInput)
     );
-    work.plan.0.nodes[0].source_shapes.clear();
+    edit_graph(&mut work.plan).nodes[0].source_shapes.clear();
     assert_eq!(
         planner.collect_demands(&mut work.plan, &logical, &faults),
         Err(OperatorFault::MissingInput)

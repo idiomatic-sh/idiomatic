@@ -46,6 +46,7 @@ use crate::prepare::types::PlanInputList;
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{FaultRisk, InputNumber, InputSet, LogicalNode, RowFailure};
+use crate::prepare::types_test::edit_graph;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::TestFrame;
@@ -476,7 +477,7 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
             let kit = Recorder::default();
             let kernels = worker(ryo_symbols::factory::new(Off), kit.clone());
             let mut work = crate::test_operations::workload(kind, 4, Off).unwrap();
-            let bound = work.plan.0.nodes.last_mut().unwrap();
+            let bound = edit_graph(&mut work.plan).nodes.last_mut().unwrap();
             assert_eq!(bound.source_shapes.len(), 2);
             bound.source_shapes.truncate(count);
             let TestFrame { driver, buffers } = work.worker.split_frame();
@@ -638,7 +639,7 @@ impl Drop for PriorTrace {
 #[test]
 fn restricted_select_recycles_its_gather_on_preparation_error() {
     let mut work = crate::test_operations::workload(OperatorName::Select, 3, Off).unwrap();
-    work.plan.0.nodes.last_mut().unwrap().binding = None;
+    edit_graph(&mut work.plan).nodes.last_mut().unwrap().binding = None;
     let node = Index::index(work.plan.as_ref(), work.node);
     let OperatorCall::Select(arguments) = &node.call else {
         panic!("expected a select")

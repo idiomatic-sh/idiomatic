@@ -9,6 +9,7 @@ use crate::prepare::constants::{
 };
 use crate::prepare::schema::{FrameGate, StopMask};
 use crate::prepare::types::PreparedNode;
+use crate::prepare::types::PreparingGraph;
 use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, StopDeps, StopFlags, TreeForm,
 };
@@ -100,7 +101,12 @@ impl<I: Instruments> StopMetaServicePort for StopMetaService<I> {
                 ));
             }
         }
-        for (bound, (stop_flags, stop_deps)) in graph.0.nodes.iter_mut().zip(meta) {
+        for (bound, (stop_flags, stop_deps)) in PreparingGraph::from(&mut *graph)
+            .0
+            .nodes
+            .iter_mut()
+            .zip(meta)
+        {
             bound.stop_flags = stop_flags;
             bound.stop_deps = stop_deps;
         }

@@ -10,6 +10,7 @@ use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::prepare::types::{BoundNode, StepScope};
+use crate::prepare::types_test::edit_graph;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::TestFrame;
@@ -70,7 +71,7 @@ fn standard_dispatch_uses_the_bound_recorder_and_preserves_a_missing_primary() {
     let mut work = test_operations::workload(OperatorName::Project, 1, Off).unwrap();
     let observer = Recorder::default();
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), observer.clone());
-    let node = &work.plan.0.nodes[NodeAddress::from(work.node).0];
+    let node = &work.plan.as_ref().nodes[NodeAddress::from(work.node).0];
     let shapes: Vec<_> = node.source_shapes.iter().collect();
     let step = kernels
         .prepare(
@@ -134,7 +135,7 @@ fn check_missing_primary<'scope, 'frame>(
 fn intersection_advances_from_primary_to_secondary_then_stops_pulling() {
     let mut work = test_operations::workload(OperatorName::Intersection, 2, Off).unwrap();
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
-    let node = &work.plan.0.nodes[NodeAddress::from(work.node).0];
+    let node = &work.plan.as_ref().nodes[NodeAddress::from(work.node).0];
     let readers = Store::<false>::default();
     let left = work.input.tables[0].clone();
     let right = work.input.tables[1].clone();
@@ -189,7 +190,7 @@ fn standard_execution_checks_requests_and_publishes_projection() {
     let source = work.input.tables[0].clone();
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = prepared_frame(&mut work, &slots);
-    let node = &frame.program.0.nodes[NodeAddress::from(frame.node).0];
+    let node = &frame.program.as_ref().nodes[NodeAddress::from(frame.node).0];
     let step = node.binding.as_deref().unwrap();
     let mut execution = kernels.execution(&mut frame);
     check(
@@ -207,7 +208,9 @@ fn standard_execution_checks_requests_and_publishes_projection() {
 
 fn fixture(name: OperatorName) -> BoundNode {
     let mut work = test_operations::workload(name, 3, Off).unwrap();
-    work.plan.0.nodes.remove(NodeAddress::from(work.node).0)
+    edit_graph(&mut work.plan)
+        .nodes
+        .remove(NodeAddress::from(work.node).0)
 }
 
 fn check<'scope, 'frame>(
@@ -309,7 +312,7 @@ where
     T: TreeReadServicePort,
     W: InternServicePort,
 {
-    let node = &work.plan.0.nodes[NodeAddress::from(work.node).0];
+    let node = &work.plan.as_ref().nodes[NodeAddress::from(work.node).0];
     let TestFrame { driver, buffers } = work.worker.split_frame();
     let _slot = buffers.store.ensure_output_slot(
         &mut buffers.scratch,
@@ -351,7 +354,7 @@ fn render_preserves_only_rows_with_a_spelling() {
     );
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = prepared_frame(&mut work, &slots);
-    let node = &frame.program.0.nodes[NodeAddress::from(frame.node).0];
+    let node = &frame.program.as_ref().nodes[NodeAddress::from(frame.node).0];
     let OperatorCall::RenderSyntax(args) = &node.call else {
         panic!("expected render")
     };
@@ -381,7 +384,7 @@ fn filled_axis_appends_each_child_in_source_order() {
     });
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = prepared_frame(&mut work, &slots);
-    let node = &frame.program.0.nodes[NodeAddress::from(frame.node).0];
+    let node = &frame.program.as_ref().nodes[NodeAddress::from(frame.node).0];
     let OperatorCall::Axis(args) = &node.call else {
         panic!("expected axis")
     };

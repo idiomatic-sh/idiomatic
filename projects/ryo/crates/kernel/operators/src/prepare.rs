@@ -13,4 +13,4 @@ mod service;
 mod service_test;
 pub mod types;
 #[cfg(test)]
-mod types_test;
+pub(crate) mod types_test;

@@ -1,5 +1,8 @@
 //! The borrowed plan preserves node, subject and emitted rule identities independently.
-use super::types::{LogicalNode, PlanInputList, StepScope, SubjectScope};
+use super::types::{
+    BoundGraph, LogicalNode, PlanInputList, PreparedProgram, PreparingGraph, StepScope,
+    SubjectScope,
+};
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::types::LogicalProgram;
@@ -33,4 +36,9 @@ fn sparse_rules_keep_their_node_and_column_ordinals() {
             column: 3.into()
         }]
     );
+}
+
+/// Permit tests to corrupt a bound graph without offering production workers edit access.
+pub(crate) fn edit_graph(plan: &mut PreparedProgram) -> &mut BoundGraph {
+    PreparingGraph::from(plan).0
 }

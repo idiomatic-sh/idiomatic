@@ -11,6 +11,7 @@ use crate::prepare::constants::{
     HEAVY_PARTITION_MIN_NODES, SHARED_PROBE_MAX_CONSUMERS, SHARED_PROBE_MIN_WEIGHT,
 };
 use crate::prepare::schema::{EquijoinKey, PartitionRoot};
+use crate::prepare::types::PreparingGraph;
 use crate::prepare::types::{
     BoundNode, Consumers, EmissionMode, FaultRisk, PartitionTarget, PreparedProgram,
     ProbeReachability, Producer, StaticPartitionEntry, StepScope,
@@ -509,7 +510,7 @@ impl<I: Instruments> SubgraphServicePort for SubgraphService<I> {
                 },
             ],
         );
-        program.0.partition_subgraphs = entries;
+        PreparingGraph::from(&mut *program).0.partition_subgraphs = entries;
         propagate_probe_reachability(program);
     }
 }
@@ -609,7 +610,7 @@ fn propagate_probe_reachability(program: &mut PreparedProgram) {
             (entry.subgraph_nodes.len() >= HEAVY_PARTITION_MIN_NODES).then_some(target.node)
         })
         .collect();
-    let nodes = &mut program.0.nodes;
+    let nodes = &mut PreparingGraph::from(&mut *program).0.nodes;
     for root in heavy_roots {
         if let Some(node) = nodes.get_mut(NodeAddress::from(root).0) {
             node.profile.probe_reachable = ProbeReachability::HeavyPartition;

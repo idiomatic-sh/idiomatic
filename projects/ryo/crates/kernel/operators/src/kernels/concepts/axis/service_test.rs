@@ -12,6 +12,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, BoundSource, PreparedProgram};
 use crate::prepare::types::{PlanInput, TreeForm, TreeInput};
+use crate::prepare::types_test::edit_graph;
 use crate::run::interface::RunServicePort;
 use crate::run::service_test::ScanRecorder;
 use crate::steps::schema::NodeAddress;
@@ -231,7 +232,7 @@ where
     assert_eq!(missing.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     assert_eq!(refused.finish().rows_as_words(), Vec::<Vec<u64>>::new());
 
-    let unresolved = &mut fixture.plan.0.nodes[NodeAddress::from(fixture.node).0];
+    let unresolved = &mut edit_graph(&mut fixture.plan).nodes[NodeAddress::from(fixture.node).0];
     unresolved.sources[1] = BoundSource::Node(u32::MAX.into());
     let broken = Index::index(fixture.plan.as_ref(), fixture.node);
     assert!(matches!(

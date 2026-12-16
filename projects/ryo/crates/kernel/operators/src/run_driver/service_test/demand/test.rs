@@ -5,6 +5,7 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::types::{EmissionMode, PlanInput, PreparedProgram, StepScope};
+use crate::prepare::types_test::edit_graph;
 use crate::run::service_test::Calls;
 use crate::run::types::{FileBuffers, NodeTable};
 use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
@@ -40,7 +41,7 @@ fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault
         vec![table],
         Off,
     )?;
-    work.plan.0.emission = EmissionMode::Declared;
+    edit_graph(&mut work.plan).emission = EmissionMode::Declared;
     work.input.fail_next_fill = true;
     let kit = Recorder::default();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
@@ -90,8 +91,8 @@ fn check(
     assert_eq!(driver.operation_observer(), &Calls("operators.run", 0));
     let producer = 0.into();
     let invalid = u32::MAX.into();
-    let first = &plan.0.nodes[0];
-    let second = &plan.0.nodes[1];
+    let first = &plan.as_ref().nodes[0];
+    let second = &plan.as_ref().nodes[1];
     assert_eq!(
         service.demand(plan, invalid, None),
         Err(OperatorFault::NotRun)
