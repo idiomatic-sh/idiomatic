@@ -1,4 +1,5 @@
 //! Verify the scoped stop decision against a real prepared plan.
+use super::service::DecisionService;
 use crate::compare::types::FunctionItems;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
@@ -9,11 +10,13 @@ use crate::run::types::NodeTable;
 use crate::steps::types::{NodeAddress, PlanNodeId};
 use crate::stop_file::factory as decision;
 use crate::stops::concepts::decision::interface::DecisionServicePort;
+use crate::stops::concepts::proof::interface::ProofServicePort;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::TestTable;
 use crate::test_worker;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
@@ -40,7 +43,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
         &Off,
     );
     work.input.fail_next_fill = true;
-    check(
+    check_stop(
         &mut decision::new(
             &policy,
             work.worker.frame_mut(),
@@ -57,7 +60,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
         test_worker::execute(&mut work).unwrap(),
         NodeTable::Empty
     ));
-    check(
+    check_stop(
         &mut decision::new(
             &policy,
             work.worker.frame_mut(),
@@ -78,7 +81,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
     assert_eq!(points["operators.stop"].outcomes["Empty"], 1);
 }
 
-fn check(
+fn check_stop(
     service: &mut impl DecisionServicePort,
     plan: &PreparedProgram,
     node: PlanNodeId,
@@ -113,4 +116,40 @@ fn check_unknown(upstream: bool) {
         assert_eq!(file.stopped(&work.plan, node), StopAnswer::Proceed);
     }
     assert!(work.input.fail_next_fill);
+}
+
+#[test]
+fn an_unfilled_base_proves_neither_its_own_nor_upstream_emptiness() {
+    let mut work = crate::test_operations::workload(OperatorName::Base, 1, Off).unwrap();
+    work.input.fail_next_fill = true;
+    let evaluation = crate::builder::evaluation(FunctionItems, &Off);
+    let sets = crate::stops::concepts::sets::factory::new(Off);
+    let prefix = crate::builder::prefix(Off, &work.input.tree);
+    let mut decision = DecisionService::new(
+        &Off,
+        &evaluation,
+        &sets,
+        &prefix,
+        work.worker.frame_mut(),
+        &work.input,
+        &mut work.context,
+    );
+    check(&mut decision, &work.plan, work.node, work.input.file);
+    assert!(work.input.fail_next_fill);
+}
+
+fn check(
+    proof: &mut (impl ProofServicePort + DecisionServicePort),
+    plan: &PreparedProgram,
+    node: PlanNodeId,
+    file: CellWord,
+) {
+    let bound = &plan.0.nodes[NodeAddress::from(node).0];
+    assert_eq!(proof.stored_stop(node), StopAnswer::Proceed);
+    assert_eq!(proof.needs_stored(bound), StopAnswer::Proceed);
+    assert_eq!(proof.needs_known(plan, bound, file), StopAnswer::Proceed);
+    assert_eq!(proof.uncached(plan, bound, file), StopAnswer::Proceed);
+    assert_eq!(proof.known(plan, node, file), StopAnswer::Proceed);
+    // Revisit the memoized answer through the public entry point.
+    assert_eq!(proof.stopped(plan, node), StopAnswer::Proceed);
 }
