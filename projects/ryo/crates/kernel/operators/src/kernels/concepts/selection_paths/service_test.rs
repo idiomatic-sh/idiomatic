@@ -16,7 +16,6 @@ use instrumentation::Off;
 use ryo_table::table::types::{CellKind, KeyReach};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::ops::Index;
-mod pair;
 
 fn check(
     paths: &mut impl SelectionPathsServicePort,
@@ -118,4 +117,67 @@ fn a_declined_pair_and_failed_projection_do_not_publish_extra_rows() {
     );
     assert_eq!(rejected.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     assert_eq!(writer.finish().rows_as_words(), [[7], [2], [7]]);
+}
+
+fn check_pair(paths: &mut impl SelectionPathsServicePort, args: &SelectArguments) {
+    let mut recipe = Selection {
+        admission: None,
+        candidates: Candidates::All,
+        multiplicity: Multiplicity::All,
+        condition: Scalar::Column(64.into(), 0.into(), CellKind::Flag),
+        values: vec![
+            Scalar::Column(0.into(), 0.into(), CellKind::Number),
+            Scalar::Column(1.into(), 0.into(), CellKind::Number),
+        ],
+    };
+    let invalid = SelectSpec {
+        select: &recipe,
+        args,
+        bucketed: [None, None],
+        phase: PairPhase::CrossFile,
+        reaches: [KeyReach::EveryPiece; 2],
+    };
+    assert_eq!(paths.empty_input(), ScanInputs::Ready);
+    assert_eq!(
+        paths.run_select_pair(invalid),
+        Err(OperatorFault::ShapeMismatch)
+    );
+    recipe.condition = Scalar::Value(CellKind::Flag, 1.into());
+    let valid = SelectSpec {
+        select: &recipe,
+        args,
+        bucketed: [None, None],
+        phase: PairPhase::CrossFile,
+        reaches: [KeyReach::EveryPiece; 2],
+    };
+    assert_eq!(paths.run_select_pair(valid), Ok(BandHandled::Handled));
+}
+
+#[test]
+fn a_rejected_pair_emits_nothing_before_a_valid_cartesian_scan() {
+    let mut work = test_operations::workload(OperatorName::Select, 4, Off).unwrap();
+    let OperatorCall::Select(args) = &work.plan.as_ref()[work.node].call else {
+        panic!("expected a select")
+    };
+    let shape = test_dispatch::numeric_shape(1);
+    let left = TestTable::from_rows(&shape, &[&[7], &[2]]);
+    let right = TestTable::from_rows(&shape, &[&[9]]);
+    let mut writer = TestWriter::new(&test_dispatch::numeric_shape(2));
+    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let state = &mut work.worker.frame_mut().scratch;
+    check_pair(
+        &mut super::factory::new(
+            &Off,
+            &worker,
+            &[left.reader(), right.reader()],
+            &mut work.context,
+            &mut writer,
+            SelectScratch {
+                seen: &mut state.projected,
+                answers: &mut state.answers,
+            },
+        ),
+        args,
+    );
+    assert_eq!(writer.finish().rows_as_words(), [[7, 9], [2, 9]]);
 }
