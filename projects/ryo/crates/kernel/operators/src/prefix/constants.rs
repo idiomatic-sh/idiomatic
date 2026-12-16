@@ -10,3 +10,7 @@ pub(crate) const SOFT_CAP_PREFIX_ACTIVE: usize = 1_024;
 /// Stable recorder identity for lazy prefix materialization.
 pub(super) const TRY_MATERIALIZE: &str =
     "ryo_operators::run::concepts::prefix::service::try_materialize";
+
+/// Maximum anchor posting-list count evaluated eagerly inside the stop policy to kill rules early.
+/// Larger anchors remain `Pending*` until demanded in `try_materialize`, avoiding wasted scans on dead rules.
+pub(super) const LAZY_STOP_ANCHOR_LIMIT: usize = 64;

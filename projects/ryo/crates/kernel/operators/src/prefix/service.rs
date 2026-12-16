@@ -9,6 +9,7 @@ use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixFingerprint, PrefixMatcherId, PrefixMaterializeMode, SyntaxPrefixProgram,
 };
 use crate::prepare::types::{Gate, PreparedProgram, Producer};
+use crate::run::concepts::prefix_eval;
 use crate::run::concepts::prefix_eval::interface::PrefixEvalServicePort;
 use crate::run::concepts::prefix_materialize::interface::{
     PrefixMaterializeServicePort, PrefixWriterServicePort as _,
@@ -20,7 +21,6 @@ use crate::run::concepts::prefix_union::interface::{
     PrefixUnionServicePort, PrefixUnionWriterServicePort as _,
 };
 use crate::run::concepts::prefix_union::types::UnionMaterialize;
-use crate::run::concepts::{prefix_eval, prefix_pattern_eval};
 use crate::run::types::{
     FieldWords, FileBuffers, NativeExtent, NodeTable, PrefixPassInput, RunPhase, WorkerStorage,
 };
@@ -166,19 +166,29 @@ pub(super) struct PrefixService<I, A, P, U, B> {
     tables: U,
     /// Materialization of alternative matchers.
     unions: B,
+    /// Candidate limit used for speculative stop checks.
+    stop_anchor_limit: Count,
 }
 impl<I, A, P, U, B> PrefixService<I, A, P, U, B>
 where
     I: Instruments,
 {
     /// Install the recorder and collaborators before any file is scanned.
-    pub(super) const fn new(instruments: I, scan: A, patterns: P, tables: U, unions: B) -> Self {
+    pub(super) const fn new(
+        instruments: I,
+        scan: A,
+        patterns: P,
+        tables: U,
+        unions: B,
+        stop_anchor_limit: Count,
+    ) -> Self {
         Self {
             instruments,
             scan,
             patterns,
             tables,
             unions,
+            stop_anchor_limit,
         }
     }
 }
@@ -425,18 +435,16 @@ impl<
                     field_words,
                     text_kinds: inputs.text_kinds(),
                 };
-                let budget = Count::from(prefix_pattern_eval::constants::LAZY_STOP_ANCHOR_LIMIT);
+                let budget = self.stop_anchor_limit;
 
-                match &matcher.plan {
-                    MatcherPlan::Union(_) => {
-                        self.unions.eval_pending_union(
-                            prefix,
-                            mid,
-                            &pass_in,
-                            budget,
-                            buffers.prefix_mut(),
-                        );
-                    }
+                let result = match &matcher.plan {
+                    MatcherPlan::Union(_) => self.unions.eval_pending_union(
+                        prefix,
+                        mid,
+                        &pass_in,
+                        budget,
+                        buffers.prefix_mut(),
+                    ),
                     MatcherPlan::TreePattern(_) | MatcherPlan::SingleNode { .. } => {
                         self.patterns.eval_pending_matcher(
                             prefix,
@@ -444,8 +452,13 @@ impl<
                             &pass_in,
                             AnchorBudget::AtMost(budget),
                             &mut PatternState::from(buffers.prefix_mut()),
-                        );
+                        )
                     }
+                };
+                // A speculative probe cannot prove emptiness on a fault. The matcher
+                // remains pending so a demanded materialization reports the fault.
+                if result.is_err() {
+                    return Presence::Absent;
                 }
                 let after = buffers
                     .prefix_ref()

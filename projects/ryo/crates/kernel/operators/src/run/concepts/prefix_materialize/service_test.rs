@@ -251,7 +251,7 @@ fn check_writer(
             scratch,
             &columns
         ),
-        PrefixResolution::Fallback
+        Ok(PrefixResolution::Fallback)
     ));
     assert_eq!(service.validate_hit(&spec, &[1.into()], &columns), Ok(()));
     let projected = service

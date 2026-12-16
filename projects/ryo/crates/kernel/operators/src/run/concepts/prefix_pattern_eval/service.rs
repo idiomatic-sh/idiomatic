@@ -1,6 +1,7 @@
 //! O(1) kind-presence prescreening and lazy rarest-kind anchor evaluation of [`TreePattern`] matchers.
 use super::interface::PrefixPatternEvalServicePort;
 use super::types::{AnchorBudget, PatternState};
+use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherEvalStatus, PrefixHitOffset, SpanEpochs};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
@@ -114,17 +115,17 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
         input: &PrefixPassInput<'_>,
         budget: AnchorBudget,
         scratch: &mut PatternState<'_>,
-    ) {
+    ) -> Result<(), OperatorFault> {
         let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
         let (Some(matcher), Some(&state)) = (program.matchers.get(idx), scratch.states.get(idx))
         else {
-            return;
+            return Ok(());
         };
         let MatcherPlan::TreePattern(pattern) = &matcher.plan else {
-            return;
+            return Ok(());
         };
         let Some(extent) = pending_extent(input.tree, state.status) else {
-            return;
+            return Ok(());
         };
         let ctx = HopEvaluator::new(
             &self.walk,
@@ -137,79 +138,78 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                 file_epoch: scratch.file_epoch,
             },
         );
+        let pat_dispatch =
+            self.walk
+                .resolve_pattern_dispatch(program, input.kind_words, scratch.dispatch_cache);
+        let node_codes = |reg| self.walk.pattern_node_codes(pat_dispatch, mid, reg);
+        let up_codes = pattern_text_codes(pat_dispatch, mid, Presence::Absent);
+        let rhs_codes = pattern_text_codes(pat_dispatch, mid, Presence::Present);
+        // Each register contributes at most one count. Reuse it for the emptiness check.
+        let postings = ctx.posting_counts(pattern, pat_dispatch, mid);
+        let choice = self.pass.select_rarest_anchor(
+            pattern,
+            scratch.states,
+            ctx.frame.file_epoch,
+            ctx.frame.is_own,
+            &postings,
+        )?;
+        if matches!(budget, AnchorBudget::AtMost(limit) if usize::from(choice.count) > usize::from(limit))
         {
-            let pat_dispatch = self.walk.resolve_pattern_dispatch(
-                program,
-                input.kind_words,
-                scratch.dispatch_cache,
-            );
-            let node_codes = |reg| self.walk.pattern_node_codes(pat_dispatch, mid, reg);
-            let up_codes = pattern_text_codes(pat_dispatch, mid, Presence::Absent);
-            let rhs_codes = pattern_text_codes(pat_dispatch, mid, Presence::Present);
-            // Each register contributes at most one count. Reuse it for the emptiness check.
-            let postings = ctx.posting_counts(pattern, pat_dispatch, mid);
-            if let Ok(choice) = self.pass.select_rarest_anchor(
-                pattern,
-                scratch.states,
-                ctx.frame.file_epoch,
-                ctx.frame.is_own,
-                &postings,
-            ) && !matches!(budget, AnchorBudget::AtMost(limit) if usize::from(choice.count) > usize::from(limit))
-            {
-                if (pattern.upstream_all_spans == Presence::Present
-                    || !up_codes.is_empty()
-                    || !pattern.upstream_text_fields.is_empty())
-                    && ctx.walker.validate_text_buckets(
-                        &ctx.frame,
-                        up_codes,
-                        &pattern.upstream_text_fields,
-                        pattern.upstream_all_spans,
-                        scratch.span_epochs,
-                    ) == WalkOutcome::Fallback
-                {
-                    if let Some(slot) = scratch.states.get_mut(idx) {
-                        slot.status = MatcherEvalStatus::Fallback;
-                    }
-                } else {
-                    let any_empty_reg = usize::from(choice.count) == 0
-                        || pattern.nodes.iter().enumerate().any(|(reg_idx, node)| {
-                            matches!(
-                                SeedStatus::from(SeedLookup {
-                                    node,
-                                    states: scratch.states,
-                                    file_epoch: ctx.frame.file_epoch,
-                                    is_own: ctx.frame.is_own
-                                }),
-                                SeedStatus::Empty
-                            ) || (!node.required_kinds.is_empty()
-                                && postings
-                                    .get(reg_idx)
-                                    .is_some_and(|count| usize::from(*count) == 0))
-                        });
-                    let hit_start = scratch.hit_positions.len();
-                    let outcome = if any_empty_reg {
-                        WalkOutcome::Done
-                    } else {
-                        let anchor_codes = node_codes(choice.plan.anchor);
-                        let mut exec = HopExecState {
-                            rhs_validated: Presence::Absent,
-                            rhs_kind_codes: rhs_codes,
-                            hit_positions: scratch.hit_positions,
-                            desc_stack: scratch.desc_stack,
-                            span_epochs: scratch.span_epochs,
-                        };
-                        ctx.scan_chosen_anchor(&mut exec, pattern, &choice, anchor_codes)
-                    };
-                    commit_pattern_outcome(
-                        scratch,
-                        mid,
-                        Count::from(hit_start),
-                        ctx.frame.is_own,
-                        outcome,
-                    );
-                }
-            }
+            return Ok(());
         }
+        if (pattern.upstream_all_spans == Presence::Present
+            || !up_codes.is_empty()
+            || !pattern.upstream_text_fields.is_empty())
+            && ctx.walker.validate_text_buckets(
+                &ctx.frame,
+                up_codes,
+                &pattern.upstream_text_fields,
+                pattern.upstream_all_spans,
+                scratch.span_epochs,
+            ) == WalkOutcome::Fallback
+        {
+            if let Some(slot) = scratch.states.get_mut(idx) {
+                slot.status = MatcherEvalStatus::Fallback;
+            }
+        } else {
+            let any_empty_reg = usize::from(choice.count) == 0
+                || pattern.nodes.iter().enumerate().any(|(reg_idx, node)| {
+                    matches!(
+                        SeedStatus::from(SeedLookup {
+                            node,
+                            states: scratch.states,
+                            file_epoch: ctx.frame.file_epoch,
+                            is_own: ctx.frame.is_own
+                        }),
+                        SeedStatus::Empty
+                    ) || (!node.required_kinds.is_empty()
+                        && postings
+                            .get(reg_idx)
+                            .is_some_and(|count| usize::from(*count) == 0))
+                });
+            let hit_start = scratch.hit_positions.len();
+            let outcome = if any_empty_reg {
+                WalkOutcome::Done
+            } else {
+                let anchor_codes = node_codes(choice.plan.anchor);
+                let mut exec = HopExecState {
+                    rhs_validated: Presence::Absent,
+                    rhs_kind_codes: rhs_codes,
+                    hit_positions: scratch.hit_positions,
+                    desc_stack: scratch.desc_stack,
+                    span_epochs: scratch.span_epochs,
+                };
+                ctx.scan_chosen_anchor(&mut exec, pattern, &choice, anchor_codes)
+            };
+            commit_pattern_outcome(
+                scratch,
+                mid,
+                Count::from(hit_start),
+                ctx.frame.is_own,
+                outcome,
+            );
+        }
+        Ok(())
     }
 }
 
@@ -223,12 +223,15 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
         input: &PrefixPassInput<'_>,
         budget: AnchorBudget,
         scratch: &mut PatternState<'_>,
-    ) {
+    ) -> Result<(), OperatorFault> {
         let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::eval_pending_matcher)).into();
         let start = kit.enter(point);
         let previous = scratch.hit_positions.len();
-        self.evaluate_pattern(program, mid, input, budget, scratch);
+        let result = self.evaluate_pattern(program, mid, input, budget, scratch);
+        if result.is_err() {
+            kit.outcome(point, stringify!(Failed).into());
+        }
         let added = scratch.hit_positions.len().saturating_sub(previous);
         kit.leave(
             start,
@@ -237,6 +240,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                 value: u64::try_from(added).unwrap_or(u64::MAX).into(),
             }],
         );
+        result
     }
 
     /// Fast O(1) per-matcher kind-presence prescreen run at the end of `run_active_pass`.

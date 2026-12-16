@@ -86,7 +86,10 @@ fn check(service: &impl PrefixUnionServicePort) {
     assert_eq!(scratch.states[2].status, MatcherEvalStatus::EmptyOwn);
 
     scratch.states[2].status = MatcherEvalStatus::PendingOwn;
-    service.eval_pending_union(&program, PrefixMatcherId(2), &input, 1.into(), &mut scratch);
+    assert_eq!(
+        service.eval_pending_union(&program, PrefixMatcherId(2), &input, 1.into(), &mut scratch),
+        Ok(())
+    );
     assert_eq!(scratch.states[2].status, MatcherEvalStatus::EmptyOwn);
     scratch.states[1].status = MatcherEvalStatus::Fallback;
     scratch.states[2].status = MatcherEvalStatus::PendingOwn;

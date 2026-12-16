@@ -5,6 +5,7 @@ use super::types::{AnchorBudget, PatternState};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall;
 use crate::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };
@@ -13,8 +14,18 @@ use crate::prepare::concepts::prefix::types::{
     PrefixCondition, PrefixFingerprint, PrefixMatcher, PrefixMatcherId, PrefixReg,
     SyntaxPrefixProgram, TreePattern,
 };
+use crate::prepare::concepts::prefix::types::{PrefixDedup, UnionBranch};
+use crate::prepare::types::PlanInput;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
+use crate::run::concepts::prefix_materialize::types::HitColumns;
+use crate::run::concepts::prefix_union::interface::{
+    PrefixUnionServicePort as _, PrefixUnionWriterServicePort as _,
+};
+use crate::run::concepts::prefix_union::types::UnionMaterialize;
+use crate::run::interface::RunServicePort as _;
+use crate::run::types::NativeExtent;
 use crate::run::types::{PrefixPassInput, TextCarriage};
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
@@ -163,33 +174,42 @@ fn check(
     owner.prescreen_pattern_matchers(program, input, 3.into(), Presence::Absent, &mut state);
     assert_eq!(state.states[0].status, MatcherEvalStatus::PendingOwn);
     assert_eq!(state.pattern_active.as_slice(), []);
-    owner.eval_pending_matcher(
-        program,
-        PrefixMatcherId(0),
-        input,
-        AnchorBudget::AtMost(0.into()),
-        &mut state,
+    assert_eq!(
+        owner.eval_pending_matcher(
+            program,
+            PrefixMatcherId(0),
+            input,
+            AnchorBudget::AtMost(0.into()),
+            &mut state,
+        ),
+        Ok(())
     );
     assert_eq!(state.states[0].status, MatcherEvalStatus::PendingOwn);
     assert_eq!(state.hit_positions.len(), 0);
-    owner.eval_pending_matcher(
-        program,
-        PrefixMatcherId(0),
-        input,
-        AnchorBudget::Unbounded,
-        &mut state,
+    assert_eq!(
+        owner.eval_pending_matcher(
+            program,
+            PrefixMatcherId(0),
+            input,
+            AnchorBudget::Unbounded,
+            &mut state,
+        ),
+        Ok(())
     );
     assert_eq!(state.states[0].status, MatcherEvalStatus::HitsOwn);
     assert_eq!(
         state.hit_positions.as_slice(),
         [Position::from(1_u32), Position::from(2_u32)]
     );
-    owner.eval_pending_matcher(
-        program,
-        PrefixMatcherId(0),
-        input,
-        AnchorBudget::Unbounded,
-        &mut state,
+    assert_eq!(
+        owner.eval_pending_matcher(
+            program,
+            PrefixMatcherId(0),
+            input,
+            AnchorBudget::Unbounded,
+            &mut state,
+        ),
+        Ok(())
     );
     assert_eq!(state.hit_positions.len(), 2);
 }
@@ -250,4 +270,108 @@ fn fused_anchor_uses_only_hits_from_the_current_epoch_and_extent() {
     assert_eq!(choose(PrefixEpoch(3), Presence::Present), PrefixReg(0));
     assert_eq!(choose(PrefixEpoch(3), Presence::Absent), PrefixReg(1));
     assert_eq!(choose(PrefixEpoch(4), Presence::Present), PrefixReg(1));
+}
+
+#[test]
+fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is_valid() {
+    let mut work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[(
+            &OperatorCall::Base(0.into()),
+            &[PlanInput::Relation(0.into())],
+        )],
+        &[crate::test_dispatch::numeric_shape(1)],
+        Vec::new(),
+        Off,
+    )
+    .unwrap();
+    let valid = build_parent_child_pattern();
+    let mut malformed = valid.clone();
+    malformed.anchors[0].anchor = PrefixReg(9);
+    let branch = UnionBranch {
+        matcher: PrefixMatcherId(1),
+        output: Box::new([]),
+        dedup: PrefixDedup::None,
+    };
+    let matcher = |plan| PrefixMatcher {
+        relation: 0.into(),
+        edges_relation: Some(1.into()),
+        plan,
+    };
+    work.plan.0.prefix.matchers = Box::new([
+        matcher(MatcherPlan::TreePattern(Box::new(valid))),
+        matcher(MatcherPlan::TreePattern(Box::new(malformed))),
+        matcher(MatcherPlan::Union(Box::new([branch.clone()]))),
+    ]);
+    let program = &work.plan.0.prefix;
+    let buffers = work.worker.frame_mut();
+    let file = buffers.scratch.prefix_mut();
+    file.evaluated_fingerprint = program.fingerprint;
+    file.states = vec![
+        MatcherFileState {
+            epoch: file.file_epoch,
+            status: MatcherEvalStatus::PendingOwn,
+            ..Default::default()
+        };
+        3
+    ];
+    let input = PrefixPassInput {
+        tree: work.input.tree.as_ref(),
+        source: OpenFileBytes::from([].as_slice()),
+        kind_words: &[],
+        field_words: &[],
+        text_kinds: &[],
+    };
+    let kit = Recorder::default();
+    let pass = crate::run::concepts::prefix_match::factory::new(
+        kit.clone(),
+        work.input.tree.lookup().clone(),
+    );
+    let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
+    let patterns = super::factory::new(kit.clone(), pass.clone(), walk);
+    let tables =
+        crate::run::concepts::prefix_materialize::factory::new(kit.clone(), pass, patterns.clone());
+    let unions =
+        crate::run::concepts::prefix_union::factory::new(kit.clone(), patterns.clone(), tables);
+    assert_eq!(
+        patterns.eval_pending_matcher(
+            program,
+            PrefixMatcherId(0),
+            &input,
+            AnchorBudget::AtMost(0.into()),
+            &mut PatternState::from(&mut *file)
+        ),
+        Ok(())
+    );
+    assert_eq!(file.states[0].status, MatcherEvalStatus::EmptyOwn);
+    assert_eq!(
+        unions.eval_pending_union(program, PrefixMatcherId(2), &input, 0.into(), file),
+        Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(file.states[1].status, MatcherEvalStatus::PendingOwn);
+    assert_eq!(file.states[2].status, MatcherEvalStatus::PendingOwn);
+    let columns = HitColumns {
+        tree: input.tree,
+        kind_words: &[],
+        field_words: &[],
+        text_kinds: &[],
+    };
+    let ctx = UnionMaterialize {
+        program: &work.plan,
+        node: work.node,
+        branches: &[branch],
+        extent: NativeExtent::Own,
+        file: 0.into(),
+    };
+    assert!(matches!(
+        unions
+            .writer(&mut buffers.store, &mut work.context)
+            .materialize_union(&ctx, &mut buffers.scratch, &columns),
+        Err(OperatorFault::WrongBinding)
+    ));
+    assert_eq!(buffers.scratch.prefix_mut().hit_positions.len(), 0);
+    let recording = kit.snapshot().unwrap();
+    let entry = &recording.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_pattern_eval::service::eval_pending_matcher"];
+    assert_eq!(entry.outcomes["Failed"], 2);
 }

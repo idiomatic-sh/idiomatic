@@ -295,14 +295,14 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
         input: &PrefixPassInput<'_>,
         budget: Count,
         scratch: &mut PrefixScratch,
-    ) {
+    ) -> Result<(), OperatorFault> {
         let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
         let (Some(matcher), Some(&state)) = (program.matchers.get(idx), scratch.states.get(idx))
         else {
-            return;
+            return Ok(());
         };
         let MatcherPlan::Union(branches) = &matcher.plan else {
-            return;
+            return Ok(());
         };
         let (pending_status, empty_status) = match state.status {
             MatcherEvalStatus::PendingOwn => {
@@ -321,7 +321,7 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
             | MatcherEvalStatus::MultiOwn
             | MatcherEvalStatus::MultiWhole
             | MatcherEvalStatus::AllKindsOwn
-            | MatcherEvalStatus::AllKindsWhole => return,
+            | MatcherEvalStatus::AllKindsWhole => return Ok(()),
         };
         // O(branches) fast check: if any branch is already non-empty or fallback, union cannot be empty.
         for branch in branches {
@@ -330,7 +330,7 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
                 if let Some(slot) = scratch.states.get_mut(idx) {
                     slot.status = MatcherEvalStatus::Fallback;
                 }
-                return;
+                return Ok(());
             };
             if b_state.epoch != scratch.file_epoch
                 || matches!(
@@ -341,10 +341,10 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
                 if let Some(slot) = scratch.states.get_mut(idx) {
                     slot.status = MatcherEvalStatus::Fallback;
                 }
-                return;
+                return Ok(());
             }
             if b_state.status != empty_status && b_state.status != pending_status {
-                return;
+                return Ok(());
             }
         }
         // Evaluate pending branches one at a time, bailing immediately on the first non-empty/fallback hit.
@@ -358,13 +358,13 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
                     input,
                     AnchorBudget::AtMost(budget),
                     &mut PatternState::from(&mut *scratch),
-                );
+                )?;
             }
             let Some(&b_state) = scratch.states.get(b_idx) else {
                 if let Some(slot) = scratch.states.get_mut(idx) {
                     slot.status = MatcherEvalStatus::Fallback;
                 }
-                return;
+                return Ok(());
             };
             if b_state.epoch != scratch.file_epoch
                 || matches!(
@@ -375,7 +375,7 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
                 if let Some(slot) = scratch.states.get_mut(idx) {
                     slot.status = MatcherEvalStatus::Fallback;
                 }
-                return;
+                return Ok(());
             }
             if b_state.status != empty_status {
                 all_empty = false;
@@ -385,6 +385,7 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
         if all_empty && let Some(slot) = scratch.states.get_mut(idx) {
             slot.status = empty_status;
         }
+        Ok(())
     }
 }
 
@@ -425,7 +426,9 @@ impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResource
         buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &HitColumns<'_>,
     ) -> Result<PrefixResolution<NodeTable<S::Table>>, OperatorFault> {
-        let Some(resolved) = self.resolve_union_branches(ctx, buffers, inputs) else {
+        let PrefixResolution::Ready(resolved) =
+            self.resolve_union_branches(ctx, buffers, inputs)?
+        else {
             return Ok(PrefixResolution::Fallback);
         };
         if usize::from(resolved.non_empty_count) == 0 {
@@ -519,13 +522,13 @@ impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResource
 impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResourcesServicePort>
     PrefixUnionWriterService<'_, I, U, S, R>
 {
-    /// Resolve all pending branch matchers of a union node, returning `None` if any branch falls back.
+    /// Resolve all pending branch matchers of a union node, preserving both fallback and selection faults.
     fn resolve_union_branches(
         &mut self,
         ctx: &UnionMaterialize<'_>,
         buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &HitColumns<'_>,
-    ) -> Option<ResolvedUnion> {
+    ) -> Result<PrefixResolution<ResolvedUnion>, OperatorFault> {
         let prefix = &ctx.program.as_ref().prefix;
         let mut states: Vec<MatcherFileState> = Vec::with_capacity(ctx.branches.len());
         let mut non_empty_count = 0_usize;
@@ -534,12 +537,16 @@ impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResource
         for branch in ctx.branches {
             let b_mid = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
             let initial = {
-                let scratch = buffers.prefix_ref()?;
-                let &entry = scratch.states.get(b_mid)?;
+                let Some(scratch) = buffers.prefix_ref() else {
+                    return Ok(PrefixResolution::Fallback);
+                };
+                let Some(&entry) = scratch.states.get(b_mid) else {
+                    return Ok(PrefixResolution::Fallback);
+                };
                 if entry.epoch != scratch.file_epoch
                     || scratch.evaluated_fingerprint != prefix.fingerprint
                 {
-                    return None;
+                    return Ok(PrefixResolution::Fallback);
                 }
                 entry
             };
@@ -552,8 +559,9 @@ impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResource
                 initial,
                 buffers,
                 inputs,
-            ) else {
-                return None;
+            )?
+            else {
+                return Ok(PrefixResolution::Fallback);
             };
             match (state.status, ctx.extent) {
                 (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
@@ -583,15 +591,15 @@ impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResource
                     | MatcherEvalStatus::PendingOwn
                     | MatcherEvalStatus::PendingWhole,
                     NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole,
-                ) => return None,
+                ) => return Ok(PrefixResolution::Fallback),
             }
             states.push(state);
         }
-        Some(ResolvedUnion {
+        Ok(PrefixResolution::Ready(ResolvedUnion {
             states,
             non_empty_count: Count::from(non_empty_count),
             single_dedup,
-        })
+        }))
     }
 
     /// Finalize a raw union table, releasing on error/empty and deduplicating only when needed.

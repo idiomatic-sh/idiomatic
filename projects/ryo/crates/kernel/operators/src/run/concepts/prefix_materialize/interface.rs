@@ -27,6 +27,9 @@ pub trait PrefixMaterializeServicePort {
 /// Project matches using the dictionary and store bound at the start of the operation.
 pub trait PrefixWriterServicePort<S: Tables> {
     /// Evaluate a deferred `Pending*` tree-pattern matcher on first demand and return its updated state.
+    ///
+    /// # Errors
+    /// Propagates a malformed anchor from a demanded pattern.
     fn resolve_pending_state(
         &mut self,
         matcher: PendingMatcher<'_>,
@@ -34,7 +37,7 @@ pub trait PrefixWriterServicePort<S: Tables> {
         state: MatcherFileState,
         buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &HitColumns<'_>,
-    ) -> PrefixResolution<MatcherFileState>;
+    ) -> Result<PrefixResolution<MatcherFileState>, OperatorFault>;
     /// Deduplicate `raw_table` into `spec.node`'s output writer and release `raw_table`.
     ///
     /// # Errors

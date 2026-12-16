@@ -167,7 +167,7 @@ impl<
         mut state: MatcherFileState,
         buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &HitColumns<'_>,
-    ) -> PrefixResolution<MatcherFileState> {
+    ) -> Result<PrefixResolution<MatcherFileState>, OperatorFault> {
         let PendingMatcher {
             program,
             matcher_id,
@@ -191,17 +191,17 @@ impl<
                 &pass_in,
                 AnchorBudget::Unbounded,
                 &mut PatternState::from(buffers.prefix_mut()),
-            );
+            )?;
             let mid = usize::try_from(matcher_id.0).unwrap_or(usize::MAX);
             let Some(&resolved) = buffers
                 .prefix_ref()
                 .and_then(|scratch| scratch.states.get(mid))
             else {
-                return PrefixResolution::Fallback;
+                return Ok(PrefixResolution::Fallback);
             };
             state = resolved;
         }
-        PrefixResolution::Ready(state)
+        Ok(PrefixResolution::Ready(state))
     }
 
     /// Deduplicate `raw_table` into `spec.node`'s output writer and release `raw_table`.
@@ -350,7 +350,8 @@ impl<
             initial,
             buffers,
             inputs,
-        ) else {
+        )?
+        else {
             return Ok(PrefixResolution::Fallback);
         };
         if matches!(

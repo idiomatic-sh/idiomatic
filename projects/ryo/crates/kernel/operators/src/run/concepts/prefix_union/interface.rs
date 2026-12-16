@@ -36,6 +36,9 @@ pub trait PrefixUnionServicePort {
         R: FileResourcesServicePort;
     /// Lazily resolve `Pending*` branches of a `Union` matcher inside the stop policy,
     /// short-circuiting immediately as soon as any branch proves non-empty or falls back.
+    ///
+    /// # Errors
+    /// Propagates a malformed anchor from a pending branch.
     fn eval_pending_union(
         &self,
         program: &SyntaxPrefixProgram,
@@ -43,7 +46,7 @@ pub trait PrefixUnionServicePort {
         input: &PrefixPassInput<'_>,
         budget: Count,
         scratch: &mut PrefixScratch,
-    );
+    ) -> Result<(), OperatorFault>;
 }
 
 /// Materialize all branches against the same store and dictionary.
