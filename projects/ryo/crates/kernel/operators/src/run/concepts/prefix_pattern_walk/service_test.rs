@@ -20,7 +20,7 @@ use ryo_table::table::types::{CellWord, Count, Offset, Position};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText, Presence};
-use std::ops::ControlFlow::Continue;
+use std::ops::ControlFlow::{Break, Continue};
 
 #[test]
 fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
@@ -100,6 +100,51 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         WalkOutcome::Fallback
     );
     assert_eq!(scratch.span_epochs.all_spans_invalid_own, PrefixEpoch(1));
+    check_axis_fallback(&traversal, &ctx);
+}
+
+fn check_axis_fallback(service: &impl PrefixPatternWalkServicePort, frame: &PatternEvalCtx<'_>) {
+    let domain = NodeCheck {
+        required_kinds: Box::from([]),
+        condition: PrefixCondition::Always,
+        field: FieldCondition::default(),
+        must_have_parent: Presence::Absent,
+        reads_base_text: Presence::Present,
+        needs_text: Presence::Present,
+        needs_span: Presence::Absent,
+        seed: None,
+    };
+    let outer = Position::from(2_u32);
+    let mut stack = vec![outer];
+    {
+        let mut steps = service.axis(
+            frame,
+            0.into(),
+            AxisPatternDir::Descendant,
+            &domain,
+            ExistsMark::Unmarked,
+            &mut stack,
+        );
+        assert_eq!(steps.next(), Some(Continue(Position::from(1_u32))));
+        assert_eq!(steps.next(), Some(Break(WalkOutcome::Fallback)));
+        assert_eq!(steps.next(), None);
+    }
+    assert_eq!(stack, [outer]);
+    // Stopping after the first match leaves the invalid second span untouched.
+    assert_eq!(
+        service
+            .axis(
+                frame,
+                0.into(),
+                AxisPatternDir::Descendant,
+                &domain,
+                ExistsMark::Marked,
+                &mut stack
+            )
+            .collect::<Vec<_>>(),
+        [Continue(Position::from(1_u32))]
+    );
+    assert_eq!(stack, [outer]);
 }
 
 #[test]

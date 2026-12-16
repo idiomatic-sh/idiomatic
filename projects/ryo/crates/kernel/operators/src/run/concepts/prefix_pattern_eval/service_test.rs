@@ -183,6 +183,52 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
     assert_eq!(entry.counts["positions_out"], 2);
 }
 
+fn check_absent_kind<W>(owner: &W, program: &SyntaxPrefixProgram, input: &PrefixPassInput<'_>)
+where
+    W: PrefixPatternEvalServicePort,
+{
+    let mut missing = program.matchers[0].clone();
+    let MatcherPlan::TreePattern(pattern) = &mut missing.plan else {
+        panic!("expected a tree pattern")
+    };
+    pattern.nodes[1].required_kinds = Box::from([LiteralWord(999)]);
+    let missing_program = SyntaxPrefixProgram {
+        fingerprint: PrefixFingerprint(101),
+        matchers: Box::from([missing.clone(), missing]),
+        ..SyntaxPrefixProgram::default()
+    };
+    let mut scratch = PrefixScratch {
+        file_epoch: PrefixEpoch(3),
+        states: [
+            MatcherEvalStatus::PendingOwn,
+            MatcherEvalStatus::PendingWhole,
+        ]
+        .map(|status| MatcherFileState {
+            epoch: PrefixEpoch(3),
+            status,
+            ..MatcherFileState::default()
+        })
+        .to_vec(),
+        pattern_active: vec![PrefixMatcherId(1), PrefixMatcherId(0)],
+        hit_positions: vec![Position::from(2_u32)],
+        ..PrefixScratch::default()
+    };
+    let mut state = PatternState::from(&mut scratch);
+    W::File::from((owner, &mut state)).prescreen_pattern_matchers(
+        &missing_program,
+        input,
+        3.into(),
+        Presence::Absent,
+    );
+    assert_eq!(state.pattern_active.as_slice(), []);
+    let [own, whole] = state.states else {
+        panic!("the matcher count changed during prescreening")
+    };
+    assert_eq!(own.status, MatcherEvalStatus::EmptyOwn);
+    assert_eq!(whole.status, MatcherEvalStatus::EmptyWhole);
+    assert_eq!(state.hit_positions.as_slice(), [Position::from(2_u32)]);
+}
+
 fn check<W>(
     owner: &W,
     program: &SyntaxPrefixProgram,
@@ -266,6 +312,7 @@ fn check<W>(
     assert_eq!(point.calls, 4);
     assert_eq!(point.outcomes["Failed"], 1);
     assert_eq!(point.counts["positions_out"], 2);
+    check_absent_kind(owner, program, input);
 }
 
 #[test]

@@ -27,6 +27,8 @@ struct HopStep(usize);
 
 /// Mutable state threaded through recursive `eval_hops` traversal.
 struct HopExecState<'a> {
+    /// Predicate and extent data for the active matcher.
+    frame: &'a PatternEvalCtx<'a>,
     /// Whether `rhs_text_kinds` / `rhs_text_fields` have already been validated for this matcher.
     rhs_validated: Presence,
     /// Pre-resolved `KindBits` for `rhs_text_kinds`.
@@ -183,17 +185,14 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
             let Some(extent) = pending_extent(input.tree, state.status) else {
                 return Ok(());
             };
-            let ctx = HopEvaluator::new(
-                &owner.walk,
-                PatternEvalCtx {
-                    predicates: &program.predicates,
-                    input,
-                    is_own: extent.is_own,
-                    limit: extent.limit,
-                    has_embedded: extent.has_embedded,
-                    file_epoch: scratch.file_epoch,
-                },
-            );
+            let frame = PatternEvalCtx {
+                predicates: &program.predicates,
+                input,
+                is_own: extent.is_own,
+                limit: extent.limit,
+                has_embedded: extent.has_embedded,
+                file_epoch: scratch.file_epoch,
+            };
             let pat_dispatch = owner.walk.resolve_pattern_dispatch(
                 program,
                 input.kind_words,
@@ -203,19 +202,19 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
             let up_codes = pattern_text_codes(pat_dispatch, mid, Presence::Absent);
             let rhs_codes = pattern_text_codes(pat_dispatch, mid, Presence::Present);
             // Each register contributes at most one count. Reuse it for the emptiness check.
-            let postings = ctx.posting_counts(pattern, pat_dispatch, mid);
+            let postings = owner.posting_counts(&frame, pattern, pat_dispatch, mid);
             let choice = owner.pass.select_rarest_anchor(
                 pattern,
                 scratch.states,
-                ctx.frame.file_epoch,
-                ctx.frame.is_own,
+                frame.file_epoch,
+                frame.is_own,
                 &postings,
             )?;
             if matches!(budget, AnchorBudget::AtMost(limit) if usize::from(choice.count) > usize::from(limit))
             {
                 return Ok(());
             }
-            if ctx.validate_upstream(pattern, up_codes, scratch.span_epochs)
+            if owner.validate_upstream(&frame, pattern, up_codes, scratch.span_epochs)
                 == WalkOutcome::Fallback
             {
                 if let Some(slot) = scratch.states.get_mut(idx) {
@@ -223,26 +222,28 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                 }
             } else {
                 let any_empty_reg = usize::from(choice.count) == 0
-                    || ctx.empty_register(pattern, scratch.states, &postings) == Presence::Present;
+                    || empty_register(&frame, pattern, scratch.states, &postings)
+                        == Presence::Present;
                 let outcome = if any_empty_reg {
                     WalkOutcome::Done
                 } else {
                     let anchor_codes = node_codes(choice.plan.anchor);
                     let mut exec = HopExecState {
+                        frame: &frame,
                         rhs_validated: Presence::Absent,
                         rhs_kind_codes: rhs_codes,
                         hit_positions: scratch.hit_positions,
                         desc_stack: scratch.desc_stack,
                         span_epochs: scratch.span_epochs,
                     };
-                    ctx.scan_chosen_anchor(&mut exec, pattern, &choice, anchor_codes)
+                    owner.scan_chosen_anchor(&mut exec, pattern, &choice, anchor_codes)
                 };
                 commit_pattern_outcome(
                     scratch.states,
                     scratch.hit_positions,
                     mid,
                     Count::from(previous),
-                    ctx.frame.is_own,
+                    frame.is_own,
                     outcome,
                 );
             }
@@ -359,6 +360,33 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
     }
 }
 
+/// An empty seed or required posting list rules out every tuple.
+fn empty_register(
+    frame: &PatternEvalCtx<'_>,
+    pattern: &TreePattern,
+    states: &[MatcherFileState],
+    postings: &[Count],
+) -> Presence {
+    if pattern.nodes.iter().enumerate().any(|(reg_idx, node)| {
+        matches!(
+            SeedStatus::from(SeedLookup {
+                node,
+                states,
+                file_epoch: frame.file_epoch,
+                is_own: frame.is_own
+            }),
+            SeedStatus::Empty
+        ) || (!node.required_kinds.is_empty()
+            && postings
+                .get(reg_idx)
+                .is_some_and(|count| usize::from(*count) == 0))
+    }) {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
 /// Visibility bounds of one pending matcher.
 struct MatcherExtent {
     /// Whether this matcher stops at the host boundary.
@@ -401,22 +429,11 @@ fn pending_extent(tree: &FileColumns, status: MatcherEvalStatus) -> Option<Match
         has_embedded,
     })
 }
-/// Walks the selected anchor and expands its hops with worker-local syntax operations.
-struct HopEvaluator<'a, W> {
-    /// Worker that enumerates candidates within the selected extent.
-    walker: &'a W,
-    /// Limits and borrowed input for the matching file.
-    frame: PatternEvalCtx<'a>,
-}
-impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
-    /// Bind hop expansion to the current cursor.
-    pub(super) const fn new(walker: &'a W, frame: PatternEvalCtx<'a>) -> Self {
-        Self { walker, frame }
-    }
-
+impl<I: Instruments, M, W: PrefixPatternWalkServicePort> PrefixPatternEvalService<I, M, W> {
     /// Validate required text before skipping a pattern with empty input.
     fn validate_upstream(
         &self,
+        frame: &PatternEvalCtx<'_>,
         pattern: &TreePattern,
         up_codes: &[KindBits],
         epochs: &mut SpanEpochs,
@@ -425,8 +442,8 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
             || !up_codes.is_empty()
             || !pattern.upstream_text_fields.is_empty()
         {
-            self.walker.validate_text_buckets(
-                &self.frame,
+            self.walk.validate_text_buckets(
+                frame,
                 up_codes,
                 &pattern.upstream_text_fields,
                 pattern.upstream_all_spans,
@@ -437,36 +454,10 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
         }
     }
 
-    /// An empty seed or required posting list rules out every tuple.
-    fn empty_register(
-        &self,
-        pattern: &TreePattern,
-        states: &[MatcherFileState],
-        postings: &[Count],
-    ) -> Presence {
-        if pattern.nodes.iter().enumerate().any(|(reg_idx, node)| {
-            matches!(
-                SeedStatus::from(SeedLookup {
-                    node,
-                    states,
-                    file_epoch: self.frame.file_epoch,
-                    is_own: self.frame.is_own
-                }),
-                SeedStatus::Empty
-            ) || (!node.required_kinds.is_empty()
-                && postings
-                    .get(reg_idx)
-                    .is_some_and(|count| usize::from(*count) == 0))
-        }) {
-            Presence::Present
-        } else {
-            Presence::Absent
-        }
-    }
-
     /// Count visible postings once per register using the selected walker.
     fn posting_counts(
         &self,
+        frame: &PatternEvalCtx<'_>,
         pattern: &TreePattern,
         dispatch: &PatternKindDispatch,
         mid: PrefixMatcherId,
@@ -474,10 +465,8 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
         let mut counts = [Count::from(0_usize); MAX_PATTERN_REGS];
         for (slot, count) in counts.iter_mut().take(pattern.nodes.len()).enumerate() {
             let Ok(reg) = u8::try_from(slot) else { break };
-            let codes = self
-                .walker
-                .pattern_node_codes(dispatch, mid, PrefixReg(reg));
-            *count = self.walker.count_codes_postings(&self.frame, codes);
+            let codes = self.walk.pattern_node_codes(dispatch, mid, PrefixReg(reg));
+            *count = self.walk.count_codes_postings(frame, codes);
         }
         counts
     }
@@ -489,6 +478,7 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
         choice: &AnchorChoice<'_>,
         anchor_codes: &[KindBits],
     ) -> WalkOutcome {
+        let frame = state.frame;
         let plan = choice.plan;
         let Some(anchor_node) = pattern.nodes.get(usize::from(plan.anchor.0)) else {
             return WalkOutcome::Fallback;
@@ -503,7 +493,7 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
                     let Some(&pos) = state.hit_positions.get(hit_idx) else {
                         break;
                     };
-                    match self.walker.check(&self.frame, anchor_node, pos) {
+                    match self.walk.check(frame, anchor_node, pos) {
                         EvalOutcome::Fallback => return WalkOutcome::Fallback,
                         EvalOutcome::NoMatch => {}
                         EvalOutcome::Match => {
@@ -522,14 +512,12 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
             }
             AnchorSource::KindCodes => {
                 for &kind in anchor_codes {
-                    if self.walker.presence(&self.frame, kind) == Presence::Absent {
+                    if self.walk.presence(frame, kind) == Presence::Absent {
                         continue;
                     }
-                    let slice = self
-                        .walker
-                        .visible_positions(&self.frame, &self.frame.input.tree[kind]);
+                    let slice = self.walk.visible_positions(frame, &frame.input.tree[kind]);
                     for &pos in slice {
-                        match self.walker.check(&self.frame, anchor_node, pos) {
+                        match self.walk.check(frame, anchor_node, pos) {
                             EvalOutcome::Fallback => return WalkOutcome::Fallback,
                             EvalOutcome::NoMatch => {}
                             EvalOutcome::Match => {
@@ -558,6 +546,7 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
         step: HopStep,
         regs: &mut [Position; MAX_PATTERN_REGS],
     ) -> WalkOutcome {
+        let frame = state.frame;
         let Some(hop) = plan.hops.get(step.0) else {
             return self.emit_matched_tuple(state, pattern, regs);
         };
@@ -567,17 +556,17 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
                 let Some(&child) = regs.get(usize::from(from.0)) else {
                     return WalkOutcome::Fallback;
                 };
-                if u32::from(child) == 0 || child >= self.frame.limit {
+                if u32::from(child) == 0 || child >= frame.limit {
                     return WalkOutcome::Done;
                 }
-                let parent = Element::from((self.frame.input.tree, child)).parent;
-                if parent == child || parent >= self.frame.limit {
+                let parent = Element::from((frame.input.tree, child)).parent;
+                if parent == child || parent >= frame.limit {
                     return WalkOutcome::Done;
                 }
                 let Some(node_check) = pattern.nodes.get(usize::from(target.0)) else {
                     return WalkOutcome::Fallback;
                 };
-                match self.walker.check(&self.frame, node_check, parent) {
+                match self.walk.check(frame, node_check, parent) {
                     EvalOutcome::Fallback => WalkOutcome::Fallback,
                     EvalOutcome::NoMatch => WalkOutcome::Done,
                     EvalOutcome::Match => {
@@ -596,10 +585,10 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
                     return WalkOutcome::Fallback;
                 };
                 if u32::from(child_pos) != 0
-                    && child_pos < self.frame.limit
-                    && parent_pos < self.frame.limit
+                    && child_pos < frame.limit
+                    && parent_pos < frame.limit
                     && parent_pos != child_pos
-                    && Element::from((self.frame.input.tree, child_pos)).parent == parent_pos
+                    && Element::from((frame.input.tree, child_pos)).parent == parent_pos
                 {
                     self.eval_hops(state, pattern, plan, next_step, regs)
                 } else {
@@ -613,26 +602,21 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
                 let Some(node_check) = pattern.nodes.get(usize::from(target.0)) else {
                     return WalkOutcome::Fallback;
                 };
-                let flow =
-                    self.walker
-                        .children(&self.frame, parent)
-                        .try_for_each(|child| {
-                            match self.walker.check(&self.frame, node_check, child) {
-                                EvalOutcome::Fallback => ControlFlow::Break(WalkOutcome::Fallback),
-                                EvalOutcome::NoMatch => ControlFlow::Continue(()),
-                                EvalOutcome::Match => {
-                                    if let Some(slot) = regs.get_mut(usize::from(target.0)) {
-                                        *slot = child;
-                                    }
-                                    match self.eval_hops(state, pattern, plan, next_step, regs) {
-                                        WalkOutcome::Fallback => {
-                                            ControlFlow::Break(WalkOutcome::Fallback)
-                                        }
-                                        WalkOutcome::Done => ControlFlow::Continue(()),
-                                    }
-                                }
+                let flow = self.walk.children(frame, parent).try_for_each(|child| {
+                    match self.walk.check(frame, node_check, child) {
+                        EvalOutcome::Fallback => ControlFlow::Break(WalkOutcome::Fallback),
+                        EvalOutcome::NoMatch => ControlFlow::Continue(()),
+                        EvalOutcome::Match => {
+                            if let Some(slot) = regs.get_mut(usize::from(target.0)) {
+                                *slot = child;
                             }
-                        });
+                            match self.eval_hops(state, pattern, plan, next_step, regs) {
+                                WalkOutcome::Fallback => ControlFlow::Break(WalkOutcome::Fallback),
+                                WalkOutcome::Done => ControlFlow::Continue(()),
+                            }
+                        }
+                    }
+                });
                 match flow {
                     ControlFlow::Break(out) => out,
                     ControlFlow::Continue(()) => WalkOutcome::Done,
@@ -653,6 +637,7 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
         next_step: HopStep,
         regs: &mut [Position; MAX_PATTERN_REGS],
     ) -> WalkOutcome {
+        let frame = state.frame;
         let HopOp::Axis { from, target, axis } = hop else {
             return WalkOutcome::Fallback;
         };
@@ -671,9 +656,9 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
         };
         let mut local_stack = std::mem::take(state.desc_stack);
         let walk_out = self
-            .walker
+            .walk
             .axis(
-                &self.frame,
+                frame,
                 start,
                 axis_spec.direction,
                 &axis_spec.domain,
@@ -682,7 +667,7 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
             )
             .try_for_each(|step| {
                 let rel = step?;
-                match self.walker.check(&self.frame, target_check, rel) {
+                match self.walk.check(frame, target_check, rel) {
                     EvalOutcome::Fallback => ControlFlow::Break(WalkOutcome::Fallback),
                     EvalOutcome::NoMatch => ControlFlow::Continue(()),
                     EvalOutcome::Match => {
@@ -706,9 +691,10 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
         pattern: &TreePattern,
         regs: &[Position; MAX_PATTERN_REGS],
     ) -> WalkOutcome {
+        let frame = state.frame;
         match self
-            .walker
-            .eval_guards(&self.frame, &pattern.guards, &pattern.child_counts, regs)
+            .walk
+            .eval_guards(frame, &pattern.guards, &pattern.child_counts, regs)
         {
             EvalOutcome::Fallback => return WalkOutcome::Fallback,
             EvalOutcome::NoMatch => return WalkOutcome::Done,
@@ -722,8 +708,8 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
                 return WalkOutcome::Fallback;
             };
             match self
-                .walker
-                .eval_existential_check(&self.frame, check, host_pos, state.desc_stack)
+                .walk
+                .eval_existential_check(frame, check, host_pos, state.desc_stack)
             {
                 EvalOutcome::Fallback => return WalkOutcome::Fallback,
                 EvalOutcome::NoMatch => return WalkOutcome::Done,
@@ -743,6 +729,7 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
         state: &mut HopExecState<'_>,
         pattern: &TreePattern,
     ) -> WalkOutcome {
+        let frame = state.frame;
         if state.rhs_validated == Presence::Present {
             return WalkOutcome::Done;
         }
@@ -750,8 +737,8 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
             || !state.rhs_kind_codes.is_empty()
             || !pattern.rhs_text_fields.is_empty()
         {
-            if self.walker.validate_text_buckets(
-                &self.frame,
+            if self.walk.validate_text_buckets(
+                frame,
                 state.rhs_kind_codes,
                 &pattern.rhs_text_fields,
                 pattern.rhs_all_spans,

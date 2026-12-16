@@ -1,6 +1,6 @@
 //! Direct `FileTree` CSR walkers for children, siblings, axes, guards, and existential probes.
 use super::interface::PrefixPatternWalkServicePort;
-use super::types::{PatternEvalCtx, ProbeOutcome, WalkOutcome};
+use super::types::{AxisTarget, PatternEvalCtx, ProbeOutcome, WalkOutcome};
 use crate::compare::types::LiteralWord;
 use crate::operands::types::ExistsMark;
 use crate::prefix::types::{MatcherFileState, PrefixEpoch, PrefixKindDispatch, SpanEpochs};
@@ -336,85 +336,18 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
         exists: ExistsMark,
         desc_stack: &'a mut Vec<Position>,
     ) -> impl Iterator<Item = ControlFlow<WalkOutcome, Position>> + 'a {
-        let tree = frame.input.tree;
-        let mut current = start;
-        let mut pending = None;
-        let mut done = Presence::Absent;
-        let stack = Descendants::with(desc_stack);
-        let mut remaining = match direction {
-            AxisPatternDir::Ancestor | AxisPatternDir::NearestAncestor => {
-                usize::from(FileSummary::from(tree).elements).max(1)
-            }
-            AxisPatternDir::Parent
-            | AxisPatternDir::Child
-            | AxisPatternDir::NextSibling
-            | AxisPatternDir::PreviousSibling
-            | AxisPatternDir::Descendant => 1,
-        };
-        let mut children = matches!(
-            direction,
-            AxisPatternDir::Child | AxisPatternDir::Descendant
+        AxisTraversal::with(
+            self,
+            frame,
+            start,
+            AxisTarget {
+                direction,
+                domain,
+                exists,
+            },
+            desc_stack,
+            Self::children,
         )
-        .then(|| self.children(frame, start));
-
-        std::iter::from_fn(move || {
-            while done == Presence::Absent {
-                let candidate = match direction {
-                    AxisPatternDir::Parent
-                    | AxisPatternDir::Ancestor
-                    | AxisPatternDir::NearestAncestor => {
-                        if remaining == 0 || u32::from(current) == 0 || current >= frame.limit {
-                            return None;
-                        }
-                        remaining -= 1;
-                        let parent = Element::from((tree, current)).parent;
-                        if parent == current || parent >= frame.limit {
-                            return None;
-                        }
-                        current = parent;
-                        parent
-                    }
-                    AxisPatternDir::NextSibling | AxisPatternDir::PreviousSibling => {
-                        done = Presence::Present;
-                        Self::step_adjacent_sibling(frame, current, direction)?
-                    }
-                    AxisPatternDir::Child | AxisPatternDir::Descendant => {
-                        if let Some(previous) = pending.take() {
-                            stack.desc_stack.push(previous);
-                        }
-                        if let Some(child) = children.as_mut()?.next() {
-                            if direction == AxisPatternDir::Descendant {
-                                pending = Some(child);
-                            }
-                            child
-                        } else if direction == AxisPatternDir::Descendant
-                            && stack.desc_stack.len() > usize::from(stack.base)
-                        {
-                            children = Some(self.children(frame, stack.desc_stack.pop()?));
-                            continue;
-                        } else {
-                            return None;
-                        }
-                    }
-                };
-                match self.check(frame, domain, candidate) {
-                    EvalOutcome::Fallback => {
-                        done = Presence::Present;
-                        return Some(ControlFlow::Break(WalkOutcome::Fallback));
-                    }
-                    EvalOutcome::Match => {
-                        if direction == AxisPatternDir::NearestAncestor
-                            || exists == ExistsMark::Marked
-                        {
-                            done = Presence::Present;
-                        }
-                        return Some(ControlFlow::Continue(candidate));
-                    }
-                    EvalOutcome::NoMatch => {}
-                }
-            }
-            None
-        })
     }
     fn children<'a>(
         &'a self,
@@ -667,49 +600,186 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkService<I, M> {
         });
         result
     }
-    /// Exact sibling helper matching `kernels::concepts::axis::service::sibling`.
-    fn step_adjacent_sibling(
-        frame: &PatternEvalCtx<'_>,
+}
+
+/// Exact sibling helper matching `kernels::concepts::axis::service::sibling`.
+fn step_adjacent_sibling(
+    frame: &PatternEvalCtx<'_>,
+    start: Position,
+    direction: AxisPatternDir,
+) -> Option<Position> {
+    let tree = frame.input.tree;
+    if u32::from(start) == 0 || start >= frame.limit {
+        return None;
+    }
+    let parent = Element::from((tree, start)).parent;
+    if parent == start {
+        return None;
+    }
+    let children = Element::from((tree, parent)).children;
+    let offset: isize = if direction == AxisPatternDir::NextSibling {
+        1
+    } else {
+        -1
+    };
+    let pos = children.iter().position(|&at| at == start)?;
+    let target = pos.checked_add_signed(offset)?;
+    children.get(target).copied()
+}
+
+/// Lazy axis iterator with the worker's child lookup and domain check bound for this hop.
+struct AxisTraversal<'a, 'tree, W, C, Open> {
+    /// The same selected walker evaluates each relative and opens its children.
+    walker: &'a W,
+    /// Axis and admission check shared by every relative.
+    target: AxisTarget<'a>,
+    /// Restrict every step to this file's visible positions.
+    frame: &'a PatternEvalCtx<'tree>,
+    /// Current parent, sibling or ancestor.
+    current: Position,
+    /// Schedule descent only after the caller consumes the current child.
+    pending: Option<Position>,
+    /// Prevent yielding more than one witness or fallback.
+    done: Presence,
+    /// Number of pending outer descendants to restore on drop.
+    base: Count,
+    /// Stack shared with nested traversal.
+    desc_stack: &'a mut Vec<Position>,
+    /// Bound parent traversal even with malformed cycles.
+    remaining: Count,
+    /// Children of the current parent.
+    children: Option<C>,
+    /// Reopen a child iterator for the next pending node.
+    open_children: Open,
+}
+
+impl<'a, 'tree, W: 'a, C, Open: Fn(&'a W, &'a PatternEvalCtx<'tree>, Position) -> C>
+    AxisTraversal<'a, 'tree, W, C, Open>
+{
+    /// Bind the worker and its child enumerator to the current walk.
+    pub(super) fn with(
+        walker: &'a W,
+        frame: &'a PatternEvalCtx<'tree>,
         start: Position,
-        direction: AxisPatternDir,
-    ) -> Option<Position> {
+        target: AxisTarget<'a>,
+        desc_stack: &'a mut Vec<Position>,
+        open_children: Open,
+    ) -> Self {
+        let direction = target.direction;
         let tree = frame.input.tree;
-        if u32::from(start) == 0 || start >= frame.limit {
-            return None;
-        }
-        let parent = Element::from((tree, start)).parent;
-        if parent == start {
-            return None;
-        }
-        let children = Element::from((tree, parent)).children;
-        let offset: isize = if direction == AxisPatternDir::NextSibling {
-            1
-        } else {
-            -1
+        let remaining = match direction {
+            AxisPatternDir::Ancestor | AxisPatternDir::NearestAncestor => {
+                usize::from(FileSummary::from(tree).elements).max(1)
+            }
+            AxisPatternDir::Parent
+            | AxisPatternDir::Child
+            | AxisPatternDir::NextSibling
+            | AxisPatternDir::PreviousSibling
+            | AxisPatternDir::Descendant => 1,
         };
-        let pos = children.iter().position(|&at| at == start)?;
-        let target = pos.checked_add_signed(offset)?;
-        children.get(target).copied()
+        let children = matches!(
+            direction,
+            AxisPatternDir::Child | AxisPatternDir::Descendant
+        )
+        .then(|| open_children(walker, frame, start));
+
+        Self {
+            frame,
+            current: start,
+            target,
+            pending: None,
+            done: Presence::Absent,
+            base: desc_stack.len().into(),
+            desc_stack,
+            remaining: remaining.into(),
+            children,
+            open_children,
+            walker,
+        }
     }
 }
 
-/// Restore the caller's pending descendants on exhaustion or early return.
-struct Descendants<'a> {
-    /// Stack depth on entry to this hop.
-    base: Count,
-    /// Scratch shared by nested axis traversals.
-    desc_stack: &'a mut Vec<Position>,
-}
-impl<'a> Descendants<'a> {
-    /// Remember the outer traversal depth so nested walks restore it on drop.
-    pub(super) fn with(desc_stack: &'a mut Vec<Position>) -> Self {
-        Self {
-            base: Count::from(desc_stack.len()),
-            desc_stack,
+impl<
+    'a,
+    'tree,
+    W: PrefixPatternWalkServicePort + 'a,
+    C: Iterator<Item = Position>,
+    Open: Fn(&'a W, &'a PatternEvalCtx<'tree>, Position) -> C,
+> Iterator for AxisTraversal<'a, 'tree, W, C, Open>
+{
+    type Item = ControlFlow<WalkOutcome, Position>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let frame = self.frame;
+        let tree = frame.input.tree;
+        while self.done == Presence::Absent {
+            let candidate = match self.target.direction {
+                AxisPatternDir::Parent
+                | AxisPatternDir::Ancestor
+                | AxisPatternDir::NearestAncestor => {
+                    if usize::from(self.remaining) == 0
+                        || u32::from(self.current) == 0
+                        || self.current >= frame.limit
+                    {
+                        return None;
+                    }
+                    self.remaining = (usize::from(self.remaining) - 1).into();
+                    let parent = Element::from((tree, self.current)).parent;
+                    if parent == self.current || parent >= frame.limit {
+                        return None;
+                    }
+                    self.current = parent;
+                    parent
+                }
+                AxisPatternDir::NextSibling | AxisPatternDir::PreviousSibling => {
+                    self.done = Presence::Present;
+                    step_adjacent_sibling(frame, self.current, self.target.direction)?
+                }
+                AxisPatternDir::Child | AxisPatternDir::Descendant => {
+                    if let Some(previous) = self.pending.take() {
+                        self.desc_stack.push(previous);
+                    }
+                    if let Some(child) = self.children.as_mut()?.next() {
+                        if self.target.direction == AxisPatternDir::Descendant {
+                            self.pending = Some(child);
+                        }
+                        child
+                    } else if self.target.direction == AxisPatternDir::Descendant
+                        && self.desc_stack.len() > usize::from(self.base)
+                    {
+                        self.children = Some((self.open_children)(
+                            self.walker,
+                            frame,
+                            self.desc_stack.pop()?,
+                        ));
+                        continue;
+                    } else {
+                        return None;
+                    }
+                }
+            };
+            match self.walker.check(frame, self.target.domain, candidate) {
+                EvalOutcome::Fallback => {
+                    self.done = Presence::Present;
+                    return Some(ControlFlow::Break(WalkOutcome::Fallback));
+                }
+                EvalOutcome::Match => {
+                    if self.target.direction == AxisPatternDir::NearestAncestor
+                        || self.target.exists == ExistsMark::Marked
+                    {
+                        self.done = Presence::Present;
+                    }
+                    return Some(ControlFlow::Continue(candidate));
+                }
+                EvalOutcome::NoMatch => {}
+            }
         }
+        None
     }
 }
-impl Drop for Descendants<'_> {
+
+/// Dropping a partial walk restores the outer traversal, even on invalid spans.
+impl<W, C, Open> Drop for AxisTraversal<'_, '_, W, C, Open> {
     fn drop(&mut self) {
         self.desc_stack.truncate(usize::from(self.base));
     }
