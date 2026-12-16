@@ -53,6 +53,37 @@ fn replacement_handles_both_binding_and_dispatch() {
     );
 }
 
+#[test]
+fn unselected_project_uses_the_primary_worker_through_publication() {
+    let primary = Recorder::default();
+    let replacement = Recorder::default();
+    let router = Recorder::default();
+    check(&super::factory::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(Off), primary.clone()),
+        OperatorName::Rows,
+        crate::test_worker::kernels(ryo_symbols::factory::new(Off), replacement.clone()),
+        router.clone(),
+    ));
+    let snapshot = primary.snapshot().expect("primary dispatch completed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["operators.prepare.project"].calls, 2);
+    assert_eq!(
+        points["ryo_operators::active_kernel::service::kernel"].calls,
+        2
+    );
+    assert!(
+        replacement
+            .snapshot()
+            .expect("idle replacement")
+            .threads
+            .is_empty()
+    );
+    let report = router.snapshot().expect("routing completed");
+    let dispatch = &report.threads[&std::thread::current().id()].points["ryo_operators::kernel_prepare::service::kernel"];
+    assert_eq!(dispatch.outcomes["Failed"], 1);
+    assert_eq!(dispatch.outcomes["Succeeded"], 1);
+}
+
 fn check(service: &impl KernelsServicePort<Store>) {
     let mut work =
         crate::test_operations::workload(OperatorName::Project, 3, Off).expect("project");

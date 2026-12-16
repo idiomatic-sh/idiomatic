@@ -28,16 +28,17 @@ fn unselected_operator_uses_the_original_binder() {
             events: selected.clone(),
         },
     );
-    check(&super::super::super::factory::new(
-        first,
-        OperatorName::Rows,
-        second,
-        Off,
-    ));
+    let router = super::super::super::factory::new(first, OperatorName::Rows, second, Off);
+    check_vocabulary(&router);
     assert_eq!(
         primary,
         Calls("ryo_operators::scalar_selection::service::select", 2)
     );
+    assert_eq!(
+        selected,
+        Calls("ryo_operators::scalar_selection::service::select", 0)
+    );
+    check(&router);
     let snapshot = primary.snapshot().expect("original binder completed");
     let point = &snapshot.threads[&std::thread::current().id()].points["operators.prepare.project"];
     assert_eq!(point.outcomes["Succeeded"], 1);
@@ -51,10 +52,8 @@ fn unselected_operator_uses_the_original_binder() {
     );
 }
 
-fn check(
-    worker: &(
-         impl KernelPrepareServicePort + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>
-     ),
+fn check_vocabulary(
+    worker: &impl ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>,
 ) {
     assert_eq!(
         worker.selected_functions().select(Function::StartsWith),
@@ -64,6 +63,9 @@ fn check(
         worker.selected_functions().select(Function::Lower),
         Function::Lower
     );
+}
+
+fn check(worker: &impl KernelPrepareServicePort) {
     let mut work =
         crate::test_operations::workload(OperatorName::Project, 1, Off).expect("project");
     let input = &Index::index(work.plan.as_ref(), work.node).source_shapes[0];

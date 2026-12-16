@@ -29,6 +29,7 @@ fn check(service: &impl OperatorShapeServicePort<OperatorCall>) {
         name: String::from("item").into(),
         kind: CellKind::Number,
     }]);
+    assert_eq!(input, expected);
     assert_eq!(service.shape_of(&project, &[&input]), Ok(expected.clone()));
     assert_eq!(
         service.shape_of(&project, &[]),

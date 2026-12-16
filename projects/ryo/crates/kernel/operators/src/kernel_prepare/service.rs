@@ -96,12 +96,6 @@ impl<K: ScalarBindingsServicePort, X, I> ScalarBindingsServicePort
     }
 }
 
-impl<K, X, I> AsRef<I> for KernelPrepareService<K, X, I> {
-    fn as_ref(&self) -> &I {
-        &self.kit
-    }
-}
-
 impl<
     I: Instruments,
     Store: Tables,
@@ -110,7 +104,7 @@ impl<
 > KernelsServicePort<Store> for KernelPrepareService<K, X, I>
 {
     type Active<'a, D, P, R>
-        = RoutedKernelService<'a, Self, I, D, P, R, Store>
+        = RoutedKernelService<'a, Self, D, P, R, Store>
     where
         Self: 'a,
         Store: 'a,
@@ -120,16 +114,14 @@ impl<
 }
 
 /// Exclusive resources for a single operation.
-pub(super) struct RoutedKernelService<'a, W, I, D, P, R, Store: Tables> {
+pub(super) struct RoutedKernelService<'a, W, D, P, R, Store: Tables> {
     /// Retain one execution frame across the routing decision.
     frame: DispatchFrame<'a, D, Store, P, R>,
-    /// Retain the same routing policy and observer as preparation.
-    kit: &'a I,
     /// Borrow the routing decision and both kernel sets from the same worker.
     worker: &'a W,
 }
 
-impl<'a, W: AsRef<I>, I: Instruments, D, P, R, Store: Tables + 'a>
+impl<'a, W, D, P, R, Store: Tables + 'a>
     From<(
         &'a W,
         &'a D,
@@ -138,7 +130,7 @@ impl<'a, W: AsRef<I>, I: Instruments, D, P, R, Store: Tables + 'a>
         &'a mut FileBuffers<Store>,
         Option<Store::Reader<'a>>,
         KernelRun<'a, Store>,
-    )> for RoutedKernelService<'a, W, I, D, P, R, Store>
+    )> for RoutedKernelService<'a, W, D, P, R, Store>
 {
     fn from(
         (worker, driver, inputs, resources, buffers, primary_reader, run): (
@@ -152,7 +144,6 @@ impl<'a, W: AsRef<I>, I: Instruments, D, P, R, Store: Tables + 'a>
         ),
     ) -> Self {
         Self::new(
-            worker.as_ref(),
             worker,
             DispatchFrame {
                 driver,
@@ -166,21 +157,15 @@ impl<'a, W: AsRef<I>, I: Instruments, D, P, R, Store: Tables + 'a>
     }
 }
 
-impl<'a, W, I: Instruments, D, P, R, Store: Tables + 'a>
-    RoutedKernelService<'a, W, I, D, P, R, Store>
-{
+impl<'a, W, D, P, R, Store: Tables + 'a> RoutedKernelService<'a, W, D, P, R, Store> {
     /// Retain the same observer and both borrowed choices for this step.
-    pub(super) const fn new(
-        kit: &'a I,
-        worker: &'a W,
-        frame: DispatchFrame<'a, D, Store, P, R>,
-    ) -> Self {
-        Self { frame, kit, worker }
+    pub(super) const fn new(worker: &'a W, frame: DispatchFrame<'a, D, Store, P, R>) -> Self {
+        Self { frame, worker }
     }
 }
 
 impl<'a, S, K, X, I, D, P, R> ActiveKernelServicePort<'a, S>
-    for RoutedKernelService<'a, KernelPrepareService<K, X, I>, I, D, P, R, S>
+    for RoutedKernelService<'a, KernelPrepareService<K, X, I>, D, P, R, S>
 where
     S: Tables + 'a,
     K: KernelsServicePort<S>,
@@ -192,7 +177,7 @@ where
 {
     fn kernel(self, step: &PreparedStep) -> KernelOutcome<S::Table> {
         let point = concat!(module_path!(), stringify!(::kernel)).into();
-        let kit = self.kit;
+        let kit = &self.worker.kit;
         kit.measure(point, || {
             let DispatchFrame {
                 driver,
