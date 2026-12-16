@@ -19,16 +19,13 @@ use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Ensure the underlying `S::Writer` inside `lazy` is open and return a mutable borrow to it.
-#[inline]
-fn open_lazy<'w, S>(lazy: &'w mut LazyWriter<'_, S>) -> &'w mut S::Writer
-where
-    S: Tables,
-{
-    let store = &mut *lazy.store;
-    let shape = lazy.shape;
-    let room = lazy.room;
-    lazy.inner.get_or_insert_with(|| store.write(shape, room))
+impl<S: Tables> LazyWriter<'_, S> {
+    /// Open the store writer once, on the first nonempty write or projection.
+    #[inline]
+    fn open(&mut self) -> &mut S::Writer {
+        self.inner
+            .get_or_insert_with(|| self.store.write(self.shape, self.room))
+    }
 }
 
 impl<Owner: ObservationServicePort> WritersServicePort for Owner {
@@ -81,7 +78,7 @@ where
 impl<S: Tables> RowWriteServicePort for LazyWriter<'_, S> {
     #[inline]
     fn row(&mut self, cells: &[CellWord]) {
-        TableWriteServicePort::row(open_lazy(self), cells);
+        TableWriteServicePort::row(self.open(), cells);
     }
 
     #[inline]
@@ -94,7 +91,7 @@ impl<S: Tables> RowWriteServicePort for LazyWriter<'_, S> {
         if rows.is_empty() && self.inner.is_none() {
             return;
         }
-        RowWriteServicePort::gather(open_lazy(self), from, rows, columns);
+        RowWriteServicePort::gather(self.open(), from, rows, columns);
     }
 
     #[inline]
@@ -102,14 +99,14 @@ impl<S: Tables> RowWriteServicePort for LazyWriter<'_, S> {
         if usize::from(from.rows()) == 0 && self.inner.is_none() {
             return;
         }
-        RowWriteServicePort::append(open_lazy(self), from);
+        RowWriteServicePort::append(self.open(), from);
     }
 }
 
 impl<S: Tables> ProjectionWriterServicePort for LazyWriter<'_, S> {
     #[inline]
     fn projection(&mut self) -> &mut impl TableFillServicePort {
-        open_lazy(self)
+        self.open()
     }
 }
 

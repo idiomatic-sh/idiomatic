@@ -1,5 +1,5 @@
 //! Verify temporary table writers and empty source allocation.
-use super::interface::WritersServicePort as _;
+use super::interface::WritersServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
@@ -85,31 +85,7 @@ fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
 fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
     let kit = Recorder::default();
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
-    let mut store = Store::<true>::default();
-    let shape = Shape::from(vec![ShapeColumn {
-        name: String::from("id").into(),
-        kind: CellKind::Node,
-    }]);
-    for written in [false, true] {
-        for outcome in [Ok(()), Err(OperatorFault::DuplicateOrder)] {
-            let _prior = PORTS.replace(Some(Vec::new()));
-            let mut writer = store.lazy_writer_from(&shape, 1.into());
-            if written {
-                RowWriteServicePort::row(&mut writer, &[42.into()]);
-            }
-            let result = kernels.finish_lazy(writer, outcome.clone());
-            let trace = PORTS.take().expect("table release trace");
-            if written && outcome == Err(OperatorFault::DuplicateOrder) {
-                assert!(matches!(trace.as_slice(), [PortCall::Release(_)]));
-            } else {
-                assert_eq!(trace, Vec::<PortCall>::new());
-            }
-            assert_eq!(
-                result.map(|table| table.map(|rows| rows.rows_as_words())),
-                outcome.map(|()| written.then(|| vec![vec![42]]))
-            );
-        }
-    }
+    check(&kernels);
     let snapshot = kit.snapshot().expect("finalized writers closed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     let measured = &points["ryo_operators::run::concepts::writers::service::finish_lazy"];
@@ -136,4 +112,32 @@ fn projection_batches_share_the_same_lazy_output() {
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let result = worker.finish_lazy(writer, Ok(())).unwrap().unwrap();
     assert_eq!(result.rows_as_words(), [[13, 7], [11, 5]]);
+}
+
+fn check(writers: &impl WritersServicePort) {
+    let mut store = Store::<true>::default();
+    let shape = Shape::from(vec![ShapeColumn {
+        name: String::from("id").into(),
+        kind: CellKind::Node,
+    }]);
+    for written in [false, true] {
+        for outcome in [Ok(()), Err(OperatorFault::DuplicateOrder)] {
+            let _prior = PORTS.replace(Some(Vec::new()));
+            let mut writer = store.lazy_writer_from(&shape, 1.into());
+            if written {
+                RowWriteServicePort::row(&mut writer, &[42.into()]);
+            }
+            let result = writers.finish_lazy(writer, outcome.clone());
+            let trace = PORTS.take().expect("table release trace");
+            if written && outcome == Err(OperatorFault::DuplicateOrder) {
+                assert!(matches!(trace.as_slice(), [PortCall::Release(_)]));
+            } else {
+                assert_eq!(trace, Vec::<PortCall>::new());
+            }
+            assert_eq!(
+                result.map(|table| table.map(|rows| rows.rows_as_words())),
+                outcome.map(|()| written.then(|| vec![vec![42]]))
+            );
+        }
+    }
 }

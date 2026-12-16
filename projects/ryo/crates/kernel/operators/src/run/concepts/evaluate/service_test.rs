@@ -1,4 +1,5 @@
 //! Verify demanded node evaluation helpers and step counts.
+use super::interface::EvaluateServicePort;
 use super::service::node_lifetime;
 use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort as _;
@@ -13,9 +14,10 @@ use crate::prepare::types::StepScope;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
 use crate::run::interface::RunServicePort as _;
-use crate::run::types::NativeExtent;
+use crate::run::types::{FileBuffers, KnownStop, NativeExtent, Publication, StopEpoch};
 use crate::run::types::{NodeRows, NodeTable, RunPhase};
 use crate::steps::types::PlanNodeId;
+use crate::stops::types::StopAnswer;
 use crate::test_operations;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
@@ -308,4 +310,30 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     assert!(matches!(buffers.rows(n2), NodeRows::Materialized(_)));
     assert!(matches!(buffers.rows(n1), NodeRows::Materialized(_)));
     assert!(matches!(buffers.rows(n0), NodeRows::Materialized(_)));
+}
+
+#[test]
+fn only_overwriting_a_live_slot_invalidates_cached_stop_answers() {
+    check(&super::factory::new(Off));
+}
+
+fn check(evaluator: &impl EvaluateServicePort) {
+    for scope in [StepScope::PerFile, StepScope::CrossFile] {
+        let mut frame = FileBuffers::from(Store::<false>::default());
+        let last = StopEpoch(u32::MAX);
+        frame.scratch.known_epoch = last;
+        frame.scratch.known.push(KnownStop {
+            epoch: last,
+            seen_empty_mask: frame.scratch.empty_fills_mask,
+            seen_overflow: frame.scratch.empty_fills_overflow,
+            answer: StopAnswer::Empty,
+        });
+        let node = 0.into();
+        evaluator.install(&mut frame, node, Publication(NodeTable::Empty), scope);
+        assert_eq!(frame.scratch.known_epoch, last);
+        assert_eq!(frame.scratch.known[0].epoch, last);
+        evaluator.install(&mut frame, node, Publication(NodeTable::Empty), scope);
+        assert_eq!(frame.scratch.known_epoch, StopEpoch(1));
+        assert_eq!(frame.scratch.known[0].epoch, StopEpoch(0));
+    }
 }
