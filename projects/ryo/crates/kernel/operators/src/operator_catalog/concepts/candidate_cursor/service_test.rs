@@ -61,7 +61,7 @@ fn a_hit_after_a_miss_skips_only_the_remaining_partners() {
         events,
         Calls(
             "ryo_operators::operator_catalog::concepts::candidate_cursor::service::open",
-            2
+            4
         )
     );
 }
@@ -88,6 +88,39 @@ fn check(worker: &impl CandidateCursorServicePort<Kit = ScanRecorder>) {
     };
     check_scan(&mut open_cursor(worker, &inputs, request).unwrap());
     check_scan(&mut open_cursor(worker, &inputs, all).unwrap());
+
+    // Opening a second cursor must preserve the first cursor's position and probe mode.
+    let mut first = open_cursor(worker, &inputs, request).unwrap();
+    assert_eq!(
+        first.next_candidate(RowHit::Miss),
+        CandidateStep::Tuple(&[0.into(), 0.into()])
+    );
+    let mut exhaustive = open_cursor(
+        worker,
+        &inputs,
+        CandidatePlan {
+            probe: &ProbeMark::Unmarked,
+            ..request
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        exhaustive.next_candidate(RowHit::Miss),
+        CandidateStep::Tuple(&[0.into(), 0.into()])
+    );
+    assert_eq!(
+        first.next_candidate(RowHit::Hit),
+        CandidateStep::Tuple(&[1.into(), 0.into()])
+    );
+    assert_eq!(
+        exhaustive.next_candidate(RowHit::Hit),
+        CandidateStep::Tuple(&[0.into(), 1.into()])
+    );
+    assert_eq!(first.next_candidate(RowHit::Hit), CandidateStep::Exhausted);
+    assert_eq!(
+        exhaustive.next_candidate(RowHit::Miss),
+        CandidateStep::Tuple(&[0.into(), 2.into()])
+    );
 }
 
 #[test]

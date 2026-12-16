@@ -287,42 +287,34 @@ enum Scan<'a, S: TableRead> {
     },
 }
 
-/// The selected worker opens all candidate paths on its own recorder.
+/// The selected worker records each open. Only the active cursor holds scan state.
 #[derive(Clone)]
-pub(super) struct CandidateCursorService<I> {
-    /// The caller's recording policy.
-    kit: I,
+pub(super) struct CandidateCursorService<State> {
+    /// The worker's instruments before binding, or the validated cursor position during a scan.
+    state: State,
 }
 impl<I: Instruments> CandidateCursorService<I> {
     /// Retain the recorder without retaining a scan.
     pub(super) const fn new(kit: I) -> Self {
-        Self { kit }
+        Self { state: kit }
     }
 }
 impl<I: Instruments> CandidateCursorServicePort for CandidateCursorService<I> {
     type Kit = I;
     fn observer(&self) -> &Self::Kit {
-        &self.kit
+        &self.state
     }
     type Scan<'a, 'q, S: TableRead + 'a>
         = BoundScan<'a, 'q, S>
     where
         Self: 'a;
     type CandidateCursor<'a, S: TableRead + 'a>
-        = CandidateRowsService<'a, S>
+        = CandidateCursorService<CursorPosition<'a, S>>
     where
         Self: 'a;
 }
-impl<'a, 'q, W: CandidateCursorServicePort, S: TableRead> From<(&'a W, BoundScan<'a, 'q, S>)>
-    for CandidateRowsService<'a, S>
-{
-    fn from((worker, scan): (&'a W, BoundScan<'a, 'q, S>)) -> Self {
-        Self::new(worker.observer(), scan)
-    }
-}
-
 /// One cursor retains the chosen readers, hit policy and reusable output tuple.
-pub(super) struct CandidateRowsService<'a, S: TableRead> {
+pub(super) struct CursorPosition<'a, S: TableRead> {
     /// Physical access path for these inputs.
     scan: Scan<'a, S>,
     /// Whether the previous hit ends the current driver row.
@@ -331,12 +323,12 @@ pub(super) struct CandidateRowsService<'a, S: TableRead> {
     current: [RowNumber; 2],
 }
 
-impl<'a, S: TableRead> CandidateRowsService<'a, S> {
-    /// Bind all columns and choose the access path before the first row.
-    pub(super) fn new<I>(kit: &I, bound: BoundScan<'a, '_, S>) -> Self
-    where
-        I: Instruments,
-    {
+impl<'a, 'q, W: CandidateCursorServicePort, S: TableRead> From<(&'a W, BoundScan<'a, 'q, S>)>
+    for CandidateCursorService<CursorPosition<'a, S>>
+{
+    /// Bind the selected columns once. The cursor then needs only the input readers.
+    fn from((worker, bound): (&'a W, BoundScan<'a, 'q, S>)) -> Self {
+        let kit = worker.observer();
         let BoundScan { path, mode } = bound;
         let point = concat!(module_path!(), stringify!(::open)).into();
         let scan = kit.measure(point, || match path {
@@ -404,39 +396,42 @@ impl<'a, S: TableRead> CandidateRowsService<'a, S> {
             Path::Empty => Scan::Empty,
         });
         Self {
-            scan,
-            mode,
-            current: [0.into(); 2],
+            state: CursorPosition {
+                scan,
+                mode,
+                current: [0.into(); 2],
+            },
         }
     }
 }
-impl<S: TableRead> CandidateRowsServicePort for CandidateRowsService<'_, S> {
+impl<S: TableRead> CandidateRowsServicePort for CandidateCursorService<CursorPosition<'_, S>> {
     #[inline]
     fn next_candidate(&mut self, previous_hit: RowHit) -> CandidateStep<'_> {
-        let skip = self.mode == ProbeMode::StopOnFirst && previous_hit == RowHit::Hit;
-        match &mut self.scan {
+        let cursor = &mut self.state;
+        let skip = cursor.mode == ProbeMode::StopOnFirst && previous_hit == RowHit::Hit;
+        match &mut cursor.scan {
             Scan::Empty => CandidateStep::Exhausted,
             Scan::Postings { rows, index } => {
                 let Some(&row) = rows.get(usize::from(*index)) else {
                     return CandidateStep::Exhausted;
                 };
                 *index = (usize::from(*index) + 1).into();
-                self.current[0] = row;
-                CandidateStep::Tuple(&self.current[..1])
+                cursor.current[0] = row;
+                CandidateStep::Tuple(&cursor.current[..1])
             }
             Scan::Literal { rows, key } => {
                 let Some(row) = rows.next_literal(*key) else {
                     return CandidateStep::Exhausted;
                 };
-                self.current[0] = row;
-                CandidateStep::Tuple(&self.current[..1])
+                cursor.current[0] = row;
+                CandidateStep::Tuple(&cursor.current[..1])
             }
             Scan::Pair(join) => {
-                let Some(tuple) = join.next_pair(self.mode, previous_hit) else {
+                let Some(tuple) = join.next_pair(cursor.mode, previous_hit) else {
                     return CandidateStep::Exhausted;
                 };
-                self.current = tuple;
-                CandidateStep::Tuple(&self.current)
+                cursor.current = tuple;
+                CandidateStep::Tuple(&cursor.current)
             }
             Scan::All {
                 inputs,
