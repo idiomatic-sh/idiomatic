@@ -33,7 +33,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHasher};
-use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, DirectSlice, KeyReach, RowCount, RowNumber,
@@ -540,164 +540,11 @@ fn oriented_pairs(direction: PairDirection, pairs: &[CrossEquality]) -> Oriented
     OrientedKeyColumns { driver, partner }
 }
 
-/// Return a contiguous partner cursor when linear scanning beats building a postings index.
-fn linear_partner_cursor<C>(
-    partner_side: BandSide,
-    partner_col: ColumnNumber,
-    columns: &[Vec<C>],
-    partner_count: Count,
-    driver_est: Count,
-    phase: PairPhase,
-) -> Option<C>
-where
-    C: ColumnRead,
-{
-    let partner_len = usize::from(partner_count);
-    let driver_len = usize::from(driver_est);
-    if partner_len > SMALL_PARTNER_SCAN_LIMIT
-        && driver_len.saturating_mul(partner_len) > SMALL_PAIR_PRODUCT_LIMIT
-    {
-        return None;
-    }
-    let p_cols = side_cursors(columns, partner_side, &[partner_col])?;
-    let &partner_key = p_cols.first()?;
-    (phase == PairPhase::CrossFile
-        || matches!(partner_key.direct_slice(), DirectSlice::Contiguous(_)))
-    .then_some(*partner_key)
-}
-
-/// Build a `PartnerProbe::ScanPartner` choice when an asymmetric cross-file `EveryPiece` join
-/// should index the smaller driver side and stream-scan `partner` sequentially instead of building
-/// a whole-table `ColumnIndex` on `partner`.
-fn maybe_scan_partner<'a, C>(
-    input: &PartnerChoiceInput<'a, '_>,
-    columns: &'a [Vec<C>],
-    effective_partner_len: Count,
-    filtered: Option<Vec<RowNumber>>,
-    checks: Vec<FlatCheck<'a, C>>,
-) -> Option<ChosenPartner<'a, C>> {
-    let partner_len = usize::from(effective_partner_len);
-    if input.phase != PairPhase::CrossFile
-        || input.partner_reach != KeyReach::EveryPiece
-        || partner_len < ASYMMETRIC_SCAN_MIN_PARTNER
-        || usize::from(input.driver_est).saturating_mul(4) >= partner_len
-    {
-        return None;
-    }
-    let key_cols = if input.non_file_pairs.len() >= 2 {
-        oriented_pairs(input.direction, input.non_file_pairs)
-    } else {
-        OrientedKeyColumns {
-            driver: vec![input.driving_col],
-            partner: vec![input.partner_col],
-        }
-    };
-    let d_cols = side_cursors(columns, input.driver_side, &key_cols.driver)?;
-    let p_cols = side_cursors(columns, input.partner_side, &key_cols.partner)?;
-    let key_match = if d_cols.len() == 1 {
-        KeyMatchKind::ExactSingle
-    } else {
-        KeyMatchKind::HashedComposite
-    };
-    Some(ChosenPartner {
-        probe: PartnerProbe::ScanPartner {
-            driver_cols: d_cols,
-            partner_cols: p_cols,
-            filtered,
-        },
-        checks,
-        key_match,
-    })
-}
-
 /// Select `TableProbeMode` for `TableIndex`: route `FilePieces` populations through `matching`/`find`.
 const fn table_probe_mode(partner_reach: KeyReach) -> TableProbeMode {
     match partner_reach {
         KeyReach::FilePieces => TableProbeMode::MatchPieces,
         KeyReach::EveryPiece => TableProbeMode::BorrowRows,
-    }
-}
-
-/// Choose the partner lookup strategy when `p_rows` already prefiltered the partner table.
-fn choose_prefiltered_partner<'a, C>(
-    input: &PartnerChoiceInput<'a, '_>,
-    columns: &'a [Vec<C>],
-    p_rows: Vec<RowNumber>,
-    partner_rows: RowCount,
-) -> ChosenPartner<'a, C>
-where
-    C: ColumnRead,
-{
-    let partner_total = usize::from(partner_rows);
-    let p_len = p_rows.len();
-    if let Some(partner_key) = linear_partner_cursor(
-        input.partner_side,
-        input.partner_col,
-        columns,
-        Count::from(p_len),
-        input.driver_est,
-        input.phase,
-    ) {
-        return ChosenPartner {
-            probe: PartnerProbe::LinearScan {
-                partner_key,
-                partner_len: partner_rows,
-                filtered: Some(p_rows),
-            },
-            checks: Vec::new(),
-            key_match: KeyMatchKind::ExactSingle,
-        };
-    }
-    if p_len.saturating_mul(2) <= partner_total {
-        let key_cols = if input.non_file_pairs.len() >= 2 {
-            oriented_pairs(input.direction, input.non_file_pairs)
-        } else {
-            OrientedKeyColumns {
-                driver: vec![input.driving_col],
-                partner: vec![input.partner_col],
-            }
-        };
-        if let (Some(d_cols), Some(p_cols)) = (
-            side_cursors(columns, input.driver_side, &key_cols.driver),
-            side_cursors(columns, input.partner_side, &key_cols.partner),
-        ) {
-            let key_match = if d_cols.len() == 1 {
-                KeyMatchKind::ExactSingle
-            } else {
-                KeyMatchKind::HashedComposite
-            };
-            let index = build_local_index(p_rows.iter().map(|&row| {
-                hash_words(p_cols.iter().map(|column| column.at(row)), None)
-                    .map(|key| LocalEntry { key, row })
-            }));
-            return ChosenPartner {
-                probe: PartnerProbe::LocalIndex {
-                    driver_cols: d_cols,
-                    index,
-                },
-                checks: Vec::new(),
-                key_match,
-            };
-        }
-    }
-    if let Some(scan) = maybe_scan_partner(
-        input,
-        columns,
-        Count::from(p_len),
-        Some(p_rows.clone()),
-        Vec::new(),
-    ) {
-        return scan;
-    }
-    let bitmap = build_row_bitmap(Count::from(partner_total), &p_rows);
-    ChosenPartner {
-        probe: PartnerProbe::TableIndex {
-            partner_col: input.partner_col,
-            bitmap: Some(bitmap),
-            mode: table_probe_mode(input.partner_reach),
-        },
-        checks: Vec::new(),
-        key_match: KeyMatchKind::ExactSingle,
     }
 }
 
@@ -1346,6 +1193,159 @@ where
         }
         Ok(())
     }
+    /// Return a contiguous partner cursor when linear scanning beats building a postings index.
+    fn linear_partner_cursor(
+        &self,
+        partner_side: BandSide,
+        partner_col: ColumnNumber,
+        partner_count: Count,
+        driver_est: Count,
+        phase: PairPhase,
+    ) -> Option<S::Cursor<'cols>> {
+        let partner_len = usize::from(partner_count);
+        let driver_len = usize::from(driver_est);
+        if partner_len > SMALL_PARTNER_SCAN_LIMIT
+            && driver_len.saturating_mul(partner_len) > SMALL_PAIR_PRODUCT_LIMIT
+        {
+            return None;
+        }
+        let source = self
+            .read
+            .ctx
+            .columns
+            .get(usize::from(side_ordinal(partner_side)))?;
+        let offset = usize::try_from(u32::from(partner_col)).ok()?;
+        let partner_key = source.get(offset)?;
+        (phase == PairPhase::CrossFile
+            || matches!(partner_key.direct_slice(), DirectSlice::Contiguous(_)))
+        .then_some(*partner_key)
+    }
+
+    /// Build a `PartnerProbe::ScanPartner` choice when an asymmetric cross-file `EveryPiece` join
+    /// should index the smaller driver side and stream-scan `partner` sequentially instead of building
+    /// a whole-table `ColumnIndex` on `partner`.
+    fn maybe_scan_partner<'a>(
+        &self,
+        input: &PartnerChoiceInput<'a, '_>,
+        effective_partner_len: Count,
+        filtered: Option<Vec<RowNumber>>,
+        checks: Vec<FlatCheck<'a, S::Cursor<'cols>>>,
+    ) -> Option<ChosenPartner<'a, S::Cursor<'cols>>>
+    where
+        'scan: 'a,
+    {
+        let partner_len = usize::from(effective_partner_len);
+        if input.phase != PairPhase::CrossFile
+            || input.partner_reach != KeyReach::EveryPiece
+            || partner_len < ASYMMETRIC_SCAN_MIN_PARTNER
+            || usize::from(input.driver_est).saturating_mul(4) >= partner_len
+        {
+            return None;
+        }
+        let key_cols = if input.non_file_pairs.len() >= 2 {
+            oriented_pairs(input.direction, input.non_file_pairs)
+        } else {
+            OrientedKeyColumns {
+                driver: vec![input.driving_col],
+                partner: vec![input.partner_col],
+            }
+        };
+        let d_cols = side_cursors(self.read.ctx.columns, input.driver_side, &key_cols.driver)?;
+        let p_cols = side_cursors(self.read.ctx.columns, input.partner_side, &key_cols.partner)?;
+        let key_match = if d_cols.len() == 1 {
+            KeyMatchKind::ExactSingle
+        } else {
+            KeyMatchKind::HashedComposite
+        };
+        Some(ChosenPartner {
+            probe: PartnerProbe::ScanPartner {
+                driver_cols: d_cols,
+                partner_cols: p_cols,
+                filtered,
+            },
+            checks,
+            key_match,
+        })
+    }
+
+    /// Choose the partner lookup strategy when `p_rows` already prefiltered the partner table.
+    fn choose_prefiltered_partner<'a>(
+        &self,
+        input: &PartnerChoiceInput<'a, '_>,
+        p_rows: Vec<RowNumber>,
+        partner_rows: RowCount,
+    ) -> ChosenPartner<'a, S::Cursor<'cols>>
+    where
+        'scan: 'a,
+    {
+        let partner_total = usize::from(partner_rows);
+        let p_len = p_rows.len();
+        if let Some(partner_key) = self.linear_partner_cursor(
+            input.partner_side,
+            input.partner_col,
+            Count::from(p_len),
+            input.driver_est,
+            input.phase,
+        ) {
+            return ChosenPartner {
+                probe: PartnerProbe::LinearScan {
+                    partner_key,
+                    partner_len: partner_rows,
+                    filtered: Some(p_rows),
+                },
+                checks: Vec::new(),
+                key_match: KeyMatchKind::ExactSingle,
+            };
+        }
+        if p_len.saturating_mul(2) <= partner_total {
+            let key_cols = if input.non_file_pairs.len() >= 2 {
+                oriented_pairs(input.direction, input.non_file_pairs)
+            } else {
+                OrientedKeyColumns {
+                    driver: vec![input.driving_col],
+                    partner: vec![input.partner_col],
+                }
+            };
+            if let (Some(d_cols), Some(p_cols)) = (
+                side_cursors(self.read.ctx.columns, input.driver_side, &key_cols.driver),
+                side_cursors(self.read.ctx.columns, input.partner_side, &key_cols.partner),
+            ) {
+                let key_match = if d_cols.len() == 1 {
+                    KeyMatchKind::ExactSingle
+                } else {
+                    KeyMatchKind::HashedComposite
+                };
+                let index = build_local_index(p_rows.iter().map(|&row| {
+                    hash_words(p_cols.iter().map(|column| column.at(row)), None)
+                        .map(|key| LocalEntry { key, row })
+                }));
+                return ChosenPartner {
+                    probe: PartnerProbe::LocalIndex {
+                        driver_cols: d_cols,
+                        index,
+                    },
+                    checks: Vec::new(),
+                    key_match,
+                };
+            }
+        }
+        if let Some(scan) =
+            self.maybe_scan_partner(input, Count::from(p_len), Some(p_rows.clone()), Vec::new())
+        {
+            return scan;
+        }
+        let bitmap = build_row_bitmap(Count::from(partner_total), &p_rows);
+        ChosenPartner {
+            probe: PartnerProbe::TableIndex {
+                partner_col: input.partner_col,
+                bitmap: Some(bitmap),
+                mode: table_probe_mode(input.partner_reach),
+            },
+            checks: Vec::new(),
+            key_match: KeyMatchKind::ExactSingle,
+        }
+    }
+
     /// Select the partner lookup strategy (`LinearScan`, `LocalIndex`, `TableIndex` with bitmap, or plain `TableIndex`).
     fn choose_partner_probe<'a>(
         self,
@@ -1367,17 +1367,15 @@ where
                 partner_prefiltered: None,
                 ..input
             };
-            return Ok(Some(choose_prefiltered_partner(
+            return Ok(Some(self.choose_prefiltered_partner(
                 &meta,
-                columns,
                 p_rows,
                 partner_rows,
             )));
         }
-        if let Some(partner_key) = linear_partner_cursor(
+        if let Some(partner_key) = self.linear_partner_cursor(
             input.partner_side,
             input.partner_col,
-            columns,
             Count::from(partner_total),
             input.driver_est,
             input.phase,
@@ -1392,9 +1390,8 @@ where
                 key_match: KeyMatchKind::ExactSingle,
             }));
         }
-        if let Some(scan) = maybe_scan_partner(
+        if let Some(scan) = self.maybe_scan_partner(
             &input,
-            columns,
             Count::from(partner_total),
             None,
             self.read.compiler.compile_checks(input.partner_preds),
