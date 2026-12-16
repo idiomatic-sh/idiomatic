@@ -138,6 +138,15 @@ struct Ranking {
     step: Cell<CellWord>,
 }
 
+impl Default for Ranking {
+    fn default() -> Self {
+        Self {
+            rank: Cell::new(0_u64.into()),
+            step: Cell::new(2_u64.into()),
+        }
+    }
+}
+
 /// Sort one row using the comparison cache and write ordinal values back to original input order.
 #[derive(Clone, Copy)]
 struct Entry<'a> {
@@ -188,12 +197,9 @@ where
                     .take(cache_size)
                     .collect::<Vec<_>>();
                 let mut caches = cached_keys.chunks(comparisons.len().max(1));
-                let rankings = std::iter::repeat_with(|| Ranking {
-                    rank: Cell::new(0_u64.into()),
-                    step: Cell::new(2_u64.into()),
-                })
-                .take(length)
-                .collect::<Vec<_>>();
+                let rankings = std::iter::repeat_with(Ranking::default)
+                    .take(length)
+                    .collect::<Vec<_>>();
                 let mut partitions = Groups::<Vec<Entry<'_>>>::default();
                 for (row, ranking) in RowNumbers::try_from(source.rows())?.zip(&rankings) {
                     let ordinal = grouping.position(&mut partitions, &keys, row);

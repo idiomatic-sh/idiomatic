@@ -72,7 +72,8 @@ let prefix = move |kit: instrumentation::Off| {
     let pass = prefix_match::factory::new(kit, lookup);
     let walk = prefix_pattern_walk::factory::new(kit, pass.clone());
     let patterns = prefix_pattern_eval::factory::new(kit, pass.clone(), walk);
-    let tables = prefix_materialize::factory::new(kit, pass.clone(), patterns.clone());
+    let groups = ryo_operators::run::concepts::row_groups::factory::new(kit);
+    let tables = prefix_materialize::factory::new(kit, pass.clone(), patterns.clone(), groups);
     let unions = prefix_union::factory::new(kit, patterns.clone(), tables.clone());
     let scan = prefix_eval::factory::new(kit, pass, patterns.clone(), unions.clone());
     ryo_operators::prefix::factory::new(kit, scan, patterns, tables, unions)
