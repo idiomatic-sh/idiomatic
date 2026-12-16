@@ -118,23 +118,29 @@ fn check(service: &impl OrderedMatchKeysServicePort) {
         },
     };
     let duplicate = [entry(0, 2), entry(1, 2)];
-    let left = [entry(3, 1)];
-    let right = [entry(4, 1), entry(5, 3)];
+    let left = [entry(3, 1), entry(8, 2), entry(2, 4)];
+    let right = [entry(4, 1), entry(5, 3), entry(9, 4)];
     for (first, second) in [(&duplicate[..], &right[..]), (&left[..], &duplicate[..])] {
-        assert!(matches!(
-            service.merge_keys(first, second),
+        assert_eq!(
+            service
+                .merge_keys(first, second)
+                .map(Iterator::collect::<Vec<_>>),
             Err(OperatorFault::DuplicateOrder)
-        ));
+        );
     }
-    let pairs = service
-        .merge_keys(&left, &right)
-        .unwrap()
-        .collect::<Vec<_>>();
     assert_eq!(
-        pairs,
-        [OrderedMatchRows {
-            left: 3.into(),
-            right: 5.into()
-        }]
+        service
+            .merge_keys(&left, &right)
+            .map(Iterator::collect::<Vec<_>>),
+        Ok(vec![
+            OrderedMatchRows {
+                left: 3.into(),
+                right: 5.into()
+            },
+            OrderedMatchRows {
+                left: 8.into(),
+                right: 9.into()
+            }
+        ])
     );
 }

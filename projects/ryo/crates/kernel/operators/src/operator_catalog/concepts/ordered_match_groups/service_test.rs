@@ -10,6 +10,7 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, OrderedMatchRows,
 };
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
+use crate::operator_catalog::concepts::columns::service_test::ScanRecorder;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
@@ -60,11 +61,13 @@ fn equal_reserved_spellings_are_one_key_and_do_not_hide_a_duplicate() {
 #[test]
 fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
     let kit = Recorder::default();
-    let owner = super::factory::new(
-        kit.clone(),
+    check(&super::factory::new(
+        ScanRecorder {
+            scope: "groups",
+            events: kit.clone(),
+        },
         crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone()),
-    );
-    check(&owner);
+    ));
     let snapshot = kit.snapshot().expect("all grouping spans closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"];
     assert_eq!(point.calls, 1);
@@ -72,8 +75,9 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
 }
 
 fn check(
-    owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Kit = Recorder> + Sync),
+    owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Kit = ScanRecorder> + Sync),
 ) {
+    assert_eq!(owner.operation_observer().scope, "groups");
     let selected = owner.group_policy();
     let shape: Shape = ["major", "minor", "order", "id"]
         .map(|name| ShapeColumn {
@@ -147,6 +151,7 @@ fn check(
     );
     let snapshot = owner
         .operation_observer()
+        .events
         .snapshot()
         .expect("the selected observer closed");
     let spans = &snapshot.threads[&std::thread::current().id()].points;

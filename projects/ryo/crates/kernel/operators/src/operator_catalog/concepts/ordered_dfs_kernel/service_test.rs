@@ -3,25 +3,24 @@ use super::interface::OrderedDfsKernelServicePort;
 use super::schema::EdgeVisit;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
-use crate::operator_catalog::concepts::columns::service_test as pairs;
+use crate::operator_catalog::concepts::columns::service_test::{self as pairs, ScanRecorder};
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::test_tables::{TestTable, TestWriter};
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use instrumentation::{Instruments, Off};
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 
-fn check<'a, I>(
-    kernel: &mut impl OrderedDfsKernelServicePort<'a, Kit = I>,
-    expected: &I,
+fn check<'a>(
+    kernel: &mut impl OrderedDfsKernelServicePort<'a, Kit = ScanRecorder>,
+    expected: &ScanRecorder,
     roots: &Shape,
     edges: &Shape,
-) where
-    I: Instruments,
-{
+) {
+    assert_eq!(kernel.recorder().scope, "walk");
     assert!(std::ptr::eq(kernel.recorder(), expected));
     let args = OrderedDfsArguments {
         from: 0.into(),
@@ -51,7 +50,17 @@ fn reuses_the_open_pair_after_a_missing_root() {
     let edges = crate::test_dispatch::numeric_shape(4);
     let mut writer = TestWriter::new(&crate::test_dispatch::numeric_shape(5));
     let kit = Recorder::default();
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let worker = crate::operator_catalog::concepts::columns::factory::new(
+        ScanRecorder {
+            scope: "walk",
+            events: kit.clone(),
+        },
+        crate::operator_catalog::concepts::ordered_match_groups::factory::new(
+            Off,
+            crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
+        ),
+        crate::run::concepts::row_groups::factory::new(Off),
+    );
     let root_table = TestTable::from_rows(&roots, &[&[9]]);
     let edge_table = TestTable::from_rows(&edges, &[&[9, 8, 7, 1]]);
     let left = root_table.reader();

@@ -1,16 +1,47 @@
 //! Verify named positions and partition columns on deliberately reordered readers.
 use super::interface::WorklistColumnsServicePort;
+use super::schema::WorklistColumns;
 use crate::operator_catalog::collections::operators::worklist::item_test;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operator_catalog::concepts::columns::service_test as pairs;
-use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::test_dispatch;
 use crate::test_tables::{TestTable, TestWriter};
 use instrumentation::Off;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
-use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+
+/// First row of every bound column in declaration order.
+#[derive(Debug, PartialEq, Eq)]
+struct Projection {
+    root_key: u64,
+    edge_key: u64,
+    roots: [u64; 2],
+    edges: [u64; 5],
+    kinds: [CellKind; 2],
+}
+
+impl<R: TableColumnsServicePort, E: TableColumnsServicePort> From<&WorklistColumns<'_, R, E>>
+    for Projection
+{
+    fn from(fields: &WorklistColumns<'_, R, E>) -> Self {
+        let [root] = fields.root_keys.as_ref() else {
+            panic!("expected one root key")
+        };
+        let [edge] = fields.edge_keys.as_ref() else {
+            panic!("expected one edge key")
+        };
+        Self {
+            root_key: root.at(0.into()).into(),
+            edge_key: edge.at(0.into()).into(),
+            roots: fields.roots.map(|field| field.at(0.into()).into()),
+            edges: fields.edges.map(|field| field.at(0.into()).into()),
+            kinds: fields.kinds,
+        }
+    }
+}
 
 fn check<'scan>(
     service: &mut impl WorklistColumnsServicePort<'scan>,
@@ -21,20 +52,27 @@ fn check<'scan>(
     let root_keys = [2.into()];
     let edge_keys = [5.into()];
     let missing = Shape::from(Vec::new());
-    assert!(matches!(
-        service.bind_worklist(&args, roots, &missing, &root_keys, &edge_keys),
-        Err(OperatorFault::NoColumnNamed(_))
-    ));
-    let fields = service
-        .bind_worklist(&args, roots, edges, &root_keys, &edge_keys)
-        .expect("all bound");
-    assert_eq!(fields.root_keys.as_ref()[0].at(0.into()), 7.into());
-    assert_eq!(fields.edge_keys.as_ref()[0].at(0.into()), 8.into());
-    assert_eq!(fields.roots[0].at(0.into()), 10.into());
-    assert_eq!(fields.roots[1].at(0.into()), 3.into());
-    for (field, expected) in fields.edges.iter().zip([10_u64, 20, 3, 4, 1]) {
-        assert_eq!(field.at(0.into()), expected.into());
-    }
+    assert_eq!(
+        service
+            .bind_worklist(&args, roots, &missing, &root_keys, &edge_keys)
+            .map(|fields| Projection::from(&fields)),
+        Err(OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+            name: "source".to_owned().into(),
+            shape: missing,
+        })))
+    );
+    assert_eq!(
+        service
+            .bind_worklist(&args, roots, edges, &root_keys, &edge_keys)
+            .map(|fields| Projection::from(&fields)),
+        Ok(Projection {
+            root_key: 7,
+            edge_key: 8,
+            roots: [10, 3],
+            edges: [10, 20, 3, 4, 1],
+            kinds: [CellKind::Node, CellKind::Number]
+        })
+    );
     assert_eq!(
         service
             .pair()
@@ -49,7 +87,11 @@ fn check<'scan>(
 #[test]
 fn source_and_transition_columns_keep_their_declared_roles() {
     let number = CellKind::Number;
-    let roots = item_test::schema(&[("root", number), ("state", number), ("root_key", number)]);
+    let roots = item_test::schema(&[
+        ("root", CellKind::Node),
+        ("state", number),
+        ("root_key", number),
+    ]);
     let edges = item_test::schema(&[
         ("after", number),
         ("before", number),

@@ -11,19 +11,13 @@ use crate::test_dispatch;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_table::table::types::{KeyReach, RowHit};
+use ryo_table::table::types::{KeyReach, RowHit, RowNumber};
 
 fn check(scan: &mut impl CandidateCursorServicePort, hit: RowHit, expected: &[&[u32]]) {
     let mut previous = RowHit::Miss;
     for &row in expected {
-        let tuple = scan
-            .next_candidate(previous)
-            .unwrap()
-            .expect("candidate tuple");
-        assert_eq!(
-            tuple.iter().copied().map(u32::from).collect::<Vec<_>>(),
-            row
-        );
+        let ordinals = row.iter().copied().map(RowNumber::from).collect::<Vec<_>>();
+        assert_eq!(scan.next_candidate(previous), Ok(Some(ordinals.as_slice())));
         previous = hit;
     }
     assert_eq!(scan.next_candidate(previous), Ok(None));

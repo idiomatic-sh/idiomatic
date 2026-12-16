@@ -19,9 +19,9 @@ use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::AsOfArguments;
 use crate::test_tables::{TestCursor, TestTable, TestWriter};
-use instrumentation::Instruments as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName, RowHit, ShapeColumn};
@@ -32,6 +32,31 @@ use ryo_table::{
     stored_read::interface::StoredReadServicePort as StoredRead,
     table::types::{CellWord, Count, RowCount, RowNumber},
 };
+
+/// Distinguish the selected observer from the independent matcher and merger recorders.
+#[derive(Clone)]
+pub(crate) struct ScanRecorder {
+    /// Scope selected at worker construction.
+    pub(crate) scope: &'static str,
+    /// Real observations made by the worker.
+    pub(crate) events: Recorder,
+}
+
+impl Instruments for ScanRecorder {
+    type Start = <Recorder as Instruments>::Start;
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        self.events.enter(point)
+    }
+
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        self.events.outcome(point, outcome);
+    }
+
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+        self.events.leave(start, counts);
+    }
+}
 
 /// Open the selected worker's session for a test scan.
 pub(crate) fn open<'a, B, L, R, W, const N: usize>(
@@ -324,36 +349,59 @@ fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
     let left = TestTable::from_rows(&shape, &[&[13, 5], &[7, 11]]);
     let right = TestTable::from_rows(&shape, &[&[11, 7]]);
 
-    let source = left.reader();
-    let binding = super::factory::new(
-        Recorder::default(),
-        &matcher,
-        crate::run::concepts::row_groups::factory::new(Off),
-    );
-    for _ in 0_usize..2 {
-        let mut selected = TestWriter::new(&shape);
-        check(
-            &mut open(&binding, &source, &right.reader(), [], &mut selected),
+    let events = Recorder::default();
+    check(
+        &super::factory::new(
+            ScanRecorder {
+                scope: "membership",
+                events: events.clone(),
+            },
             &matcher,
-            binding.operation_observer(),
-        );
-        assert_eq!(selected.finish().rows_as_words(), [[7, 11]]);
-    }
+            crate::run::concepts::row_groups::factory::new(Off),
+        ),
+        &matcher,
+        &left,
+        &right,
+        &shape,
+    );
 
-    let snapshot = binding
-        .operation_observer()
-        .snapshot()
-        .expect("paired observer closed");
+    let snapshot = events.snapshot().expect("paired observer closed");
     assert_eq!(
         snapshot.threads[&std::thread::current().id()].points["columns.contract"].calls,
         2
     );
 }
 
-fn check<'a, 'm, M>(
-    columns: &mut impl ColumnsServicePort<'a, 0, Matcher = &'m M, Kit = Recorder>,
+fn check<'m, M>(
+    binding: &(
+         impl PairedBindingServicePort<Matcher = &'m M, PairKit = ScanRecorder>
+         + ObservationServicePort<Kit = ScanRecorder>
+     ),
     matcher: &'m M,
-    recorder: &Recorder,
+    left: &TestTable,
+    right: &TestTable,
+    shape: &Shape,
+) where
+    M: OrderedMatchGroupsServicePort + ObservationServicePort<Kit = Recorder>,
+{
+    assert_eq!(binding.operation_observer().scope, "membership");
+    let source = left.reader();
+    let lookup = right.reader();
+    for _ in 0_usize..2 {
+        let mut selected = TestWriter::new(shape);
+        check_columns(
+            &mut open(binding, &source, &lookup, [], &mut selected),
+            matcher,
+            binding.operation_observer(),
+        );
+        assert_eq!(selected.finish().rows_as_words(), [[7, 11]]);
+    }
+}
+
+fn check_columns<'a, 'm, M>(
+    columns: &mut impl ColumnsServicePort<'a, 0, Matcher = &'m M, Kit = ScanRecorder>,
+    matcher: &'m M,
+    recorder: &ScanRecorder,
 ) where
     'm: 'a,
     M: ObservationServicePort<Kit = Recorder>,
@@ -361,9 +409,10 @@ fn check<'a, 'm, M>(
     assert!(std::ptr::eq(*columns.matcher(), matcher));
     assert!(std::ptr::eq(columns.recorder(), recorder));
     assert!(!std::ptr::eq(
-        columns.recorder(),
+        &columns.recorder().events,
         matcher.operation_observer()
     ));
+    assert_eq!(columns.recorder().scope, "membership");
     let active = columns.active_pair();
     assert_eq!(active.left.column(0.into()).at(0.into()), 13.into());
     assert_eq!(active.right.column(0.into()).at(0.into()), 11.into());

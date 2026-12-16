@@ -192,10 +192,13 @@ fn check(service: &impl SelectExecutionServicePort) {
         Box::new(Scalar::And(Box::new(filter()), Box::new(file_eq))),
         Box::new(node_eq),
     );
-    assert!(matches!(
+    assert_eq!(
         service.plan_candidates(&condition, 2.into()),
-        Candidates::Pair { left, right } if left == 1.into() && right == 2.into()
-    ));
+        Candidates::Pair {
+            left: 1.into(),
+            right: 2.into()
+        }
+    );
 
     // Single-source multi-conjunct: non-leftmost Member and non-File Literal preferred over File.
     let single_file = Scalar::Compare(
@@ -213,30 +216,30 @@ fn check(service: &impl SelectExecutionServicePort) {
         Box::new(Scalar::And(Box::new(filter()), Box::new(single_file))),
         Box::new(single_member),
     );
-    assert!(matches!(
+    assert_eq!(
         service.plan_candidates(&single_cond, 1.into()),
-        Candidates::Member { column, keys }
-            if column == 1.into()
-                && keys.as_ref()
-                    == [
-                        LiteralWord(5),
-                        LiteralWord(9)
-                    ]
-    ));
+        Candidates::Member {
+            column: 1.into(),
+            keys: [LiteralWord(5), LiteralWord(9)].into()
+        }
+    );
 
-    assert!(matches!(
+    assert_eq!(
         service.plan_candidates(&single_cond, 3.into()),
         Candidates::All
-    ));
+    );
     let literal = Scalar::Compare(
         Comparator::Equal,
         Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Number)),
         Box::new(Scalar::Value(CellKind::Number, 9.into())),
     );
-    assert!(matches!(
+    assert_eq!(
         service.plan_candidates(&literal, 1.into()),
-        Candidates::Literal { column, key } if column == 0.into() && key == 9.into()
-    ));
+        Candidates::Literal {
+            column: 0.into(),
+            key: 9.into()
+        }
+    );
 }
 
 #[test]
