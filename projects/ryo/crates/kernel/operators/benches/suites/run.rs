@@ -1063,8 +1063,8 @@ impl<
         );
         for row in 0..rows {
             let symbol = column.at(row.into());
-            let word = u32::try_from(u64::from(symbol)).map_err(fixtures::err)?;
-            tables.own(&mut map, u64::from(row).into(), u64::from(word).into());
+            let run_id = u32::try_from(u64::from(symbol)).map_err(fixtures::err)?;
+            tables.own(&mut map, u64::from(row).into(), u64::from(run_id).into());
         }
         let mut worker = work.worker;
         worker.ended();
