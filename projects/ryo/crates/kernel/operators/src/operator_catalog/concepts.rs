@@ -10,7 +10,8 @@ pub mod ordered_match_groups;
 /// Merge ordered key streams on the worker.
 pub mod ordered_match_keys;
 pub mod ordered_pair;
-pub(crate) mod row_output;
+/// Row and column streams supplied to the selected output.
+pub mod row_write;
 pub(crate) mod select_execution;
 pub(crate) mod worklist_columns;
 pub(crate) mod worklist_execution;

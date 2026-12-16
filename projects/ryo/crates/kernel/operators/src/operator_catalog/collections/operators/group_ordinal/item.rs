@@ -3,13 +3,14 @@ use crate::kernels::concepts::group_ordinal_kernel::interface::GroupOrdinalKerne
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices, ExtendedFields,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupOrdinalArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
@@ -57,8 +58,9 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let whole = source.all_columns()?;
-                let key = source.cursors(&Vec::try_from(DeclaredFieldIndices(
+                let access = column_access::new(source);
+                let whole = access.all_columns()?;
+                let key = access.cursors(&Vec::try_from(DeclaredFieldIndices(
                     shape,
                     &arguments.keys,
                 ))?);
@@ -97,7 +99,7 @@ where
                     let suffix = u64::try_from(rank)
                         .map_err(|_overflow| OperatorFault::ShapeMismatch)?
                         .into();
-                    writer.append(&source.with_field(&whole, index, CellKind::Number, suffix));
+                    writer.project_row(access.with_field(&whole, index, CellKind::Number, suffix));
                 }
                 Ok(())
             },

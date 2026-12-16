@@ -2,9 +2,9 @@
 use super::super::interface::OperatorsItem;
 use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SelectedRecipe, SharedRows};
 use instrumentation::Instruments as _;
@@ -47,21 +47,10 @@ impl<Owner: ObservationServicePort> RowsKernelServicePort for Owner {
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 for row in rows {
-                    out.append_row(
-                        row.len().into(),
-                        |_| CellKind::Symbol,
-                        |column| {
-                            usize::try_from(u32::from(column)).map_or_else(
-                                |_| 0.into(),
-                                |index| {
-                                    row.get(index).map_or_else(
-                                        || 0.into(),
-                                        |id| u64::from(u32::from(*id)).into(),
-                                    )
-                                },
-                            )
-                        },
-                    );
+                    out.project_row(ProjectedRow {
+                        kinds: row.iter().map(|_| CellKind::Symbol),
+                        values: row.iter().map(|id| u64::from(u32::from(*id)).into()),
+                    });
                 }
             },
         );

@@ -2,7 +2,10 @@
 use super::interface::WritersServicePort;
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::column_access::factory as column_access;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
 use crate::run::concepts::worker_output::types::WrittenTable;
@@ -12,8 +15,7 @@ use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellWord, RowCount, RowNumber};
-use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table::types::{CellWord, RowCount};
 use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -120,26 +122,34 @@ impl<I: Instruments, S: Tables> RowWriteServicePort for WorkerOutputService<'_, 
     fn row(&mut self, cells: &[CellWord]) {
         TableWriteServicePort::row(self.projection(), cells);
     }
-
-    #[inline]
+    fn project_row(
+        &mut self,
+        row: ProjectedRow<
+            impl ExactSizeIterator<Item = ryo_table::table::types::CellKind>,
+            impl ExactSizeIterator<Item = CellWord>,
+        >,
+    ) {
+        RowWriteServicePort::project_row(self.projection(), row);
+    }
+    fn append(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        if usize::from(rows) == 0 && self.inner.is_none() {
+            return;
+        }
+        RowWriteServicePort::append(self.projection(), columns, rows);
+    }
     fn gather(
         &mut self,
-        from: &impl TableColumnsServicePort,
-        rows: &[RowNumber],
-        columns: &[ColumnNumber],
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
     ) {
-        if rows.is_empty() && self.inner.is_none() {
+        if usize::from(rows) == 0 && self.inner.is_none() {
             return;
         }
-        RowWriteServicePort::gather(self.projection(), from, rows, columns);
-    }
-
-    #[inline]
-    fn append(&mut self, from: &impl TableColumnsServicePort) {
-        if usize::from(from.rows()) == 0 && self.inner.is_none() {
-            return;
-        }
-        RowWriteServicePort::append(self.projection(), from);
+        RowWriteServicePort::gather(self.projection(), columns, rows);
     }
 }
 
@@ -233,7 +243,11 @@ impl<S: Tables> WriterStoreServicePort for S {
             .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
         let room = numbers.len().into();
         let mut writer = self.temporary_writer(state, WriterSlot::Source, shape, room)?;
-        RowWriteServicePort::gather(&mut writer, read, &state.numbers, &columns);
+        RowWriteServicePort::gather(
+            &mut writer,
+            column_access::new(read).gathered(&state.numbers, &columns),
+            state.numbers.len().into(),
+        );
         Ok(writer.finish())
     }
     fn gather_keys_ordered(
@@ -262,7 +276,11 @@ impl<S: Tables> WriterStoreServicePort for S {
             .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
         let room = numbers.len().into();
         let mut writer = self.temporary_writer(state, WriterSlot::Source, shape, room)?;
-        RowWriteServicePort::gather(&mut writer, read, &state.numbers, &columns);
+        RowWriteServicePort::gather(
+            &mut writer,
+            column_access::new(read).gathered(&state.numbers, &columns),
+            state.numbers.len().into(),
+        );
         Ok(writer.finish())
     }
     fn prepared_shape<'a>(

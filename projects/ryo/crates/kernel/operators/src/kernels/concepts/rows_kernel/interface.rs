@@ -1,5 +1,5 @@
 //! Write a bound table of symbol literals.
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use ryo_symbols::lookup::types::TextId;
 
 /// Write a bound table of symbol literals.

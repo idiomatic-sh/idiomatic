@@ -5,7 +5,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execution_policies::service_test;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName, RenderSyntaxArguments};
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;

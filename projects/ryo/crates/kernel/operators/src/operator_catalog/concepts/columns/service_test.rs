@@ -1,15 +1,12 @@
-//! Verify catalog column resolution and output shape helpers.
+//! The `columns` service's behavior through its contract.
+
 use super::interface::ColumnsServicePort;
 use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as _;
-use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
-use crate::kernels::concepts::partitions::schema::{GraphColumns, Partitions};
-use crate::kernels::concepts::partitions::schema::{PartitionProbe, PartitionRow};
 use crate::operands::types::{AsOfBound, OutputColumn, Side, StepInputs};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
-use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
 use crate::operator_catalog::concepts::columns::schema::{
     BorrowedIndex, DeclaredFieldIndex, DeclaredFieldIndices, ExtendedFields, NamedField,
     SelectedFields,
@@ -18,22 +15,21 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, SidedOutpu
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
-use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::AsOfArguments;
 use crate::test_tables::{TestCursor, TestTable, TestWriter};
 use instrumentation::Instruments as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, CellWord, ColumnName, RowHit, RowNumber, ShapeColumn};
+use ryo_table::table::types::{CellKind, ColumnName, RowHit, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 #[cfg(target_pointer_width = "64")]
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as StoredRead,
-    table::types::{Count, RowCount},
+    table::types::{CellWord, Count, RowCount, RowNumber},
 };
 
 #[test]
@@ -268,7 +264,7 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
 }
 
 #[test]
-fn bound_columns_reuse_readers_and_emit_partitioned_outputs() {
+fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
     let kit = Recorder::default();
     let groups = crate::operator_catalog::concepts::ordered_match_groups::factory::new(
         kit.clone(),
@@ -278,7 +274,7 @@ fn bound_columns_reuse_readers_and_emit_partitioned_outputs() {
     let left = TestTable::from_rows(&shape, &[&[13, 5], &[7, 11]]);
     let right = TestTable::from_rows(&shape, &[&[11, 7]]);
     let mut selected = TestWriter::new(&shape);
-    let mut output = TestWriter::new(&crate::test_dispatch::numeric_shape(3));
+
     let source = left.reader();
     check(
         &mut super::factory::new(
@@ -290,11 +286,9 @@ fn bound_columns_reuse_readers_and_emit_partitioned_outputs() {
             &mut selected,
         ),
         &groups,
-        &source,
-        &mut output,
     );
     assert_eq!(selected.finish().rows_as_words(), [[7, 11]]);
-    assert_eq!(output.finish().rows_as_words(), [[1, 2, 3], [11, 42, 47]]);
+
     let snapshot = kit.snapshot().expect("paired observer closed");
     assert_eq!(
         snapshot.threads[&std::thread::current().id()].points["columns.contract"].calls,
@@ -302,84 +296,16 @@ fn bound_columns_reuse_readers_and_emit_partitioned_outputs() {
     );
 }
 
-fn check<'a, M>(
-    columns: &mut impl ColumnsServicePort<'a, 0, Matcher = M>,
-    matcher: &'a M,
-    reader: &impl ColumnAccessServicePort,
-    output: &mut impl RowOutputServicePort,
-) {
+fn check<'a, M>(columns: &mut impl ColumnsServicePort<'a, 0, Matcher = M>, matcher: &'a M) {
     assert!(std::ptr::eq(columns.matcher(), matcher));
     let active = columns.active_pair();
     assert_eq!(active.left.column(0.into()).at(0.into()), 13.into());
     assert_eq!(active.right.column(0.into()).at(0.into()), 11.into());
-    let kit = columns.recorder();
+    let _span = columns.recorder().span("columns.contract".into());
     assert_eq!(
-        kit.measure("columns.contract".into(), || columns
-            .copy_matching(&[1.into(), 0.into()], RowHit::Hit)),
+        columns.copy_matching(&[1.into(), 0.into()], RowHit::Hit),
         Ok(())
     );
-    let mut opened = OpenedColumns::default();
-    let value = reader.open_column(&mut opened, 1.into());
-    assert_eq!(value.at(0.into()), 5.into());
-    let keys = reader.bind_columns(&mut opened, &[1.into()]);
-    assert_eq!(keys.as_ref()[0].at(1.into()), 11.into());
-    check_partitions(keys.as_ref());
-    assert_eq!(usize::from(opened.len), 1);
-    assert_eq!(
-        reader.require_spans([0.into()]),
-        Err(OperatorFault::ShapeMismatch)
-    );
-    assert_eq!(
-        reader.require_spans([0.into(), 2.into()]),
-        Err(OperatorFault::NoSuchColumn { index: 2.into() })
-    );
-    let ordinals = [ColumnNumber::from(1)];
-    let single = reader.cursors(&ordinals);
-    assert_eq!(single[0].at(1.into()), 11.into());
-    let counted = reader.with_count(0.into(), &ordinals, &single, Some(31.into()), 2.into());
-    check_words(&counted, &[5, 31, 2]);
-    let all = reader.all_columns().unwrap();
-    assert_eq!(all.len(), 2);
-    check_words(&reader.selected(&all, 1.into()), &[7, 11]);
-    check_words(
-        &reader.with_field(&all, 0.into(), CellKind::Number, 17.into()),
-        &[13, 5, 17],
-    );
-    check_words(
-        &reader.with_fields(
-            &all,
-            1.into(),
-            2.into(),
-            |_| CellKind::Number,
-            |i| {
-                if usize::from(i) == 0 {
-                    19.into()
-                } else {
-                    23.into()
-                }
-            },
-        ),
-        &[7, 11, 19, 23],
-    );
-    output.append_row(
-        3.into(),
-        |_| CellKind::Number,
-        |i| (u64::from(u32::from(i)) + 1).into(),
-    );
-    let graph = GraphColumns {
-        destination: value,
-        keys,
-        endpoints: [CellKind::Number; 2],
-    };
-    output.emit_partitioned(&graph, &[CellKind::Number], 1.into(), 42.into(), 47.into());
-}
-
-fn check_words(row: &impl TableColumnsServicePort, expected: &[u64]) {
-    assert_eq!(usize::from(row.rows()), 1);
-    assert_eq!(usize::from(row.width()), expected.len());
-    for (index, &word) in (0..=u32::MAX).zip(expected) {
-        assert_eq!(u64::from(row.column(index.into()).at(0.into())), word);
-    }
 }
 
 #[test]
@@ -450,27 +376,5 @@ fn check_resolution(first: &ShapeColumn, source: &Shape) {
     assert_eq!(
         Shape::from(ExtendedFields(source, [extra])),
         Shape::from(expected)
-    );
-}
-
-fn check_partitions(keys: &[impl ColumnReadServicePort]) {
-    let mut index = Partitions::default();
-    assert_eq!(
-        Option::<RowNumber>::from(PartitionProbe(&index, keys, &[5.into()])),
-        None
-    );
-    assert_eq!(PartitionRow(&mut index, keys, 1.into()).first(), 1.into());
-    assert_eq!(PartitionRow(&mut index, keys, 0.into()).first(), 0.into());
-    assert_eq!(
-        Option::<RowNumber>::from(PartitionProbe(&index, keys, &[5.into()])),
-        Some(0.into())
-    );
-    assert_eq!(
-        Option::<RowNumber>::from(PartitionProbe(&index, keys, &[11.into()])),
-        Some(1.into())
-    );
-    assert_eq!(
-        Option::<RowNumber>::from(PartitionProbe(&index, keys, &[99.into()])),
-        None
     );
 }

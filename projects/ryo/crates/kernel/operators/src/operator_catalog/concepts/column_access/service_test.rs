@@ -1,0 +1,184 @@
+//! The `column_access` service's behavior through its contract.
+
+use super::interface::ColumnAccessServicePort;
+use crate::kernels::concepts::columns::schema::OpenedColumns;
+use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::partitions::schema::{
+    GraphColumns, PartitionProbe, PartitionRow, Partitions,
+};
+use crate::operator_catalog::concepts::row_write::{
+    interface::RowWriteServicePort, schema::ProjectedRow,
+};
+use crate::operator_catalog::errors::OperatorFault;
+use crate::test_tables::{TestTable, TestWriter};
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+
+#[test]
+fn opens_and_projects_the_selected_reader() {
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let table = TestTable::from_rows(&shape, &[&[13, 5], &[7, 11]]);
+    let mut output = TestWriter::new(&crate::test_dispatch::numeric_shape(3));
+    check(&super::factory::new(&table.reader()), &mut output);
+    assert_eq!(output.finish().rows_as_words(), [[1, 2, 3], [11, 42, 47]]);
+}
+fn check(reader: &impl ColumnAccessServicePort, output: &mut impl RowWriteServicePort) {
+    assert_eq!(
+        reader
+            .batches()
+            .map(|column| column.map(u64::from).collect::<Vec<_>>())
+            .collect::<Vec<_>>(),
+        [[13, 7], [5, 11]]
+    );
+    assert_eq!(
+        reader
+            .gathered(&[1.into(), 0.into()], &[1.into(), 0.into(), 1.into()])
+            .map(|column| column.map(u64::from).collect::<Vec<_>>())
+            .collect::<Vec<_>>(),
+        [[11, 5], [7, 13], [11, 5]]
+    );
+    let mut opened = OpenedColumns::default();
+    let value = reader.open_column(&mut opened, 1.into());
+    assert_eq!(value.at(0.into()), 5.into());
+    let keys = reader.bind_columns(&mut opened, &[1.into()]);
+    assert_eq!(keys.as_ref()[0].at(1.into()), 11.into());
+    check_partitions(keys.as_ref());
+    assert_eq!(usize::from(opened.len), 1);
+    assert_eq!(
+        reader.require_spans([0.into()]),
+        Err(OperatorFault::ShapeMismatch)
+    );
+    assert_eq!(
+        reader.require_spans([0.into(), 2.into()]),
+        Err(OperatorFault::NoSuchColumn { index: 2.into() })
+    );
+    let ordinals = [ColumnNumber::from(1)];
+    let single = reader.cursors(&ordinals);
+    assert_eq!(single[0].at(1.into()), 11.into());
+    let counted = reader.with_count(0.into(), &ordinals, &single, Some(31.into()), 2.into());
+    check_words(counted, &[5, 31, 2]);
+    let all = reader.all_columns().unwrap();
+    assert_eq!(all.len(), 2);
+    check_words(reader.selected(&all, 1.into()), &[7, 11]);
+    check_words(
+        reader.with_field(&all, 0.into(), CellKind::Number, 17.into()),
+        &[13, 5, 17],
+    );
+    check_words(
+        reader.with_fields(
+            &all,
+            1.into(),
+            ProjectedRow {
+                kinds: [CellKind::Number; 2].into_iter(),
+                values: [19.into(), 23.into()].into_iter(),
+            },
+        ),
+        &[7, 11, 19, 23],
+    );
+    output.project_row(ProjectedRow {
+        kinds: [CellKind::Number; 3].into_iter(),
+        values: [1.into(), 2.into(), 3.into()].into_iter(),
+    });
+    let graph = GraphColumns {
+        destination: value,
+        keys,
+        endpoints: [CellKind::Number; 2],
+    };
+    output.emit_partitioned(&graph, &[CellKind::Number], 1.into(), 42.into(), 47.into());
+}
+
+fn check_words(
+    row: ProjectedRow<
+        impl ExactSizeIterator<Item = CellKind>,
+        impl ExactSizeIterator<Item = CellWord>,
+    >,
+    expected: &[u64],
+) {
+    assert_eq!(row.values.len(), expected.len());
+    assert_eq!(
+        row.kinds.collect::<Vec<_>>(),
+        vec![CellKind::Number; expected.len()]
+    );
+    assert_eq!(row.values.map(u64::from).collect::<Vec<_>>(), expected);
+}
+
+fn check_partitions(keys: &[impl ColumnReadServicePort]) {
+    let mut index = Partitions::default();
+    assert_eq!(
+        Option::<RowNumber>::from(PartitionProbe(&index, keys, &[5.into()])),
+        None
+    );
+    assert_eq!(PartitionRow(&mut index, keys, 1.into()).first(), 1.into());
+    assert_eq!(PartitionRow(&mut index, keys, 0.into()).first(), 0.into());
+    assert_eq!(
+        Option::<RowNumber>::from(PartitionProbe(&index, keys, &[5.into()])),
+        Some(0.into())
+    );
+    assert_eq!(
+        Option::<RowNumber>::from(PartitionProbe(&index, keys, &[11.into()])),
+        Some(1.into())
+    );
+    assert_eq!(
+        Option::<RowNumber>::from(PartitionProbe(&index, keys, &[99.into()])),
+        None
+    );
+}
+
+/// Expose a two-column reader in reverse order, observing actual cursor opens.
+struct ReversedPair<T> {
+    source: T,
+    opened: std::cell::Cell<usize>,
+}
+
+impl<T: TableColumnsServicePort> StoredReadServicePort for ReversedPair<T> {
+    fn width(&self) -> Count {
+        self.source.width()
+    }
+    fn rows(&self) -> RowCount {
+        self.source.rows()
+    }
+    fn kind(&self, column: ColumnNumber) -> CellKind {
+        self.source.kind((1 - u32::from(column)).into())
+    }
+    fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
+        self.column(column).at(row)
+    }
+}
+
+impl<T: TableColumnsServicePort> TableColumnsServicePort for ReversedPair<T> {
+    type Cursor<'a>
+        = T::Cursor<'a>
+    where
+        Self: 'a;
+    fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
+        self.opened.set(self.opened.get() + 1);
+        self.source.column((1 - u32::from(column)).into())
+    }
+}
+
+#[test]
+fn selected_reader_controls_cell_order_and_opens_only_consumed_columns() {
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let table = TestTable::from_rows(&shape, &[&[13, 5], &[7, 11]]);
+    let reader = ReversedPair {
+        source: table.reader(),
+        opened: std::cell::Cell::default(),
+    };
+    let access = super::factory::new(&reader);
+    let mut columns = access.batches();
+    assert_eq!(reader.opened.get(), 0);
+    assert_eq!(
+        columns.next().unwrap().map(u64::from).collect::<Vec<_>>(),
+        [5, 11]
+    );
+    assert_eq!(reader.opened.get(), 1);
+    let mut output = TestWriter::new(&crate::test_dispatch::numeric_shape(1));
+    let first = access.cursors(&[0.into()]);
+    output.project_row(access.selected(&first, 1.into()));
+    assert_eq!(output.finish().rows_as_words(), [[11]]);
+    assert_eq!(reader.opened.get(), 2);
+}

@@ -4,7 +4,8 @@ use crate::operator_catalog::collections::operators::worklist::types::WorklistRo
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
-use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::concepts::worklist_columns::interface::WorklistColumnsServicePort;
 use crate::operator_catalog::concepts::worklist_columns::schema::WorklistColumns;
 use crate::operator_catalog::concepts::worklist_lattice::interface::WorklistLatticeServicePort;
@@ -269,11 +270,17 @@ where
                                 let reached_word = lattice.state_word(reached)?;
                                 let suffix =
                                     [origin, from, to, rank.at(edge), active, reached_word];
-                                output.append_row(
-                                    (fields.root_keys.as_ref().len() + suffix.len()).into(),
-                                    |column| fields.kind(&scratch.root_kinds, column),
-                                    |column| fields.value(first, &suffix, column),
-                                );
+                                let columns = (0..fields.root_keys.as_ref().len() + suffix.len())
+                                    .map(|i| {
+                                        ColumnNumber::from(u32::try_from(i).unwrap_or(u32::MAX))
+                                    });
+                                output.project_row(ProjectedRow {
+                                    kinds: columns
+                                        .clone()
+                                        .map(|column| fields.kind(&scratch.root_kinds, column)),
+                                    values: columns
+                                        .map(|column| fields.value(first, &suffix, column)),
+                                });
                             }
                         }
                     }

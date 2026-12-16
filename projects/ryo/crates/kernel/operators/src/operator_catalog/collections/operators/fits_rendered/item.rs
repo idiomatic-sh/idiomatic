@@ -3,13 +3,14 @@ use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::FitsRenderedArguments;
 use instrumentation::Instruments as _;
@@ -108,8 +109,9 @@ where
                 if arguments.literals.len() != arguments.texts.len().saturating_add(1) {
                     return Err(OperatorFault::ShapeMismatch);
                 }
-                let output_columns = input.all_columns()?;
-                let texts = input.cursors(&Vec::try_from(DeclaredFieldIndices(
+                let access = column_access::new(input);
+                let output_columns = access.all_columns()?;
+                let texts = access.cursors(&Vec::try_from(DeclaredFieldIndices(
                     shape,
                     &arguments.texts,
                 ))?);
@@ -163,7 +165,7 @@ where
                         LineWidth(tab),
                     )? == LineFit::Within
                     {
-                        writer.append(&input.selected(&output_columns, at));
+                        writer.project_row(access.selected(&output_columns, at));
                     }
                 }
                 Ok(())

@@ -2,7 +2,7 @@
 use crate::kernels::concepts::axis::interface::AxisServicePort;
 use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;

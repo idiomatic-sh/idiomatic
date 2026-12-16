@@ -3,13 +3,14 @@ use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelService
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{FileDomain, SortDirection, StepInputs};
+use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupOrderArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
@@ -85,7 +86,7 @@ where
         } else {
             non_file.as_slice()
         };
-        let keys = source.cursors(hash_ords);
+        let keys = column_access::new(source).cursors(hash_ords);
         let columns = (0..usize::from(source.width()))
             .map(|n| {
                 u32::try_from(n)
@@ -117,7 +118,10 @@ where
                 selected.push(number);
             }
         }
-        writer.gather(source, &selected, &columns);
+        writer.gather(
+            column_access::new(source).gathered(&selected, &columns),
+            selected.len().into(),
+        );
         Ok(())
     }
 }

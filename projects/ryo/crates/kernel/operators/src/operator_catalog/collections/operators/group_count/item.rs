@@ -3,13 +3,14 @@ use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelSer
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{CountedRows, FileDomain, StepInputs};
+use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices, SelectedFields,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupCountArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
@@ -59,7 +60,7 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let columns = Vec::try_from(DeclaredFieldIndices(shape, &arguments.keys))?;
-                let keys = source.cursors(&columns);
+                let keys = column_access::new(source).cursors(&columns);
                 let shape_cols = shape.as_ref();
                 let non_file_columns: Vec<ColumnNumber> =
                     if file_domain == FileDomain::SingleFileClean && columns.len() >= 2 {
@@ -79,7 +80,7 @@ where
                     if non_file_columns.is_empty() || non_file_columns.len() == columns.len() {
                         keys.clone()
                     } else {
-                        source.cursors(&non_file_columns)
+                        column_access::new(source).cursors(&non_file_columns)
                     };
                 let distinct = match &arguments.distinct {
                     CountedRows::Every => None,
@@ -112,7 +113,13 @@ where
                     value: count,
                 } in groups
                 {
-                    writer.append(&source.with_count(first, &columns, &keys, None, count.into()));
+                    writer.project_row(column_access::new(source).with_count(
+                        first,
+                        &columns,
+                        &keys,
+                        None,
+                        count.into(),
+                    ));
                 }
                 Ok(())
             },

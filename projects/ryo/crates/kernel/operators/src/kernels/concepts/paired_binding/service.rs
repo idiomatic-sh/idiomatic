@@ -1,13 +1,11 @@
 //! Bind the selected matcher and the borrowed input and output streams before dispatch.
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnsServicePort, RowWriteServicePort,
-};
+use super::interface::PairedBindingServicePort;
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
-
-use super::interface::PairedBindingServicePort;
 
 /// Matcher shared by paired operations with independently typed readers.
 #[derive(Clone)]

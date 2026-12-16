@@ -4,7 +4,8 @@ use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::traversal::service as traversal;
 use crate::kernels::schema::Destinations as KernelsDestinations;
-use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};
 use rustc_hash::FxHasher;
 use ryo_table::table::schema::Shape;
@@ -177,11 +178,10 @@ fn zero_width_projected_results_retain_their_row_count() {
     let shape = Shape::from(Vec::new());
     let mut writer = TestWriter::new(&shape);
     for _ in 0_i32..3_i32 {
-        writer.append_row(
-            0.into(),
-            |_| panic!("zero-width row has no kinds"),
-            |_| panic!("zero-width row has no cells"),
-        );
+        writer.project_row(ProjectedRow {
+            kinds: std::iter::empty::<()>().map(|()| panic!("zero-width row has no kinds")),
+            values: std::iter::empty::<()>().map(|()| panic!("zero-width row has no cells")),
+        });
     }
     assert_eq!(
         writer.finish().rows_as_words(),

@@ -3,7 +3,7 @@ use super::types::UnaryScratch;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 
 /// The configured worker determines how a scan is constructed over live resources.

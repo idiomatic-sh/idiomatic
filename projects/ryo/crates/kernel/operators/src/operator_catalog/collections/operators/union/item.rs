@@ -3,10 +3,12 @@ use super::types::{UnionColumns, UnionSource};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::column_access::factory as column_access;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::UnionArguments;
 use crate::steps::types::SourceOrdinal;
@@ -49,7 +51,7 @@ where
     S: WorkerTablesServicePort,
 {
     let Some(order) = columns else {
-        RowWriteServicePort::append(writer, source);
+        RowWriteServicePort::append(writer, column_access::new(source).batches(), source.rows());
         return Ok(());
     };
     let aligned = order
@@ -59,12 +61,16 @@ where
         .all(|(index, column)| usize::try_from(u32::from(column)) == Ok(index))
         && usize::from(source.width()) == order.len();
     if aligned {
-        RowWriteServicePort::append(writer, source);
+        RowWriteServicePort::append(writer, column_access::new(source).batches(), source.rows());
     } else {
         let rows = RowNumbers::try_from(source.rows())?;
         numbers.clear();
         numbers.extend(rows);
-        RowWriteServicePort::gather(writer, source, numbers, order);
+        RowWriteServicePort::gather(
+            writer,
+            column_access::new(source).gathered(numbers, order),
+            numbers.len().into(),
+        );
     }
     Ok(())
 }

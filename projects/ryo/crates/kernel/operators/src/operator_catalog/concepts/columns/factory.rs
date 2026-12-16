@@ -1,8 +1,9 @@
-//! Bind the selected matcher and the borrowed input and output streams before dispatch.
-use super::interface::{ColumnsServicePort, RowWriteServicePort};
+//! Bind caller-selected dependencies behind the component contract.
+use super::interface::ColumnsServicePort;
 use super::service::ColumnsService;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 

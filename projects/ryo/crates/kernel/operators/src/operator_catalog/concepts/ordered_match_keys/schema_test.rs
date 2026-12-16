@@ -4,6 +4,7 @@ use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePor
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
+use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::SidedOutput;
@@ -51,7 +52,7 @@ fn borrowing_keys_preserves_the_historical_hash_for_each_width_and_order() {
         assert_eq!(
             hasher.hash_one(&historical),
             hasher.hash_one(Key {
-                columns: &reader.cursors(&columns),
+                columns: &column_access::new(&reader).cursors(&columns),
                 row: 0.into()
             })
         );

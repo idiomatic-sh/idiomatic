@@ -15,9 +15,11 @@ use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch,
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort as _;
 use crate::kernels::types::PreparedStep;
 use crate::operands::types::FileDomain;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::column_access::factory as column_access;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service as catalog;
 use crate::operator_catalog::types::{
@@ -394,7 +396,8 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                             run.buffers
                                 .store
                                 .write_prefix(prepared, source.width(), source.rows());
-                        RowWriteServicePort::append(&mut writer, source);
+                        let access = column_access::new(source);
+                        RowWriteServicePort::append(&mut writer, access.batches(), source.rows());
                         writer
                     } else {
                         run.buffers.store.writer(state, run.node, source.rows())?

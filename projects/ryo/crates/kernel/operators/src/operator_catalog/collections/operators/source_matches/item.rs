@@ -5,11 +5,13 @@ use crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKer
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::OptionalColumn::{Unwritten, Written};
 use crate::operands::types::{OptionalColumn, StepInputs};
+use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SourceMatchesArguments;
 use instrumentation::Instruments as _;
@@ -94,7 +96,8 @@ where
                     ),
                     Unwritten => None,
                 };
-                let output_columns = source.all_columns()?;
+                let access = column_access::new(source);
+                let output_columns = access.all_columns()?;
                 let mut generated = Vec::new();
                 append_outputs(arguments, |_, kind| generated.push(kind))?;
                 let mut row = vec![CellWord::default(); generated.len()];
@@ -145,18 +148,14 @@ where
                         },
                         io.resources,
                         |matched| {
-                            io.writer.append(&source.with_fields(
+                            io.writer.project_row(access.with_fields(
                                 &output_columns,
                                 at,
-                                generated.len().into(),
-                                |index| {
-                                    generated
-                                        .get(usize::from(index))
-                                        .copied()
-                                        .unwrap_or(CellKind::Number)
-                                },
-                                |index| {
-                                    matched.get(usize::from(index)).copied().unwrap_or_default()
+                                ProjectedRow {
+                                    kinds: generated.iter().copied(),
+                                    values: (0..generated.len()).map(|index| {
+                                        matched.get(index).copied().unwrap_or_default()
+                                    }),
                                 },
                             ));
                             Ok(())

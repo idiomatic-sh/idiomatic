@@ -1,7 +1,9 @@
 //! Observe the actual worker's early exits and request/file frame boundaries.
 use crate::compare::types::FunctionItems;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::column_access::factory as column_access;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
@@ -34,6 +36,7 @@ use ryo_table::table::types::{
     AnswerLocation, CellKind, CellWord, Count, PackedColumn, PopulationEquality, ShapeColumn,
     WordRenumbering,
 };
+
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
@@ -431,7 +434,11 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let mut prefix = buffers
         .store
         .write_prefix(&two, reader.width(), reader.rows());
-    RowWriteServicePort::append(&mut prefix, &reader);
+    RowWriteServicePort::append(
+        &mut prefix,
+        column_access::new(&reader).batches(),
+        reader.rows(),
+    );
     TableWrite::column(&mut prefix, vec![11.into(), 13.into()]);
     let extended = TableWrite::finish(prefix);
     assert_eq!(extended.rows_as_words(), [vec![31, 11], vec![47, 13]]);

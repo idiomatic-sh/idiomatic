@@ -1,6 +1,6 @@
 //! The operation surface after construction.
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryStep};
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::RenderSyntaxArguments;
 use ryo_table::table::schema::Shape;

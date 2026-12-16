@@ -1,7 +1,8 @@
 //! Read complete digest/count rows in encounter order through a hosted source.
 use crate::cases::Recipe;
+use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::test_tables::{TestCursor, TestTable, TestWriter};
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::GroupDigestArguments,
@@ -258,9 +259,9 @@ pub(crate) fn check_digest_order(source_path: &str) {
     let mut writer = TestWriter::new(&test_dispatch::numeric_shape(2));
     let source = TestTable::from_rows(&test_dispatch::numeric_shape(0), &[&[]]);
     let keys: &[TestCursor<'_>] = &[];
-    RowWriteServicePort::append(
+    RowWriteServicePort::project_row(
         &mut writer,
-        &source.reader().with_count(
+        column_access::new(&source.reader()).with_count(
             0.into(),
             &[],
             keys,

@@ -1,8 +1,7 @@
 //! Lend paired columns to the current kernel.
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnsServicePort, RowWriteServicePort,
-};
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 /// Select the column operations once per step, including its statically sized auxiliary readers.

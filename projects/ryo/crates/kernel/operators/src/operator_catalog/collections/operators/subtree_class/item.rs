@@ -1,14 +1,14 @@
 //! Catalog and execution behavior for the subtree-class operator.
 use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnsServicePort, PairIo, RowWriteServicePort,
-};
+use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
 use crate::operator_catalog::concepts::columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices, ExtendedFields,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SubtreeClassArguments;
 use hashbrown::HashTable;
@@ -272,22 +272,19 @@ where
                     edges_shape,
                     &arguments.child,
                 ))?);
-                let steps = edges.cursors(&Vec::try_from(DeclaredFieldIndices(
-                    edges_shape,
-                    &arguments.step,
-                ))?);
+                let steps = column_access::new(edges).cursors(&Vec::try_from(
+                    DeclaredFieldIndices(edges_shape, &arguments.step),
+                )?);
                 let node_id =
                     ColumnNumber::try_from(DeclaredFieldIndex(nodes_shape, &arguments.id))?;
-                let node_labels = nodes.cursors(&Vec::try_from(DeclaredFieldIndices(
-                    nodes_shape,
-                    &arguments.label,
-                ))?);
+                let node_labels = column_access::new(nodes).cursors(&Vec::try_from(
+                    DeclaredFieldIndices(nodes_shape, &arguments.label),
+                )?);
                 let leaf_id =
                     ColumnNumber::try_from(DeclaredFieldIndex(leaves_shape, &arguments.id))?;
-                let leaf_labels = leaves.cursors(&Vec::try_from(DeclaredFieldIndices(
-                    leaves_shape,
-                    &arguments.leaf_label,
-                ))?);
+                let leaf_labels = column_access::new(leaves).cursors(&Vec::try_from(
+                    DeclaredFieldIndices(leaves_shape, &arguments.leaf_label),
+                )?);
                 let mut frontier = Vec::new();
                 for at in RowNumbers::try_from(input.rows())? {
                     frontier.push(NodeId::from(u64::from(id.at(at))));
@@ -337,12 +334,13 @@ where
                     child,
                 };
                 let classes = classify(&order, &members, &fields)?;
-                let output_columns = input.all_columns()?;
+                let access = column_access::new(input);
+                let output_columns = access.all_columns()?;
                 for at in RowNumbers::try_from(input.rows())? {
                     if let Some(Some(class)) = classes.get(&NodeId::from(u64::from(id.at(at)))) {
-                        RowWriteServicePort::append(
+                        RowWriteServicePort::project_row(
                             out,
-                            &input.with_field(&output_columns, at, CellKind::Number, *class),
+                            access.with_field(&output_columns, at, CellKind::Number, *class),
                         );
                     }
                 }

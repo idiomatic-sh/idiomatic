@@ -2,6 +2,7 @@
 use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, ExtendedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
@@ -75,7 +76,7 @@ pub(super) fn write(
     column: ColumnNumber,
     writer: &mut impl TableWriteServicePort,
 ) -> Result<(), OperatorFault> {
-    input.require_spans([column])?;
+    column_access::new(input).require_spans([column])?;
     let span = input.column(column);
     let width = usize::from(input.rows());
     let mut starts = Vec::with_capacity(width);

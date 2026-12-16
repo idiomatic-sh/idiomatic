@@ -1,38 +1,45 @@
 //! Verify single-row table and cursor trait adapters.
 use super::interface::ColumnsServicePort as _;
-use super::schema::{OpenedColumns, Pick, Row};
+use super::schema::{OpenedColumns, Pick};
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::Input;
+use crate::operator_catalog::concepts::row_write::{
+    interface::RowWriteServicePort as _, schema::ProjectedRow,
+};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_tables::{TestTable, TestWriter};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
-use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 #[test]
-fn exposes_single_row_cells_and_column_cursors() {
-    let row = Row {
-        width: 2.into(),
-        kind: |col| {
-            if u32::from(col) == 0 {
-                CellKind::Node
-            } else {
-                CellKind::Number
-            }
-        },
-        value: |col| CellWord::from(u64::from(u32::from(col)) + 10),
+fn projects_kinds_and_cells_into_a_single_stored_row() {
+    let row = ProjectedRow {
+        kinds: [CellKind::Node, CellKind::Number].into_iter(),
+        values: [CellWord::from(10), CellWord::from(11)].into_iter(),
     };
-    assert_eq!(usize::from(row.width()), 2);
-    assert_eq!(usize::from(row.rows()), 1);
-    assert_eq!(row.kind(0.into()), CellKind::Node);
-    assert_eq!(row.kind(1.into()), CellKind::Number);
-    assert_eq!(u64::from(row.cell(0.into(), 0.into())), 10);
-    assert_eq!(u64::from(row.column(1.into()).at(0.into())), 11);
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: "id".to_owned().into(),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: "ordinal".to_owned().into(),
+            kind: CellKind::Number,
+        },
+    ]);
+    assert_eq!(
+        row.kinds.clone().collect::<Vec<_>>(),
+        [CellKind::Node, CellKind::Number]
+    );
+    let mut writer = TestWriter::new(&shape);
+    writer.project_row(row);
+    let result = writer.finish();
+    assert_eq!(result.rows_as_words(), [[10, 11]]);
 }
 
 #[test]

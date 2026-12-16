@@ -62,30 +62,6 @@ impl<C> AsRef<[C]> for BoundCursors<C> {
     }
 }
 
-/// Short-lived view for one result. A zero-width view still has one row.
-pub(crate) struct Row<K, V> {
-    /// Number of columns in the result.
-    pub width: Count,
-    /// Logical kind at each output ordinal.
-    pub kind: K,
-    /// Value at each output ordinal.
-    pub value: V,
-}
-
-/// A single-row column cursor.
-pub(crate) struct Single<'a, V> {
-    /// Read the original row only when the consumer asks for its value.
-    pub read: &'a V,
-    /// Projected source column.
-    pub column: ColumnNumber,
-}
-impl<V> Copy for Single<'_, V> {}
-impl<V> Clone for Single<'_, V> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
 /// A resolved output column uses the reader for its side.
 pub(crate) enum Pick<Cursor> {
     /// A column of the left source.

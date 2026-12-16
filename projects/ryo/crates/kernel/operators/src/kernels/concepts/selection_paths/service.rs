@@ -7,28 +7,27 @@ use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairContext, PairPhase};
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::band_paths::factory as band_paths;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
-use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
-use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
-use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
-
 use crate::kernels::concepts::flat_eval::factory as flat_compiler;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
 use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
 use crate::kernels::concepts::flat_eval::service as flat_eval;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::schema::SelectScratch;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort as _;
 use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort as _;
-use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
-
+use crate::operator_catalog::concepts::column_access::factory as column_access;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use instrumentation::Instruments;
 use ryo_table::table::schema::ColumnNumber;
@@ -226,7 +225,7 @@ where
             (&mut *self.resources, &mut *self.writer, &mut self.scratch);
         let columns = inputs
             .iter()
-            .map(ColumnAccessServicePort::all_columns)
+            .map(|input| column_access::new(input).all_columns())
             .collect::<Result<Vec<_>, _>>()?;
         let width = select.values.len();
         let mut projections = None;
@@ -343,7 +342,7 @@ where
                     (&mut *self.resources, &mut *self.writer, &mut self.scratch);
                 let columns = inputs
                     .iter()
-                    .map(ColumnAccessServicePort::all_columns)
+                    .map(|input| column_access::new(input).all_columns())
                     .collect::<Result<Vec<_>, _>>()?;
                 let width = select.values.len();
                 let mut projections = None;
@@ -412,7 +411,7 @@ where
 
         let columns = inputs
             .iter()
-            .map(ColumnAccessServicePort::all_columns)
+            .map(|input| column_access::new(input).all_columns())
             .collect::<Result<Vec<_>, _>>()?;
         let unique = self.unique_columns_for_select(select, spec.phase)?;
         let (resources, writer, scratch) =

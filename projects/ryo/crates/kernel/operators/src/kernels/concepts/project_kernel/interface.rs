@@ -1,5 +1,5 @@
 //! Project an opened table from a prefix scan or an ordinary kernel.
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use ryo_table::table::schema::ColumnNumber;

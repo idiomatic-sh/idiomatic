@@ -11,7 +11,7 @@ use ryo_operators as op;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort as _;
-use ryo_operators::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
+use ryo_operators::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use ryo_operators::run::concepts::worker_output::types::WrittenTable;
@@ -35,11 +35,13 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount};
 use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{AnswerLocation, CellKind, PackedColumn, ShapeColumn};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
@@ -1222,7 +1224,17 @@ impl<
                 let room = state.source.rows();
                 let mut rows =
                     W::Writer::from((&state.policy, &mut state.store, &state.layout, room));
-                rows.append(&state.source.reader());
+                {
+                    let source = &state.source.reader();
+                    let count = source.rows();
+                    let batches = (0..usize::from(source.width())).map(|index| {
+                        let cursor = source.column(u32::try_from(index).unwrap_or(u32::MAX).into());
+                        (0..=u32::MAX)
+                            .take(usize::from(count))
+                            .map(move |row| cursor.at(row.into()))
+                    });
+                    rows.append(batches, count);
+                }
                 let written = rows.finish_lazy(Ok(()))?;
                 let mut batch =
                     W::Writer::from((&state.policy, &mut state.store, &state.layout, room));

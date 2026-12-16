@@ -13,7 +13,8 @@ use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePor
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -41,9 +42,7 @@ use crate::run::types::NodeTable;
 use crate::test_tables::{Store, TestTable};
 use crate::{builder, test_operations};
 use instrumentation::Off;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellWord, RowCount, RowNumber};
-use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table::types::{CellWord, RowCount};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 mod pairs;
@@ -514,16 +513,28 @@ impl<T: RowWriteServicePort> RowWriteServicePort for CountedOutput<T> {
     fn row(&mut self, cells: &[CellWord]) {
         self.0.row(cells);
     }
-    fn append(&mut self, from: &impl TableColumnsServicePort) {
-        self.0.append(from);
+    fn project_row(
+        &mut self,
+        row: ProjectedRow<
+            impl ExactSizeIterator<Item = ryo_table::table::types::CellKind>,
+            impl ExactSizeIterator<Item = CellWord>,
+        >,
+    ) {
+        RowWriteServicePort::project_row(&mut self.0, row);
+    }
+    fn append(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        RowWriteServicePort::append(&mut self.0, columns, rows);
     }
     fn gather(
         &mut self,
-        from: &impl TableColumnsServicePort,
-        rows: &[RowNumber],
-        columns: &[ColumnNumber],
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
     ) {
-        self.0.gather(from, rows, columns);
+        RowWriteServicePort::gather(&mut self.0, columns, rows);
     }
 }
 

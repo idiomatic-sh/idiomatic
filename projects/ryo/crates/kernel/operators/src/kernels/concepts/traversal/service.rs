@@ -16,13 +16,13 @@ use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKerne
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
 use crate::kernels::types::Evaluation;
+use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnsServicePort as _, RowWriteServicePort,
-};
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort as _;
-use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OperatorCall;
@@ -543,9 +543,9 @@ impl<T: TableColumns> GraphIndexServicePort for T {
         }
         let mut opened = OpenedColumns::default();
         let origin = graph_ordinal(shape, endpoints.start)?;
-        let from = self.open_column(&mut opened, origin);
+        let from = column_access::new(self).open_column(&mut opened, origin);
         let destination = graph_ordinal(shape, endpoints.end)?;
-        let to = self.open_column(&mut opened, destination);
+        let to = column_access::new(self).open_column(&mut opened, destination);
         scratch.partition_kinds.clear();
         scratch.partition_kinds.extend(
             edges
@@ -554,7 +554,7 @@ impl<T: TableColumns> GraphIndexServicePort for T {
                 .map(|&column| self.kind(column)),
         );
         let columns = GraphColumns {
-            keys: self.bind_columns(&mut opened, &edges.partition_columns),
+            keys: column_access::new(self).bind_columns(&mut opened, &edges.partition_columns),
             endpoints: [self.kind(origin), self.kind(destination)],
             destination: to,
         };
@@ -620,6 +620,36 @@ impl<T: TableColumns> GraphIndexServicePort for T {
     }
 }
 impl<W: RowWriteServicePort> GraphOutputServicePort for W {
+    /// Write a graph edge with its partition prefix from the representative row.
+    fn emit_partitioned(
+        &mut self,
+        columns: &GraphColumns<impl ColumnReadServicePort>,
+        kinds: &[ryo_table::table::types::CellKind],
+        partition: RowNumber,
+        origin: CellWord,
+        word: CellWord,
+    ) {
+        let keys = columns.keys.as_ref();
+        if keys.is_empty() {
+            self.row(&[origin, word]);
+        } else {
+            self.project_row(ProjectedRow {
+                kinds: (0..keys.len() + 2).map(|i| {
+                    kinds.get(i).copied().unwrap_or(if i == keys.len() {
+                        columns.endpoints[0]
+                    } else {
+                        columns.endpoints[1]
+                    })
+                }),
+                values: (0..keys.len() + 2).map(|i| {
+                    keys.get(i).map_or_else(
+                        || if i == keys.len() { origin } else { word },
+                        |cursor| cursor.at(partition),
+                    )
+                }),
+            });
+        }
+    }
     /// Emit all eligible paths using the opened destination cursor and partition keys.
     fn write_graph(
         &mut self,

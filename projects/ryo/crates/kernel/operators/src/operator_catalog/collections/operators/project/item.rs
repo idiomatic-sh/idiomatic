@@ -3,11 +3,12 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, SelectedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
@@ -71,9 +72,12 @@ impl<Owner: ObservationServicePort + GroupWorkerServicePort> ProjectKernelServic
             || {
                 let rows = self
                     .row_groups()
-                    .bind_columns(&source.cursors(selected))
+                    .bind_columns(&column_access::new(source).cursors(selected))
                     .first_rows(seen, RowNumbers::try_from(source.rows())?, kept);
-                writer.gather(source, rows, selected);
+                writer.gather(
+                    column_access::new(source).gathered(rows, selected),
+                    rows.len().into(),
+                );
                 Ok(())
             },
         )
