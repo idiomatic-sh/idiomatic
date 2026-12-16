@@ -55,6 +55,12 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[TM assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · factory-selected contract checks** · 2026-12-16
+
+- The new positive case failed before this change. Opus review led to two further failing cases proving that a constructor name alone was insufficient. All 18 new scenarios now pass, including nested bounds, unrelated constructors and discarded factory products. Validation passed for all 328 shared and 402 Ryo asset versions, including reused proofs. Both Asymptote repository groups passed.
+- On identical Operators source at 4991f4238, the focused count using the proposed assets moved from 410 to 408 with zero suppressions. Only the validated observer checks in the sets and decision workers changed. This isolated comparison uses a separate branch from the Operators PR.
+- The previous [remote Ryo check](https://github.com/idiomatic-sh/idiomatic/actions/runs/49779680736/job/153359515569) failed on the language interface's missing Row associated type. Retain the fix for the owning crate. CI on the new push is pending.
+
 **[TM assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · repository formatting follow-up** · 2026-12-16
 
 - The [repository check](https://github.com/idiomatic-sh/idiomatic/actions/runs/49760421141/job/153293673856) caught a missing space between two expected diagnostics. Taplo changed only that space. The Tastemaker and Asymptote product jobs passed, with Ryo still running when checked.

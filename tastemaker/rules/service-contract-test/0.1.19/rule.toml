@@ -1,5 +1,5 @@
 description = "Every service implementation runs a shared behavioral checker over its ServicePort."
-why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer or a read-only slice of the declared element type and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. For a consuming Result, use distinct fresh subjects of the same port from the local factory. Compare a literal or unit success and a named variant of the declared error directly. Independent fixture bindings may prepare the inputs. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. One such transition or one checked observation through a declared nested port establishes the issuing call. This does not establish that the issuer distinguishes all inputs. Test distinct source states at runtime. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. For an opaque Result, observe one declared field through a unique local AsRef view. A consuming selector can instead supply a result service from two fresh factory products. Compare the same operation and field to an independent success and a declared error variant. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
+why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. For an imported crate-local port in a file with multiple implementations, call the sibling constructor directly in the factory. A shared checker on the same resolved port may prove an infallible read on that unique product. A nested bound cannot select the product. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer or a read-only slice of the declared element type and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. For a consuming Result, use distinct fresh subjects of the same port from the local factory. Compare a literal or unit success and a named variant of the declared error directly. Independent fixture bindings may prepare the inputs. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. One such transition or one checked observation through a declared nested port establishes the issuing call. This does not establish that the issuer distinguishes all inputs. Test distinct source states at runtime. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. For an opaque Result, observe one declared field through a unique local AsRef view. A consuming selector can instead supply a result service from two fresh factory products. Compare the same operation and field to an independent success and a declared error variant. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
 query = '''
 param roles: set<string>;
 param declarations: set<string>;
@@ -1974,7 +1974,53 @@ let mixed-form = union(left=named-errors,right=imported-errors);
 let fresh-refusal = union(left=same-form,right=mixed-form);
 let fresh-proof = select s.id as id,s.file as file from fresh-success as s join fresh-refusal as r on s.checker=r.checker and s.id=r.id where s.subject!=r.subject;
 let answer-proofs = union(left=original-proofs,right=payload-proof);
-let proven = union(left=answer-proofs,right=fresh-proof);
+let other-proofs = union(left=answer-proofs,right=fresh-proof);
+let imported-worker-interfaces = select m.crate as package, m.address as address,i.port as port,i.list as list from interface-items as i join module-addresses as m on i.file=m.path where ends_with(m.address,"::interface");
+let imported-worker-methods = select i.package as package,i.address as address,i.port as port,m.id as id from imported-worker-interfaces as i join methods as m on i.list=m.owner;
+let imported-worker-public = antijoin(left=imported-worker-methods,right=guarded,left-on=["id"],right-on=["id"]);
+let imported-worker-names = select i.package as package,i.address as address,i.port as port,f.name as operation from imported-worker-public as i join "function" as f on i.id=f.id;
+let local-types = select a.file as file,d.name as name from active as a join "defines" as d on a.id=d.id where glob_any(a.kind,"{struct,enum}");
+let local-subjects = select p.path as path,p.port as port,p.service as service,p.target as target from primary-impls as p join references as r on p.impl=r.owner and p.service=r.target where starts_with(p.target,"crate::");
+let imported-worker-impls = select p.path as path,p.port as port,p.service as service,p.target as target from local-subjects as p join local-types as t on p.path=t.file and p.service=t.name;
+let imported-worker-widths = group-count(from=owned,keys=["path","port"],count="n",distinct="id");
+let imported-worker-singles = select i.path as path,i.port as port,i.service as service,i.target as target from imported-worker-impls as i join imported-worker-widths as n on i.path=n.path and i.port=n.port where n.n=1;
+let imported-worker-locations = select i.path as path,i.port as port,i.service as service,i.target as target,s.crate as package from imported-worker-singles as i join sources as s on i.path=s.path;
+let imported-worker-declarations = select i.path as path,i.port as port,i.service as service,i.target as target,m.operation as operation from imported-worker-locations as i join imported-worker-names as m on i.package=m.package and i.port=m.port where i.target=concat("crate::",m.address,"::",m.port);
+let imported-worker-returns = select b.path as path,t.target as target from root-constructors as b join explicit-returns as t on b.id=t.id where starts_with(t.target,"crate::");
+let imported-worker-selections = select d.path as path,d.port as port,d.service as service,d.target as target,d.operation as operation from imported-worker-declarations as d join imported-worker-returns as r on d.path=r.path and d.target=r.target;
+let imported-worker-statements = select c.path as path,s.id as id,s.kind as kind from root-constructors as c join statements as s on c.id=s.owner;
+let imported-worker-other = select path from imported-worker-statements where kind!="call-expr";
+let imported-worker-tails = antijoin(left=imported-worker-statements,right=imported-worker-other,left-on=["path"],right-on=["path"]);
+let imported-worker-callees = select s.path as path,e.id as id from imported-worker-tails as s join edges as e on s.id=e.parent where e.kind="path-expr";
+let imported-worker-builds = select s.path as path,c.target as target from imported-worker-callees as s join "static-call" as c on s.id=c.occurrence;
+let imported-worker-import-items = select i.file as file,i.binding as binding,i.target as target from "static-import" as i join root-imports as t on i.occurrence=t.id;
+let imported-worker-import-files = replace(from=imported-worker-import-items,text="file",pattern="^",replacement="",output="factory");
+let imported-worker-imports = select f.path as path,i.binding as binding,i.target as target from sibling-factories as f join imported-worker-import-files as i on f.factory=i.factory;
+let imported-worker-constructors = select b.path as path,i.target as target from imported-worker-builds as b join imported-worker-imports as i on b.path=i.path where b.target=concat(i.binding,"::new");
+let imported-worker-candidates = select s.path as path,s.port as port,s.service as service,s.target as target,s.operation as operation from imported-worker-selections as s join imported-worker-constructors as c on s.path=c.path where c.target=concat("super::service::",s.service);
+let worker-impl-types = select a.id as id,a.file as path,t.target as service from active as a join references as t on a.id=t.owner where a.kind="impl";
+let worker-impl-counts = group-count(from=worker-impl-types,keys=["id"],count="n");
+let worker-inherent = select i.id as id,i.path as path,i.service as service from worker-impl-types as i join worker-impl-counts as c on i.id=c.id where c.n=1;
+let worker-impl-bodies = select i.path as path,i.service as service,e.id as body from worker-inherent as i join edges as e on i.id=e.parent where e.kind="assoc-item-list";
+let worker-impl-methods = select b.path as path,b.service as service,m.id as id from worker-impl-bodies as b join methods as m on b.body=m.owner;
+let worker-news = select m.path as path,m.service as service,m.id as id from worker-impl-methods as m join "function" as f on m.id=f.id where f.name="new";
+let worker-direct-news = antijoin(left=worker-news,right=guarded,left-on=["id"],right-on=["id"]);
+let worker-returns = select n.path as path,n.service as service,r.ty as ty from worker-direct-news as n join returns as r on n.id=r.id;
+let worker-self = select w.path as path,w.service as service from worker-returns as w join references as r on w.ty=r.owner where r.target="Self";
+let imported-worker-products = select c.path as path,c.port as port,c.service as service,c.target as target,c.operation as operation from imported-worker-candidates as c join worker-self as s on c.path=s.path and c.service=s.service;
+let parameter-parens = select r.checker as checker,r.file as file,e.id as id from first-refs as r join edges as e on r.id=e.parent where e.kind="paren-type";
+let parameter-wrappers = select checker,file,id from first-refs;
+let parameter-refs = union(left=parameter-wrappers,right=parameter-parens);
+let worker-arguments = select p.checker as checker,p.file as file,e.id as id from parameter-refs as p join edges as e on p.id=e.parent where e.kind="impl-trait-type";
+let worker-argument-lists = select p.checker as checker,p.file as file,e.id as id from worker-arguments as p join edges as e on p.id=e.parent where e.kind="type-bound-list";
+let worker-argument-bounds = select p.checker as checker,p.file as file,e.id as id from worker-argument-lists as p join edges as e on p.id=e.parent where e.kind="type-bound";
+let worker-targets = select b.checker as checker,b.file as file,t.target as target from worker-argument-bounds as b join exact-ports as t on b.id=t.owner;
+let imported-worker-subjects = select f.path as path,f.file as file,c.checker as checker,c.target as target from factory-calls as f join worker-targets as c on f.file=c.file;
+let imported-worker-probes = select f.path as path,f.file as file,f.checker as checker,p.port as port,p.service as service,p.operation as operation from imported-worker-subjects as f join imported-worker-products as p on f.path=p.path and f.target=p.target;
+let imported-worker-evidence = select f.path as path,f.file as file,f.service as service,a.port as port,a.operation as operation from imported-worker-probes as f join answers as a on f.checker=a.checker and f.port=a.port and f.operation=a.operation;
+let imported-worker-proof = select v.id as id,w.file as file from complete-values as v join imported-worker-evidence as w on v.path=w.path and v.service=w.service and v.port=w.port and v.method=w.operation;
+let proven = union(left=other-proofs,right=imported-worker-proof);
+
 let coverage = select o.path as path,o.port as port,o.id as id,p.file as file from operations as o join proven as p on o.id=p.id;
 let needed = group-count(from=operations,keys=["path","port"],count="total",distinct="id");
 let checked-count = group-count(from=coverage,keys=["path","port","file"],count="total",distinct="id");
@@ -15959,3 +16005,470 @@ fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-proof"
+scenario = "The local factory and checker select an imported port on the reader. The writer still needs a separate proof."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl CountServicePort) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-checker"
+scenario = "A checker on a different port with the same short name does not prove the operation."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::other::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl CountServicePort) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-implementor"
+scenario = "A differently qualified implementation cannot certify a same-named port."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::other::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl CountServicePort) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-constructor"
+scenario = "A factory returning a different worker does not select this implementation."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Writer::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl CountServicePort) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-derived"
+scenario = "A second read from the selected port cannot supply the expected result."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl CountServicePort) { assert_eq!(service.count(3), service.count(3)); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-ambiguous"
+scenario = "Two local implementations sharing an imported contract require distinct evidence."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+impl CountServicePort for Writer { fn count(&self, n: u8) -> u8 { n * 2 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl CountServicePort) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-absent"
+scenario = "The declaring contract must be visible in this package."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl CountServicePort) { assert_eq!(service.count(3), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-indirect"
+scenario = "Reading an earlier binding derived from the selected worker is not an independent expected result."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl CountServicePort) { let answer = service.count(3); assert_eq!(service.count(3), answer); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-unimplemented"
+scenario = "An unfinished implementation cannot claim a checked result."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { todo!() } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl CountServicePort) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-other-type"
+scenario = "An implementation for a foreign type does not prove the identically named local product."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for other::Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl CountServicePort) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-other-package"
+scenario = "A port in another crate cannot stand in for the selected contract."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl CountServicePort) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'neighbor/src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-renamed"
+scenario = "The checker can use the exact imported contract through an alias."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort as Meter;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl Meter) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-fake"
+scenario = "An unused construction in another test cannot certify the checker on a fake."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn constructs() { let _unused = super::factory::new(kit); }
+#[test] fn counts() { check(&Fake); }
+fn check(service: &impl CountServicePort) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-mixed"
+scenario = "A helper checking the production port cannot certify a checker bound to a different port."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn helper(service: &impl CountServicePort) { assert_eq!(service.count(3), 6); }
+fn check(service: &impl crate::other::interface::CountServicePort) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-nested"
+scenario = "A nested type argument cannot serve as the direct checker bound."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl OtherServicePort<Bound = impl CountServicePort>) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+[[scenarios]]
+id = "qualified-worker-discard"
+scenario = "Discarding the reader before returning a different worker gives no credit."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit); Writer::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl CountServicePort) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-foreign-new"
+scenario = "The selected constructor actually returns a different worker."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Reader { pub(super) fn new(_: Kit) -> crate::other::Fake { crate::other::Fake } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl CountServicePort) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-worker-other-new"
+scenario = "A constructor on an unrelated worker does not prove the selected worker."
+given.files.'src/read/factory.rs' = '''
+use crate::meter::interface::CountServicePort;
+use super::service::{Reader, Writer};
+pub fn new(kit: Kit) -> impl CountServicePort { Reader::new(kit) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::meter::interface::CountServicePort;
+pub(super) struct Reader;
+impl Writer { pub(super) fn new(_: Kit) -> Self { Self } }
+pub(super) struct Writer;
+impl CountServicePort for Reader { fn count(&self, n: u8) -> u8 { n * 2 } }
+impl WriteServicePort for Writer { fn write(&self, n: u8) -> u8 { n } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::meter::interface::CountServicePort;
+#[test] fn counts() { check(&super::factory::new(kit)); }
+fn check(service: &impl CountServicePort) { assert_eq!(service.count(3), 6); }
+'''
+given.files.'src/meter/interface.rs' = '''
+pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
