@@ -2,11 +2,11 @@
 use super::schema::{Destinations, Endpoints, GraphScratch};
 use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::SeededWalkServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
-use crate::kernels::concepts::seeded_projection::interface::SeededWalkServicePort as _;
-use crate::kernels::concepts::storage::schema::GraphFault;
 
+use crate::kernels::concepts::storage::schema::GraphFault;
 use crate::kernels::schema::Destinations as KernelsDestinations;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
@@ -102,21 +102,18 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
                 KernelsDestinations::Reachable,
             )
             .unwrap();
-        let mut seeds = graph_reads::seeds(&mut worker, &column);
-        for attempt in 0_i32..2_i32 {
+        for _ in 0_i32..2_i32 {
             let mut words = Vec::new();
-            let reset = graph_reads::walk(&mut seeds, |w| words.push(u64::from(w)))
+            graph_reads::walk(&mut worker, &column, |w| words.push(u64::from(w)))
                 .reachable_from(&[CellWord::from(9_u64)], CellWord::from(asked))
                 .unwrap();
-            if attempt > 0_i32 {
-                assert_eq!(usize::from(reset), 0);
-            }
             assert_eq!(words, expected);
         }
-        let wrong_partition_err =
-            graph_reads::walk(&mut seeds, |_| panic!("wrong partition produced a row"))
-                .reachable_from(&[], CellWord::from(asked))
-                .expect_err("wrong partition must fail");
+        let wrong_partition_err = graph_reads::walk(&mut worker, &column, |_| {
+            panic!("wrong partition produced a row")
+        })
+        .reachable_from(&[], CellWord::from(asked))
+        .expect_err("wrong partition must fail");
         assert!(matches!(wrong_partition_err, GraphFault::ShapeMismatch));
         assert!(
             !format!("{wrong_partition_err:?}").is_empty(),
@@ -162,17 +159,13 @@ fn reindexing_the_same_origin_discards_prior_destination_positions() {
                 KernelsDestinations::Reachable,
             )
             .unwrap();
-        let mut seeds = graph_reads::seeds(&mut worker, &destination);
-        for attempt in 0_u8..2 {
+        for _ in 0_u8..2 {
             let mut actual = Vec::new();
-            let reset = graph_reads::walk(&mut seeds, |word| {
+            graph_reads::walk(&mut worker, &destination, |word| {
                 actual.push(u64::from(word));
             })
             .reachable_from(&[], 1_u64.into())
             .unwrap();
-            if attempt > 0 {
-                assert_eq!(usize::from(reset), 0);
-            }
             assert_eq!(actual, expected);
         }
     }
@@ -240,11 +233,9 @@ fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
         .unwrap();
     for (key, expected) in [(left, 2_u64), (right, 3_u64)] {
         let mut found = Vec::new();
-        let mut seeds = graph_reads::seeds(&mut scratch, &bound);
-        let reset = graph_reads::walk(&mut seeds, |word| found.push(u64::from(word)))
+        graph_reads::walk(&mut scratch, &bound, |word| found.push(u64::from(word)))
             .reachable_from(&key.map(Into::into), 1.into())
             .unwrap();
-        assert_eq!(usize::from(reset) > 0, key == right);
         assert_eq!(found, [expected]);
     }
 }
@@ -326,11 +317,9 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
         )
         .expect("empty index succeeds");
     let mut reached = Vec::new();
-    let mut seeds = graph_reads::seeds(&mut scratch, &bound);
-    let reset = graph_reads::walk(&mut seeds, |word| reached.push(u64::from(word)))
+    graph_reads::walk(&mut scratch, &bound, |word| reached.push(u64::from(word)))
         .reachable_from(&[1.into(), 1.into()], 1.into())
         .expect("empty lookup succeeds");
-    assert_eq!(usize::from(reset), 0);
     let index_calls = PORTS.take().expect("trace started");
     assert_eq!(reached, Vec::<u64>::new());
     assert!(!index_calls.contains(&PortCall::Cell(address)));

@@ -132,7 +132,9 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         let result = crate::kernels::concepts::seeded_projection::factory::new(
             &Off,
             &driver,
-            graph_reads::seeds(&mut graph, &columns),
+            graph_reads::worker(),
+            &columns,
+            &mut graph,
             &mut store,
             writer,
         )

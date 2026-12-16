@@ -1,12 +1,15 @@
 //! Project discoveries without materializing the full transitive closure.
-use super::interface::SeededWalkServicePort as _;
-use super::interface::{SeededProjectionServicePort, SeededWalkBindingServicePort};
+use super::interface::SeededProjectionServicePort;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
+use crate::kernels::concepts::graph_index_binding::interface::SeededWalkServicePort as _;
+use crate::kernels::concepts::partitions::schema::GraphColumns;
+use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
-use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
@@ -22,47 +25,62 @@ enum ProjectedValue<C> {
 }
 
 /// Exclusive graph and output loan for one seeded selection.
-pub(super) struct SeededProjectionService<'a, I, D, W, S: Tables> {
+pub(super) struct SeededProjectionService<'a, I, D, G, C, S: Tables> {
     /// Worker recorder shared by every projected destination.
     kit: &'a I,
     /// Already opened driver.
     driver: &'a D,
-    /// Indexed graph and cache shared across driver rows.
-    walks: W,
+    /// Bind every origin through the selected graph worker.
+    graph: &'a G,
+    /// Indexed edges for all rows.
+    columns: &'a GraphColumns<C>,
+    /// Shared index and traversal cache.
+    scratch: &'a mut GraphScratch,
     /// Reclaims the writer on failure.
     store: &'a mut S,
     /// Output opened by the caller.
     writer: S::Writer,
 }
 
-impl<'a, I: Instruments, D, W, S: Tables> SeededProjectionService<'a, I, D, W, S> {
+impl<'a, I: Instruments, D, G, C, S: Tables> SeededProjectionService<'a, I, D, G, C, S> {
     /// Keep all readers and graph storage borrowed until the writer is returned.
     pub(super) const fn new(
         kit: &'a I,
         driver: &'a D,
-        walks: W,
+        graph: &'a G,
+        columns: &'a GraphColumns<C>,
+        scratch: &'a mut GraphScratch,
         store: &'a mut S,
         writer: S::Writer,
     ) -> Self {
         Self {
             kit,
             driver,
-            walks,
+            graph,
+            columns,
+            scratch,
             store,
             writer,
         }
     }
 }
 
-impl<I: Instruments, D: TableColumnsServicePort, W: SeededWalkBindingServicePort, S: Tables>
-    SeededProjectionServicePort for SeededProjectionService<'_, I, D, W, S>
+impl<
+    I: Instruments,
+    D: TableColumnsServicePort,
+    G: GraphIndexBindingServicePort,
+    C: ColumnReadServicePort,
+    S: Tables,
+> SeededProjectionServicePort for SeededProjectionService<'_, I, D, G, C, S>
 {
     type Table = S::Table;
     fn project_seed(self, projection: &SeedProjection<'_>) -> Result<Self::Table, OperatorFault> {
         let Self {
             kit,
             driver,
-            mut walks,
+            graph,
+            columns,
+            scratch,
             store,
             mut writer,
         } = self;
@@ -93,7 +111,7 @@ impl<I: Instruments, D: TableColumnsServicePort, W: SeededWalkBindingServicePort
                             continue;
                         }
                         let residual = residuals.as_ref().map(|cursor| cursor.at(number));
-                        let _reset_work = W::Walk::from((&mut walks, |reached| {
+                        G::Walk::from((graph, columns, &mut *scratch, |reached| {
                             if residual
                                 .is_some_and(|key| key != reached || u64::from(key) == u64::MAX)
                             {

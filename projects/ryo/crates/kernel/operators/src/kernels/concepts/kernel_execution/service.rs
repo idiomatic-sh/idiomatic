@@ -1742,8 +1742,9 @@ where
             let driving = self.take_primary()?;
             let e_slot = OnceCell::new();
             let edges = self.pull_ready(target.closure_id, 0.into(), &e_slot)?;
+            let graph = self.owner.policies().scans().single_source().graph_reads();
             let destination = <GraphReads<O> as GraphIndexBindingServicePort>::Index::from((
-                self.owner.policies().scans().single_source().graph_reads(),
+                graph,
                 &edges,
                 &mut self.run.buffers.scratch.graph,
             ))
@@ -1760,10 +1761,9 @@ where
             let table = seeded_projection::new(
                 self.kit,
                 &driving,
-                <GraphReads<O> as GraphIndexBindingServicePort>::Seeds::from((
-                    &mut buffers.scratch.graph,
-                    &destination,
-                )),
+                graph,
+                &destination,
+                &mut buffers.scratch.graph,
                 &mut buffers.store,
                 out,
             )

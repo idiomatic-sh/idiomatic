@@ -4,9 +4,10 @@ use crate::cases;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::SeededWalkServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::graph_read_binding::factory as bindings;
 use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
-use crate::kernels::concepts::seeded_projection::interface::SeededWalkServicePort as _;
 use crate::kernels::concepts::storage::schema::{Components, DirectedEdge, Vertex};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::kernels::types::Evaluation;
@@ -230,48 +231,54 @@ fn domain_physical_plan_types_visited_set_value_test_succeeds() {
             Destinations::Reachable,
         )
         .unwrap();
-    let mut reached = Vec::new();
-    let walk = |scratch: &mut GraphScratch, origin: u64, found: &mut Vec<u64>| {
-        found.clear();
-        let mut seeds = graph_reads::seeds(scratch, &columns);
-        let reset = graph_reads::walk(&mut seeds, |word: CellWord| found.push(u64::from(word)))
-            .reachable_from(&[], origin.into())
-            .unwrap();
-        usize::from(reset)
+    let kit = Recorder::default();
+    let worker = bindings::new(kit.clone());
+    let walk = |scratch: &mut GraphScratch, origin: u64| {
+        let mut found = Vec::new();
+        graph_reads::bound_walk(&worker, scratch, &columns, |word: CellWord| {
+            found.push(u64::from(word));
+        })
+        .reachable_from(&[], origin.into())
+        .unwrap();
+        found
     };
-    assert_eq!(walk(&mut graph, 100_000, &mut reached), 0);
+    let costs = || {
+        let snapshot = kit.snapshot().unwrap();
+        let reset = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::traversal::service::reset_search"];
+        (reset.calls, reset.counts["previous_slots"])
+    };
     cases::check(
         ORIGINAL_SET,
         "an_entity_met_again_in_one_walk_is_in_the_set",
-        &[7].as_slice(),
-        &reached.as_slice(),
+        &vec![7],
+        &walk(&mut graph, 100_000),
     );
-    let first_capacity = graph.walk.visited.capacity();
-    assert_eq!(walk(&mut graph, 100_001, &mut reached), first_capacity);
-    assert_eq!(reached.len(), 100_000);
+    let first = costs();
+    assert_eq!(walk(&mut graph, 100_000), [7]);
+    assert_eq!(walk(&mut graph, 101_004), Vec::<u64>::new());
+    assert_eq!(costs(), first, "cached and absent origins skip the reset");
+    assert_eq!(walk(&mut graph, 100_001).len(), 100_000);
     let capacity = graph.walk.visited.capacity();
-    assert_eq!(walk(&mut graph, 100_002, &mut reached), capacity);
     cases::check(
         ORIGINAL_SET,
         "an_entity_met_before_a_reset_is_out_after_it",
-        &[0].as_slice(),
-        &reached.as_slice(),
+        &vec![0],
+        &walk(&mut graph, 100_002),
     );
-    let mut processed = 0;
-    for index in 0_u64..1_000 {
-        let reset = walk(&mut graph, 100_003 + index, &mut reached);
-        if index > 0 {
-            processed += reset;
-        }
+    assert_eq!(walk(&mut graph, 100_003), [0, 1, 2]);
+    // Each uncached walk clears the preceding origin's memberships.
+    let (before, slots) = costs();
+    for index in 1_u64..1_000 {
         let n = index * 3;
-        assert_eq!(reached, [n, n + 1, n + 2]);
-        assert_eq!(graph.walk.visited.len(), 3);
+        assert_eq!(walk(&mut graph, 100_003 + index), [n, n + 1, n + 2]);
     }
-    processed += walk(&mut graph, 101_003, &mut reached);
+    assert_eq!(walk(&mut graph, 101_003), [7]);
+    let (after, processed) = costs();
+    assert_eq!(after - before, 1_000);
     cases::check(
         ORIGINAL_SET,
         "small_walks_after_a_huge_walk_reset_at_the_cost_of_what_they_met",
         &(3_000, capacity),
-        &(processed, graph.walk.visited.capacity()),
+        &(processed - slots, graph.walk.visited.capacity()),
     );
 }

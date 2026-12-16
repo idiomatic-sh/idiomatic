@@ -3,8 +3,8 @@ use super::service::GraphReadBindingService;
 use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort;
+use crate::kernels::concepts::graph_index_binding::interface::SeededWalkServicePort;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
-use crate::kernels::concepts::seeded_projection::interface::SeededWalkBindingServicePort;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 
 use crate::test_dispatch;
@@ -29,22 +29,34 @@ where
     ))
 }
 
-pub(crate) fn seeds<'a, C>(
-    scratch: &'a mut GraphScratch,
-    columns: &'a GraphColumns<C>,
-) -> impl SeededWalkBindingServicePort + 'a
-where
-    C: ColumnReadServicePort,
-{
-    <GraphReadBindingService<Off> as GraphIndexBindingServicePort>::Seeds::from((scratch, columns))
+pub(crate) fn worker() -> &'static impl GraphIndexBindingServicePort {
+    &WORKER
 }
 
-pub(crate) fn walk<W, F>(seeds: &mut W, emit: F) -> W::Walk<'_, F>
+pub(crate) fn walk<'a, C, F>(
+    scratch: &'a mut GraphScratch,
+    columns: &'a GraphColumns<C>,
+    emit: F,
+) -> impl SeededWalkServicePort
 where
-    W: SeededWalkBindingServicePort,
+    C: ColumnReadServicePort,
     F: FnMut(CellWord),
 {
-    W::Walk::from((seeds, emit))
+    bound_walk(&WORKER, scratch, columns, emit)
+}
+
+pub(crate) fn bound_walk<'a, G, C, F>(
+    binding: &'a G,
+    scratch: &'a mut GraphScratch,
+    columns: &'a GraphColumns<C>,
+    emit: F,
+) -> G::Walk<'a, C, F>
+where
+    G: GraphIndexBindingServicePort,
+    C: ColumnReadServicePort,
+    F: FnMut(CellWord),
+{
+    G::Walk::from((binding, columns, scratch, emit))
 }
 
 pub(crate) fn edges<T>(source: &T) -> impl ComponentEdgesServicePort

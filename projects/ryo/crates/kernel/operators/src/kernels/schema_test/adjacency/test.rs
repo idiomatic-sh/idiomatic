@@ -2,9 +2,9 @@
 #![cfg(test)]
 use crate::cases;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::SeededWalkServicePort as _;
 use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::concepts::partitions::schema::PartitionProbe;
-use crate::kernels::concepts::seeded_projection::interface::SeededWalkServicePort as _;
 use crate::kernels::concepts::storage::schema::{GraphFault, PartitionedVertex, Vertex};
 
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
@@ -154,15 +154,11 @@ fn domain_membership_service_test_succeeds() {
         )
         .expect("original word column");
     let mut reached = Vec::new();
-    {
-        let mut seeds = graph_reads::seeds(&mut graph, &column);
-        let reset = graph_reads::walk(&mut seeds, |word| {
-            reached.push(u64::from(word));
-        })
-        .reachable_from(&[], 0.into())
-        .expect("original origin");
-        assert_eq!(usize::from(reset), 0);
-    }
+    graph_reads::walk(&mut graph, &column, |word| {
+        reached.push(u64::from(word));
+    })
+    .reachable_from(&[], 0.into())
+    .expect("original origin");
     reached.sort_unstable();
     cases::check(
         MEMBERSHIP,

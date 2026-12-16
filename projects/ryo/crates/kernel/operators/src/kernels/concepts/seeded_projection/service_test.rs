@@ -2,7 +2,9 @@
 use super::interface::SeededProjectionServicePort;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
-use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
+use crate::kernels::concepts::graph_read_binding::{
+    factory as bindings, interface_test as graph_reads,
+};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
@@ -16,6 +18,8 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 fn only_reachable_residuals_preserve_the_driving_value() {
     let shape = test_dispatch::numeric_shape(3);
     let kit = Recorder::default();
+    let searches = Recorder::default();
+    let selected = bindings::new(searches.clone());
     let edges = TestTable::from_rows(&shape, &[&[1, 3, 7], &[3, 5, 7]]);
     let edge = edges.reader();
     let drivers = TestTable::from_rows(&shape, &[&[1, 5, 91], &[1, 4, 92], &[u64::MAX, 5, 93]]);
@@ -45,20 +49,21 @@ fn only_reachable_residuals_preserve_the_driving_value() {
     let other = refused.write(&shape, 1.into());
     check(
         super::factory::new(
-            &kit,
-            &driver,
-            graph_reads::seeds(&mut graph, &columns),
-            &mut store,
-            output,
+            &kit, &driver, &selected, &columns, &mut graph, &mut store, output,
         ),
         super::factory::new(
             &kit,
             &driver,
-            graph_reads::seeds(&mut partitioned, &keyed),
+            graph_reads::worker(),
+            &keyed,
+            &mut partitioned,
             &mut refused,
             other,
         ),
     );
+    let observed = searches.snapshot().expect("the selected walk completed");
+    let reset = &observed.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::traversal::service::reset_search"];
+    assert_eq!(reset.calls, 1, "two drivers share one cached origin");
     let snapshot = kit.snapshot().expect("all projections completed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::seeded_projection::service::project_seed"];
     assert_eq!(point.calls, 2);
