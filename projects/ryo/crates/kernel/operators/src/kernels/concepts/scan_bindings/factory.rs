@@ -6,9 +6,11 @@ use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindin
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use instrumentation::Instruments;
 
 /// Use the supplied bindings for all file and step loans on this worker.
-pub fn new<Axis, Unary, Paired, Sets, Selection>(
+pub fn new<I, Axis, Unary, Paired, Sets, Selection>(
+    instruments: I,
     hierarchy: Axis,
     single_source: Unary,
     paired_columns: Paired,
@@ -16,11 +18,19 @@ pub fn new<Axis, Unary, Paired, Sets, Selection>(
     selection: Selection,
 ) -> impl ScanBindingsServicePort
 where
+    I: Instruments,
     Axis: AxisBindingServicePort + Clone + Send + Sync,
     Unary: UnaryBindingServicePort + Clone + Send + Sync,
     Paired: PairedBindingServicePort + Clone + Send + Sync,
     Sets: OrderedSetsBindingServicePort + Clone + Send + Sync,
     Selection: SelectionBindingServicePort + Clone + Send + Sync,
 {
-    ScanBindingsService::new(hierarchy, single_source, paired_columns, sets, selection)
+    ScanBindingsService::new(
+        instruments,
+        hierarchy,
+        single_source,
+        paired_columns,
+        sets,
+        selection,
+    )
 }

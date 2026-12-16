@@ -468,6 +468,7 @@ pub(crate) fn historical_worker_replays(
         (SourceMatchesReplay, SourceMatches, "source-matches"),
         (FitsRenderedReplay, FitsRendered, "fits-rendered"),
         (GroupMinReplay, GroupMin, "group-min"),
+        (ExecutionPoliciesServiceReplay, GroupMin, "group-min", "kernel.output-policy", "ryo_operators::kernels::concepts::execution_policies::service::writers"),
         (GroupMaxReplay, GroupMax, "group-max"),
         (
             MatchingRowsReplay,
@@ -591,6 +592,7 @@ fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), Repla
         (SubtreeClassReplay, SubtreeClass, "subtree-class"),
         (BaseReplay, Base, "base"),
         (RenderSyntaxReplay, RenderSyntax, "render-syntax"),
+        (ScanBindingsServiceReplay, RenderSyntax, "render-syntax", "kernel.unary-policy", "ryo_operators::kernels::concepts::scan_bindings::service::single_source"),
     );
     Ok(())
 }

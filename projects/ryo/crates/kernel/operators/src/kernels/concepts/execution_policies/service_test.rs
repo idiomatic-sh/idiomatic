@@ -310,6 +310,7 @@ pub(crate) fn configured(
         size,
         native,
         crate::kernels::concepts::scan_bindings::factory::new(
+            Off,
             hierarchy,
             unary,
             paired.clone(),
@@ -342,6 +343,7 @@ fn execute_with_bindings(
         size,
         native,
         crate::kernels::concepts::scan_bindings::factory::new(
+            Off,
             hierarchy,
             unary,
             paired,
@@ -368,6 +370,7 @@ fn run_configured(
         assert_eq!(previous, None);
     }
     let policies = super::factory::new(
+        Off,
         crate::run::concepts::evaluate::factory::new(Off),
         crate::run::concepts::inputs::factory::new(
             Off,
@@ -427,6 +430,7 @@ fn policies(
 ) -> impl ExecutionPoliciesServicePort {
     let paired = builder::paired_columns(Off);
     super::factory::new(
+        Off,
         crate::run::concepts::evaluate::factory::new(Off),
         crate::run::concepts::inputs::factory::new(
             Off,
@@ -435,6 +439,7 @@ fn policies(
         native,
         crate::kernels::concepts::select_order::factory::new(Off),
         crate::kernels::concepts::scan_bindings::factory::new(
+            Off,
             hierarchy,
             crate::kernels::concepts::unary_binding::factory::new(
                 Off,

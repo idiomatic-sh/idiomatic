@@ -16,11 +16,19 @@ roles = ["expected"]
 sha256 = "5e22ce1191b47f1850305cdb3d2f162087c50874b4d4cd3c5b04dff96d593eae"
 
 [components]
+"kernel.output-policy" = "src/kernels/concepts/execution_policies/service.rs"
 "item.group-min" = "src/operator_catalog/collections/operators/group_min/item.rs"
 
 [operations]
+"kernel.output-policy" = 1
 "policy.gather" = 1
 "item.group-min" = 1
+
+[[points]]
+operation = "kernel.output-policy"
+point = "ryo_operators::kernels::concepts::execution_policies::service::writers"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "item.group-min"
@@ -67,5 +75,6 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"kernel.output-policy" = ["ordered-table-and-dictionary"]
 "policy.gather" = ["ordered-table-and-dictionary"]
 "item.group-min" = ["ordered-table-and-dictionary"]

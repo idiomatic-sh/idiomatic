@@ -6,10 +6,13 @@ use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::writers::interface::WritersServicePort;
+use instrumentation::Instruments;
 
 /// The policy set retained by a worker.
 #[derive(Clone)]
-pub(super) struct ExecutionPoliciesService<Evaluator, Resolver, Native, Order, Scans, Writers> {
+pub(super) struct ExecutionPoliciesService<I, Evaluator, Resolver, Native, Order, Scans, Writers> {
+    /// Recorder selected by the worker composition root.
+    instruments: I,
     /// Install completed node values.
     evaluator: Evaluator,
     /// Resolve a source before requesting upstream execution.
@@ -23,11 +26,12 @@ pub(super) struct ExecutionPoliciesService<Evaluator, Resolver, Native, Order, S
     /// Output policy for selection and single-input kernels.
     writers: Writers,
 }
-impl<Evaluator, Resolver, Native, Order, Scans, Writers>
-    ExecutionPoliciesService<Evaluator, Resolver, Native, Order, Scans, Writers>
+impl<I: Instruments, Evaluator, Resolver, Native, Order, Scans, Writers>
+    ExecutionPoliciesService<I, Evaluator, Resolver, Native, Order, Scans, Writers>
 {
     /// Preserve the selected instances across step borrows.
     pub(super) const fn new(
+        instruments: I,
         evaluator: Evaluator,
         resolver: Resolver,
         native: Native,
@@ -36,6 +40,7 @@ impl<Evaluator, Resolver, Native, Order, Scans, Writers>
         writers: Writers,
     ) -> Self {
         Self {
+            instruments,
             evaluator,
             resolver,
             native,
@@ -46,6 +51,7 @@ impl<Evaluator, Resolver, Native, Order, Scans, Writers>
     }
 }
 impl<
+    I: Instruments,
     Evaluator: EvaluateServicePort + Clone + Send + Sync,
     Resolver: InputsServicePort + Clone + Send + Sync,
     Native: NativeKeyedServicePort + Clone + Send + Sync,
@@ -53,7 +59,7 @@ impl<
     Scans: ScanBindingsServicePort + Clone + Send + Sync,
     Writers: WritersServicePort + Clone + Send + Sync,
 > ExecutionPoliciesServicePort
-    for ExecutionPoliciesService<Evaluator, Resolver, Native, Order, Scans, Writers>
+    for ExecutionPoliciesService<I, Evaluator, Resolver, Native, Order, Scans, Writers>
 {
     type Evaluator = Evaluator;
     fn evaluator(&self) -> &Evaluator {
@@ -77,6 +83,9 @@ impl<
     }
     type Writers = Writers;
     fn writers(&self) -> &Self::Writers {
-        &self.writers
+        self.instruments
+            .measure_leaf(concat!(module_path!(), "::writers").into(), || {
+                &self.writers
+            })
     }
 }

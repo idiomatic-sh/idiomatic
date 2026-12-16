@@ -16,11 +16,19 @@ roles = ["expected"]
 sha256 = "840b17874be9dabb96d0e30dd22b9d7ec82c107ab9c07b7e654e1a7ac246b80d"
 
 [components]
+"kernel.unary-policy" = "src/kernels/concepts/scan_bindings/service.rs"
 "item.render-syntax" = "src/operator_catalog/collections/operators/render_syntax/item.rs"
 
 [operations]
+"kernel.unary-policy" = 1
 "policy.render" = 1
 "item.render-syntax" = 1
+
+[[points]]
+operation = "kernel.unary-policy"
+point = "ryo_operators::kernels::concepts::scan_bindings::service::single_source"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "item.render-syntax"
@@ -62,5 +70,6 @@ counts = {}
 outcomes = { Succeeded = 1 }
 
 [expected_outputs]
+"kernel.unary-policy" = ["ordered-table-and-dictionary"]
 "policy.render" = ["ordered-table-and-dictionary"]
 "item.render-syntax" = ["ordered-table-and-dictionary"]
