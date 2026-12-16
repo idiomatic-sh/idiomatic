@@ -413,7 +413,7 @@ pub(crate) fn check<W>(service: &W)
 where
     W: WritersServicePort,
 {
-    let mut store = Store::<false>::default();
+    let mut store = Store::<true>::default();
     let shape = test_dispatch::numeric_shape(2);
     let room = RowCount::from(2);
     let source = TestTable::from_rows(&shape, &[&[3, 5], &[7, 11]]);
@@ -425,17 +425,42 @@ where
             .map(|table| (usize::from(table.width()), usize::from(table.rows()))),
         Ok((2, 0))
     );
+    assert_eq!(store.pooled_tables(), 0);
+    let seed = TestTable::from_rows(&shape, &[]);
+    let allocation = Arc::as_ptr(seed.as_ref()).addr();
+    store.release(seed);
+    let prior = PORTS.replace(Some(Vec::new()));
+    let mut partial = W::Writer::from((service, &mut store, &shape, room));
+    partial.row(&[61.into(), 67.into()]);
+    assert_eq!(
+        partial
+            .finish_lazy_table(Err(OperatorFault::WrongBinding))
+            .map(|table| table.rows_as_words()),
+        Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(store.pooled_tables(), 1);
+    let failed = W::Writer::from((service, &mut store, &shape, room));
+    assert_eq!(
+        failed
+            .finish_lazy(Err(OperatorFault::NotRun))
+            .map(|table| Option::<TestTable>::from(table).map(|table| table.rows_as_words())),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(
+        PORTS.replace(prior).unwrap(),
+        [PortCall::Release(allocation)]
+    );
+    assert_eq!(store.pooled_tables(), 1);
     let mut rows = W::Writer::from((service, &mut store, &shape, room));
     rows.row(&[13.into(), 17.into()]);
     rows.project_row(ProjectedRow {
         kinds: [CellKind::Number, CellKind::Number].into_iter(),
         values: [37.into(), 41.into()].into_iter(),
     });
-    assert_eq!(
-        rows.finish_lazy_table(Ok(()))
-            .map(|table| table.rows_as_words()),
-        Ok(vec![vec![13, 17], vec![37, 41]])
-    );
+    let published = rows.finish_lazy_table(Ok(())).unwrap();
+    assert_eq!(Arc::as_ptr(published.as_ref()).addr(), allocation);
+    assert_eq!(store.pooled_tables(), 0);
+    assert_eq!(published.rows_as_words(), [[13, 17], [37, 41]]);
     let mut gathered = W::Writer::from((service, &mut store, &shape, room));
     gathered.gather(
         reader.gathered(&[1.into(), 0.into()], &[1.into(), 0.into()]),
@@ -464,23 +489,7 @@ where
             .map(|table| table.rows_as_words()),
         Ok(vec![vec![19, 29], vec![23, 31]])
     );
-    assert_eq!(store.pooled_tables(), 0);
-    let mut partial = W::Writer::from((service, &mut store, &shape, room));
-    partial.row(&[13.into(), 17.into()]);
-    assert_eq!(
-        partial
-            .finish_lazy_table(Err(OperatorFault::WrongBinding))
-            .map(|table| table.rows_as_words()),
-        Err(OperatorFault::WrongBinding)
-    );
-    assert_eq!(store.pooled_tables(), 1);
-    let failed = W::Writer::from((service, &mut store, &shape, room));
-    assert_eq!(
-        failed
-            .finish_lazy(Err(OperatorFault::NotRun))
-            .map(|table| Option::<TestTable>::from(table).map(|table| table.rows_as_words())),
-        Err(OperatorFault::NotRun)
-    );
+    assert_eq!(published.rows_as_words(), [[13, 17], [37, 41]]);
 }
 
 #[test]

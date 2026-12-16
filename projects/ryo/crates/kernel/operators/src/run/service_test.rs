@@ -6,7 +6,7 @@ use crate::operator_catalog::types::OperatorName;
 use crate::prefix::interface::{PrefixSelectionServicePort as _, PrefixServicePort};
 use crate::prefix::types::PrefixEpoch;
 use crate::prepare::concepts::prefix::types::PrefixMatcherId;
-use crate::prepare::types::StepScope;
+use crate::prepare::types::{PreparedProgram, StepScope};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::Publication;
@@ -138,7 +138,7 @@ impl PartialEq<Recording> for Recorder {
 }
 
 /// Project a second node from the first over the given source rows.
-fn projections(
+pub(super) fn projections(
     source_rows: &[&[u64]],
 ) -> Work<
     impl TreeReadServicePort + use<>,
@@ -976,6 +976,8 @@ fn check(service: &mut impl RunServicePort<Store>) {
         panic!("projection must publish both rows")
     };
     assert_eq!(projected.rows_as_words(), [[0, 0], [0, 1]]);
+    check_split_cleanup(service, &project.plan, project.node);
+    assert_eq!(projected.rows_as_words(), [[0, 0], [0, 1]]);
     service.request_ended();
     let mut ordered = test_operations::workload(OperatorName::AsOf, 3, Off).unwrap();
     assert_eq!(
@@ -990,4 +992,27 @@ fn check(service: &mut impl RunServicePort<Store>) {
         panic!("as-of must produce a match for each retained key")
     };
     assert_eq!(output.rows_as_words(), [[0, 0], [2, 2]]);
+}
+
+fn check_split_cleanup(
+    service: &mut impl RunServicePort<Store>,
+    program: &PreparedProgram,
+    node: PlanNodeId,
+) {
+    let split = service.split_frame();
+    assert_eq!(
+        split.driver.prefix().has_matchers(program),
+        Presence::Absent
+    );
+    let NodeRows::Materialized(rows) = split.buffers.rows(node) else {
+        panic!("the split frame must contain the worker's projection")
+    };
+    assert_eq!(rows.cell(1.into(), 1.into()), 1.into());
+    split.buffers.ended();
+    assert!(matches!(service.table(node), NodeTable::Absent));
+    assert_eq!(service.counts().step_runs, 0_u64.into());
+    assert_eq!(
+        service.frame().scratch.prefix.as_ref().unwrap().file_epoch,
+        PrefixEpoch(13)
+    );
 }
