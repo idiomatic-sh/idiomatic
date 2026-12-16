@@ -26,6 +26,7 @@ use crate::run::types::NativeExtent;
 use crate::steps::types::SourceOrdinal;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
@@ -516,7 +517,7 @@ impl<T: RowWriteServicePort> RowWriteServicePort for CountedOutput<T> {
     fn project_row(
         &mut self,
         row: ProjectedRow<
-            impl ExactSizeIterator<Item = ryo_table::table::types::CellKind>,
+            impl ExactSizeIterator<Item = CellKind>,
             impl ExactSizeIterator<Item = CellWord>,
         >,
     ) {

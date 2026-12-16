@@ -12,6 +12,7 @@ use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, 
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use hashbrown::HashTable;
@@ -28,6 +29,41 @@ use std::hash::Hasher as _;
 fn vertex_hash(mut prefix: PartitionPrefix, source: CellWord) -> VertexHash {
     prefix.0.write_u64(u64::from(source));
     VertexHash(prefix.0.finish())
+}
+
+impl<C: ColumnRead> EdgeVisit<'_, C> {
+    /// Resolve an output ordinal without copying the root tuple.
+    fn cell(&self, column: ColumnNumber) -> CellWord {
+        let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        if let Some(cursor) = self.roots.get(index) {
+            return cursor.at(self.row);
+        }
+        match index - self.roots.len() {
+            0 => self.source,
+            1 => self.destination,
+            2 => self.edge,
+            _ => self.sequence,
+        }
+    }
+
+    /// The visit determines the width, even if the kind list is incomplete or has extra fields.
+    pub(super) fn projection(
+        &self,
+        kinds: &[CellKind],
+    ) -> ProjectedRow<
+        impl ExactSizeIterator<Item = CellKind>,
+        impl ExactSizeIterator<Item = CellWord>,
+    > {
+        let columns = (0..self.roots.len() + 4)
+            .map(|i| ColumnNumber::from(u32::try_from(i).unwrap_or(u32::MAX)));
+        ProjectedRow {
+            kinds: columns.clone().map(|column| {
+                let ordinal = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+                kinds.get(ordinal).copied().unwrap_or(CellKind::Number)
+            }),
+            values: columns.map(|column| self.cell(column)),
+        }
+    }
 }
 
 impl<C: ColumnRead, R: ColumnRead> EdgeOrder<'_, C, R> {

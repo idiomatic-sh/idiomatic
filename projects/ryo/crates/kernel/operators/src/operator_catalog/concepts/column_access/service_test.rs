@@ -17,6 +17,7 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
+use std::cell::Cell;
 
 #[test]
 fn opens_and_projects_the_selected_reader() {
@@ -131,7 +132,7 @@ fn check_partitions(keys: &[impl ColumnReadServicePort]) {
 /// Expose a two-column reader in reverse order, observing actual cursor opens.
 struct ReversedPair<T> {
     source: T,
-    opened: std::cell::Cell<usize>,
+    opened: Cell<usize>,
 }
 
 impl<T: TableColumnsServicePort> StoredReadServicePort for ReversedPair<T> {
@@ -166,7 +167,7 @@ fn selected_reader_controls_cell_order_and_opens_only_consumed_columns() {
     let table = TestTable::from_rows(&shape, &[&[13, 5], &[7, 11]]);
     let reader = ReversedPair {
         source: table.reader(),
-        opened: std::cell::Cell::default(),
+        opened: Cell::default(),
     };
     let access = super::factory::new(&reader);
     let mut columns = access.batches();

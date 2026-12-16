@@ -15,6 +15,7 @@ use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::CellKind;
 use ryo_table::table::types::{CellWord, RowCount};
 use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
@@ -125,7 +126,7 @@ impl<I: Instruments, S: Tables> RowWriteServicePort for WorkerOutputService<'_, 
     fn project_row(
         &mut self,
         row: ProjectedRow<
-            impl ExactSizeIterator<Item = ryo_table::table::types::CellKind>,
+            impl ExactSizeIterator<Item = CellKind>,
             impl ExactSizeIterator<Item = CellWord>,
         >,
     ) {

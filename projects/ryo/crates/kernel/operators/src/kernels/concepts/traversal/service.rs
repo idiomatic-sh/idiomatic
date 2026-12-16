@@ -35,6 +35,7 @@ use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::service as execution;
 use instrumentation::Instruments;
 use ryo_table::table::errors::TableError;
+use ryo_table::table::types::CellKind;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowHit;
@@ -624,7 +625,7 @@ impl<W: RowWriteServicePort> GraphOutputServicePort for W {
     fn emit_partitioned(
         &mut self,
         columns: &GraphColumns<impl ColumnReadServicePort>,
-        kinds: &[ryo_table::table::types::CellKind],
+        kinds: &[CellKind],
         partition: RowNumber,
         origin: CellWord,
         word: CellWord,

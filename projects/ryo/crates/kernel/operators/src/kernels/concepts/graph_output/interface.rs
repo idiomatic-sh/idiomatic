@@ -3,6 +3,9 @@ use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::storage::schema::{Components, DirectedEdge, GraphFault};
 use crate::kernels::schema::{Destinations, GraphScratch};
 use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::RowNumber;
 
 /// Publish rows without taking a second writer or a materialized copy of the edges.
 pub(crate) trait GraphOutputServicePort {
@@ -10,10 +13,10 @@ pub(crate) trait GraphOutputServicePort {
     fn emit_partitioned(
         &mut self,
         columns: &GraphColumns<impl ColumnReadServicePort>,
-        kinds: &[ryo_table::table::types::CellKind],
-        partition: ryo_table::table::types::RowNumber,
-        origin: ryo_table::table::types::CellWord,
-        word: ryo_table::table::types::CellWord,
+        kinds: &[CellKind],
+        partition: RowNumber,
+        origin: CellWord,
+        word: CellWord,
     );
     /// Emit all eligible paths using the opened destination cursor and partition keys.
     fn write_graph(
