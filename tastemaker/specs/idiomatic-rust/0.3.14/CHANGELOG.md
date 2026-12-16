@@ -1,6 +1,6 @@
 ## 0.3.14
 
-Check operation inputs for behavior supplied through shared local interfaces.
+Check operation inputs for behavior supplied through shared local interfaces. Recognize both `tastemaker-ignore[package/rule]: reason` and legacy ignores when guarding static dispatch and the suppression checks themselves.
 
 # idiomatic-rust 0.3.13
 

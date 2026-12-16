@@ -4,7 +4,7 @@ content = '''
 //! Construct the component behind its contract.
 pub(crate) fn new(inputs: compile_error!("TM: bind the component's typed inputs")) -> compile_error!("TM: return an opaque component contract") {
 {% if scaffold | default(false) %}
-    // TM: remove before review. Inject the edge-selected dependencies through factory::new.
+    // tastemaker-delete: Inject the edge-selected dependencies through factory::new.
     compile_error!("TM: construct the private implementation using the injected inputs")
 {% endif -%}
 }

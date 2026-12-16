@@ -3,12 +3,12 @@ why = "The edge supplies configured collaborators. A private module hides the co
 content = '''
 //! Bind caller-selected dependencies behind the component contract.
 {% if scaffold | default(false) -%}
-// TM: remove before review. The edge selects dependencies. Inject each through factory::new.
+// tastemaker-delete: The edge selects dependencies. Inject each through factory::new.
 {% if role == "concept" -%}
-// TM: remove before review. Keep the entry pub(crate). Use pub for an independently selected sibling.
+// tastemaker-delete: Keep the entry pub(crate). Use pub for an independently selected sibling.
 pub(crate) {% else %}pub {% endif %}{% endif %}fn new(inputs: compile_error!("TM: name the direct typed inputs")) -> compile_error!("TM: return the owning contract") {
 {% if scaffold | default(false) %}
-    // TM: remove before review. Forward each selected input to the private implementation.
+    // tastemaker-delete: Forward each selected input to the private implementation.
     compile_error!("TM: pass the selected inputs to the private implementation")
 {% endif -%}
 }

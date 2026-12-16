@@ -167,24 +167,24 @@ then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "engine/src
 id = "leftover-wiring-guidance"
 scenario = "Marked instructions are rejected in constructors, services and their owner modules."
 given.files.'engine/src/factory.rs' = '''
-// TM: remove before review. Forward the caller's dependencies unchanged to the entry factory::new.
+// tastemaker-delete: Forward the caller's dependencies unchanged to the entry factory::new.
 pub fn new(limit: usize) -> impl RowLookupServicePort { crate::row_lookup::factory::new(limit) }
 '''
 given.files.'engine/src/row_lookup.rs' = '''
-// TM: remove before review. Keep the entry internal. Expose the factory for a separately injected sibling.
+// tastemaker-delete: Keep the entry internal. Expose the factory for a separately injected sibling.
 pub mod interface; pub(crate) mod factory; mod service;
 '''
 given.files.'engine/src/row_lookup/factory.rs' = '''
-// TM: remove before review. The edge selects dependencies. Inject each through factory::new.
+// tastemaker-delete: The edge selects dependencies. Inject each through factory::new.
 pub(crate) fn new(limit: usize) -> impl RowLookupServicePort { RowLookupService::new(limit) }
 '''
 given.files.'engine/src/row_lookup/service.rs' = '''
-// TM: remove before review. Retain each dependency from factory::new in its own service field.
+// tastemaker-delete: Retain each dependency from factory::new in its own service field.
 pub(super) struct RowLookupService { limit: usize }
 '''
 given.files.'engine/src/row_lookup/concepts.rs' = 'pub mod tint;'
 given.files.'engine/src/row_lookup/concepts/tint.rs' = '''
-// TM: remove before review. Expose the factory for injection and keep the service private.
+// tastemaker-delete: Expose the factory for injection and keep the service private.
 pub mod interface; pub mod factory; mod service;
 '''
 given.files.'engine/src/row_lookup/concepts/tint/service.rs' = 'pub(super) struct TintService(Shade);'

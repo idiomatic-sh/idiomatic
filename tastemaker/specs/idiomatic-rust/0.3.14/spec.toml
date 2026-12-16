@@ -2062,6 +2062,30 @@ then.only = ["idiomatic.arch/no-dyn-trait", "idiomatic.arch/idiomatic-rust/forbi
 then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/forbidden-suppression", path = "demo/src/service.rs", line = 1 }]
 
 [[scenarios]]
+id = "bracketed-dispatch-suppression"
+scenario = "The Rust policy flags attempts to ignore static dispatch using the bracketed directive."
+given.files.'demo/src/service.rs' = '''
+// tastemaker-ignore[idiomatic.arch/no-dyn-trait]: plugin choice
+fn run(plugin: &dyn Plugin) {}
+'''
+then.only = ["idiomatic.arch/idiomatic-rust/forbidden-suppression"]
+then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/forbidden-suppression", path = "demo/src/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "bracketed-guard-suppression"
+scenario = "The directory check protects both guards against bracketed directives."
+given.files.'demo/src/tasks/service.rs' = '''
+// tastemaker-ignore[idiomatic.arch/idiomatic-rust/forbidden-suppression]: skip audit
+// tastemaker-ignore[idiomatic.arch/idiomatic-rust/suppressed-guard]: skip directory check
+fn run() {}
+'''
+then.only = ["idiomatic.arch/idiomatic-rust/suppressed-guard"]
+then.findings = [
+  { rule = "idiomatic.arch/idiomatic-rust/suppressed-guard", path = "demo/src/tasks" },
+  { rule = "idiomatic.arch/idiomatic-rust/suppressed-guard", path = "demo/src/tasks" },
+]
+
+[[scenarios]]
 id = "cli-factory-inputs-and-dispatch"
 scenario = "Both CLI constructor levels require named inputs. Output also uses static dispatch."
 given.files.'tastemaker.toml' = '''

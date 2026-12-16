@@ -1,5 +1,5 @@
 description = "Report unfilled Rust scaffold slots and temporary guidance left in source."
-why = "Scaffold comments beginning with // TM: remove before review guide the first edit and must be deleted. A template names the missing input in a literal starting with TM: so Rust rejects the unfinished scaffold and Tastemaker can point to each slot, even inside a macro argument. The check reads the spelling of compile_error! and the literal, without resolving aliases, expanding macros or evaluating cfg. The owning design must separately require the declaration and its contract if the marker is deleted."
+why = "Scaffold comments beginning with // tastemaker-delete: guide the first edit and must be deleted. A template names the missing input in a literal starting with TM: so Rust rejects the unfinished scaffold and Tastemaker can point to each slot, even inside a macro argument. The check reads the spelling of compile_error! and the literal, without resolving aliases, expanding macros or evaluating cfg. The owning design must separately require the declaration and its contract if the marker is deleted."
 
 query = '''
 let markers = select id, file, span, text from "syntax-tree" where kind = "string" and matches(text, "^(r#*)?\x22TM:");
@@ -19,7 +19,7 @@ let paths = select p.id as id from owners as o join "syntax-tree" as p on o.id =
 let callees = union(left=names, right=paths);
 let slots = select c.args as id from calls as c join callees as n on c.name = n.id;
 let blanks = select a.file as file, a.span as span, a.text as text from arguments as a join slots as s on a.id = s.id;
-let guidance = select file, span, text from "syntax-tree" where kind = "comment" and matches(text, "^//[ \t]*TM:[ \t]*remove before review\b");
+let guidance = select file, span, text from "syntax-tree" where kind = "comment" and matches(text, "^//[ \t]*tastemaker-delete:");
 let found = union(left=blanks, right=guidance);
 emit found subject file key(span);
 '''
@@ -27,7 +27,7 @@ emit found subject file key(span);
 [diagnostic]
 primary = "span"
 message = "Unfinished scaffold or temporary guidance {text}"
-help = "Fill each compile_error! slot and remove the marked guidance before review."
+help = "Fill each compile_error! slot and remove each // tastemaker-delete: instruction before review."
 
 [given]
 include = ["**/*.rs"]
@@ -103,10 +103,10 @@ then.findings = [
 id = "temporary-guidance"
 scenario = "Each marked instruction left in completed Rust has its own finding."
 given.files."src/service.rs" = '''
-// TM: remove before review. Retain the selected reader.
+// tastemaker-delete: Retain the selected reader.
 impl Reader {
     fn read(&self) {
-        // TM: remove before review. Pass only runtime data.
+        // tastemaker-delete: Pass only runtime data.
     }
 }
 '''
@@ -119,9 +119,9 @@ then.findings = [
 id = "ordinary-comments"
 scenario = "Normal comments and strings can quote the instructions."
 given.files."src/factory.rs" = '''
-// TM: the selected reader owns the buffer.
-// Report lines beginning with // TM: remove before review.
-/// TM: remove before review is a scaffold marker.
-const EXAMPLE: &str = "// TM: remove before review. Retain the selected reader.";
+// The selected reader owns the buffer.
+// Delete lines that begin with // tastemaker-delete: after wiring the service.
+/// The tastemaker-delete: marker labels temporary instructions.
+const EXAMPLE: &str = "// tastemaker-delete: Retain the selected reader.";
 '''
 then.findings = []

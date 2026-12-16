@@ -3,10 +3,10 @@ why = "The constructor receives the dependencies chosen by the composition root.
 content = '''
 //! The `{{ concept }}` service.
 {% if scaffold | default(false) %}
-// TM: remove before review. Import the consumer's contract. The edge selects each dependency.
+// tastemaker-delete: Import the consumer's contract. The edge selects each dependency.
 compile_error!("TM: bind {{ concept | pascal }}ServicePort and its request, report and error types");
 
-// TM: remove before review. Retain each dependency from factory::new in its own service field.
+// tastemaker-delete: Retain each dependency from factory::new in its own service field.
 compile_error!("TM: import the required dependency trait as Dependency. For measured services bind the recorder contract here and add other collaborators separately");
 {%- endif %}
 
@@ -22,7 +22,7 @@ impl<D: Dependency> {{ concept | pascal }}Service<D> {
 
 impl<D: Dependency> {{ concept | pascal }}ServicePort for {{ concept | pascal }}Service<D> {
 {%- if scaffold | default(false) %}
-    // TM: remove before review. Pass only runtime data to operations. Use the stored dependencies.
+    // tastemaker-delete: Pass only runtime data to operations. Use the stored dependencies.
     fn {{ concept }}(&self, request: {{ concept | pascal }}Request) -> Result<{{ concept | pascal }}Report, {{ concept | pascal }}Error> {
         compile_error!("TM: implement {{ concept }} using the injected dependencies")
     }

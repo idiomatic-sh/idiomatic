@@ -19,7 +19,7 @@ pub mod errors;
 pub mod schema;
 {%- endif %}
 {%- if present.service | default(false) %}
-// TM: remove before review. Keep the entry internal. Expose the factory for a separately injected sibling.
+// tastemaker-delete: Keep the entry internal. Expose the factory for a separately injected sibling.
 pub(crate) mod factory;
 mod service;
 {%- endif %}

@@ -57,7 +57,7 @@ pub fn new(
 {% endif %}
 {% else %}
 {% if scaffold | default(false) -%}
-// TM: remove before review. Forward the caller's dependencies unchanged to the entry factory::new.
+// tastemaker-delete: Forward the caller's dependencies unchanged to the entry factory::new.
 {% endif -%}
 pub fn new(inputs: compile_error!("TM: bind the caller-selected dependencies")) -> compile_error!("TM: specify the public return contract") {
 {%- if concept is defined %}

@@ -16,7 +16,7 @@ pub mod interface;
 pub(crate) mod schema;
 {%- endif %}
 {%- if present.service | default(false) %}
-// TM: remove before review. Expose the factory for injection and keep the service private.
+// tastemaker-delete: Expose the factory for injection and keep the service private.
 pub mod factory;
 mod service;
 {%- endif %}
