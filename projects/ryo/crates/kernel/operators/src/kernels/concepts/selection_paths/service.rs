@@ -6,23 +6,22 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairContext, PairPhase};
 use crate::kernels::concepts::band_worker::interface::BandWorkerServicePort;
-use crate::kernels::concepts::flat_eval::interface::FlatColumnsServicePort as _;
-use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
-use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
+
+use crate::kernels::concepts::flat_eval::factory as flat_compiler;
+use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
+use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
 use crate::kernels::concepts::flat_eval::service as flat_eval;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
 use crate::kernels::schema::SelectScratch;
 use crate::operands::types::FileDomain;
-use crate::operator_catalog::collections::operators::select::types::{
-    Candidates, Multiplicity, Selection,
-};
+use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort as _;
 use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort as _;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
-use crate::operator_catalog::concepts::select_execution::schema::{ColumnPredicate, Conjuncts};
-use crate::operator_catalog::concepts::select_execution::schema::{ColumnWordsMatch, Fallibility};
+
+use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use crate::run::concepts::row_groups::service as groups;
@@ -125,72 +124,6 @@ impl SeenState {
     }
 }
 
-/// Prepared candidate scan choice and residual compiled checks for a non-band select.
-struct SelectScanPlan<'a, C> {
-    /// Effective candidate scan (falls back to `Candidates::All` when already bucketed).
-    candidates: &'a Candidates,
-    /// Compiled residual predicate checks.
-    checks: Vec<FlatCheck<'a, C>>,
-}
-
-/// Choose effective candidates and compile residual checks, stripping constraints already
-/// guaranteed by `select_bucket` or `open_candidates`.
-fn plan_select_scan<'a, C>(
-    select: &'a Selection,
-    input_count: Count,
-    bucketed_first: Option<ColumnNumber>,
-    columns: &'a [Vec<C>],
-) -> SelectScanPlan<'a, C>
-where
-    C: ColumnRead,
-{
-    let is_single = usize::from(input_count) == 1;
-    let skip_bucket_index = is_single
-        && bucketed_first.is_some_and(|b_col| match &select.candidates {
-            Candidates::Literal { column, .. } | Candidates::Member { column, .. } => {
-                *column == b_col
-            }
-            Candidates::All | Candidates::Pair { .. } => false,
-        });
-    let candidates = if skip_bucket_index {
-        &Candidates::All
-    } else {
-        &select.candidates
-    };
-    let pure = Fallibility::from(&select.condition) == Fallibility::Pure;
-    if !matches!(select.condition, Scalar::And(..)) {
-        if pure
-            && is_single
-            && let Some(b_col) = bucketed_first
-            && ColumnWordsMatch::from(ColumnPredicate(&select.condition, 0.into(), b_col))
-                == ColumnWordsMatch::Matched
-        {
-            return SelectScanPlan {
-                candidates,
-                checks: Vec::new(),
-            };
-        }
-        return SelectScanPlan {
-            candidates,
-            checks: columns.compile_checks(&[&select.condition]),
-        };
-    }
-    let Conjuncts(mut conjuncts) = Conjuncts::from(&select.condition);
-    if pure
-        && is_single
-        && let Some(b_col) = bucketed_first
-    {
-        conjuncts.retain(|conj| {
-            ColumnWordsMatch::from(ColumnPredicate(conj, 0.into(), b_col))
-                != ColumnWordsMatch::Matched
-        });
-    }
-    SelectScanPlan {
-        candidates,
-        checks: columns.compile_checks(&conjuncts),
-    }
-}
-
 /// A single scan borrows all tables and the file's reusable projection buffers.
 pub(crate) struct SelectionPathsService<'scan, I, O, S, W, R>
 where
@@ -212,7 +145,7 @@ where
 
 impl<'scan, I: Instruments, O, S, W, R> SelectionPathsService<'scan, I, O, S, W, R>
 where
-    O: FlatEvalServicePort + EvaluationBindingServicePort + BandWorkerServicePort,
+    O: EvaluationBindingServicePort + BandWorkerServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
@@ -344,7 +277,7 @@ where
                     crate::run::concepts::row_groups::service::clear(seen);
                 }
                 let projs = projections.get_or_insert_with(|| {
-                    self.owner.compile_projections(&select.values, &columns)
+                    flat_compiler::new(self.kit, &columns).compile_projections(&select.values)
                 });
                 if fields.is_empty() {
                     let out = writer.projection();
@@ -390,7 +323,7 @@ where
 impl<I: Instruments, O, S, W, R> SelectionPathsServicePort
     for SelectionPathsService<'_, I, O, S, W, R>
 where
-    O: FlatEvalServicePort + EvaluationBindingServicePort + BandWorkerServicePort,
+    O: EvaluationBindingServicePort + BandWorkerServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
@@ -449,7 +382,8 @@ where
                             return Ok(());
                         }
                         let projs = projections.get_or_insert_with(|| {
-                            self.owner.compile_projections(&select.values, &columns)
+                            flat_compiler::new(self.kit, &columns)
+                                .compile_projections(&select.values)
                         });
                         if fields.is_empty() {
                             let out = writer.projection();
@@ -499,7 +433,11 @@ where
         let (mut projections, mut fields, mut active_dedup_cols) = (None, Vec::new(), None);
         let (mut seen_state, mut empty_emit, mut last_hit) =
             (SeenState::Dirty, EmptyEmit::NoneYet, RowHit::Miss);
-        let plan = plan_select_scan(select, inputs.len().into(), spec.bucketed[0], &columns);
+        let plan = flat_compiler::new(self.kit, &columns).plan_select_scan(
+            select,
+            inputs.len().into(),
+            spec.bucketed[0],
+        );
         let mut scan = inputs.open_candidates_with_reach(
             plan.candidates,
             &spec.args.probe,
@@ -537,7 +475,7 @@ where
                     continue;
                 }
                 let projs = projections.get_or_insert_with(|| {
-                    self.owner.compile_projections(&select.values, &columns)
+                    flat_compiler::new(self.kit, &columns).compile_projections(&select.values)
                 });
                 if fields.is_empty() {
                     let out = writer.projection();

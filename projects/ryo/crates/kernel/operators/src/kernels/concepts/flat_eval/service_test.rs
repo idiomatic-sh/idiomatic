@@ -4,7 +4,7 @@ use super::schema::{FlatCheck, FlatProj, FlatVerdict};
 use super::service;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar, SymbolSet};
-use crate::kernels::concepts::flat_eval::interface::FlatColumnsServicePort as _;
+
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -33,6 +33,7 @@ fn compiled_checks_cover_equalities_and_nulls() {
     let left_vals = [10_u64, 20, u64::MAX, (-5_i64).cast_unsigned()];
     let right_vals = [10_u64, 30, u64::MAX, 5];
     let columns = [vec![SliceCol(&left_vals), SliceCol(&right_vals)]];
+    let compiler = super::factory::new(&Off, &columns);
 
     let col_eq_col = Scalar::Compare(
         Comparator::Equal,
@@ -55,7 +56,7 @@ fn compiled_checks_cover_equalities_and_nulls() {
         Box::new(Scalar::Value(CellKind::Symbol, 20.into())),
     );
 
-    let checks_col_eq = columns.compile_checks(&[&col_eq_col]);
+    let checks_col_eq = compiler.compile_checks(&[&col_eq_col]);
     assert_eq!(
         service::eval_checks(&checks_col_eq, &[0.into()], &mut never_fallback).expect("row 0"),
         FlatVerdict::Holds
@@ -65,7 +66,7 @@ fn compiled_checks_cover_equalities_and_nulls() {
         FlatVerdict::Fails
     );
 
-    let checks_col_ne = columns.compile_checks(&[&col_ne_col]);
+    let checks_col_ne = compiler.compile_checks(&[&col_ne_col]);
     assert_eq!(
         service::eval_checks(&checks_col_ne, &[0.into()], &mut never_fallback).expect("row 0"),
         FlatVerdict::Fails
@@ -79,7 +80,7 @@ fn compiled_checks_cover_equalities_and_nulls() {
         FlatVerdict::Holds
     );
 
-    let checks_lit_eq = columns.compile_checks(&[&eq_literal]);
+    let checks_lit_eq = compiler.compile_checks(&[&eq_literal]);
     assert_eq!(
         service::eval_checks(&checks_lit_eq, &[1.into()], &mut never_fallback).expect("row 1"),
         FlatVerdict::Holds
@@ -89,7 +90,7 @@ fn compiled_checks_cover_equalities_and_nulls() {
         FlatVerdict::Fails
     );
 
-    let checks_lit_ne = columns.compile_checks(&[&ne_literal]);
+    let checks_lit_ne = compiler.compile_checks(&[&ne_literal]);
     assert_eq!(
         service::eval_checks(&checks_lit_ne, &[0.into()], &mut never_fallback).expect("row 0"),
         FlatVerdict::Holds
@@ -104,6 +105,7 @@ fn compiled_checks_cover_equalities_and_nulls() {
 fn compiled_checks_cover_member_sets() {
     let left_vals = [10_u64, 20, u64::MAX, 30];
     let columns = [vec![SliceCol(&left_vals)]];
+    let compiler = super::factory::new(&Off, &columns);
     let set = [10, 20].into_iter().map(LiteralWord).collect::<SymbolSet>();
     let in_set = Scalar::MemberSet(
         Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
@@ -126,7 +128,7 @@ fn compiled_checks_cover_member_sets() {
 
     assert_eq!(
         service::eval_checks(
-            &columns.compile_checks(&[&in_set]),
+            &compiler.compile_checks(&[&in_set]),
             &[0.into()],
             &mut never_fallback
         )
@@ -135,7 +137,7 @@ fn compiled_checks_cover_member_sets() {
     );
     assert_eq!(
         service::eval_checks(
-            &columns.compile_checks(&[&not_in_set]),
+            &compiler.compile_checks(&[&not_in_set]),
             &[2.into()],
             &mut never_fallback
         )
@@ -144,7 +146,7 @@ fn compiled_checks_cover_member_sets() {
     );
     assert_eq!(
         service::eval_checks(
-            &columns.compile_checks(&[&not_eq_set]),
+            &compiler.compile_checks(&[&not_eq_set]),
             &[2.into()],
             &mut never_fallback
         )
@@ -153,7 +155,7 @@ fn compiled_checks_cover_member_sets() {
     );
     assert_eq!(
         service::eval_checks(
-            &columns.compile_checks(&[&not_eq_set]),
+            &compiler.compile_checks(&[&not_eq_set]),
             &[3.into()],
             &mut never_fallback
         )
@@ -167,11 +169,12 @@ fn compiled_checks_cover_orderings_constants_and_projections() {
     let left_vals = [10_u64, 20, u64::MAX, (-5_i64).cast_unsigned()];
     let right_vals = [10_u64, 30, u64::MAX, 5];
     let columns = [vec![SliceCol(&left_vals), SliceCol(&right_vals)]];
+    let compiler = super::factory::new(&Off, &columns);
 
     let always_true = Scalar::Value(CellKind::Flag, 1.into());
     let always_false = Scalar::Value(CellKind::Flag, 0.into());
-    assert!(columns.compile_checks(&[&always_true]).is_empty());
-    let false_checks = columns.compile_checks(&[&always_false]);
+    assert!(compiler.compile_checks(&[&always_true]).is_empty());
+    let false_checks = compiler.compile_checks(&[&always_false]);
     assert!(matches!(false_checks.as_slice(), [FlatCheck::AlwaysFails]));
     assert_eq!(
         service::eval_checks(&false_checks, &[0.into()], &mut never_fallback).expect("false"),
@@ -194,7 +197,7 @@ fn compiled_checks_cover_orderings_constants_and_projections() {
         Box::new(Scalar::Value(CellKind::Node, 25.into())),
     );
 
-    let checks_signed = columns.compile_checks(&[&signed_lt, &signed_neg]);
+    let checks_signed = compiler.compile_checks(&[&signed_lt, &signed_neg]);
     assert_eq!(
         service::eval_checks(&checks_signed, &[3.into()], &mut never_fallback).expect("neg"),
         FlatVerdict::Holds
@@ -204,7 +207,7 @@ fn compiled_checks_cover_orderings_constants_and_projections() {
         FlatVerdict::Fails
     );
 
-    let checks_unsigned = columns.compile_checks(&[&unsigned_gt]);
+    let checks_unsigned = compiler.compile_checks(&[&unsigned_gt]);
     assert_eq!(
         service::eval_checks(&checks_unsigned, &[1.into()], &mut never_fallback).expect("gt"),
         FlatVerdict::Holds
@@ -219,8 +222,8 @@ fn compiled_checks_cover_orderings_constants_and_projections() {
         Scalar::Value(CellKind::Number, 42.into()),
     ];
     let kit = Recorder::default();
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
-    let projs = kernels.compile_projections(&proj_exprs, &columns);
+    let kernels = super::factory::new(&kit, &columns);
+    let projs = kernels.compile_projections(&proj_exprs);
     assert!(matches!(projs[0], FlatProj::Column { .. }));
     assert!(matches!(projs[1], FlatProj::Value(_)));
     assert_eq!(
@@ -236,7 +239,7 @@ fn compiled_checks_cover_orderings_constants_and_projections() {
         Err(OperatorFault::MissingInput)
     );
     let fallback = [Scalar::Column(4.into(), 0.into(), CellKind::Node)];
-    let invalid = kernels.compile_projections(&fallback, &columns);
+    let invalid = kernels.compile_projections(&fallback);
     assert!(matches!(invalid[0], FlatProj::Fallback(_)));
     assert_eq!(
         service::eval_proj(&invalid[0], &[0.into()], &mut |_, _| Err(

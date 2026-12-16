@@ -1,5 +1,6 @@
 //! Pre-bound zero-recursion inner-loop check and projection instructions.
 use crate::compare::types::{Comparator, Scalar, SymbolSet, WholeNumber};
+use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::steps::types::SourceOrdinal;
 use ryo_table::table::types::CellWord;
 
@@ -157,4 +158,12 @@ pub(crate) enum FlatProj<'a, C> {
     Value(CellWord),
     /// Computed projection expression evaluated via the caller's general evaluator.
     Fallback(&'a Scalar),
+}
+
+/// Prepared candidate scan choice and residual compiled checks for a non-band select.
+pub(crate) struct SelectScanPlan<'a, C> {
+    /// Effective candidate scan (falls back to `Candidates::All` when already bucketed).
+    pub(crate) candidates: &'a Candidates,
+    /// Compiled residual predicate checks.
+    pub(crate) checks: Vec<FlatCheck<'a, C>>,
 }

@@ -426,14 +426,18 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
 #[test]
 fn symbol_answers_reuse_positive_and_negative_verdicts_across_pages() {
     let dictionaries = ryo_symbols::factory::new(Off);
-    let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
-    let entries: Vec<_> = (0_u32..=1025)
-        .map(|i| {
-            let text = format!("{i:04}");
-            let id = dictionaries.intern(&mut dictionary, text.as_bytes().into());
-            (id, i.is_multiple_of(2))
-        })
-        .collect();
+    let mut base = dictionaries.layer(&FrozenDictionary::default());
+    let accepted = dictionaries.intern(&mut base, b"base0".as_slice().into());
+    let rejected = dictionaries.intern(&mut base, b"base1".as_slice().into());
+    let frozen = dictionaries.freeze(base);
+    let mut dictionary = dictionaries.layer(&frozen);
+    // Local verdicts deliberately disagree with the base at the same offset.
+    let mut entries = vec![(accepted, true), (rejected, false)];
+    entries.extend((1_u32..=1026).map(|i| {
+        let text = format!("{i:04}");
+        let id = dictionaries.intern(&mut dictionary, text.as_bytes().into());
+        (id, i.is_multiple_of(2))
+    }));
     let mut words = Context {
         dictionaries,
         dictionary,
@@ -461,5 +465,6 @@ fn symbol_answers_reuse_positive_and_negative_verdicts_across_pages() {
     }
     assert_eq!(bank.matchers[0].evaluations.0, entries.len());
     assert_eq!(bank.dirty_local.len(), 1);
+    assert!(!bank.matchers[0].base.tested.is_empty());
     assert!(bank.matchers[0].local.tested.len() >= 3);
 }

@@ -1,49 +1,27 @@
-//! Bind a SELECT projection once when its first output row is needed.
-use super::schema::{FlatCheck, FlatCol, FlatProj};
-use crate::compare::types::Comparator;
+//! Compile predicate and projection expressions against already-open columns.
+use super::schema::{FlatCheck, FlatProj, SelectScanPlan};
 use crate::compare::types::Scalar;
-use crate::steps::types::SourceOrdinal;
-use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
+use crate::operator_catalog::collections::operators::select::types::Selection;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::Count;
 
-/// Compile row expressions against the open worker cursors.
-pub(crate) trait FlatEvalServicePort {
-    /// Preserve the fallback expression when a direct cursor cannot be resolved.
-    fn compile_projections<'a, C>(
-        &self,
-        values: &'a [Scalar],
-        columns: &'a [Vec<C>],
-    ) -> Vec<FlatProj<'a, C>>
+/// Compiled operations borrow the same column readers through the scan.
+pub(crate) trait FlatEvalServicePort<'a, C> {
+    /// Compile the checks that remain after candidate selection.
+    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> Vec<FlatCheck<'expr, C>>
     where
-        C: ColumnRead;
-}
-
-/// A projection's open columns resolve all predicates against the same reader set.
-pub(crate) trait FlatColumnsServicePort<C: ColumnRead> {
-    /// Resolve a pre-bound column accessor from `columns[source][col]`, hoisting contiguous slices.
-    fn cursor(&self, source: SourceOrdinal, col: ColumnNumber) -> Option<FlatCol<'_, C>>;
-    /// Compile a same-kind column-to-column comparison into a `FlatCheck`, if eligible.
-    fn compile_col_col<'a>(
-        &'a self,
-        op: Comparator,
-        left: &'a Scalar,
-        right: &'a Scalar,
-    ) -> Option<FlatCheck<'a, C>>;
-    /// Compile a same-kind column-to-constant comparison into a `FlatCheck`, if eligible.
-    fn compile_col_val<'a>(
-        &'a self,
-        op: Comparator,
-        left: &'a Scalar,
-        right: &'a Scalar,
-    ) -> Option<FlatCheck<'a, C>>;
-    /// Compile one comparison `Scalar::Compare(op, left, right)` into a `FlatCheck`.
-    fn compile_compare<'a>(
-        &'a self,
-        op: Comparator,
-        left: &'a Scalar,
-        right: &'a Scalar,
-        original: &'a Scalar,
-    ) -> FlatCheck<'a, C>;
-    /// Compile a slice of flattened `Scalar` conjuncts into a `Vec<FlatCheck>`, eliding constant true terms.
-    fn compile_checks<'a>(&'a self, preds: &[&'a Scalar]) -> Vec<FlatCheck<'a, C>>;
+        'a: 'expr;
+    /// Preserve fallback expressions when the cursor cannot be resolved.
+    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> Vec<FlatProj<'expr, C>>
+    where
+        'a: 'expr;
+    /// Skip constraints already enforced by a bucket or a candidate index.
+    fn plan_select_scan<'expr>(
+        &self,
+        select: &'expr Selection,
+        input_count: Count,
+        bucketed_first: Option<ColumnNumber>,
+    ) -> SelectScanPlan<'expr, C>
+    where
+        'a: 'expr;
 }
