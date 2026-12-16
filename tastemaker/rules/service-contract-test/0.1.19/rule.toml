@@ -59,7 +59,14 @@ let written = antijoin(left=references,right=imported,left-on=["owner","pos"],ri
 let all-types = union(left=written,right=imported);
 let types = replace(from=all-types,text="target",pattern="^.*::",replacement="",output="name");
 let ports = select owner,pos,file,name from types where glob_any(name,"?*ServicePort");
-let concrete = select owner,pos,file,name from types;
+let bare-owners = select owner,pos,file,name from types;
+let owner-shells = select parent as owner,pos,id from edges where glob_any(kind,"{ref-type,paren-type}");
+let owner-layers = select l.id as src,r.id as dst from owner-shells as l join owner-shells as r on l.id=r.owner;
+let inner-layers = closure(edges=owner-layers,source="src",destination="dst");
+let nested-owners = select s.owner as owner,s.pos as pos,i.dst as id from owner-shells as s join inner-layers as i on s.id=i.src;
+let wrapped-owners = union(left=owner-shells,right=nested-owners);
+let loan-owners = select w.owner as owner,w.pos as pos,t.file as file,t.name as name from wrapped-owners as w join types as t on w.id=t.owner;
+let concrete = union(left=bare-owners,right=loan-owners);
 let candidates = select p.owner as id,p.file as path,p.name as port,t.name as service from ports as p join concrete as t on p.owner=t.owner where p.pos<t.pos;
 let nonproduction = select declaration as id from "decorates" where target="test" or (target="cfg" and matches(arguments,"\A\s*test\s*\z"));
 let implementations = antijoin(left=candidates,right=nonproduction,left-on=["id"],right-on=["id"]);
@@ -19015,5 +19022,50 @@ use crate::read::types::{Side, Outcome};
 fn check(service: &impl ReadServicePort) {
     assert_eq!(service.read(Side::Left), Outcome::Present);
 }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "exclusive-receiver-missing"
+scenario = "A service implemented on an exclusive loan still needs a shared checker."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for &mut ReadService {
+    fn read(&self, n: u8) -> u8 { n }
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "nested-reference-receiver-missing"
+scenario = "Only the borrowed outer owner supplies the operation, even when it has nested types."
+given.files.'src/read/service.rs' = '''
+use crate::provider::PolicyService as Policy;
+impl<'view> ReadServicePort for &'view (&'view Policy<InnerService>) {
+    fn read(self, n: u8) -> u8 { n }
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "borrowed-argument-is-not-owner"
+scenario = "A reference in an unrelated trait argument cannot supply a service implementation."
+given.files.'src/read/service.rs' = '''
+impl From<&ReadServicePort<InnerService>> for &mut ReadService {
+    fn from(_: &ReadServicePort<InnerService>) -> Self { todo!() }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "exclusive-receiver-proved"
+scenario = "A checker can call a shared operation on a service implemented for a mutable loan."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for &mut ReadService {
+    fn read(&self, n: u8) -> u8 { n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.read(3), 3); }
 '''
 then.findings = []
