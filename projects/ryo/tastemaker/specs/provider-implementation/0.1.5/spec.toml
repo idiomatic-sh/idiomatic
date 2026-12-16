@@ -1,0 +1,119 @@
+description = "The implementation and proof files for one provider adapter."
+why = "Every outbound adapter except a syntax parser has the same fixed files. The provider supplies measured operations and contract cases for its own interface. Every adapter also receives the provider-adapter checks for its constructor and active shared contract test."
+templates = [
+  { alias = "adapter-constants", template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "An adapter delegating a predicate may have no constants." },
+  { alias = "adapter-data", template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "adapter" }, description = "Only adapters needing internal records define them." },
+  { alias = "adapter-schemas", template = "idiomatic.arch/schemas@0.1.0", file = "schemas.rs", count = { min = 0 }, params = { kind = "adapter" }, description = "Adapters that convert wire data own the schema. Scheduling has none." },
+  { alias = "adapter-schema-tests", template = "idiomatic.arch/schemas-test@0.1.0", file = "schemas_test.rs", count = { min = 0 }, params = { kind = "adapter" }, description = "Every schema needs a proof beside it. Scheduling has no schema." },
+  { alias = "component-construction", template = "idiomatic.arch/component-constructor@0.1.3", file = "factory.rs", description = "Bind the adapter once at construction." },
+  { template = "implementation", file = "adapter.rs", description = "Implement the owning port with collaborators supplied by its adapter factory." },
+  { template = "proof", file = "adapter_test.rs", description = "Pass the constructed adapter to its own port's shared checker." },
+]
+
+rules = [
+  { rule = "measured-operation", include = ["adapter.rs"], description = "Measure each operation of the owning port that performs work." },
+]
+
+[given]
+at = "demo/src/outbound/{port}/adapters/{implementation}"
+
+[[scenarios]]
+id = "private-body-and-proof"
+scenario = "An ordinary port can use a private implementation and an independent contract test."
+given.files.'demo/src/outbound/cache/adapters/disk/adapter.rs' = 'use crate::outbound::cache::interface::CacheOutboundPort; pub(super) struct CacheDiskAdapter<I> { kit: I } impl<I: Instruments> CacheDiskAdapter<I> { pub(super) fn new(kit: I) -> Self { Self { kit } } } impl<I: Instruments> CacheOutboundPort for CacheDiskAdapter<I> { fn read(&self, key: Key) -> Option<Value> { self.kit.measure(point(), || load(key)) } }'
+given.files.'demo/src/outbound/cache/adapters/disk/factory.rs' = 'pub(crate) fn new(kit: impl Instruments) -> impl CacheOutboundPort { super::adapter::CacheDiskAdapter::new(kit) }'
+given.files.'demo/src/outbound/cache/adapters/disk/adapter_test.rs' = '''
+const CASES: &[Case<(), (), ()>] = &[Case { name: CaseName("cache"), word: Word::Succeeds, input: || (), expect: Expect::Value(()) }];
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |()| {
+        crate::outbound::cache::fixtures::contract::check(&super::factory::new(kit));
+        Ok(())
+    });
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "body-required"
+scenario = "A contract proof cannot replace an adapter implementation."
+given.files.'demo/src/outbound/cache/adapters/disk/factory.rs' = 'pub(crate) fn new(kit: impl Instruments) -> impl CacheOutboundPort { super::adapter::CacheDiskAdapter::new(kit) }'
+given.files.'demo/src/outbound/cache/adapters/disk/adapter_test.rs' = '''
+const CASES: &[Case<(), (), ()>] = &[Case { name: CaseName("cache"), word: Word::Succeeds, input: || (), expect: Expect::Value(()) }];
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |()| {
+        crate::outbound::cache::fixtures::contract::check(&super::factory::new(kit));
+        Ok(())
+    });
+}
+'''
+then.findings = [{ rule = "implementation#count", path = "demo/src/outbound/cache/adapters/disk" }]
+
+[[scenarios]]
+id = "proof-required"
+given.files.'demo/src/outbound/cache/adapters/disk/factory.rs' = 'pub(crate) fn new(kit: impl Instruments) -> impl CacheOutboundPort { super::adapter::CacheDiskAdapter::new(kit) }'
+scenario = "A second implementation requires its own test."
+given.files.'demo/src/outbound/cache/adapters/disk/adapter.rs' = 'use crate::outbound::cache::interface::CacheOutboundPort; pub(super) struct CacheDiskAdapter<I> { kit: I } impl<I: Instruments> CacheDiskAdapter<I> { pub(super) fn new(kit: I) -> Self { Self { kit } } } impl<I: Instruments> CacheOutboundPort for CacheDiskAdapter<I> { fn read(&self, key: Key) -> Option<Value> { self.kit.measure(point(), || load(key)) } }'
+then.findings = [{ rule = "proof#count", path = "demo/src/outbound/cache/adapters/disk" }]
+
+[[scenarios]]
+id = "no-hidden-implementation"
+scenario = "A free-form helper cannot host another adapter."
+given.files.'demo/src/outbound/cache/adapters/disk/adapter.rs' = 'use crate::outbound::cache::interface::CacheOutboundPort; pub(super) struct CacheDiskAdapter<I> { kit: I } impl<I: Instruments> CacheDiskAdapter<I> { pub(super) fn new(kit: I) -> Self { Self { kit } } } impl<I: Instruments> CacheOutboundPort for CacheDiskAdapter<I> { fn read(&self, key: Key) -> Option<Value> { self.kit.measure(point(), || load(key)) } }'
+given.files.'demo/src/outbound/cache/adapters/disk/factory.rs' = 'pub(crate) fn new(kit: impl Instruments) -> impl CacheOutboundPort { super::adapter::CacheDiskAdapter::new(kit) }'
+given.files.'demo/src/outbound/cache/adapters/disk/adapter_test.rs' = '''
+const CASES: &[Case<(), (), ()>] = &[Case { name: CaseName("cache"), word: Word::Succeeds, input: || (), expect: Expect::Value(()) }];
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |()| {
+        crate::outbound::cache::fixtures::contract::check(&super::factory::new(kit));
+        Ok(())
+    });
+}
+'''
+given.files.'demo/src/outbound/cache/adapters/disk/helpers.rs' = 'struct RemoteAdapter;'
+then.findings = [{ rule = "#closed", path = "demo/src/outbound/cache/adapters/disk/helpers.rs" }]
+
+[[scenarios]]
+id = "private-constructor-required"
+scenario = "A port implementation needs an injection point for the adapter factory."
+given.files.'demo/src/outbound/cache/adapters/disk/adapter.rs' = 'use crate::outbound::cache::interface::CacheOutboundPort; pub(super) struct CacheDiskAdapter<I> { kit: I } impl<I: Instruments> CacheDiskAdapter<I> {} impl<I: Instruments> CacheOutboundPort for CacheDiskAdapter<I> { fn read(&self, key: Key) -> Option<Value> { self.kit.measure(point(), || load(key)) } }'
+given.files.'demo/src/outbound/cache/adapters/disk/factory.rs' = 'pub(crate) fn new(kit: impl Instruments) -> impl CacheOutboundPort { super::adapter::CacheDiskAdapter::new(kit) }'
+given.files.'demo/src/outbound/cache/adapters/disk/adapter_test.rs' = '''
+const CASES: &[Case<(), (), ()>] = &[Case { name: CaseName("cache"), word: Word::Succeeds, input: || (), expect: Expect::Value(()) }];
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |()| {
+        crate::outbound::cache::fixtures::contract::check(&super::factory::new(kit));
+        Ok(())
+    });
+}
+'''
+then.findings = [{ rule = "implementation#template", path = "demo/src/outbound/cache/adapters/disk/adapter.rs" }]
+
+[[scenarios]]
+id = "private-client"
+scenario = "A provider may supply a client as well as the kit when the adapter needs one."
+given.files.'demo/src/outbound/lookup/adapters/remote/adapter.rs' = '''
+use crate::outbound::lookup::interface::LookupOutboundPort;
+pub(super) struct LookupRemoteAdapter<I, C> { kit: I, client: C }
+impl<I: Instruments, C: RemoteClient> LookupRemoteAdapter<I,C> {
+    pub(super) fn new(kit: I, client: C) -> Self { Self { kit, client } }
+}
+impl<I: Instruments, C: RemoteClient> LookupOutboundPort for LookupRemoteAdapter<I,C> {
+    fn get(&self, key: Key) -> Option<Entry> { self.kit.measure(point(), || self.client.get(key)) }
+}
+'''
+given.files.'demo/src/outbound/lookup/adapters/remote/factory.rs' = 'pub(crate) fn new(kit: impl Instruments, client: impl RemoteClient) -> impl LookupOutboundPort { super::adapter::LookupRemoteAdapter::new(kit, client) }'
+given.files.'demo/src/outbound/lookup/adapters/remote/adapter_test.rs' = '''
+const CASES: &[Case<(), (), ()>] = &[Case { name: CaseName("lookup"), word: Word::Succeeds, input: || (), expect: Expect::Value(()) }];
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |()| {
+        crate::outbound::lookup::fixtures::contract::check(&super::factory::new(kit, client));
+        Ok(())
+    });
+}
+'''
+then.findings = []

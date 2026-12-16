@@ -1,0 +1,88 @@
+description = "Native path recognition for one language provider."
+why = "The shared walk interface owns recognition. The provider owns its constants, implementation and proof. The same checks apply here as in any other domain concept."
+specs = [
+  { spec = "idiomatic.arch/concept-checks@0.1.0", include = ["."], description = "Run the shared concept checks without placing a second copy of any file." },
+]
+templates = [
+  { alias = "component-construction", template = "recognition-factory", file = "factory.rs", description = "Return this component through its contract." },
+  { template = "language-recognition-service", file = "service.rs", params = { lang = { param = "lang" } }, description = "Bind the provider kit once when constructing the path classifier." },
+  { template = "language-recognition-service-test", file = "service_test.rs", params = { lang = { param = "lang" } }, description = "Exercise the recognition service with the shared provider test kit." },
+  { template = "language-recognition-constants", file = "constants.rs", params = { lang = { param = "lang" } }, description = "Declare the language name, extension, manifest names, skips and unresolved name reasons." },
+  { template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "concept" }, description = "Plain data specific to the recognition policy, when needed." },
+]
+
+rules = [
+  { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = ["factory.rs"], params = { contracts = ["*ServicePort"] }, description = "Expose one constructor returning the component contract." },
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.1", include = ["factory.rs", "constants.rs", "service.rs", "service_test.rs"], description = "Complete each named provider input before running this component." },
+]
+
+[params]
+lang = { type = "identifier", description = "The provider directory supplies its language name." }
+
+[given]
+files.'src/domain/language/factory.rs' = '''
+pub(crate) fn new<I: ryo_language::Instruments>(instruments: I) -> impl ryo_language::walk::interface::LanguageServicePort {
+    super::service::LanguageService::new(instruments)
+}
+'''
+at = "src/domain/language"
+params = { lang = "demo" }
+
+[[scenarios]]
+id = "native-files"
+scenario = "Each provider has one contract, implementation, proof and constants file. It can omit types."
+given.files.'src/domain/language/service.rs' = 'pub struct LanguageService<I>(I);'
+given.files.'src/domain/language/service_test.rs' = 'mod recognition;'
+given.files.'src/domain/language/constants.rs' = 'pub const EXTENSION: &str = ".demo";'
+then.only = [
+  "idiomatic.ryo/file-recognition/language-recognition-service#count",
+  "idiomatic.ryo/file-recognition/language-recognition-service-test#count",
+  "idiomatic.ryo/file-recognition/language-recognition-constants#count",
+  "idiomatic.arch/types#count",
+]
+then.findings = []
+
+[[scenarios]]
+id = "missing-required-files"
+scenario = "A data file cannot replace the provider’s required files or hide a service declaration."
+given.files.'src/domain/language/types.rs' = 'pub fn recognizes() {}'
+then.only = [
+  "idiomatic.ryo/file-recognition/language-recognition-service#count",
+  "idiomatic.ryo/file-recognition/language-recognition-service-test#count",
+  "idiomatic.ryo/file-recognition/language-recognition-constants#count",
+  "idiomatic.arch/concept-checks/fns-only-in-service",
+]
+then.findings = [
+  { rule = "idiomatic.ryo/file-recognition/language-recognition-service#count", path = "src/domain/language" },
+  { rule = "idiomatic.ryo/file-recognition/language-recognition-service-test#count", path = "src/domain/language" },
+  { rule = "idiomatic.ryo/file-recognition/language-recognition-constants#count", path = "src/domain/language" },
+  { rule = "idiomatic.arch/concept-checks/fns-only-in-service", path = "src/domain/language/types.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "unbound-provider-inputs"
+scenario = "The provider reports unbound types and behavior independently."
+given.files.'src/domain/language/service.rs' = '''
+compile_error!("TM: import the service contract");
+fn execute() {
+    compile_error!("TM: execute with the supplied dependencies")
+}
+'''
+then.only = ["idiomatic.arch/unfilled-scaffold"]
+then.findings = [
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "src/domain/language/service.rs", line = 1 },
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "src/domain/language/service.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "service-without-constructor"
+scenario = "A provider cannot rename the service constructor called by its factory."
+given.files.'src/domain/language/service.rs' = '''
+pub(super) struct LanguageService;
+impl LanguageService { pub(super) const fn bind() -> Self { Self } }
+impl LanguageServicePort for LanguageService {
+    fn recognizes(&self) {}
+}
+'''
+then.only = ["idiomatic.ryo/file-recognition/language-recognition-service#template"]
+then.findings = [{ rule = "idiomatic.ryo/file-recognition/language-recognition-service#template", path = "src/domain/language/service.rs" }]

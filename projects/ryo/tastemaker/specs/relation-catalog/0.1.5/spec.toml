@@ -1,0 +1,210 @@
+description = "A catalog of typed schema declarations and their encoded rows."
+why = "The catalog generates the marker, row and column types centrally from each descriptor. Its public interface owns the shared relation contract. Each member supplies its spellings and independently checks the registered encoder."
+templates = [
+  { template = "column-contract", file = "interface.rs", description = "Private column metadata refines the public contract." },
+  { template = "entry", file = "{entry:dir}.rs", description = "Declare the private descriptor, spelling module and test." },
+  { template = "names", file = "{entry}/constants.rs", description = "Assign external names to the relation and its columns." },
+  { template = "descriptor", file = "{entry}/item.rs", description = "Declare the marker and dispatch the row schema to the catalog callback." },
+  { template = "row-proof", file = "{entry}/item_test.rs", description = "Exercise the registered encoder and check the cells in column order." },
+]
+rules = [
+  { rule = "column-interface", include = ["interface.rs", "*/constants.rs"], description = "Refine the public relation contract in the private column interface." },
+  { rule = "descriptor-shape", include = ["*/item.rs"], description = "Require a typed marker and a schema callback for the member itself." },
+  { rule = "entry-layout", include = [{ placed-by = "entry" }], description = "Require the private declaration and its own row proof." },
+  { rule = "encoded-row-proof", include = ["*/item_test.rs"], description = "Each proof compares the encoded output with an independent expected row." },
+  { rule = "idiomatic.arch/declarative-collection-item@0.1.0", include = ["*/item.rs"], params = { callbacks = [] }, description = "The catalog invokes the row generator centrally. A descriptor cannot invoke it or another macro directly." },
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "entry" }], params = { case-table = "refused" }, description = "The entry contains only module declarations." },
+  { rule = "idiomatic.arch/no-inherent-impls@0.1.0", include = ["interface.rs", "*/constants.rs"], description = "Keep inherent behavior out of the interface and names." },
+  { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["*/item_test.rs"], description = "Exercise real encoded rows." },
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.1", include = ["*.rs", "*/*.rs"], description = "Complete the descriptor, column mapping and row proof." },
+]
+
+[given]
+at = "catalog"
+files.'catalog/interface.rs' = '''
+//! Private column operations used by the catalog.
+use crate::catalog::types::{CatalogMembership, Relation};
+use crate::cells::interface::RelationsItem;
+use core::num::NonZeroU32;
+
+/// Bind the catalog identity to the marker that owns the columns and row encoding.
+pub(crate) trait RelationDeclaration
+where
+    CatalogMembership: From<[Self::Item; 0]>,
+{
+    /// The registered relation accepted by this declaration.
+    type Item: ErasedColumns + RelationsItem;
+    /// Catalog identity in declaration order.
+    const ID: Relation = <Self::Item as ErasedColumns>::ID;
+}
+
+/// The catalog borrows these erased identities without allocating a column vector.
+pub(crate) trait ErasedColumns: Sized
+where
+    CatalogMembership: From<[Self; 0]>,
+{
+    /// Relation to which the erased columns belong.
+    const ID: Relation;
+    /// One-based position of the column whose values are unique under the declared form.
+    const UNIQUE_ORDINAL: Option<NonZeroU32>;
+}
+'''
+files.'catalog/call.rs' = 'pub(crate) mod constants; mod item; #[cfg(test)] mod item_test;'
+files.'catalog/call/constants.rs' = 'pub(crate) const NAME: &str = "call";'
+files.'catalog/call/item.rs' = '''
+pub(crate) struct Declaration;
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::schema::Call;
+}
+#[macro_export]
+macro_rules! call {
+    (@marker) => { pub struct Call; };
+    ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item Call, row { CallRow }, column { CallColumn }, expected { CallExpectedRow }, class Code, scope File, notes Unneeded, form Filled(Many(Id)), size PerElement, keys [], columns { id Id: NodeId => Node; } } };
+}
+'''
+files.'catalog/call/item_test.rs' = 'use super::item::Declaration; #[test] fn row_order() { let actual = crate::cells::service_test::encode::<Declaration>(row()); crate::cases::words(&actual, &[1, 2]); }'
+
+[[scenarios]]
+id = "one-entry"
+scenario = "The declaration forwards its schema to the supplied callback without a direct macro invocation. Its proof exercises the registered encoder."
+
+[[scenarios]]
+id = "independent-expected-row"
+scenario = "A new sibling that skips the encoder fails its own check."
+given.files.'catalog/order/item_test.rs' = '#[test] fn order() { assert_eq!(1, 1); }'
+then.only = ["encoded-row-proof"]
+then.findings = [{ rule = "encoded-row-proof", path = "catalog/order/item_test.rs" }]
+
+[[scenarios]]
+id = "no-factory"
+scenario = "An orphan constructor or an unplanned helper cannot accompany a schema."
+given.files.'catalog/call/factory.rs' = 'fn new() {}'
+given.files.'catalog/call/hints.txt' = 'metadata'
+then.findings = [{ rule = "#closed", path = "catalog/call/factory.rs" }, { rule = "#closed", path = "catalog/call/hints.txt" }]
+
+[[scenarios]]
+id = "public-item"
+scenario = "The declaration stays private to its entry."
+given.files.'catalog/call.rs' = 'pub(crate) mod constants; pub(crate) mod item; #[cfg(test)] mod item_test;'
+then.findings = [{ rule = "entry-layout", path = "catalog/call.rs" }]
+
+[[scenarios]]
+id = "unmeasured-operation"
+scenario = "A schema cannot host an executable implementation."
+given.files.'catalog/call/item.rs' = 'impl Declaration { pub fn run() {} }'
+then.only = ["idiomatic.arch/declarative-collection-item"]
+then.findings = [{ rule = "idiomatic.arch/declarative-collection-item", path = "catalog/call/item.rs", line = 1 }]
+
+[[scenarios]]
+id = "factory-declaration"
+scenario = "A declaration cannot expose a factory module even without the factory file."
+given.files.'catalog/call.rs' = 'pub(crate) mod constants; pub(crate) mod factory; mod item; #[cfg(test)] mod item_test;'
+then.only = ["entry-layout"]
+then.findings = [{ rule = "entry-layout", path = "catalog/call.rs" }]
+
+[[scenarios]]
+id = "sibling-proof-required"
+scenario = "A new descriptor cannot borrow its neighbor's row proof."
+given.files.'catalog/order.rs' = 'pub(crate) mod constants; mod item; #[cfg(test)] mod item_test;'
+given.files.'catalog/order/item.rs' = 'struct Declaration;'
+given.files.'catalog/order/constants.rs' = 'const NAME: &str = "order";'
+then.only = ["row-proof#missing"]
+then.findings = [{ rule = "row-proof#missing", path = "catalog/order/item_test.rs" }]
+
+[[scenarios]]
+id = "fresh-sibling"
+scenario = "A fresh sibling reports only its four named blanks alongside a completed member."
+given.files.'catalog/parcel.rs' = '''
+//! The `parcel` relation.
+
+pub(crate) mod constants;
+mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'catalog/parcel/constants.rs' = '''
+//! Rule-language spellings of this relation and its columns.
+
+use super::item::Declaration;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::cells::interface::RelationsItem;
+use crate::catalog::types::{NameRef, Relation};
+
+/// Identity paired with this spelling in the catalog.
+pub(crate) const ID: Relation = Declaration::ID;
+
+/// The relation name used in queries.
+pub(crate) const NAME: NameRef<'static> = NameRef::literal("parcel");
+
+/// The spelling of one typed column.
+pub(crate) const fn column_name(
+    column: <<Declaration as RelationDeclaration>::Item as RelationsItem>::Column,
+) -> NameRef<'static> {
+    compile_error!("TM: map every parcel column to its external name")
+}
+'''
+given.files.'catalog/parcel/item.rs' = '''
+//! The `parcel` relation.
+
+use crate::catalog::collections::relations::interface::RelationDeclaration;
+use crate::catalog::schema::Parcel;
+
+/// The marker generated by the catalog for this schema.
+pub(crate) struct Declaration;
+
+impl RelationDeclaration for Declaration {
+    type Item = Parcel;
+}
+
+/// Pass this relation's schema to the catalog generator.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! parcel {
+    (@marker) => {
+        compile_error!("TM: define the parcel metadata, keys and typed columns in the descriptor");
+        /// The `parcel` relation.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Parcel;
+    };
+    ($callback:path $(, $($extra:tt)*)?) => {
+        $callback! {
+            $( $($extra)* )?
+            item Parcel,
+            row {
+                /// One row of `parcel`.
+                ParcelRow
+            },
+            column {
+                /// The columns of `parcel`.
+                ParcelColumn
+            },
+            expected {
+                /// An independent fixture row for `parcel`.
+                ParcelExpectedRow
+            },
+            // Supply class, scope, notes, form, size, keys and columns here.
+        }
+    };
+}
+'''
+given.files.'catalog/parcel/item_test.rs' = '''
+//! Check the encoded `parcel` row in column order.
+
+use super::item::Declaration;
+use crate::catalog::schema::ParcelRow;
+
+#[test]
+fn encodes_row_in_column_order() {
+    let row: ParcelRow = compile_error!("TM: construct a representative parcel row");
+    let expected = [compile_error!("TM: state the independent expected parcel cells")];
+    let actual = crate::cells::service_test::encode::<Declaration>(row);
+    crate::cases::words(&actual, &expected);
+}
+'''
+then.findings = [
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "catalog/parcel/constants.rs", line = 18 },
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "catalog/parcel/item.rs", line = 18 },
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "catalog/parcel/item_test.rs", line = 8 },
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "catalog/parcel/item_test.rs", line = 9 },
+]

@@ -1,0 +1,159 @@
+description = "The role files of one private sub-concept nested under a domain concept's `concepts/` directory."
+why = "Separates sub-concepts cleanly from their parent concept's design primitives while enforcing the exact same closed set of role filenames one level down, without adding internal sub-concepts to the crate README's top-level Domains list."
+conditions = { has-service = { description = "A service implementation owns its construction and proof.", rule = { rule = "service-present", include = ["service.rs"] } } }
+params = { subconcept = { type = "identifier", from = "directory-name", description = "The nested concept that owns this service." } }
+templates = [
+  { alias = "component-construction", template = "idiomatic.arch/domain-constructor@0.1.1", params = { role = "subconcept" }, file = "factory.rs", count = { when = { condition = "has-service" }, then = 1, else = 0 }, description = "Each service has one constructor. Data alone requires none." },
+  { alias = "interface", template = "idiomatic.arch/service-interface@0.1.1", file = "interface.rs", params = { concept = { param = "subconcept" } }, count = { min = 0 }, description = "Trait contracts and the handles they expose." },
+  { alias = "interface-test", template = "role", file = "interface_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's interface role." }, description = "Proof of the sub-concept's interface role." },
+  { alias = "service", template = "idiomatic.arch/service@0.1.4", file = "service.rs", params = { concept = { param = "subconcept" } }, count = { min = 0 }, description = "A service implementing the consumer’s contract over injected ports." },
+  { alias = "service-test", template = "idiomatic.arch/service-test@0.1.4", file = "service_test.rs", count = { when = { condition = "has-service" }, then = 1, else = 0 }, params = { kind = "domain" }, description = "Proof of the sub-concept's service role." },
+  { template = "types", file = "types.rs", count = { min = 0 }, description = "Named domain data, scalar wrappers and their conversions." },
+  { alias = "conversions", template = "role", file = "types/conversions.rs", count = { min = 0 }, params = { purpose = "Representation conversions of the types in the parent module." }, description = "Large sets of transparent trait implementations can live in a private child of types.rs." },
+  { alias = "types-test", template = "role", file = "types_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's types role." }, description = "Proof of the sub-concept's types role." },
+  { alias = "schema", template = "role", file = "schema.rs", count = { min = 0 }, params = { purpose = "The structure of the domain data and operations on that structure." }, description = "The structure of the domain data and operations on that structure." },
+  { alias = "schema-test", template = "role", file = "schema_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's schema role." }, description = "Proof of the sub-concept's schema role." },
+  { alias = "errors", template = "role", file = "errors.rs", count = { min = 0 }, params = { purpose = "Failures the sub-concept reports." }, description = "Failures the sub-concept reports." },
+  { alias = "errors-test", template = "role", file = "errors_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's errors role." }, description = "Proof of the sub-concept's errors role." },
+  { alias = "constants", template = "role", file = "constants.rs", count = { min = 0 }, params = { purpose = "Named constants the sub-concept uses." }, description = "Named constants the sub-concept uses." },
+  { alias = "constants-test", template = "role", file = "constants_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's constants role." }, description = "Proof of the sub-concept's constants role." },
+  { alias = "service-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "service_test/{group:dir}.rs", count = { min = 0 }, description = "A focused proof can stay in service_test.rs. Larger proofs use a module beside each group directory." },
+  { alias = "service-nested-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "service_test/{*outer}/{group:dir}.rs", count = { min = 0 }, description = "A group may declare subgroups when it covers several behaviors." },
+  { alias = "service-group-test", template = "idiomatic.arch/local-test-support@0.1.0", file = "service_test/{*group}/test.rs", count = { min = 0 }, description = "A leaf group holds executable cases. A namespace may only contain subgroups." },
+  { alias = "service-fixtures", template = "idiomatic.arch/local-test-support@0.1.0", file = "service_test/{*group}/fixtures.rs", count = { min = 0 }, description = "Only groups that share test inputs need fixture support." },
+]
+
+rules = [
+  { rule = "idiomatic.arch/service-contract@0.1.0", include = ["interface.rs", "service.rs"], description = "Each service needs a visible contract named for its directory and a production operation." },
+  { rule = "idiomatic.arch/kind-suffix@0.2.1", include = ["interface.rs"], params = { kind = "concept", exposed = [] }, description = "Name the contract after its concept. Only associated data or marker traits may omit the ServicePort suffix." },
+  { rule = "idiomatic.arch/hollow-types@0.1.0", include = ["types.rs"], description = "A types module owns at least one nominal type. Conversions belong to the child module." },
+  { alias = "proof-modules", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "service-group-module" }, { placed-by = "service-nested-group-module" }], params = { case-table = "refused" }, description = "Each proof group module declares its roles and subgroups only." },
+  { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = [{ placed-by = "service-group-test" }], description = "Exercise real cases in every grouped proof." },
+  { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = ["factory.rs"], params = { contracts = ["*ServicePort"] }, description = "Return the service interface from factory::new." },
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.1", include = ["*.rs", "types/conversions.rs", { placed-by = "service-group-test" }], description = "Fill each required Rust slot in this role." },
+]
+
+[[scenarios]]
+id = "service-and-proof"
+scenario = "A sub-concept holds its service, types and colocated proof using role filenames only."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.arch/subconcept", include = ["check"] }]
+'''
+given.files.'check/interface.rs' = 'pub trait CheckServicePort { fn check(&self, value: u8) -> bool; }'
+given.files.'check/factory.rs' = 'use super::interface::CheckServicePort; pub fn new(limit: u8) -> impl CheckServicePort { super::service::CheckService::new(limit) }'
+given.files.'check/service.rs' = '''
+use super::interface::CheckServicePort;
+pub(super) struct CheckService(u8);
+impl CheckService { pub(super) fn new(limit: u8) -> Self { Self(limit) } }
+impl CheckServicePort for CheckService { fn check(&self, value: u8) -> bool { value > self.0 } }
+'''
+given.files.'check/service_test.rs' = '#[test] fn checks() { use super::{interface::CheckServicePort, factory}; assert!(factory::new(0).check(1)); }'
+given.files.'check/types.rs' = 'pub struct Input(pub usize);'
+
+[[scenarios]]
+id = "service-test-group"
+scenario = "A sub-concept may split large service tests under service_test/."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.arch/subconcept", include = ["check"] }]
+'''
+given.files.'check/interface.rs' = 'pub trait CheckServicePort { fn check(&self, value: u8) -> bool; }'
+given.files.'check/factory.rs' = 'use super::interface::CheckServicePort; pub fn new(limit: u8) -> impl CheckServicePort { super::service::CheckService::new(limit) }'
+given.files.'check/service.rs' = '''
+use super::interface::CheckServicePort;
+pub(super) struct CheckService(u8);
+impl CheckService { pub(super) fn new(limit: u8) -> Self { Self(limit) } }
+impl CheckServicePort for CheckService { fn check(&self, value: u8) -> bool { value > self.0 } }
+'''
+given.files.'check/service_test.rs' = 'mod recognition;'
+given.files.'check/service_test/recognition.rs' = 'mod test;'
+given.files.'check/service_test/recognition/test.rs' = '#[test] fn checks() { use super::super::super::{interface::CheckServicePort, factory}; assert!(factory::new(0).check(1)); }'
+
+[[scenarios]]
+id = "rejects-domain-filename"
+scenario = "A sub-concept rejects arbitrary filenames alongside its role files."
+given.files.'classify.rs' = 'pub fn run() {}'
+then.findings = [{ rule = "#closed", path = "classify.rs" }]
+
+[[scenarios]]
+id = "unfilled-slot"
+scenario = "An unfinished role reports its own missing implementation."
+given.files.'factory.rs' = 'pub fn new(kit: impl Instruments) -> impl CheckServicePort { super::service::CheckService::new(kit) }'
+given.files.'service.rs' = 'compile_error!("TM: supply the implementation");'
+then.only = ["idiomatic.arch/unfilled-scaffold"]
+then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "service.rs", line = 1 }]
+
+[[scenarios]]
+id = "unexpected-proof-support"
+scenario = "Only the registered module and role files belong in service_test."
+given.files.'service_test/helper.rs' = 'pub fn accepted(value: u32) -> bool { value > 0 }'
+given.files.'service_test/edges/extra.rs' = 'pub fn boundary() -> u32 { u32::MAX }'
+given.files.'service_test/edges/notes.txt' = 'edge cases'
+then.only = ["idiomatic.arch/subconcept#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/subconcept#closed", path = "service_test/helper.rs" },
+  { rule = "idiomatic.arch/subconcept#closed", path = "service_test/edges/extra.rs" },
+  { rule = "idiomatic.arch/subconcept#closed", path = "service_test/edges/notes.txt" },
+]
+
+[[scenarios]]
+id = "executable-group-module"
+scenario = "Even beside a directory, a group module cannot conceal executable helpers."
+given.files.'service_test/edges.rs' = 'mod test; pub fn boundary() -> u32 { u32::MAX }'
+given.files.'service_test/edges/test.rs' = '#[test] fn limit() { assert_eq!(super::boundary(), u32::MAX); }'
+then.only = ["idiomatic.arch/test-group-namespace"]
+then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "service_test/edges.rs", line = 1 }]
+
+[[scenarios]]
+id = "empty-types"
+scenario = "A comment cannot replace the data declarations of a types module."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.arch/subconcept", include = ["amount"] }]
+'''
+given.files.'amount/types.rs' = '//! Amounts.'
+then.findings = [{ rule = "idiomatic.arch/hollow-types", path = "amount/types.rs", line = 1 }]
+
+[[scenarios]]
+id = "data-with-conversions"
+scenario = "Conversions may use a type from the parent module without defining their own."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.arch/subconcept", include = ["amount"] }]
+'''
+given.files.'amount/types.rs' = 'mod conversions; pub struct Amount(pub usize);'
+given.files.'amount/types/conversions.rs' = 'impl From<usize> for super::Amount { fn from(raw: usize) -> Self { Self(raw) } }'
+
+[[scenarios]]
+id = "passive-contract"
+scenario = "A concept with associated data alone can own an interface without a service."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.arch/subconcept", include = ["src/reading"] }]
+'''
+given.files.'src/reading/interface.rs' = 'pub trait Reading { type Row; }'
+
+[[scenarios]]
+id = "missing-operation"
+scenario = "An active service cannot use an empty contract in place of a callable port."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.arch/subconcept", include = ["src/scale"] }]
+'''
+given.files.'src/scale/interface.rs' = 'pub trait ScaleServicePort {}'
+given.files.'src/scale/factory.rs' = 'pub fn new(limit: u8) -> impl super::interface::ScaleServicePort { super::service::ScaleService::new(limit) }'
+given.files.'src/scale/service.rs' = '''
+use super::interface::ScaleServicePort;
+pub(super) struct ScaleService(u8);
+impl ScaleService { pub(super) fn new(limit: u8) -> Self { Self(limit) } }
+impl ScaleServicePort for ScaleService { fn scale(&self, input: u8) -> u8 { input * self.0 } }
+'''
+given.files.'src/scale/service_test.rs' = 'use super::interface::ScaleServicePort; #[test] fn doubles() { assert_eq!(super::factory::new(2).scale(3), 6); }'
+then.findings = [{ rule = "idiomatic.arch/service-contract", path = "src/scale/interface.rs", line = 1 }]
