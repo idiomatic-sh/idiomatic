@@ -19,9 +19,9 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::RowHit;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
-/// Retain the selected policies across scans and borrow the active streams for a single step.
+/// One worker selection shared by every paired reader and writer loan.
 #[derive(Clone)]
-pub(super) struct PairedColumnsService<I, M, G, P, IO> {
+pub(super) struct PairPolicy<I, M, G, P> {
     /// Observer selected for paired operations by the caller.
     kit: I,
     /// Ordered pairing strategy.
@@ -30,6 +30,13 @@ pub(super) struct PairedColumnsService<I, M, G, P, IO> {
     groups: G,
     /// Composite key reader selected for the worker.
     probes: P,
+}
+
+/// Bind the worker policy and all streams for the same step together.
+#[derive(Clone)]
+pub(super) struct PairedColumnsService<D, IO> {
+    /// Owned by the worker, borrowed as a unit by each session.
+    policy: D,
     /// Readers and sink while a scan is active.
     streams: IO,
 }
@@ -38,23 +45,27 @@ impl<
     M: OrderedMatchGroupsServicePort,
     G: RowGroupsServicePort,
     P: CompositeProbeBindingServicePort,
-> PairedColumnsService<I, M, G, P, ()>
+> PairedColumnsService<PairPolicy<I, M, G, P>, ()>
 {
     /// Install the selected policies before opening either input.
     pub(super) const fn new(kit: I, matcher: M, groups: G, probes: P) -> Self {
         Self {
-            kit,
-            matcher,
-            groups,
-            probes,
+            policy: PairPolicy {
+                kit,
+                matcher,
+                groups,
+                probes,
+            },
             streams: (),
         }
     }
 }
-impl<I: Instruments, M, G, P> ObservationServicePort for PairedColumnsService<I, M, G, P, ()> {
+impl<I: Instruments, M, G, P> ObservationServicePort
+    for PairedColumnsService<PairPolicy<I, M, G, P>, ()>
+{
     type Kit = I;
     fn operation_observer(&self) -> &I {
-        &self.kit
+        &self.policy.kit
     }
 }
 impl<
@@ -62,16 +73,16 @@ impl<
     M: OrderedMatchGroupsServicePort,
     G: RowGroupsServicePort,
     P: CompositeProbeBindingServicePort,
-> PairedBindingServicePort for PairedColumnsService<I, M, G, P, ()>
+> PairedBindingServicePort for PairedColumnsService<PairPolicy<I, M, G, P>, ()>
 {
     type Matcher = M;
     type PairKit = I;
-    type Policy = Self;
-    fn pair_policy(&self) -> &Self {
-        self
+    type Policy = PairPolicy<I, M, G, P>;
+    fn pair_policy(&self) -> &Self::Policy {
+        &self.policy
     }
     type Pair<'a, L, R, W, const N: usize>
-        = PairedColumnsService<&'a I, &'a M, &'a G, &'a P, PairIo<'a, 'a, L, R, W, N>>
+        = PairedColumnsService<&'a PairPolicy<I, M, G, P>, PairIo<'a, 'a, L, R, W, N>>
     where
         Self: 'a,
         L: TableColumnsServicePort + 'a,
@@ -90,16 +101,16 @@ impl<
     const N: usize,
 >
     From<(
-        &'a PairedColumnsService<I, M, G, P, ()>,
+        &'a PairPolicy<I, M, G, P>,
         &'a L,
         &'a R,
         [&'a R; N],
         &'a mut W,
-    )> for PairedColumnsService<&'a I, &'a M, &'a G, &'a P, PairIo<'a, 'a, L, R, W, N>>
+    )> for PairedColumnsService<&'a PairPolicy<I, M, G, P>, PairIo<'a, 'a, L, R, W, N>>
 {
     fn from(
         (policy, left, right, related, writer): (
-            &'a PairedColumnsService<I, M, G, P, ()>,
+            &'a PairPolicy<I, M, G, P>,
             &'a L,
             &'a R,
             [&'a R; N],
@@ -107,10 +118,7 @@ impl<
         ),
     ) -> Self {
         Self {
-            kit: &policy.kit,
-            matcher: &policy.matcher,
-            groups: &policy.groups,
-            probes: &policy.probes,
+            policy,
             streams: PairIo {
                 left,
                 right,
@@ -121,7 +129,7 @@ impl<
     }
 }
 impl<'a, I, M, G, P, L, R, W, const N: usize> PairedColumnsServicePort<'a, N>
-    for PairedColumnsService<&'a I, &'a M, &'a G, &'a P, PairIo<'a, 'a, L, R, W, N>>
+    for PairedColumnsService<&'a PairPolicy<I, M, G, P>, PairIo<'a, 'a, L, R, W, N>>
 where
     I: Instruments,
     M: OrderedMatchGroupsServicePort,
@@ -135,16 +143,16 @@ where
     type Matcher = M;
     type Probes = P;
     fn probes(&self) -> &'a P {
-        self.probes
+        &self.policy.probes
     }
     type Left = L;
     type Right = R;
     type Writer = W;
     fn recorder(&self) -> &'a I {
-        self.kit
+        &self.policy.kit
     }
     fn matcher(&self) -> &'a M {
-        self.matcher
+        &self.policy.matcher
     }
     fn active_pair(&mut self) -> PairIo<'a, '_, L, R, W, N> {
         PairIo {
@@ -159,8 +167,8 @@ where
         order: &[ColumnNumber],
         expected: RowHit,
     ) -> Result<(), OperatorFault> {
-        let kit = self.kit;
-        let groups = self.groups;
+        let kit = &self.policy.kit;
+        let groups = &self.policy.groups;
         let PairIo {
             left,
             right,

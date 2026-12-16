@@ -275,40 +275,53 @@ fn key_kinds(shape: &Shape, keys: &[ColumnName]) -> Result<Vec<CellKind>, Operat
         .collect()
 }
 
-/// Group ordered rows with the observer selected by the caller.
+/// Grouping and merging share one selection across all sessions on a worker.
 #[derive(Clone)]
-pub(super) struct OrderedMatchGroupsService<I, K> {
+pub(super) struct GroupPolicy<I, K> {
     /// Shared across all matches in this worker.
     instruments: I,
     /// Key strategy selected before opening the worker.
     merger: K,
 }
-impl<I: Instruments, K: OrderedMatchKeysServicePort> OrderedMatchGroupsService<I, K> {
+/// Own the selected grouping policy between calls and lend it to each active pair.
+#[derive(Clone)]
+pub(super) struct OrderedMatchGroupsService<P, S> {
+    /// Configured instruments and key merger.
+    policy: P,
+    /// The active pair supplies its own projection recorder, readers and sink.
+    session: S,
+}
+impl<I: Instruments, K: OrderedMatchKeysServicePort>
+    OrderedMatchGroupsService<GroupPolicy<I, K>, ()>
+{
     /// Install the caller's instruments.
     pub(super) const fn new(instruments: I, merger: K) -> Self {
         Self {
-            instruments,
-            merger,
+            policy: GroupPolicy {
+                instruments,
+                merger,
+            },
+            session: (),
         }
     }
 }
 impl<I: Instruments, K: OrderedMatchKeysServicePort> ObservationServicePort
-    for OrderedMatchGroupsService<I, K>
+    for OrderedMatchGroupsService<GroupPolicy<I, K>, ()>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
-        &self.instruments
+        &self.policy.instruments
     }
 }
 impl<I: Instruments, K: OrderedMatchKeysServicePort> OrderedMatchGroupsServicePort
-    for OrderedMatchGroupsService<I, K>
+    for OrderedMatchGroupsService<GroupPolicy<I, K>, ()>
 {
-    type Policy = Self;
-    fn group_policy(&self) -> &Self {
-        self
+    type Policy = GroupPolicy<I, K>;
+    fn group_policy(&self) -> &Self::Policy {
+        &self.policy
     }
     type Pair<'a, 'scan, S>
-        = OrderedPairService<'a, I, K, S>
+        = OrderedMatchGroupsService<&'a GroupPolicy<I, K>, &'a mut S>
     where
         Self: 'a,
         'scan: 'a,
@@ -351,37 +364,16 @@ impl<W: RowWriteServicePort, C: ColumnReadServicePort> Extend<OrderedMatchRows>
         }
     }
 }
-/// One loan of the selected matcher and the caller's bound columns.
-pub(super) struct OrderedPairService<'a, I, K, S> {
-    /// Grouping spans belong to the worker that selected the merge strategy.
-    instruments: &'a I,
-    /// Borrow the strategy for this scan without cloning its state.
-    merger: &'a K,
-    /// The column session supplies its own projection recorder, readers and sink.
-    session: &'a mut S,
-}
-
-impl<'a, I: Instruments, K: OrderedMatchKeysServicePort, S> OrderedPairService<'a, I, K, S> {
-    /// Lend the selected worker dependencies to one open column session.
-    pub(super) const fn new(instruments: &'a I, merger: &'a K, session: &'a mut S) -> Self {
-        Self {
-            instruments,
-            merger,
-            session,
-        }
-    }
-}
-
-impl<'a, I: Instruments, K: OrderedMatchKeysServicePort, S>
-    From<(&'a OrderedMatchGroupsService<I, K>, &'a mut S)> for OrderedPairService<'a, I, K, S>
+impl<'a, I, K, S> From<(&'a GroupPolicy<I, K>, &'a mut S)>
+    for OrderedMatchGroupsService<&'a GroupPolicy<I, K>, &'a mut S>
 {
-    fn from((owner, session): (&'a OrderedMatchGroupsService<I, K>, &'a mut S)) -> Self {
-        Self::new(owner.operation_observer(), &owner.merger, session)
+    fn from((policy, session): (&'a GroupPolicy<I, K>, &'a mut S)) -> Self {
+        Self { policy, session }
     }
 }
 
 impl<'scan, I: Instruments, K: OrderedMatchKeysServicePort, S> OrderedPairServicePort
-    for OrderedPairService<'_, I, K, S>
+    for OrderedMatchGroupsService<&GroupPolicy<I, K>, &mut S>
 where
     S: Paired<'scan, 0, Right = <S as Paired<'scan, 0>>::Left>,
 {
@@ -428,10 +420,10 @@ where
         )?;
         let mut projection = PairProjection::with(active.writer, picks);
         match pairing {
-            Pairing::Consume(dictionary) => self.instruments.measure_result(
+            Pairing::Consume(dictionary) => self.policy.instruments.measure_result(
                 concat!(module_path!(), stringify!(::consume_inputs)).into(),
                 || {
-                    let merger = self.merger;
+                    let merger = &self.policy.merger;
                     let kinds = key_kinds(left.shape, left.keys)?;
                     if kinds != key_kinds(right.shape, right.keys)? {
                         return Err(OperatorFault::ShapeMismatch);
