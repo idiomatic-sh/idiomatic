@@ -14,7 +14,7 @@ use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServ
 use crate::kernels::concepts::traversal_binding::interface::{
     OrderedLoanServicePort, QueueLoanServicePort, TraversalBindingServicePort,
 };
-use crate::kernels::concepts::traversal_binding::types::{OrderedLoan, QueueLoan};
+use crate::kernels::concepts::traversal_binding::types::{OrderedLoanService, QueueLoanService};
 use crate::operator_catalog::collections::operators::interface::{
     OperatorBindings, OperatorSelection,
 };
@@ -75,7 +75,7 @@ impl<Compare, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServiceP
     for KernelsService<Compare, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
     type Ordered<'a, L, R, W>
-        = OrderedLoan<'a, Self::Pair<'a, L, R, W, 0>>
+        = OrderedLoanService<'a, Self::Pair<'a, L, R, W, 0>>
     where
         Self: 'a,
         L: TableColumnsServicePort + 'a,
@@ -83,7 +83,7 @@ impl<Compare, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServiceP
         W: RowWriteServicePort + TableWriteServicePort + 'a;
     /// The lattice can have a different physical reader from either column source.
     type Queue<'a, L, R, W, K>
-        = QueueLoan<'a, Self::Pair<'a, L, R, W, 0>, K>
+        = QueueLoanService<'a, Self::Pair<'a, L, R, W, 0>, K>
     where
         Self: 'a,
         L: TableColumnsServicePort + 'a,
@@ -92,7 +92,7 @@ impl<Compare, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServiceP
         K: TableColumnsServicePort + 'a;
 }
 
-impl<'a, C> OrderedLoanServicePort for OrderedLoan<'a, C>
+impl<'a, C> OrderedLoanServicePort for OrderedLoanService<'a, C>
 where
     C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
 {
@@ -100,7 +100,7 @@ where
         crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(self.columns, self.walk)
     }
 }
-impl<'a, C, K> QueueLoanServicePort for QueueLoan<'a, C, K>
+impl<'a, C, K> QueueLoanServicePort for QueueLoanService<'a, C, K>
 where
     C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
     K: TableColumnsServicePort + 'a,
