@@ -35,6 +35,7 @@ use ryo_table::table::types::{
 };
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
+use std::cell::Cell;
 
 fn dispatch<'scan, B, P>(binding: &'scan B, paths: P) -> B::Pair<'scan, P>
 where
@@ -463,12 +464,20 @@ impl ColumnReadServicePort for TranslatedSliceCol<'_> {
     }
 }
 
-/// Test table that panics on `rows_of` (and optionally on `matching`/`find`) to prove B2/B3 routing.
+/// The permitted lookup strategy for each side of a cross-file pair.
+#[derive(Clone, Copy)]
+enum PieceLookup<'a> {
+    Scan,
+    All,
+    First(&'a Cell<usize>),
+}
+
+/// A table whose rows cannot be materialized into a whole-table index.
 struct NoRowsOfTable<'a> {
     cols: Vec<&'a [u64]>,
     kinds: Vec<CellKind>,
     rows: usize,
-    allow_matching: bool,
+    lookup: PieceLookup<'a>,
 }
 
 impl StoredReadServicePort for NoRowsOfTable<'_> {
@@ -502,8 +511,8 @@ impl TableColumnsServicePort for NoRowsOfTable<'_> {
 impl TableReadServicePort for NoRowsOfTable<'_> {
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
         assert!(
-            self.allow_matching,
-            "asymmetric EveryPiece ScanPartner must not invoke matching()"
+            matches!(self.lookup, PieceLookup::All),
+            "only exhaustive piece lookups may fill a match buffer"
         );
         into.clear();
         let target = u64::from(key);
@@ -519,15 +528,28 @@ impl TableReadServicePort for NoRowsOfTable<'_> {
     }
     fn find(&self, column: ColumnNumber, key: CellWord) -> impl Iterator<Item = RowNumber> + '_ {
         assert!(
-            self.allow_matching,
+            !matches!(self.lookup, PieceLookup::Scan),
             "asymmetric EveryPiece ScanPartner must not invoke find()"
         );
         let target = u64::from(key);
         let col = self.cols[usize::try_from(u32::from(column)).expect("col fits usize")];
-        col.iter()
+        let mut matches = col
+            .iter()
             .enumerate()
             .filter(move |(_, word)| **word == target)
-            .map(|(index, _)| RowNumber::from(u32::try_from(index).expect("idx fits u32")))
+            .map(|(index, _)| RowNumber::from(u32::try_from(index).expect("idx fits u32")));
+        let mut polled = false;
+        std::iter::from_fn(move || {
+            if let PieceLookup::First(calls) = self.lookup {
+                assert!(
+                    !polled,
+                    "first-match lookup must drop the iterator after one poll"
+                );
+                polled = true;
+                calls.set(calls.get() + 1);
+            }
+            matches.next()
+        })
     }
 }
 
@@ -611,19 +633,19 @@ fn cross_file_asymmetric_everypiece_equijoin_scans_large_partner_without_rows_of
         cols: vec![&driver_keys, &driver_tags],
         kinds: vec![CellKind::Number, CellKind::Number],
         rows: driver_keys.len(),
-        allow_matching: false,
+        lookup: PieceLookup::Scan,
     };
     let rhs = NoRowsOfTable {
         cols: vec![&partner_keys, &partner_vals],
         kinds: vec![CellKind::Number, CellKind::Number],
         rows: partner_keys.len(),
-        allow_matching: false,
+        lookup: PieceLookup::Scan,
     };
     let rhs_pieces = NoRowsOfTable {
         cols: vec![&partner_keys, &partner_vals],
         kinds: vec![CellKind::Number, CellKind::Number],
         rows: partner_keys.len(),
-        allow_matching: true,
+        lookup: PieceLookup::All,
     };
 
     let want_exhaustive = vec![
@@ -664,15 +686,33 @@ fn cross_file_asymmetric_everypiece_equijoin_scans_large_partner_without_rows_of
         ),
         want_exhaustive
     );
+    let calls = Cell::new(0);
+    let first_only = NoRowsOfTable {
+        lookup: PieceLookup::First(&calls),
+        ..rhs_pieces
+    };
     assert_eq!(
         run_no_rows_of_join(
             &lhs,
-            &rhs_pieces,
+            &first_only,
             &ProbeMark::Probed(1.into()),
             [KeyReach::EveryPiece, KeyReach::FilePieces],
         ),
         want_semi
     );
+    // Five non-null keys, including one miss and two probes of 42.
+    assert_eq!(calls.get(), 5);
+    calls.set(0);
+    assert_eq!(
+        run_no_rows_of_join(
+            &first_only,
+            &lhs,
+            &ProbeMark::Probed(0.into()),
+            [KeyReach::FilePieces, KeyReach::EveryPiece],
+        ),
+        [(200, 0), (300, 2), (200, 3), (50, 5)]
+    );
+    assert_eq!(calls.get(), 5);
 }
 
 #[test]

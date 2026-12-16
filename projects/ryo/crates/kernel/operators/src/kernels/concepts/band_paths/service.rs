@@ -1251,7 +1251,7 @@ struct EvaluatedBound {
     value: ScalarCell,
 }
 
-/// Intersect evaluated bounds, stopping before later operands on an impossible range.
+/// Reject missing values or overflowing strict endpoints immediately, then intersect all bounds.
 fn compute_bounds(
     shape: &BandShape<'_>,
     values: impl Iterator<Item = Result<EvaluatedBound, OperatorFault>>,
@@ -2151,10 +2151,10 @@ where
         partner_cols: &[&S::Cursor<'_>],
         partner_filtered: Option<Vec<RowNumber>>,
     ) -> Result<(), OperatorFault> {
+        let driver = self.source(plan.driver_side)?;
         let kept_rows = if let Some(filtered) = plan.driver_prefiltered.take() {
             filtered
         } else {
-            let driver = self.source(plan.driver_side)?;
             let rows = RowNumbers::try_from(driver.rows())?;
             if plan.driver_checks.is_empty() {
                 rows.collect()
