@@ -11,6 +11,7 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn projection_requires_its_source_schema() {
+    let kernel_words = ryo_symbols::factory::new(Off);
     check(&super::super::super::factory::new::<
         Store,
         _,
@@ -25,11 +26,11 @@ fn projection_requires_its_source_schema() {
     >(
         &crate::operator_catalog::factory::new(OperatorItems, Off),
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
-        crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
+        crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
         crate::kernels::concepts::select::factory::new(Off),
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
-        crate::builder::execution(Off, ryo_symbols::factory::new(Off)),
+        crate::builder::execution(Off, kernel_words),
     ));
 }
 

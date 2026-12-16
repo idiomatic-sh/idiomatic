@@ -206,3 +206,38 @@ fn extended_text_uses_the_installed_dictionary_service_and_the_current_file() {
     let measured = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(measured["symbols.intern"].calls, 1);
 }
+
+#[test]
+fn the_selected_worker_interns_the_extension_once_in_the_active_file() {
+    let recorder = Recorder::default();
+    let words = ryo_symbols::factory::new(recorder.clone());
+    let shape = test_dispatch::numeric_shape(1);
+    let source = TestTable::from_rows(&shape, &[&[7], &[9]]);
+    let mut work = crate::test_worker::restore(
+        crate::builder::empty_tree(),
+        words,
+        &crate::test_streams::extend(vec![(
+            "suffix",
+            PlanConstant::Text("here".to_owned().into()),
+        )]),
+        [PlanInput::Hosted(0.into())],
+        &[shape],
+        vec![],
+        Off,
+    )
+    .expect("the extension binds against the selected vocabulary");
+    work.input.hosted = vec![source];
+    let crate::run::types::NodeTable::Materialized(table) =
+        crate::test_worker::execute(&mut work).unwrap()
+    else {
+        panic!("two original rows must survive the extension");
+    };
+    let rows = table.rows_as_words();
+    let id = u32::try_from(rows[0][1]).unwrap();
+    assert_eq!(rows, [[7, u64::from(id)], [9, u64::from(id)]]);
+    let bytes = TextBytes::from(&work.context.dictionary[id.into()]);
+    assert_eq!(<&[u8]>::from(bytes), b"here");
+    let snapshot = recorder.snapshot().unwrap();
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["symbols.intern"].calls, 1);
+}

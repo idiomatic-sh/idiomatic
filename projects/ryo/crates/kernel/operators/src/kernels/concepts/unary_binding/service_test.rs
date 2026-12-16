@@ -99,11 +99,19 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
         OperatorName::RenderSyntax,
     ] {
         let native = super::factory::new(Off, ryo_symbols::factory::new(Off));
-        let ordinary = run(kind, native);
-        assert!(
-            matches!(ordinary, Ok(NodeTable::Materialized(_))),
-            "{kind:?}: {ordinary:?}"
-        );
+        let NodeTable::Materialized(table) = run(kind, native).unwrap() else {
+            panic!("{kind:?} must emit all four source rows");
+        };
+        let rows = table.rows_as_words();
+        assert_eq!(rows.len(), 4, "{kind:?}");
+        if kind == OperatorName::Project {
+            assert_eq!(rows, [[0, 0], [0, 1], [1, 2], [1, 3]]);
+        } else {
+            assert_eq!(
+                rows.iter().map(|row| row[0]).collect::<Vec<_>>(),
+                [0, 1, 2, 3]
+            );
+        }
         let calls = Arc::new(AtomicUsize::default());
         assert!(
             matches!(

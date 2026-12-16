@@ -425,15 +425,16 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         bind_calls: Arc::clone(&bind_calls),
         glob_calls: Arc::clone(&glob_calls),
     };
+    let kernel_words = ryo_symbols::factory::new(Off);
     let prepare = crate::builder::planner(
         KernelsService::new(
             &crate::operator_catalog::factory::new(OperatorItems, Off),
             counting,
-            crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
+            crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
             Off,
             crate::kernels::concepts::select::factory::new(Off),
             crate::kernels::concepts::select_uniqueness::factory::new(Off),
-            crate::builder::execution(Off, ryo_symbols::factory::new(Off)),
+            crate::builder::execution(Off, kernel_words),
         ),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

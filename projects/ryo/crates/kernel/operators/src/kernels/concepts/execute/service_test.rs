@@ -19,14 +19,15 @@ use std::cell::OnceCell;
 #[test]
 fn check_step_ready_rejects_unprepared_worker_shape() {
     let mut work = test_operations::workload(OperatorName::Rows, 1, Off).expect("rows workload");
+    let kernel_words = ryo_symbols::factory::new(Off);
     let kernels = KernelsService::new(
         &crate::operator_catalog::factory::new(OperatorItems, Off),
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
-        crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
+        crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
         crate::kernels::concepts::select::factory::new(Off),
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
-        crate::builder::execution(Off, ryo_symbols::factory::new(Off)),
+        crate::builder::execution(Off, kernel_words),
     );
     let prepared_step = kernels
         .prepare(

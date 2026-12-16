@@ -208,14 +208,15 @@ impl SelectUniquenessServicePort for Deduplicate {
 fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     let work = test_operations::workload(OperatorName::Select, 1, Off).unwrap();
     let node = Index::index(work.plan.as_ref(), work.node);
+    let kernel_words = ryo_symbols::factory::new(Off);
     let planner = KernelsService::new(
         &crate::operator_catalog::factory::new(OperatorItems, Off),
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
-        crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
+        crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
         ScanOnly,
         Deduplicate,
-        crate::builder::execution(Off, ryo_symbols::factory::new(Off)),
+        crate::builder::execution(Off, kernel_words),
     );
     let condition = || {
         Scalar::Compare(
