@@ -96,6 +96,12 @@ impl<K: ScalarBindingsServicePort, X, I> ScalarBindingsServicePort
     }
 }
 
+impl<K, X, I> AsRef<I> for KernelPrepareService<K, X, I> {
+    fn as_ref(&self) -> &I {
+        &self.kit
+    }
+}
+
 impl<
     I: Instruments,
     Store: Tables,
@@ -104,7 +110,7 @@ impl<
 > KernelsServicePort<Store> for KernelPrepareService<K, X, I>
 {
     type Active<'a, D, P, R>
-        = RoutedKernelService<'a, K, X, I, D, P, R, Store>
+        = RoutedKernelService<'a, Self, I, D, P, R, Store>
     where
         Self: 'a,
         Store: 'a,
@@ -114,33 +120,29 @@ impl<
 }
 
 /// Exclusive resources for a single operation.
-pub(super) struct RoutedKernelService<'a, K, X, I, D, P, R, Store: Tables> {
+pub(super) struct RoutedKernelService<'a, W, I, D, P, R, Store: Tables> {
     /// Retain one execution frame across the routing decision.
     frame: DispatchFrame<'a, D, Store, P, R>,
     /// Retain the same routing policy and observer as preparation.
     kit: &'a I,
-    /// Default implementation.
-    primary: &'a K,
-    /// Operator handled by the replacement.
-    name: OperatorName,
-    /// Selected implementation.
-    replacement: &'a X,
+    /// Borrow the routing decision and both kernel sets from the same worker.
+    worker: &'a W,
 }
 
-impl<'a, K, X, I: Instruments, D, P, R, Store: Tables + 'a>
+impl<'a, W: AsRef<I>, I: Instruments, D, P, R, Store: Tables + 'a>
     From<(
-        &'a KernelPrepareService<K, X, I>,
+        &'a W,
         &'a D,
         &'a mut P,
         &'a mut R,
         &'a mut FileBuffers<Store>,
         Option<Store::Reader<'a>>,
         KernelRun<'a, Store>,
-    )> for RoutedKernelService<'a, K, X, I, D, P, R, Store>
+    )> for RoutedKernelService<'a, W, I, D, P, R, Store>
 {
     fn from(
         (worker, driver, inputs, resources, buffers, primary_reader, run): (
-            &'a KernelPrepareService<K, X, I>,
+            &'a W,
             &'a D,
             &'a mut P,
             &'a mut R,
@@ -150,10 +152,8 @@ impl<'a, K, X, I: Instruments, D, P, R, Store: Tables + 'a>
         ),
     ) -> Self {
         Self::new(
-            &worker.kit,
-            &worker.primary,
-            worker.name,
-            &worker.replacement,
+            worker.as_ref(),
+            worker,
             DispatchFrame {
                 driver,
                 inputs,
@@ -166,29 +166,21 @@ impl<'a, K, X, I: Instruments, D, P, R, Store: Tables + 'a>
     }
 }
 
-impl<'a, K, X, I: Instruments, D, P, R, Store: Tables + 'a>
-    RoutedKernelService<'a, K, X, I, D, P, R, Store>
+impl<'a, W, I: Instruments, D, P, R, Store: Tables + 'a>
+    RoutedKernelService<'a, W, I, D, P, R, Store>
 {
     /// Retain the same observer and both borrowed choices for this step.
     pub(super) const fn new(
         kit: &'a I,
-        primary: &'a K,
-        name: OperatorName,
-        replacement: &'a X,
+        worker: &'a W,
         frame: DispatchFrame<'a, D, Store, P, R>,
     ) -> Self {
-        Self {
-            frame,
-            kit,
-            primary,
-            name,
-            replacement,
-        }
+        Self { frame, kit, worker }
     }
 }
 
 impl<'a, S, K, X, I, D, P, R> ActiveKernelServicePort<'a, S>
-    for RoutedKernelService<'a, K, X, I, D, P, R, S>
+    for RoutedKernelService<'a, KernelPrepareService<K, X, I>, I, D, P, R, S>
 where
     S: Tables + 'a,
     K: KernelsServicePort<S>,
@@ -210,9 +202,9 @@ where
                 primary_reader,
                 run,
             } = self.frame;
-            let result = if step.as_ref().name == self.name {
+            let result = if step.as_ref().name == self.worker.name {
                 X::Active::from((
-                    self.replacement,
+                    &self.worker.replacement,
                     driver,
                     inputs,
                     resources,
@@ -223,7 +215,7 @@ where
                 .kernel(step)
             } else {
                 K::Active::from((
-                    self.primary,
+                    &self.worker.primary,
                     driver,
                     inputs,
                     resources,

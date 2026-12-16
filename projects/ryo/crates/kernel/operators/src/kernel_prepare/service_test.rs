@@ -23,7 +23,7 @@ fn replacement_handles_both_binding_and_dispatch() {
     let router = Recorder::default();
     let first = crate::test_worker::kernels(ryo_symbols::factory::new(Off), primary.clone());
     let second = crate::test_worker::kernels(ryo_symbols::factory::new(Off), selected.clone());
-    check(&super::factory::new::<Store, _, _>(
+    check(&super::factory::new(
         first,
         OperatorName::Project,
         second,

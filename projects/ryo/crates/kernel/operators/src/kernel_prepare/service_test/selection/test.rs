@@ -1,8 +1,11 @@
 //! Both preparation branches validate projection input and preserve the selected name.
+use crate::compare::types::Function;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
-use crate::test_tables::Store;
+use crate::run::service_test::{Calls, ScanRecorder};
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use std::ops::Index;
@@ -11,14 +14,30 @@ use std::ops::Index;
 fn unselected_operator_uses_the_original_binder() {
     let primary = Recorder::default();
     let selected = Recorder::default();
-    let first = crate::test_worker::kernels(ryo_symbols::factory::new(Off), primary.clone());
-    let second = crate::test_worker::kernels(ryo_symbols::factory::new(Off), selected.clone());
-    check(&super::super::super::factory::new::<Store, _, _>(
+    let first = crate::test_worker::kernels(
+        ryo_symbols::factory::new(Off),
+        ScanRecorder {
+            scope: "primary",
+            events: primary.clone(),
+        },
+    );
+    let second = crate::test_worker::kernels(
+        ryo_symbols::factory::new(Off),
+        ScanRecorder {
+            scope: "replacement",
+            events: selected.clone(),
+        },
+    );
+    check(&super::super::super::factory::new(
         first,
         OperatorName::Rows,
         second,
         Off,
     ));
+    assert_eq!(
+        primary,
+        Calls("ryo_operators::scalar_selection::service::select", 2)
+    );
     let snapshot = primary.snapshot().expect("original binder completed");
     let point = &snapshot.threads[&std::thread::current().id()].points["operators.prepare.project"];
     assert_eq!(point.outcomes["Succeeded"], 1);
@@ -32,7 +51,19 @@ fn unselected_operator_uses_the_original_binder() {
     );
 }
 
-fn check(worker: &impl KernelPrepareServicePort) {
+fn check(
+    worker: &(
+         impl KernelPrepareServicePort + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>
+     ),
+) {
+    assert_eq!(
+        worker.selected_functions().select(Function::StartsWith),
+        Function::StartsWith
+    );
+    assert_eq!(
+        worker.selected_functions().select(Function::Lower),
+        Function::Lower
+    );
     let mut work =
         crate::test_operations::workload(OperatorName::Project, 1, Off).expect("project");
     let input = &Index::index(work.plan.as_ref(), work.node).source_shapes[0];
