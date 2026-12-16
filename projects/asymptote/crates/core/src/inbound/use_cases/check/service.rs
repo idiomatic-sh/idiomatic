@@ -10,7 +10,7 @@ use crate::outbound::junit::errors::JunitError;
 use crate::outbound::junit::types::TestFailures;
 use crate::outbound::repository::types::{ChangedPaths, MatchedTargets, Targets};
 use crate::outbound::tools::types::{Captured, Completion, Ending};
-use asymptote_values::domain::judgement::service::{tail, tail_or_stdout};
+use asymptote_values::domain::judgement::service::{exit_status_tail, tail, tail_or_stdout};
 use asymptote_values::domain::judgement::types::{
     Code, Failure, Judgement, Problem, Tail, TestFailure, TestLocation, Verdict,
 };
@@ -182,13 +182,12 @@ pub(super) fn select(
     SelectedTools { tools, excluded }
 }
 
-/// The failure tail kept for `output`: `stderr` first, falling back to `stdout` for exit-status and `JUnit` tools
-/// whose `stderr` says nothing. SARIF and BMF outputs keep `stderr` alone so machine payloads are not dumped as text.
+/// Exit-status tools can diagnose on either stream. Keep the existing `JUnit` fallback
+/// and exclude SARIF and BMF payloads from diagnostics.
 pub(super) fn diagnostic_tail(output: Output, stderr: &Captured, stdout: &Captured) -> Tail {
     match output {
-        Output::ExitStatus | Output::Junit => {
-            tail_or_stdout(&Tail(stderr.0.clone()), &Tail(stdout.0.clone()))
-        }
+        Output::ExitStatus => exit_status_tail(&Tail(stderr.0.clone()), &Tail(stdout.0.clone())),
+        Output::Junit => tail_or_stdout(&Tail(stderr.0.clone()), &Tail(stdout.0.clone())),
         Output::Sarif | Output::Bmf => tail(&Tail(stderr.0.clone())),
     }
 }

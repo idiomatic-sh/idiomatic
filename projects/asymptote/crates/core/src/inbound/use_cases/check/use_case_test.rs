@@ -45,8 +45,8 @@ enum Scene {
     StdoutFailure,
     /// Long stderr must retain early diagnostics as well as the display tail.
     LongStderrFailure,
-    /// An exit-status tool with non-empty stderr keeps stderr over stdout.
-    ExitStatusKeepsStderr,
+    /// An exit-status failure labels both streams when both contain diagnostics.
+    ExitStatusBothStreams,
     /// An exit-status tool with empty stderr falls back to the tail of stdout.
     ExitStatusEmptyStderrUsesStdoutTail,
     /// An exit-status tool with whitespace-only stderr falls back to stdout.
@@ -181,10 +181,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         )),
     },
     Case {
-        name: CaseName("exit_status_tool_keeps_non_empty_stderr_over_stdout"),
+        name: CaseName("exit_status_tool_labels_both_diagnostic_streams"),
         word: Word::Succeeds,
-        input: || Scene::ExitStatusKeepsStderr,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("stderr error")),
+        input: || Scene::ExitStatusBothStreams,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "[stderr]\nstderr error\n[stdout]\nstdout detail",
+        )),
     },
     Case {
         name: CaseName("exit_status_tool_falls_back_to_stdout_tail_when_stderr_is_empty"),
@@ -495,7 +497,7 @@ fn initial(scene: Input) -> Scenario {
                 ..scenario()
             }
         }
-        Scene::ExitStatusKeepsStderr => exit_tail_scenario(
+        Scene::ExitStatusBothStreams => exit_tail_scenario(
             asymptote_values::domain::manifest::types::Output::ExitStatus,
             "stdout detail\n",
             "stderr error\n",
@@ -1128,7 +1130,7 @@ fn told(scene: Input) -> Result<String, Failure> {
             said(&scenario, request())
         }
         Scene::StdoutFailure | Scene::LongStderrFailure => captured_failure(&scenario, scene),
-        Scene::ExitStatusKeepsStderr
+        Scene::ExitStatusBothStreams
         | Scene::ExitStatusEmptyStderrUsesStdoutTail
         | Scene::ExitStatusWhitespaceStderrUsesStdout
         | Scene::ExitStatusBothEmpty

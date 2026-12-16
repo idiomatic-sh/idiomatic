@@ -126,9 +126,9 @@ fn said(scenario: Scenario) -> (String, &'static str) {
             (
                 format!("{findings}|{evaluated}"),
                 match scenario {
-                    Scenario::Outside => "|tastemaker#ignore",
+                    Scenario::Outside => "|tastemaker#delete,tastemaker#ignore",
                     Scenario::Stands | Scenario::Accepted => {
-                        "p/r#count@src/lib.txt#7|tastemaker#ignore"
+                        "p/r#count@src/lib.txt#7|tastemaker#delete,tastemaker#ignore"
                     }
                 },
             )

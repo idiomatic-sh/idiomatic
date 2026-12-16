@@ -1,6 +1,7 @@
 //! What the `ignores` service reads and applies: each row a file and one finding of `p/r` in it, and the outcome written
 //! by hand: what the file's first ignore reaches, and how many findings are kept, suppressed, and problems.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use super::service::{apply, ignores, read};
@@ -29,6 +30,8 @@ struct Outcome {
     kept: usize,
     /// The findings suppressed.
     suppressed: usize,
+    /// The exact explanation returned to the report.
+    reason: Option<Cow<'static, str>>,
     /// The malformed and unused ignores.
     problems: usize,
 }
@@ -54,6 +57,7 @@ const SUPPRESSED: Outcome = Outcome {
     reach: None,
     kept: 0,
     suppressed: 1,
+    reason: Some(Cow::Borrowed("generated")),
     problems: 0,
 };
 
@@ -61,10 +65,87 @@ const UNUSED: Outcome = Outcome {
     reach: None,
     kept: 1,
     suppressed: 0,
+    reason: None,
     problems: 1,
 };
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a_bracketed_rule_can_cover_the_whole_file"),
+        word: Word::Succeeds,
+        input: || {
+            (
+                "# tastemaker-ignore[p/r]:  generated: café - [x]: y  \r\nkey = 1\n",
+                0,
+            )
+        },
+        expect: Expect::Value(Outcome {
+            reach: Some(Covered::File),
+            reason: Some(Cow::Borrowed("generated: café - [x]: y")),
+            ..SUPPRESSED
+        }),
+    },
+    Case {
+        name: CaseName("a_bracketed_trailing_rule_covers_just_its_line"),
+        word: Word::Succeeds,
+        input: || ("a = 1\nb = 2 # tastemaker-ignore[p/r]: generated\n", 2),
+        expect: Expect::Value(Outcome {
+            reach: Some(lines_of(2, 2)),
+            ..SUPPRESSED
+        }),
+    },
+    Case {
+        name: CaseName("a_bracketed_rule_above_code_covers_its_body"),
+        word: Word::Succeeds,
+        input: || {
+            (
+                "a = 1\n# tastemaker-ignore[p/r]: generated\n[t]\n  x = 1\nb = 2\n",
+                4,
+            )
+        },
+        expect: Expect::Value(Outcome {
+            reach: Some(lines_of(3, 4)),
+            ..SUPPRESSED
+        }),
+    },
+    Case {
+        name: CaseName("a_bracketed_rule_does_not_cover_the_next_item"),
+        word: Word::Succeeds,
+        input: || {
+            (
+                "a = 1\n# tastemaker-ignore[p/r]: generated\nb = 2\nc = 3\n",
+                4,
+            )
+        },
+        expect: Expect::Value(Outcome {
+            reach: Some(lines_of(3, 3)),
+            ..UNUSED
+        }),
+    },
+    Case {
+        name: CaseName("every_malformed_directive_reports_its_own_problem_and_keeps_the_finding"),
+        word: Word::Succeeds,
+        input: || {
+            (
+                concat!(
+                    "# tastemaker-ignore[p/r]:  \t\r\n",
+                    "# tastemaker-ignore[q/z]: generated\n",
+                    "# tastemaker-ignore[]: generated\n",
+                    "# tastemaker-ignore\n",
+                    "# tastemaker-ignore p/r]: generated\n",
+                    "# tastemaker-ignore[p/r: generated\n",
+                    "# tastemaker-ignore[p/r] generated\n",
+                    "# tastemaker-ignore[r]: generated\n",
+                    "key = 1\n",
+                ),
+                9,
+            )
+        },
+        expect: Expect::Value(Outcome {
+            problems: 8,
+            ..UNUSED
+        }),
+    },
     // Covered::File
     Case {
         name: CaseName("an_ignore_above_all_code_covers_a_finding_about_the_whole_file"),
@@ -72,6 +153,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || ("# ignore: p/r - the file is generated\nkey = 1\n", 0),
         expect: Expect::Value(Outcome {
             reach: Some(Covered::File),
+            reason: Some(Cow::Borrowed("the file is generated")),
             ..SUPPRESSED
         }),
     },
@@ -86,6 +168,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome {
             reach: Some(Covered::File),
+            reason: Some(Cow::Borrowed("the file is generated")),
             ..SUPPRESSED
         }),
     },
@@ -96,6 +179,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || ("key = 1\nother = 2 # ignore: p/r - a legacy key\n", 2),
         expect: Expect::Value(Outcome {
             reach: Some(lines_of(2, 2)),
+            reason: Some(Cow::Borrowed("a legacy key")),
             ..SUPPRESSED
         }),
     },
@@ -120,6 +204,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome {
             reach: Some(lines_of(3, 4)),
+            reason: Some(Cow::Borrowed("a legacy table")),
             ..SUPPRESSED
         }),
     },
@@ -162,6 +247,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome {
             reach: Some(lines_of(3, 5)),
+            reason: Some(Cow::Borrowed("a legacy list")),
             ..SUPPRESSED
         }),
     },
@@ -287,10 +373,16 @@ fn subject((text, line): Input) -> Result<Value, Failure> {
         suppressed,
         problems,
     } = apply(found, SourceText(text), &source, read);
+    for problem in &problems {
+        assert!(problem.message.0.contains("tastemaker-ignore"));
+    }
     Ok(Outcome {
         reach,
         kept: kept.len(),
         suppressed: suppressed.len(),
+        reason: suppressed
+            .first()
+            .map(|item| Cow::Owned(item.reason.0.to_string())),
         problems: problems.len(),
     })
 }

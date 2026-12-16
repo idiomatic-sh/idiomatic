@@ -1,5 +1,5 @@
 //! The types of the `ignores` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-//! An in-source ignore, `ignore: <package/rule> - <reason>` in a line comment, accepts the findings of one rule where
+//! An in-source ignore, `tastemaker-ignore[package/rule]: reason` in a line comment, accepts the findings of one rule where
 //! it is written.
 
 use tastemaker_values::domain::comments::types::{ByteSpan, LineIndex};
@@ -17,7 +17,9 @@ pub enum Written {
         /// Why its findings here are accepted.
         reason: Reason,
     },
-    /// `ignore:` with no rule before the separator.
+    /// A recognized directive with malformed brackets, rule or separator.
+    Malformed,
+    /// No rule before the separator.
     NoRule,
     /// A rule and no reason, or an empty one.
     NoReason {

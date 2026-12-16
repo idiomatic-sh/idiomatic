@@ -199,6 +199,10 @@ crates/core/src/lint.rs:88:5: cargo-clippy/clippy::needless_pass_by_value: this 
 The summary line goes on with `, <n> unjudged: a tool did not run, or a rule was not evaluated` when records could not
 be judged, and with `; perf: <n> regressed, <n> unseeded, <n> improved, <n> resolved, <n> held` when a perf tool
 measured. A tool that failed is said on stderr, `<tool>: failed: <why>`, in every format and under `--quiet` too.
+For exit-status checks, the failure message includes the last lines from each nonblank stream. When both streams
+have output, `[stderr]` and `[stdout]` label the two sections. The combined tail, including labels, fits within
+20 lines and 8192 bytes. Two long streams get up to nine lines and about 4 KiB each. A single stream keeps
+the full limit and has no label.
 
 `--format json` carries the same fields for each finding (`path`, `line`, `column`, `tool`, `rule`, `message`,
 `level`, `fingerprint`, `status`: `new`, `resolved` or `accepted`, and for a resolved record its `count` and

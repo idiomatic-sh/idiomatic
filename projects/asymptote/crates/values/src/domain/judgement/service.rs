@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::types::{
     Content, Evidence, Inventory, Judgement, Position, Relocated, Resolution, Resolved, Run, Short,
-    Sightings, Slot, Stale, StaleReason, Status, TailLimit, Verdict,
+    Sightings, Slot, Stale, StaleReason, Status, TailBytes, TailLimit, TailLines, Verdict,
 };
 use crate::domain::operations::types::{Count, Record};
 use crate::domain::perf::service::holding;
@@ -245,6 +245,15 @@ fn bounded_tail(output: &super::types::Tail, limit: TailLimit) -> super::types::
             super::constants::TEST_DETAIL_BYTES,
         ),
     };
+    last_lines(output, TailLines(max_lines), TailBytes(max_bytes))
+}
+
+/// Keep the end of a stream within both limits, even for one long UTF-8 line.
+fn last_lines(
+    output: &super::types::Tail,
+    TailLines(max_lines): TailLines,
+    TailBytes(max_bytes): TailBytes,
+) -> super::types::Tail {
     let trimmed = output.0.trim_end();
     let window_start = trimmed.ceil_char_boundary(
         trimmed
@@ -264,6 +273,41 @@ fn bounded_tail(output: &super::types::Tail, limit: TailLimit) -> super::types::
 #[must_use]
 pub fn tail(output: &super::types::Tail) -> super::types::Tail {
     bounded_tail(output, TailLimit::Tool)
+}
+
+/// Show both streams for an exit-status failure. A single stream keeps the entire budget.
+#[must_use]
+pub fn exit_status_tail(
+    stderr: &super::types::Tail,
+    stdout: &super::types::Tail,
+) -> super::types::Tail {
+    use super::constants::{NEWLINE, STDERR_HEADER, STDOUT_HEADER, TAIL_BYTES, TAIL_LINES};
+
+    if stdout.0.trim_end().is_empty() {
+        return tail(stderr);
+    }
+    if stderr.0.trim_end().is_empty() {
+        return tail(stdout);
+    }
+
+    // Reserve half for each stream and let its peer use any spare lines or bytes.
+    let lines = TAIL_LINES - 2_usize;
+    let bytes = TAIL_BYTES - STDERR_HEADER.len() - STDOUT_HEADER.len() - 3_usize * NEWLINE.len();
+    let share = |stream: &super::types::Tail, peer: &super::types::Tail| {
+        let other = peer.0.trim_end();
+        last_lines(
+            stream,
+            TailLines(lines - other.lines().take(lines.div_ceil(2_usize)).count()),
+            TailBytes(bytes - other.len().min(bytes.div_ceil(2_usize))),
+        )
+    };
+    let err = share(stderr, stdout);
+    let out = share(stdout, stderr);
+    super::types::Tail(
+        [STDERR_HEADER, &err.0, STDOUT_HEADER, &out.0]
+            .join(NEWLINE)
+            .into(),
+    )
 }
 
 /// A compact bounded tail of one failing test case's failure body.

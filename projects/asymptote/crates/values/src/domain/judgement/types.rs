@@ -22,7 +22,15 @@ pub enum TailLimit {
     TestDetail,
 }
 
-/// The last lines a tool wrote to stderr, or to stdout when an exit-status tool wrote no stderr.
+/// Maximum lines available for one diagnostic stream.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TailLines(pub usize);
+
+/// Maximum bytes available for one diagnostic stream.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TailBytes(pub usize);
+
+/// The bounded diagnostic displayed for a failed tool or test.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Tail(pub Box<str>);
 
