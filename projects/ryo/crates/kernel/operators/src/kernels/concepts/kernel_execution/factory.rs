@@ -4,6 +4,8 @@ use super::service::KernelExecutionService;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
+use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
+use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
@@ -22,6 +24,8 @@ pub(crate) fn new<'scope, 'r, I, O, D, Store, P, R>(
     run: &'scope mut Evaluation<'r, D, Store, P, R>,
 ) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store, Worker = O>
 + KernelProjectionServicePort<Store>
++ KernelInputsServicePort<'r, Store, I>
++ KernelDispatchServicePort<'r, Store, I>
 + 'scope
 where
     I: Instruments,

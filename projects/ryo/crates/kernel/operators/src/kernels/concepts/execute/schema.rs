@@ -88,6 +88,7 @@ impl<'a> TryFrom<&'a Call> for KernelDispatch<'a> {
 }
 
 /// Result of one non-recursive step of kernel execution.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum KernelProgress {
     /// The operator finished and published its output.
     Done,

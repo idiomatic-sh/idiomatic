@@ -1,14 +1,20 @@
 //! A step can publish only to the execution frame with a prepared output.
 use super::interface::KernelExecutionServicePort;
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::execute::schema::{KernelState, PrimaryCount};
 use crate::kernels::service_test;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PlanInput;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::{NodeTable, TableHandle, WriterSlot};
+use crate::run_driver::interface::RunDriverServicePort;
+use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{self, Work};
+use instrumentation::Instruments;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -34,39 +40,13 @@ fn projection(
 fn only_the_prepared_worker_publishes_its_rows() {
     let mut ready = projection(&[&[3], &[8], &[3]]);
     let mut missing = projection(&[&[42]]);
-    let (driver, buffers) = ready.worker.split_frame();
-    let _slot = buffers.store.ensure_output_slot(
-        &mut buffers.scratch,
-        WriterSlot::Output(ready.node),
-        &ready.plan.as_ref()[ready.node].shape,
+    let mut first = evaluation(&mut ready, &[const { OnceCell::new() }; 2]);
+    let _slot = first.buffers.store.ensure_output_slot(
+        &mut first.buffers.scratch,
+        WriterSlot::Output(first.node),
+        &first.program.as_ref()[first.node].shape,
     );
-    let mut first = Evaluation {
-        driver,
-        program: &ready.plan,
-        node: ready.node,
-        buffers,
-        inputs: &mut ready.input,
-        resources: &mut ready.context,
-        excluded: None,
-        frame_slots: &[const { OnceCell::new() }; 2],
-        primary_reader: None,
-        rows_in: 0_u64.into(),
-        output: NodeTable::Absent,
-    };
-    let (other_driver, other_buffers) = missing.worker.split_frame();
-    let mut second = Evaluation {
-        driver: other_driver,
-        program: &missing.plan,
-        node: missing.node,
-        buffers: other_buffers,
-        inputs: &mut missing.input,
-        resources: &mut missing.context,
-        excluded: None,
-        frame_slots: &[const { OnceCell::new() }; 2],
-        primary_reader: None,
-        rows_in: 0_u64.into(),
-        output: NodeTable::Absent,
-    };
+    let mut second = evaluation(&mut missing, &[const { OnceCell::new() }; 2]);
     let words = ryo_symbols::factory::new(Off);
     let owner = service_test::worker(words, Off);
     check(
@@ -90,3 +70,70 @@ fn check<'a, 'b, 'r, 's>(
     assert_eq!(ready.execute(step), Ok(()));
     assert_eq!(missing.execute(step), Err(OperatorFault::NotRun));
 }
+
+fn pending<'a>() -> KernelState<'a, Store, <Off as Instruments>::Start> {
+    KernelState {
+        axis_plan: None,
+        primary_counted: PrimaryCount::Pending,
+        primary_bucket: None,
+        probe_span: None,
+        anti_phase: None,
+        union_next: 0,
+        anti_stack: Vec::new(),
+        pair_probe: None,
+    }
+}
+
+fn evaluation<'a>(
+    work: &'a mut Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store>,
+    >,
+    frame_slots: &'a [OnceCell<TestTable>; 2],
+) -> Evaluation<
+    'a,
+    impl RunDriverServicePort<Store>,
+    Store,
+    impl PlanInputsServicePort<Store>,
+    impl FileResourcesServicePort,
+> {
+    let (driver, buffers) = work.worker.split_frame();
+    Evaluation {
+        driver,
+        program: &work.plan,
+        node: work.node,
+        buffers,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots,
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    }
+}
+
+// Retrying after rejecting a stale owner requires all reader slots to remain unused.
+fn prepare_output<'a, 'r>(
+    service: &mut impl KernelExecutionServicePort<'a, 'r, Store = Store>,
+    owner: PlanNodeId,
+) {
+    let frame = service.frame();
+    assert!(matches!(frame.output, NodeTable::Absent));
+    assert!(frame.primary_reader.is_none());
+    assert!(frame.frame_slots.iter().all(|slot| slot.get().is_none()));
+    assert_eq!(frame.rows_in, 0_u64.into());
+    frame.node = owner;
+    let _slot = frame.buffers.store.ensure_output_slot(
+        &mut frame.buffers.scratch,
+        WriterSlot::Output(owner),
+        &frame.program.as_ref()[owner].shape,
+    );
+}
+
+mod antijoin;
+mod dispatch;
+mod inputs;
+mod select;
+mod union;

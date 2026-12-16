@@ -13,7 +13,7 @@ use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Advance the selected operation and roll back unfinished work.
-pub(in crate::kernels) trait KernelDispatchServicePort<'r, Store: Tables + 'r, I: Instruments> {
+pub(crate) trait KernelDispatchServicePort<'r, Store: Tables + 'r, I: Instruments> {
     /// Advance a two-source `Call::Select` with native keyed and bucket-scan shortcuts.
     fn step_select_pair(
         &mut self,
