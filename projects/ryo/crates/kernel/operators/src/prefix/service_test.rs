@@ -46,7 +46,33 @@ fn reset<W>(prefix: &W, buffers: &mut FileBuffers<Store>)
 where
     W: PrefixServicePort,
 {
-    W::Selection::from((prefix, &mut buffers.scratch)).begin_active_selection();
+    let _fresh = W::Selection::from((prefix, &mut buffers.scratch));
+}
+
+#[test]
+fn a_fresh_selection_forgets_previous_roots_but_preserves_the_file_and_program_cache() {
+    let prefix = crate::builder::prefix(Off, &crate::builder::empty_tree());
+    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let prior = buffers.scratch.prefix.get_or_insert_default();
+    prior.active_epoch = PrefixEpoch(7);
+    prior.active_marks.push(PrefixEpoch(7));
+    prior.active_list.push(PrefixMatcherId(0));
+    prior.file_epoch = PrefixEpoch(3);
+    prior.root_cache_fp = PrefixFingerprint(11);
+    let _previous = prior
+        .root_matchers
+        .insert(0.into(), Box::from([PrefixMatcherId(0)]));
+
+    reset(&prefix, &mut buffers);
+    let next = buffers.scratch.prefix.as_deref().unwrap();
+    assert_eq!(next.active_epoch, PrefixEpoch(8));
+    assert_eq!(next.active_list, Vec::<PrefixMatcherId>::new());
+    assert_eq!(next.file_epoch, PrefixEpoch(3));
+    assert_eq!(next.root_cache_fp, PrefixFingerprint(11));
+    assert_eq!(
+        next.root_matchers[&0.into()].as_ref(),
+        &[PrefixMatcherId(0)]
+    );
 }
 
 #[test]
