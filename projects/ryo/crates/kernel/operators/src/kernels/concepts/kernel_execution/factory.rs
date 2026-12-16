@@ -9,6 +9,8 @@ use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort;
+use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::kernels::types::Evaluation;
@@ -26,6 +28,8 @@ pub(crate) fn new<'scope, 'r, I, O, D, Store, P, R>(
 + KernelProjectionServicePort<Store>
 + KernelInputsServicePort<'r, Store, I>
 + KernelDispatchServicePort<'r, Store, I>
++ PartnerDescentServicePort<'r, Store>
++ PartnerProbeServicePort<'r, Store, I>
 + 'scope
 where
     I: Instruments,

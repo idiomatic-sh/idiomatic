@@ -14,7 +14,6 @@ use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{self, Work};
-use instrumentation::Instruments;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -73,7 +72,7 @@ fn check<'a, 'b, 'r, 's>(
     assert_eq!(missing.execute(step), Err(OperatorFault::NotRun));
 }
 
-fn pending<'a>() -> KernelState<'a, Store, <Off as Instruments>::Start> {
+fn pending<'a, Span>() -> KernelState<'a, Store, Span> {
     KernelState {
         axis_plan: None,
         primary_counted: PrimaryCount::Pending,
@@ -135,7 +134,11 @@ fn prepare_output<'a, 'r>(
 }
 
 mod antijoin;
+mod boundary;
 mod dispatch;
 mod inputs;
+mod pair;
+mod probes;
+mod rollback;
 mod select;
 mod union;
