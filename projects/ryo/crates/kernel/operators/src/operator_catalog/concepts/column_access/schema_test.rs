@@ -1,5 +1,6 @@
 //! Verify the complete projection before a destination can truncate its iterators.
 use super::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::whole_row::interface::WholeRowServicePort as _;
 use crate::test_tables::TestTable;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::Shape;
@@ -22,7 +23,7 @@ fn projection_preserves_each_field_kind_and_exact_width() {
     let columns = reader.all_columns().unwrap();
     let original = columns.as_ref().as_ptr();
     {
-        let row = reader.selected(&columns, 0.into());
+        let row = columns.selected(0.into());
         assert_eq!(columns.as_ref().len(), 2);
         assert_eq!(
             row.kinds.collect::<Vec<_>>(),

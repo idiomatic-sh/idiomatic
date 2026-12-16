@@ -9,6 +9,7 @@ use crate::kernels::concepts::partitions::schema::{
 use crate::operator_catalog::concepts::row_write::{
     interface::RowWriteServicePort, schema::ProjectedRow,
 };
+use crate::operator_catalog::concepts::whole_row::interface::WholeRowServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_table::column_read::interface::ColumnReadServicePort;
@@ -64,14 +65,13 @@ fn check(reader: &impl ColumnAccessServicePort, output: &mut impl RowWriteServic
     check_words(counted, &[5, 31, 2]);
     let all = reader.all_columns().unwrap();
     assert_eq!(all.as_ref().len(), 2);
-    check_words(reader.selected(&all, 1.into()), &[7, 11]);
+    check_words(all.selected(1.into()), &[7, 11]);
     check_words(
-        reader.with_field(&all, 0.into(), CellKind::Number, 17.into()),
+        all.with_field(0.into(), CellKind::Number, 17.into()),
         &[13, 5, 17],
     );
     check_words(
-        reader.with_fields(
-            &all,
+        all.with_fields(
             1.into(),
             ProjectedRow {
                 kinds: [CellKind::Number; 2].into_iter(),
@@ -182,8 +182,8 @@ fn selected_reader_controls_cell_order_and_opens_only_consumed_columns() {
     let mut output = TestWriter::new(&shape);
     let opened = reader.all_columns().unwrap();
     assert_eq!(reader.opened.get(), 4);
-    output.project_row(reader.selected(&opened, 1.into()));
-    output.project_row(reader.selected(&opened, 0.into()));
+    output.project_row(opened.selected(1.into()));
+    output.project_row(opened.selected(0.into()));
     assert_eq!(output.finish().rows_as_words(), [[11, 7], [5, 13]]);
     assert_eq!(reader.opened.get(), 4);
 }

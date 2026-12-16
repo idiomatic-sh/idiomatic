@@ -1,16 +1,20 @@
-//! A full row keeps every cursor in source order with no copies of the cells.
+//! The schema and its full set of opened cursors belong to the same source.
+use ryo_table::table_columns::interface::TableColumnsServicePort;
 
-/// Only column access can construct a complete row. Arbitrary key subsets cannot be projected as one.
-pub(crate) struct WholeColumns<C>(pub(super) Vec<C>);
-
-impl<C> AsRef<[C]> for WholeColumns<C> {
-    fn as_ref(&self) -> &[C] {
-        &self.0
+/// Only column access constructs this view. Key subsets cannot stand in for full rows.
+pub(crate) struct WholeColumns<'scan, T: TableColumnsServicePort> {
+    /// Supplies kinds in the same ordinal order as the opened columns.
+    pub(super) source: &'scan T,
+    /// No cell data is copied.
+    pub(super) cursors: Vec<T::Cursor<'scan>>,
+}
+impl<'scan, T: TableColumnsServicePort> AsRef<[T::Cursor<'scan>]> for WholeColumns<'scan, T> {
+    fn as_ref(&self) -> &[T::Cursor<'scan>] {
+        &self.cursors
     }
 }
-
-impl<C> From<WholeColumns<C>> for Vec<C> {
-    fn from(columns: WholeColumns<C>) -> Self {
-        columns.0
+impl<'scan, T: TableColumnsServicePort> From<WholeColumns<'scan, T>> for Vec<T::Cursor<'scan>> {
+    fn from(columns: WholeColumns<'scan, T>) -> Self {
+        columns.cursors
     }
 }

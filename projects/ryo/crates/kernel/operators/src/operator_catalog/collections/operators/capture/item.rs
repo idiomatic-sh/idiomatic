@@ -10,6 +10,7 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::concepts::whole_row::interface::WholeRowServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::CaptureArguments;
 use crate::run::types::RunPhase;
@@ -270,13 +271,12 @@ where
                     if let Some(captured) = cache.get(&key) {
                         if captures.is_empty() {
                             for _ in 0..usize::from(captured.matches) {
-                                io.writer.project_row(source.selected(&output_columns, at));
+                                io.writer.project_row(output_columns.selected(at));
                             }
                         } else {
                             for capture in captured.ids.chunks_exact(captures.len()) {
                                 io.writer.project_row(
-                                    source.with_fields(
-                                        &output_columns,
+                                    output_columns.with_fields(
                                         at,
                                         ProjectedRow {
                                             kinds: capture.iter().map(|_| CellKind::Symbol),

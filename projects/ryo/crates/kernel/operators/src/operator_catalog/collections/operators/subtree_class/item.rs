@@ -8,6 +8,7 @@ use crate::operator_catalog::concepts::columns::schema::{
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::whole_row::interface::WholeRowServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SubtreeClassArguments;
 use hashbrown::HashTable;
@@ -342,7 +343,7 @@ where
                     if let Some(Some(class)) = classes.get(&NodeId::from(u64::from(id.at(at)))) {
                         RowWriteServicePort::project_row(
                             out,
-                            input.with_field(&output_columns, at, CellKind::Number, *class),
+                            output_columns.with_field(at, CellKind::Number, *class),
                         );
                     }
                 }
