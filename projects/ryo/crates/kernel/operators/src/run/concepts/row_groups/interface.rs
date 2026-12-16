@@ -16,7 +16,7 @@ pub trait RowGroupsServicePort: ObservationServicePort {
     where
         Self: 'a,
         C: ColumnRead + 'a;
-    /// Begin a fresh projection, retaining reusable space up to the worker limit.
+    /// Begin a fresh projection. Release the entire table if it exceeds the retention limit.
     fn reset_distinct(&self, keys: &mut DistinctRows);
     /// Borrow the accumulator for a previously resolved group.
     ///

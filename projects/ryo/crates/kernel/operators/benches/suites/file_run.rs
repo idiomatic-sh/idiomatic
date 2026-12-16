@@ -134,6 +134,8 @@ pub(crate) struct GroupAnswers {
     counts: Vec<u64>,
     /// Membership decisions.
     probes: Vec<RowHit>,
+    /// Probe the first source row again after discarding all keys.
+    after_reset: Option<RowHit>,
 }
 impl<Owner: ?Sized> Counterexample<Owner> for GroupAnswers {
     fn change(&mut self) -> Result<(), ReplayError> {
@@ -205,6 +207,7 @@ fn group_reference(
         return Err(fixtures::err("archived projection contains an unused key"));
     }
     Ok(GroupAnswers {
+        after_reset: rows.first().map(|_| RowHit::Miss),
         first,
         counts,
         probes,
@@ -337,7 +340,7 @@ impl<G: RowGroupsServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, 
                     ("membership", answer.probes == expected.probes),
                     (
                         "membership-after-reset",
-                        answer.after_reset == expected.first.first().map(|_| RowHit::Miss),
+                        answer.after_reset == expected.after_reset,
                     ),
                 ] {
                     checks.check(

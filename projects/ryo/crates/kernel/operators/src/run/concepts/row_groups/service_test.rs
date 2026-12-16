@@ -517,3 +517,43 @@ fn wrapping_projection_preserves_capacity_without_resurrecting_prior_rows() {
     assert_eq!(projected.membership(&keys, words.into_iter()), RowHit::Miss);
     assert_eq!(projected.first(&mut keys, 0.into()), Occurrence::First);
 }
+
+/// A large projection may grow beyond the retention cap, but the next file starts small.
+#[test]
+fn reset_retains_the_limit_and_releases_an_oversized_projection() {
+    const ROWS: u32 = 16_384;
+    let limit = usize::try_from(ROWS).unwrap();
+    let service = super::factory::new(Off);
+    let words: Vec<_> = (0..ROWS).map(u64::from).map(CellWord::from).collect();
+    let columns = [SliceColumn(&words)];
+    let projected = project_keys(&service, &columns);
+    let mut keys = DistinctRows::default();
+    for row in 0..ROWS {
+        assert_eq!(projected.first(&mut keys, row.into()), Occurrence::First);
+        if keys.slots.len() == limit {
+            break;
+        }
+    }
+    assert_eq!(
+        keys.slots.len(),
+        limit,
+        "projection must reach the retention boundary"
+    );
+    let retained = keys.slots.capacity();
+    service.reset_distinct(&mut keys);
+    assert_eq!(keys.slots.capacity(), retained);
+    assert_eq!(keys.slots.len(), limit);
+
+    for row in 0..ROWS {
+        assert_eq!(projected.first(&mut keys, row.into()), Occurrence::First);
+    }
+    assert!(keys.slots.len() > limit);
+    service.reset_distinct(&mut keys);
+    assert_eq!(keys.slots.capacity(), 0);
+    assert_eq!(
+        projected.membership(&keys, [0.into()].into_iter()),
+        RowHit::Miss
+    );
+    assert_eq!(projected.first(&mut keys, 0.into()), Occurrence::First);
+    assert!(keys.slots.capacity() < limit);
+}
