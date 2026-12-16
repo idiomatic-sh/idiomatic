@@ -1,7 +1,15 @@
 //! A refused graph request must not open physical columns.
 use super::factory;
 use super::interface::{GraphReadBindingServicePort, GraphReaderServicePort as _};
+#[cfg(target_pointer_width = "64")]
+use super::interface_test::edges;
 use super::types::{GraphBuffers, GraphRequest};
+#[cfg(target_pointer_width = "64")]
+use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort as _;
+#[cfg(target_pointer_width = "64")]
+use crate::kernels::concepts::storage::schema::GraphFault;
+#[cfg(target_pointer_width = "64")]
+use crate::kernels::schema::Endpoints;
 use crate::test_dispatch;
 use crate::test_tables::TestCursor;
 use instrumentation::Off;
@@ -12,8 +20,12 @@ use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use std::cell::Cell;
 
-struct Incompatible(Cell<usize>);
-impl StoredReadServicePort for Incompatible {
+struct CheckedSource {
+    opens: Cell<usize>,
+    end_kind: CellKind,
+    rows: RowCount,
+}
+impl StoredReadServicePort for CheckedSource {
     fn width(&self) -> Count {
         2.into()
     }
@@ -21,21 +33,21 @@ impl StoredReadServicePort for Incompatible {
         if column == 0.into() {
             CellKind::Number
         } else {
-            CellKind::Node
+            self.end_kind
         }
     }
     fn rows(&self) -> RowCount {
-        1.into()
+        self.rows
     }
     fn cell(&self, _: RowNumber, _: ColumnNumber) -> CellWord {
         panic!("no cells should be read")
     }
 }
 
-impl TableColumnsServicePort for Incompatible {
+impl TableColumnsServicePort for CheckedSource {
     type Cursor<'a> = TestCursor<'a>;
     fn column(&self, _: ColumnNumber) -> Self::Cursor<'_> {
-        self.0.set(self.0.get() + 1);
+        self.opens.set(self.opens.get() + 1);
         panic!("invalid graph opened a cursor")
     }
 }
@@ -49,7 +61,11 @@ fn check<G>(selected: &G)
 where
     G: GraphReadBindingServicePort,
 {
-    let source = Incompatible(Cell::new(0));
+    let source = CheckedSource {
+        opens: Cell::new(0),
+        end_kind: CellKind::Node,
+        rows: 1.into(),
+    };
     let shape = test_dispatch::numeric_shape(2);
     for (name, expected) in [
         (
@@ -69,6 +85,31 @@ where
             partitions: &[],
         });
         assert_eq!(result.err(), Some(expected));
-        assert_eq!(source.0.get(), 0);
+        assert_eq!(source.opens.get(), 0);
     }
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn cycle_overflow_preserves_the_shape_fault_and_missing_names_take_priority() {
+    let source = CheckedSource {
+        opens: Cell::new(0),
+        end_kind: CellKind::Number,
+        rows: usize::MAX.into(),
+    };
+    let shape = test_dispatch::numeric_shape(2);
+    let mut endpoints = Endpoints {
+        start: &"0".to_owned().into(),
+        end: &"1".to_owned().into(),
+    };
+    assert!(matches!(
+        edges(&source).component_edges(endpoints, &shape),
+        Err(GraphFault::ShapeMismatch)
+    ));
+    let missing = "absent".to_owned().into();
+    endpoints.end = &missing;
+    assert!(
+        matches!(edges(&source).component_edges(endpoints,&shape), Err(GraphFault::Table(TableError::NoSuchColumn{name,..})) if name==missing)
+    );
+    assert_eq!(source.opens.get(), 0);
 }
