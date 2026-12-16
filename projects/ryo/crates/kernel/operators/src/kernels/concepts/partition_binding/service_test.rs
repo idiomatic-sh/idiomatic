@@ -14,8 +14,12 @@ use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::prepare::types::{PartitionTarget, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::{AdmittedSubjects, FileBuffers, RunPhase};
+use crate::run::types::{
+    FrameColoring, FrameSlot, FrameSlotEntry, NodeRows, SlotColoring, SlotDirty,
+};
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanExpression,
     compare::types::PlanNumber, compare::types::RowComparison, compare::types::SourceAlias,
@@ -236,6 +240,36 @@ where
     assert_eq!(probe.slots(&[root]), SlotAvailability::Vacant);
     assert!(matches!(
         probe.lookup(plan, &file, root, 0.into(), 1.into()),
+        PartitionLookup::Unavailable
+    ));
+    drop(probe);
+    assert!(frame.scratch.protected.remove(&root));
+    let slot = FrameSlot(0);
+    frame.scratch.coloring = FrameColoring::Colored(Arc::new(SlotColoring {
+        node_to_slot: Box::new([slot, slot]),
+        slot_count: 1_usize.into(),
+        ..SlotColoring::default()
+    }));
+    frame.scratch.frame.push(FrameSlotEntry {
+        owner: external,
+        value: NodeTable::Empty,
+        dirty: SlotDirty::Queued,
+    });
+    frame.scratch.frame_dirty.push(slot);
+    // The root has no rows, but using its physical slot would evict the producer.
+    assert!(matches!(frame.rows(root), NodeRows::Absent));
+    assert!(matches!(frame.rows(external), NodeRows::Empty));
+    let collision = B::Probe::from((binding, &frame));
+    assert_eq!(collision.slots(&[root]), SlotAvailability::Occupied);
+    assert!(matches!(
+        collision.lookup(plan, &file, root, 0.into(), 1.into()),
+        PartitionLookup::Unavailable
+    ));
+    drop(collision);
+    frame.scratch.frame[0].owner = root;
+    assert!(matches!(frame.rows(root), NodeRows::Empty));
+    assert!(matches!(
+        B::Probe::from((binding, &frame)).lookup(plan, &file, root, 0.into(), 1.into()),
         PartitionLookup::Unavailable
     ));
 }

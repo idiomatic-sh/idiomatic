@@ -48,6 +48,24 @@ outcomes = { Selected = 1 }
 
 [[points]]
 operation = "policy.ordered"
+point = "operators.policy.partition_lookup"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.partition_slots"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.restrict_source"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
 point = "operators.policy.bind_sets"
 calls = 12
 counts = {}

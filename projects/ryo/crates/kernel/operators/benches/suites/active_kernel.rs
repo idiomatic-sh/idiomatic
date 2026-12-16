@@ -20,6 +20,12 @@ use op::kernels::concepts::execution_policies::interface::ExecutionPoliciesServi
 use op::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use op::kernels::concepts::ordered_sets::types::RightAccess;
 use op::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
+use op::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
+use op::kernels::concepts::partition_binding::schema::{
+    PartitionEntry, PartitionLookup, SlotAvailability,
+};
+use op::kernels::concepts::partition_filter::interface::PartitionFilterServicePort;
+use op::kernels::concepts::partition_probe::interface::PartitionProbeServicePort;
 use op::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use op::kernels::concepts::select::interface::SelectServicePort;
 use op::kernels::concepts::select::types::{AccessPath, Admission, CandidateSource};
@@ -29,6 +35,7 @@ use op::kernels::concepts::select_uniqueness::types::{ProjectionFacts, RowDelive
 use op::kernels::interface::KernelsServicePort;
 use op::kernels::types::PreparedStep;
 use op::kernels::types::{BoundCondition, Evaluation};
+use op::operands::types::NullKeyPolicy;
 use op::operands::types::ProbeMark;
 use op::operator_catalog::collections::operators::union::types::UnionSource;
 use op::operator_catalog::errors::OperatorFault;
@@ -49,6 +56,7 @@ use op::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use op::run::concepts::native_probe::interface::NativeProbeServicePort;
 use op::run::interface::RunServicePort;
 use op::run::types::NodeTable;
+use op::run::types::{FileBuffers, RunPhase};
 use op::steps::types::PlanNodeId;
 use op::steps::types::{RelationInput, SourceOrdinal};
 use rustc_hash::FxHashSet;
@@ -58,7 +66,9 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, Re
 use ryo_replay::{ComponentKit, Suite};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowHit;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -183,15 +193,91 @@ impl<P: ExecutionPoliciesServicePort> ScanBindingsServicePort for Trace<P> {
     fn sets(&self) -> &Self::Sets {
         self
     }
-    type Partitions = <P::Scans as ScanBindingsServicePort>::Partitions;
+    type Partitions = Self;
     fn partitions(&self) -> &Self::Partitions {
-        self.inner.scans().partitions()
+        self
     }
     type Selection = <P::Scans as ScanBindingsServicePort>::Selection;
     fn selection(&self) -> &Self::Selection {
         self.kit.measure("operators.policy.selection".into(), || {
             self.inner.scans().selection()
         })
+    }
+}
+
+/// Policy chosen by the workload before its dispatch points are observed.
+type Partitions<P> =
+    <<P as ExecutionPoliciesServicePort>::Scans as ScanBindingsServicePort>::Partitions;
+impl<P: ExecutionPoliciesServicePort> PartitionBindingServicePort for Trace<P> {
+    type Kit = <Partitions<P> as PartitionBindingServicePort>::Kit;
+    fn observer(&self) -> &Self::Kit {
+        self.inner.scans().partitions().observer()
+    }
+    type Probe<'a, S>
+        = Trace<<Partitions<P> as PartitionBindingServicePort>::Probe<'a, S>>
+    where
+        Self: 'a,
+        S: Tables + 'a;
+    type Filter<'a, S>
+        = Trace<<Partitions<P> as PartitionBindingServicePort>::Filter<'a, S>>
+    where
+        Self: 'a,
+        S: Tables + 'a;
+}
+impl<'a, P: ExecutionPoliciesServicePort, S: Tables> From<(&'a Trace<P>, &'a FileBuffers<S>)>
+    for Trace<<Partitions<P> as PartitionBindingServicePort>::Probe<'a, S>>
+{
+    fn from((policy, frame): (&'a Trace<P>, &'a FileBuffers<S>)) -> Self {
+        Self {
+            inner: (policy.inner.scans().partitions(), frame).into(),
+            kit: policy.kit.clone(),
+        }
+    }
+}
+impl<'a, P: ExecutionPoliciesServicePort, S: Tables> From<(&'a Trace<P>, &'a mut FileBuffers<S>)>
+    for Trace<<Partitions<P> as PartitionBindingServicePort>::Filter<'a, S>>
+{
+    fn from((policy, frame): (&'a Trace<P>, &'a mut FileBuffers<S>)) -> Self {
+        Self {
+            inner: (policy.inner.scans().partitions(), frame).into(),
+            kit: policy.kit.clone(),
+        }
+    }
+}
+impl<T: PartitionProbeServicePort> PartitionProbeServicePort for Trace<T> {
+    fn lookup<'a>(
+        &self,
+        program: &'a PreparedProgram,
+        phase: &RunPhase<'_>,
+        target_id: PlanNodeId,
+        target_col: ColumnNumber,
+        driver_rows: RowCount,
+    ) -> PartitionLookup<'a> {
+        self.kit
+            .measure("operators.policy.partition_lookup".into(), || {
+                self.inner
+                    .lookup(program, phase, target_id, target_col, driver_rows)
+            })
+    }
+    fn slots(&self, nodes: &[PlanNodeId]) -> SlotAvailability {
+        self.kit
+            .measure("operators.policy.partition_slots".into(), || {
+                self.inner.slots(nodes)
+            })
+    }
+}
+impl<S: Tables, T: PartitionFilterServicePort<S>> PartitionFilterServicePort<S> for Trace<T> {
+    fn restrict_source(
+        &mut self,
+        entry: &PartitionEntry<'_>,
+        source: &S::Reader<'_>,
+        keys: S::DistinctKeys,
+        policy: NullKeyPolicy,
+    ) -> Result<NodeTable<S::Table>, OperatorFault> {
+        self.kit
+            .measure("operators.policy.restrict_source".into(), || {
+                self.inner.restrict_source(entry, source, keys, policy)
+            })
     }
 }
 
