@@ -113,8 +113,11 @@ fn check(
     assert_eq!(service.holds(&list, b"delta".as_slice().into()), Fails);
     let compiler = service.glob_compiler();
     let prepared = compiler.compile_globs([GlobText("a*")]);
-    assert_eq!(prepared.holds(inputs[0]), Holds);
-    assert_eq!(prepared.holds(b"beta".as_slice().into()), Fails);
+    assert_eq!(PredicateOutcome::from((&prepared, inputs[0])), Holds);
+    assert_eq!(
+        PredicateOutcome::from((&prepared, b"beta".as_slice().into())),
+        Fails
+    );
     assert_eq!(
         service.scalar_function(Function::GlobAny),
         Ok(Function::GlobAny)

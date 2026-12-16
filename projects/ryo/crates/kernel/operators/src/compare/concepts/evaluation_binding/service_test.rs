@@ -43,8 +43,14 @@ fn check(
     let glob = service
         .glob_compiler()
         .compile_globs([GlobText("django/*")]);
-    assert_eq!(glob.holds(matching), PredicateOutcome::Holds);
-    assert_eq!(glob.holds(other), PredicateOutcome::Fails);
+    assert_eq!(
+        PredicateOutcome::from((&glob, matching)),
+        PredicateOutcome::Holds
+    );
+    assert_eq!(
+        PredicateOutcome::from((&glob, other)),
+        PredicateOutcome::Fails
+    );
     let bound = service
         .bind_expression(Function::GlobAny, b"django/*".as_slice().into())
         .expect("bound glob");

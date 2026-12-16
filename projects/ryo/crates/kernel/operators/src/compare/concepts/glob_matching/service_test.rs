@@ -193,7 +193,8 @@ fn domain_globbing_service_test_rows() {
     for &(label, left, right, expected) in CASES {
         let bound = functions.compile_globs([GlobText(right)]);
         let interpreted = GlobMatch::from((GlobText(right), Subject(left))) == GlobMatch::Matches;
-        let actual = bound.holds(left.as_bytes().into()) == PredicateOutcome::Holds;
+        let actual =
+            PredicateOutcome::from((&bound, left.as_bytes().into())) == PredicateOutcome::Holds;
         assert_eq!(interpreted, actual, "{label}");
         let actual = if actual {
             PredicateOutcome::Holds
@@ -219,11 +220,11 @@ fn deep_braces_and_empty_sets_preserve_fallbacks() {
     let compiled = functions.compile_globs([GlobText(nested.as_str())]);
     assert!(!compiled.interpreted.is_empty());
     assert_eq!(
-        compiled.holds(b"a".as_slice().into()),
+        PredicateOutcome::from((&compiled, b"a".as_slice().into())),
         PredicateOutcome::Holds
     );
     assert_eq!(
-        functions.compile_globs([]).holds(b"a".as_slice().into()),
+        PredicateOutcome::from((&functions.compile_globs([]), b"a".as_slice().into())),
         PredicateOutcome::Fails
     );
 }
@@ -280,22 +281,22 @@ fn check(service: &impl GlobMatchingServicePort) {
     assert_eq!(service.compile_globs(patterns).compiled.len(), 1);
     let expected = PredicateOutcome::Holds;
     assert_eq!(
-        service
-            .compile_globs(patterns)
-            .holds(b"main.rs".as_slice().into()),
+        PredicateOutcome::from((
+            &service.compile_globs(patterns),
+            b"main.rs".as_slice().into()
+        )),
         expected
     );
     assert_eq!(
-        service
-            .compile_globs(patterns)
-            .holds("aéc".as_bytes().into()),
+        PredicateOutcome::from((&service.compile_globs(patterns), "aéc".as_bytes().into())),
         expected
     );
     let rejected = PredicateOutcome::Fails;
     assert_eq!(
-        service
-            .compile_globs(patterns)
-            .holds(b"main.go".as_slice().into()),
+        PredicateOutcome::from((
+            &service.compile_globs(patterns),
+            b"main.go".as_slice().into()
+        )),
         rejected
     );
 }

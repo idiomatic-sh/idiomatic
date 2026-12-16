@@ -294,7 +294,7 @@ impl From<(&BoundComparison, TextBytes<'_>)> for PredicateOutcome {
             BoundPredicate::Suffix(right) => bytes.ends_with(&right.0),
             BoundPredicate::Regex(regex) => regex.is_match(bytes),
             BoundPredicate::Globs(program) => {
-                return program.holds(text);
+                return PredicateOutcome::from((program, text));
             }
             BoundPredicate::Natural(right) => {
                 NaturalKey(&String::from_utf8_lossy(bytes)) < NaturalKey(right.as_ref())

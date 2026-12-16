@@ -147,18 +147,18 @@ impl From<OwnedGlobText> for TextGlobProgram {
     }
 }
 
-impl TextGlobProgram {
-    /// Evaluate a prepared set in the same character/byte domains as the original branches.
-    pub(crate) fn holds(&self, value: TextBytes<'_>) -> PredicateOutcome {
+/// Evaluate a prepared set in the same character/byte domains as the original branches.
+impl From<(&TextGlobProgram, TextBytes<'_>)> for PredicateOutcome {
+    fn from((program, value): (&TextGlobProgram, TextBytes<'_>)) -> Self {
         let value = <&[u8]>::from(value);
-        if self.compiled.is_match(value) {
-            return PredicateOutcome::Holds;
+        if program.compiled.is_match(value) {
+            return Self::Holds;
         }
-        if self.interpreted.is_empty() {
-            return PredicateOutcome::Fails;
+        if program.interpreted.is_empty() {
+            return Self::Fails;
         }
         let value = String::from_utf8_lossy(value);
-        let matched = self.interpreted.iter().any(|glob| {
+        let matched = program.interpreted.iter().any(|glob| {
             glob.pattern
                 .0
                 .get(glob.required.start.0..glob.required.end.0)
@@ -166,10 +166,6 @@ impl TextGlobProgram {
                 && GlobMatch::from((GlobText(&glob.pattern.0), Subject(&value)))
                     == GlobMatch::Matches
         });
-        if matched {
-            PredicateOutcome::Holds
-        } else {
-            PredicateOutcome::Fails
-        }
+        if matched { Self::Holds } else { Self::Fails }
     }
 }

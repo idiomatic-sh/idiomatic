@@ -258,7 +258,7 @@ impl From<ByteTest<'_>> for PredicateOutcome {
             BytePredicate::EndsWith(suffix) => bytes.ends_with(suffix.0.as_ref()),
             BytePredicate::Regex(regex) => regex.is_match(bytes),
             BytePredicate::Glob(program) => {
-                return program.holds(text);
+                return PredicateOutcome::from((program, text));
             }
         };
         if matched {
