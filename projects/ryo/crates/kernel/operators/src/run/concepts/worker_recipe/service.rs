@@ -22,14 +22,19 @@ use std::sync::Arc;
 
 /// Own the observer across short frame borrows.
 #[derive(Clone)]
-pub(super) struct WorkerRecipeService<I> {
+pub(super) struct WorkerRecipeService<I, Frame = ()> {
     /// Selected once by the composition root.
     instruments: I,
+    /// Exclusive storage while a recipe session is active.
+    frame: Frame,
 }
 impl<I: Instruments> WorkerRecipeService<I> {
     /// Keep this worker's observer for all recipe sessions.
     pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            instruments,
+            frame: (),
+        }
     }
 }
 impl<I: Instruments> WorkerRecipeServicePort for WorkerRecipeService<I> {
@@ -38,36 +43,29 @@ impl<I: Instruments> WorkerRecipeServicePort for WorkerRecipeService<I> {
         &self.instruments
     }
     type Session<'a, S>
-        = RecipeSessionService<'a, I, S>
+        = WorkerRecipeService<&'a I, &'a mut FileBuffers<S>>
     where
         Self: 'a,
         S: Tables + 'a;
 }
 
-/// The frame supplies both the selected physical store and its retained state.
-pub(super) struct RecipeSessionService<'a, I, S: Tables> {
-    /// Observer borrowed from the owner of this session.
-    instruments: &'a I,
-    /// Exclusive access until this operation returns.
-    frame: &'a mut FileBuffers<S>,
-}
-impl<'a, I: Instruments, S: Tables> RecipeSessionService<'a, I, S> {
-    /// Open a recipe session without cloning the worker or its storage.
-    pub(super) const fn new(instruments: &'a I, frame: &'a mut FileBuffers<S>) -> Self {
-        Self { instruments, frame }
-    }
-}
-impl<'a, I, S, W> From<(&'a W, &'a mut FileBuffers<S>)> for RecipeSessionService<'a, I, S>
+impl<'a, I, S, W> From<(&'a W, &'a mut FileBuffers<S>)>
+    for WorkerRecipeService<&'a I, &'a mut FileBuffers<S>>
 where
     I: Instruments,
     W: WorkerRecipeServicePort<Kit = I>,
     S: Tables,
 {
     fn from((worker, frame): (&'a W, &'a mut FileBuffers<S>)) -> Self {
-        Self::new(worker.observer(), frame)
+        Self {
+            instruments: worker.observer(),
+            frame,
+        }
     }
 }
-impl<I: Instruments, S: Tables> RecipeSessionServicePort<S> for RecipeSessionService<'_, I, S> {
+impl<I: Instruments, S: Tables> RecipeSessionServicePort<S>
+    for WorkerRecipeService<&I, &mut FileBuffers<S>>
+{
     fn cached_recipe(&mut self, id: PlanNodeId, node: &BoundNode) -> RecipeLookup {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::cached_recipe)).into(),

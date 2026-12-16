@@ -17,7 +17,7 @@ use crate::run::concepts::input_store::interface::InputStoreServicePort as _;
 use crate::run::concepts::inputs::schema::InputCount;
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
-use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
+use crate::run::concepts::native_tables::interface::{NativeReadPolicy, NativeTablesServicePort};
 use crate::run::concepts::native_tables::schema::{BucketBudget, NativeProjection, NativeWidth};
 use crate::run::concepts::native_tables::schema::{BucketMaterialize, BucketScan, BucketedTable};
 use crate::run::types::FrameSlot;
@@ -229,35 +229,40 @@ impl<'p, 'b, T, P>
 
 /// Retain the selected file projection service and worker recorder.
 #[derive(Clone)]
-pub(super) struct NativeKeyedService<I, T> {
-    /// Worker observation sink.
-    instruments: I,
-    /// Shared native materializer.
-    tables: T,
+pub(super) struct NativeKeyedService<Policy, Run = ()> {
+    /// Borrow the observer and materializer as one configured unit.
+    policy: Policy,
+    /// Exclusive evaluation loan, present only during a read.
+    run: Run,
 }
-impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedService<I, T> {
+impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedService<NativeReadPolicy<I, T>> {
     /// Preserve caller selection across probes.
     pub(super) const fn new(instruments: I, tables: T) -> Self {
         Self {
-            instruments,
-            tables,
+            policy: NativeReadPolicy {
+                instruments,
+                tables,
+            },
+            run: (),
         }
     }
 }
-impl<I, T: NativeTablesServicePort> AsRef<T> for NativeKeyedService<I, T> {
-    fn as_ref(&self) -> &T {
-        &self.tables
+impl<I, T: NativeTablesServicePort> AsRef<NativeReadPolicy<I, T>>
+    for NativeKeyedService<NativeReadPolicy<I, T>>
+{
+    fn as_ref(&self) -> &NativeReadPolicy<I, T> {
+        &self.policy
     }
 }
 impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedServicePort
-    for NativeKeyedService<I, T>
+    for NativeKeyedService<NativeReadPolicy<I, T>>
 {
     type Kit = I;
     fn observer(&self) -> &I {
-        &self.instruments
+        &self.policy.instruments
     }
     type Probe<'a, 'p, D, S, P, R>
-        = NativeProbeService<'a, 'p, Self, T, D, S, P, R>
+        = NativeKeyedService<&'a NativeReadPolicy<I, T>, &'a mut Evaluation<'p, D, S, P, R>>
     where
         Self: 'a,
         'p: 'a,
@@ -266,49 +271,28 @@ impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedServicePort
         P: PlanInputsServicePort<S> + 'p,
         R: FileResourcesServicePort + 'p;
 }
-/// Native access scoped to this kernel's exclusive evaluation frame.
-pub(super) struct NativeProbeService<'a, 'p, W: NativeKeyedServicePort, T, D, S: Tables, P, R> {
-    /// Worker observer for both operations.
-    instruments: &'a W::Kit,
-    /// Projection service selected at worker construction.
-    tables: &'a T,
-    /// Active input and output frame.
-    run: &'a mut Evaluation<'p, D, S, P, R>,
-}
 impl<
     'a,
     'p,
     I: Instruments,
-    W: NativeKeyedServicePort<Kit = I>,
+    W: NativeKeyedServicePort<Kit = I> + AsRef<NativeReadPolicy<I, T>>,
     T: NativeTablesServicePort,
     D,
     S: Tables,
     P,
     R,
-> NativeProbeService<'a, 'p, W, T, D, S, P, R>
+> From<(&'a W, &'a mut Evaluation<'p, D, S, P, R>)>
+    for NativeKeyedService<&'a NativeReadPolicy<I, T>, &'a mut Evaluation<'p, D, S, P, R>>
 {
-    /// Borrow the worker-selected observer and materializer with one execution frame.
-    pub(super) const fn new(
-        instruments: &'a I,
-        tables: &'a T,
-        run: &'a mut Evaluation<'p, D, S, P, R>,
-    ) -> Self {
+    fn from((owner, run): (&'a W, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
         Self {
-            instruments,
-            tables,
+            policy: owner.as_ref(),
             run,
         }
     }
 }
-impl<'a, 'p, W: NativeKeyedServicePort + AsRef<T>, T: NativeTablesServicePort, D, S: Tables, P, R>
-    From<(&'a W, &'a mut Evaluation<'p, D, S, P, R>)>
-    for NativeProbeService<'a, 'p, W, T, D, S, P, R>
-{
-    fn from((owner, run): (&'a W, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
-        Self::new(owner.observer(), owner.as_ref(), run)
-    }
-}
-impl<W: NativeKeyedServicePort, T, D, S, P, R> NativeProbeService<'_, '_, W, T, D, S, P, R>
+impl<I: Instruments, T, D, S, P, R>
+    NativeKeyedService<&NativeReadPolicy<I, T>, &mut Evaluation<'_, D, S, P, R>>
 where
     S: Tables,
     P: PlanInputsServicePort<S>,
@@ -439,7 +423,7 @@ where
             columns: resolved.columns,
         };
         let BucketedTable { table, column } = match T::Rows::from((
-            self.tables,
+            &self.policy.tables,
             &mut *run.buffers,
             &*run.inputs,
             &mut *run.resources,
@@ -466,9 +450,10 @@ where
     }
 }
 
-impl<W, T, D, S, P, R> NativeProbeServicePort<S> for NativeProbeService<'_, '_, W, T, D, S, P, R>
+impl<I, T, D, S, P, R> NativeProbeServicePort<S>
+    for NativeKeyedService<&NativeReadPolicy<I, T>, &mut Evaluation<'_, D, S, P, R>>
 where
-    W: NativeKeyedServicePort,
+    I: Instruments,
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
@@ -483,7 +468,7 @@ where
     where
         S: 't,
     {
-        let kit = self.instruments;
+        let kit = &self.policy.instruments;
         let point = concat!(module_path!(), stringify!(::select_bucket)).into();
         let start = kit.enter(point);
         let answer = self.read_bucket(ordinal, condition.0, slot);
@@ -587,7 +572,7 @@ where
             return Ok(NativePartner::Empty);
         }
         let result = T::Rows::from((
-            self.tables,
+            &self.policy.tables,
             &mut *run.buffers,
             &*run.inputs,
             &mut *run.resources,

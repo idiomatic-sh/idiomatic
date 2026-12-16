@@ -74,14 +74,25 @@ fn cut_positions(slice: &[Position], extent: NativeExtent, limit: Position) -> &
 
 /// Read and measure the worker’s native relation projections.
 #[derive(Clone)]
-pub(super) struct NativeTablesService<I> {
+pub(super) struct NativeTablesService<I, Buffers = (), Inputs = (), Resources = ()> {
     /// Observer shared with the execution that opened this service.
     instruments: I,
+    /// Exclusive store and file state for an active projection.
+    buffers: Buffers,
+    /// Bound tree and native input columns.
+    inputs: Inputs,
+    /// The file dictionary and contents.
+    resources: Resources,
 }
 impl<I: Instruments> NativeTablesService<I> {
     /// Report projection results to the current execution.
     pub(super) fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            instruments,
+            buffers: (),
+            inputs: (),
+            resources: (),
+        }
     }
 }
 impl<I: Instruments> NativeTablesServicePort for NativeTablesService<I> {
@@ -90,7 +101,7 @@ impl<I: Instruments> NativeTablesServicePort for NativeTablesService<I> {
         &self.instruments
     }
     type Rows<'a, S, P, R>
-        = NativeRowsService<'a, Self, S, P, R>
+        = NativeTablesService<&'a I, &'a mut FileBuffers<S>, &'a P, &'a mut R>
     where
         Self: 'a,
         S: Tables + 'a,
@@ -98,48 +109,25 @@ impl<I: Instruments> NativeTablesServicePort for NativeTablesService<I> {
         R: FileResourcesServicePort + 'a;
 }
 
-/// Retain one coherent set of tree, file and store borrows while reading native rows.
-pub(super) struct NativeRowsService<'a, W: NativeTablesServicePort, S: Tables, P, R> {
-    /// Borrow the worker selected for the whole evaluation.
-    instruments: &'a W::Kit,
-    /// Store and reusable worker scratch.
-    buffers: &'a mut FileBuffers<S>,
-    /// Tree and bound native columns.
-    inputs: &'a P,
-    /// File bytes and dictionary.
-    resources: &'a mut R,
-}
-
-impl<'a, I: Instruments, W: NativeTablesServicePort<Kit = I>, S: Tables, P, R>
-    NativeRowsService<'a, W, S, P, R>
+impl<'a, W: NativeTablesServicePort, S: Tables, P, R>
+    From<(&'a W, &'a mut FileBuffers<S>, &'a P, &'a mut R)>
+    for NativeTablesService<&'a W::Kit, &'a mut FileBuffers<S>, &'a P, &'a mut R>
 {
-    /// Keep the worker's original observer and file state for a single read.
-    pub(super) const fn new(
-        instruments: &'a I,
-        buffers: &'a mut FileBuffers<S>,
-        inputs: &'a P,
-        resources: &'a mut R,
+    fn from(
+        (worker, buffers, inputs, resources): (&'a W, &'a mut FileBuffers<S>, &'a P, &'a mut R),
     ) -> Self {
         Self {
-            instruments,
+            instruments: worker.observer(),
             buffers,
             inputs,
             resources,
         }
     }
 }
-impl<'a, W: NativeTablesServicePort, S: Tables, P, R>
-    From<(&'a W, &'a mut FileBuffers<S>, &'a P, &'a mut R)> for NativeRowsService<'a, W, S, P, R>
-{
-    fn from(
-        (worker, buffers, inputs, resources): (&'a W, &'a mut FileBuffers<S>, &'a P, &'a mut R),
-    ) -> Self {
-        Self::new(worker.observer(), buffers, inputs, resources)
-    }
-}
-impl<W, S, P, R> NativeRowsServicePort for NativeRowsService<'_, W, S, P, R>
+impl<'a, I, S, P, R> NativeRowsServicePort
+    for NativeTablesService<&'a I, &'a mut FileBuffers<S>, &'a P, &'a mut R>
 where
-    W: NativeTablesServicePort,
+    I: Instruments,
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
@@ -263,7 +251,8 @@ where
         )
     }
 }
-impl<'a, W: NativeTablesServicePort, S, P, R> NativeRowsService<'a, W, S, P, R>
+impl<'a, I: Instruments, S, P, R>
+    NativeTablesService<&'a I, &'a mut FileBuffers<S>, &'a P, &'a mut R>
 where
     S: Tables,
     P: PlanInputsServicePort<S>,

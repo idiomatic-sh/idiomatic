@@ -16,8 +16,8 @@ use crate::run::concepts::publication_session::interface::PublicationSessionServ
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::schema::NodePhase;
-use crate::run::service_test::Calls;
 use crate::run::service_test::ScanRecorder;
+use crate::run::service_test::{Calls, Recording};
 use crate::run::types::{FileBuffers, KnownStop, NativeExtent, Publication, StopEpoch};
 use crate::run::types::{
     FrameSlot, NodeRows, NodeTable, RunPhase, SlotDirty, TableHandle, WorkerStorage,
@@ -33,7 +33,7 @@ use crate::test_worker;
 use crate::test_worker::{Context, Inputs};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
-use instrumentation::recording::Recorder;
+use instrumentation::recording::{Recorder, Snapshot};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
@@ -376,7 +376,7 @@ where
 {
     assert_eq!(
         evaluator.operation_observer(),
-        &Calls("ryo_operators::run::service::install", 0)
+        &Recording(Snapshot::default())
     );
     assert_eq!(evaluator.recipes().observer().scope, "recipe-only");
     assert_eq!(evaluator.recipes().observer().events, Calls(OUTPUT_ROWS, 0));
@@ -438,6 +438,10 @@ where
     assert_eq!(buffers.scratch, removed);
     assert_eq!(buffers.store.pooled_tables(), 1);
 
+    assert_eq!(
+        evaluator.operation_observer(),
+        &Calls("ryo_operators::run::service::install", 4)
+    );
     check_rollover(evaluator);
     assert_eq!(
         evaluator.operation_observer(),

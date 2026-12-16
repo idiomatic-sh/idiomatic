@@ -22,3 +22,12 @@ pub trait NativeTablesServicePort {
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
 }
+
+/// Keep a worker's observer and its selected table projections together across read loans.
+#[derive(Clone)]
+pub(in crate::run::concepts) struct NativeReadPolicy<I, T> {
+    /// The observer chosen for this worker.
+    pub(in crate::run::concepts) instruments: I,
+    /// Table projection policy selected alongside the observer.
+    pub(in crate::run::concepts) tables: T,
+}
