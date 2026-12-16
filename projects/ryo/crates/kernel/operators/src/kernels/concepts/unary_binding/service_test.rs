@@ -3,20 +3,27 @@ use super::interface::UnaryBindingServicePort;
 use super::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execution_policies::service_test;
-use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
+use crate::kernels::concepts::graph_read_binding::interface::{
+    GraphReadBindingServicePort, GraphReaderServicePort,
+};
+use crate::kernels::concepts::graph_read_binding::types::{GraphBuffers, GraphInput, GraphRequest};
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
-use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::{OperatorCall, OperatorName, RenderSyntaxArguments};
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::types::NodeTable;
+use crate::test_operations;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use std::marker::PhantomData;
@@ -268,5 +275,69 @@ fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
                 "ryo_operators::kernels::concepts::traversal::service::component_edges"
             )
         );
+    }
+}
+
+#[derive(Clone)]
+struct RefuseGraph(Arc<AtomicUsize>);
+
+impl ObservationServicePort for RefuseGraph {
+    type Kit = Off;
+    fn operation_observer(&self) -> &Off {
+        &Off
+    }
+}
+
+impl GraphReadBindingServicePort for RefuseGraph {
+    type Reader<'a, 'r: 'a, T: TableColumnsServicePort + 'r> = RefusingReader<'a, T::Cursor<'r>>;
+}
+
+struct RefusingReader<'a, C>(&'a AtomicUsize, PhantomData<C>);
+
+impl<'a, 'r: 'a, T: TableColumnsServicePort + 'r> From<(&'a RefuseGraph, &'r T, GraphBuffers<'a>)>
+    for RefusingReader<'a, T::Cursor<'r>>
+{
+    fn from((binding, _, _): (&'a RefuseGraph, &'r T, GraphBuffers<'a>)) -> Self {
+        Self(&binding.0, PhantomData)
+    }
+}
+
+impl<C: ColumnReadServicePort> GraphReaderServicePort for RefusingReader<'_, C> {
+    type Cursor = C;
+    fn read(self, request: GraphRequest<'_>) -> Result<GraphInput<C>, TableError> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(request.start.as_ref(), "parent");
+        assert_eq!(request.end.as_ref(), "child");
+        assert!(request.partitions.is_empty());
+        Err(TableError::NoSuchColumn {
+            name: "selected-reader".to_owned().into(),
+            shape: request.shape.clone(),
+        })
+    }
+}
+
+#[test]
+fn native_unary_dispatch_propagates_the_selected_graph_readers_error_once() {
+    for kind in [
+        OperatorName::Closure,
+        OperatorName::Follow,
+        OperatorName::Cycles,
+    ] {
+        let calls = Arc::new(AtomicUsize::default());
+        let unary = super::factory::new(
+            Off,
+            ryo_symbols::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off),
+            RefuseGraph(Arc::clone(&calls)),
+        );
+        assert_eq!(
+            run(kind, unary).err(),
+            Some(OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+                name: "selected-reader".to_owned().into(),
+                shape: test_operations::schema(),
+            }))),
+            "{kind:?}"
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 1, "{kind:?}");
     }
 }
