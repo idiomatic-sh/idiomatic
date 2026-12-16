@@ -15,7 +15,7 @@ use crate::run::concepts::prefix_materialize::interface::{
 };
 use crate::run::concepts::prefix_materialize::types::{HitColumns, MatchSource, PrefixResolution};
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
-use crate::run::concepts::prefix_pattern_eval::types::AnchorBudget;
+use crate::run::concepts::prefix_pattern_eval::types::{AnchorBudget, PatternState};
 use crate::run::concepts::prefix_union::interface::{
     PrefixUnionServicePort, PrefixUnionWriterServicePort as _,
 };
@@ -443,7 +443,7 @@ impl<
                             mid,
                             &pass_in,
                             AnchorBudget::AtMost(budget),
-                            buffers.prefix_mut(),
+                            &mut PatternState::from(buffers.prefix_mut()),
                         );
                     }
                 }

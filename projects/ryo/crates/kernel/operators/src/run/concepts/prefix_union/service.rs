@@ -14,7 +14,7 @@ use crate::run::concepts::prefix_materialize::types::{
     HitColumns, HitLayout, PendingMatcher, PrefixResolution, VisiblePostings, WriteSpec,
 };
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
-use crate::run::concepts::prefix_pattern_eval::types::AnchorBudget;
+use crate::run::concepts::prefix_pattern_eval::types::{AnchorBudget, PatternState};
 use crate::run::concepts::prefix_union::interface::{
     PrefixUnionServicePort, PrefixUnionWriterServicePort,
 };
@@ -357,7 +357,7 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
                     branch.matcher,
                     input,
                     AnchorBudget::AtMost(budget),
-                    scratch,
+                    &mut PatternState::from(&mut *scratch),
                 );
             }
             let Some(&b_state) = scratch.states.get(b_idx) else {

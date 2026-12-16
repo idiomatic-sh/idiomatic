@@ -6,7 +6,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherFileState, PrefixEpoch};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
-    BytePredicate, ChildCountSpec, NodeCheck, PatternGuard, PrefixReg, TreePattern,
+    BytePredicate, ChildCountSpec, NodeCheck, PatternGuard, TreePattern,
 };
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_symbols::lookup::types::TextBytes;
@@ -16,17 +16,17 @@ use ryo_tree::tree_read::types::{FileColumns, Presence};
 
 /// Choose a starting register before walking the pattern.
 pub trait PrefixMatchServicePort: ObservationServicePort {
-    /// Prefer fused seeds and break ties by static branching cost.
+    /// Prefer fused seeds over posting counts indexed by register, breaking ties by branching cost.
     ///
     /// # Errors
-    /// Returns `WrongBinding` if no anchor was compiled or an anchor references a missing register.
+    /// Returns `WrongBinding` if an anchor, its register, or its posting count is missing.
     fn select_rarest_anchor<'a>(
         &self,
         pattern: &'a TreePattern,
         states: &[MatcherFileState],
         file_epoch: PrefixEpoch,
         is_own: Presence,
-        postings: impl Fn(PrefixReg) -> Count,
+        postings: &[Count],
     ) -> Result<AnchorChoice<'a>, OperatorFault>;
     /// Configured syntax lookup.
     type Reader: TreeLookupServicePort;

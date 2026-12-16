@@ -188,8 +188,17 @@ fn check(service: &impl PrefixMatchServicePort, tree: &FileColumns) {
     );
     let pattern = child_pattern(child);
     assert!(matches!(
-        service.select_rarest_anchor(&pattern, &[], PrefixEpoch(1), Presence::Present, |_| 1
-            .into()),
+        service.select_rarest_anchor(&pattern, &[], PrefixEpoch(1), Presence::Present, &[]),
+        Err(OperatorFault::WrongBinding)
+    ));
+    assert!(matches!(
+        service.select_rarest_anchor(
+            &pattern,
+            &[],
+            PrefixEpoch(1),
+            Presence::Present,
+            &[1.into()]
+        ),
         Ok(AnchorChoice {
             plan: AnchorPlan {
                 anchor: PrefixReg(0),

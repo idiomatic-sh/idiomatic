@@ -1,6 +1,7 @@
 //! Unit proofs for `run::concepts::prefix_pattern_eval::service` rarest-kind anchor execution.
 #![cfg(test)]
 use super::interface::PrefixPatternEvalServicePort;
+use super::types::{AnchorBudget, PatternState};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::errors::OperatorFault;
@@ -13,7 +14,6 @@ use crate::prepare::concepts::prefix::types::{
     SyntaxPrefixProgram, TreePattern,
 };
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
-use crate::run::concepts::prefix_pattern_eval::types::AnchorBudget;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
@@ -159,38 +159,39 @@ fn check(
     input: &PrefixPassInput<'_>,
     scratch: &mut PrefixScratch,
 ) {
-    owner.prescreen_pattern_matchers(program, input, 3.into(), Presence::Absent, scratch);
-    assert_eq!(scratch.states[0].status, MatcherEvalStatus::PendingOwn);
-    assert_eq!(scratch.pattern_active, []);
+    let mut state = PatternState::from(&mut *scratch);
+    owner.prescreen_pattern_matchers(program, input, 3.into(), Presence::Absent, &mut state);
+    assert_eq!(state.states[0].status, MatcherEvalStatus::PendingOwn);
+    assert_eq!(state.pattern_active.as_slice(), []);
     owner.eval_pending_matcher(
         program,
         PrefixMatcherId(0),
         input,
         AnchorBudget::AtMost(0.into()),
-        scratch,
+        &mut state,
     );
-    assert_eq!(scratch.states[0].status, MatcherEvalStatus::PendingOwn);
-    assert_eq!(scratch.hit_positions.len(), 0);
+    assert_eq!(state.states[0].status, MatcherEvalStatus::PendingOwn);
+    assert_eq!(state.hit_positions.len(), 0);
     owner.eval_pending_matcher(
         program,
         PrefixMatcherId(0),
         input,
         AnchorBudget::Unbounded,
-        scratch,
+        &mut state,
     );
-    assert_eq!(scratch.states[0].status, MatcherEvalStatus::HitsOwn);
+    assert_eq!(state.states[0].status, MatcherEvalStatus::HitsOwn);
     assert_eq!(
-        scratch.hit_positions,
-        vec![Position::from(1_u32), Position::from(2_u32)]
+        state.hit_positions.as_slice(),
+        [Position::from(1_u32), Position::from(2_u32)]
     );
     owner.eval_pending_matcher(
         program,
         PrefixMatcherId(0),
         input,
         AnchorBudget::Unbounded,
-        scratch,
+        &mut state,
     );
-    assert_eq!(scratch.hit_positions.len(), 2);
+    assert_eq!(state.hit_positions.len(), 2);
 }
 
 #[test]
@@ -202,9 +203,13 @@ fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
     let mut pattern = build_parent_child_pattern();
     let choose = |candidate: &TreePattern| {
         owner
-            .select_rarest_anchor(candidate, &[], PrefixEpoch(1), Presence::Present, |_| {
-                2.into()
-            })
+            .select_rarest_anchor(
+                candidate,
+                &[],
+                PrefixEpoch(1),
+                Presence::Present,
+                &[2.into(), 2.into()],
+            )
             .map(|choice| choice.plan.anchor)
     };
     assert_eq!(choose(&pattern), Ok(PrefixReg(1)));
@@ -218,4 +223,31 @@ fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
         points["ryo_operators::run::concepts::prefix_match::service::select_rarest_anchor"].calls,
         3
     );
+}
+
+#[test]
+fn fused_anchor_uses_only_hits_from_the_current_epoch_and_extent() {
+    let tree = crate::builder::empty_tree();
+    let owner = crate::run::concepts::prefix_match::factory::new(
+        Recorder::default(),
+        tree.lookup().clone(),
+    );
+    let mut pattern = build_parent_child_pattern();
+    pattern.nodes[0].seed = Some(PrefixMatcherId(0));
+    let states = [MatcherFileState {
+        epoch: PrefixEpoch(3),
+        status: MatcherEvalStatus::HitsOwn,
+        hit_start: PrefixHitOffset(7),
+        hit_end: PrefixHitOffset(8),
+    }];
+    let choose = |epoch, extent| {
+        owner
+            .select_rarest_anchor(&pattern, &states, epoch, extent, &[8.into(), 2.into()])
+            .unwrap()
+            .plan
+            .anchor
+    };
+    assert_eq!(choose(PrefixEpoch(3), Presence::Present), PrefixReg(0));
+    assert_eq!(choose(PrefixEpoch(3), Presence::Absent), PrefixReg(1));
+    assert_eq!(choose(PrefixEpoch(4), Presence::Present), PrefixReg(1));
 }

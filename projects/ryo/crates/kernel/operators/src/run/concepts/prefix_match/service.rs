@@ -13,8 +13,7 @@ use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::FieldConstraint;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, ChildCountSpec, FieldCondition, NodeCheck, PatternChildOrdinal, PatternCountLit,
-    PatternGuard, PrefixAtom, PrefixCondition, PrefixExpr, PrefixPatternBytes, PrefixReg,
-    TreePattern,
+    PatternGuard, PrefixAtom, PrefixCondition, PrefixExpr, PrefixPatternBytes, TreePattern,
 };
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use instrumentation::Instruments;
@@ -363,7 +362,7 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
         states: &[MatcherFileState],
         file_epoch: PrefixEpoch,
         is_own: Presence,
-        postings: impl Fn(PrefixReg) -> Count,
+        postings: &[Count],
     ) -> Result<AnchorChoice<'a>, OperatorFault> {
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::select_rarest_anchor)).into(),
@@ -392,7 +391,12 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
                                 .unwrap_or(usize::MAX);
                             (Count::from(len), AnchorSource::SeedSlice(start, end))
                         }
-                        SeedStatus::Unavailable => (postings(plan.anchor), AnchorSource::KindCodes),
+                        SeedStatus::Unavailable => (
+                            *postings
+                                .get(usize::from(plan.anchor.0))
+                                .ok_or(OperatorFault::WrongBinding)?,
+                            AnchorSource::KindCodes,
+                        ),
                     };
                     if usize::from(count) == 0 {
                         return Ok(AnchorChoice {

@@ -17,6 +17,7 @@ use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::concepts::prefix_match::types::{ConditionInput, SpanBytes};
 use crate::run::concepts::prefix_materialize::types::PrefixResolution;
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
+use crate::run::concepts::prefix_pattern_eval::types::PatternState;
 use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
 use crate::steps::types::RelationInput;
@@ -349,7 +350,7 @@ impl<
                         input,
                         own_end,
                         has_embedded,
-                        scratch,
+                        &mut PatternState::from(&mut *scratch),
                     );
                 }
                 if usize::from(seeded.unions) > 0 {

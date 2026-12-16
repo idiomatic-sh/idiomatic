@@ -1,6 +1,5 @@
 //! Resolve deferred syntax patterns on demand.
-use super::types::AnchorBudget;
-use crate::prefix::types::PrefixScratch;
+use super::types::{AnchorBudget, PatternState};
 use crate::prepare::concepts::prefix::types::{PrefixMatcherId, SyntaxPrefixProgram};
 use crate::run::types::PrefixPassInput;
 use ryo_table::table::types::Position;
@@ -15,7 +14,7 @@ pub trait PrefixPatternEvalServicePort {
         mid: PrefixMatcherId,
         input: &PrefixPassInput<'_>,
         budget: AnchorBudget,
-        scratch: &mut PrefixScratch,
+        scratch: &mut PatternState<'_>,
     );
     /// Fast O(1) per-matcher kind-presence prescreen run at the end of `run_active_pass`.
     /// Immediately settles absent-kind or empty-seed `TreePattern`s to `EmptyOwn`/`EmptyWhole` with
@@ -26,6 +25,6 @@ pub trait PrefixPatternEvalServicePort {
         input: &PrefixPassInput<'_>,
         own_end: Position,
         has_embedded: Presence,
-        scratch: &mut PrefixScratch,
+        scratch: &mut PatternState<'_>,
     );
 }

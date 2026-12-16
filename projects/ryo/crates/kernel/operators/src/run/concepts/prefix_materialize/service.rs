@@ -20,8 +20,8 @@ use crate::run::concepts::prefix_materialize::types::{
     HitColumns, HitLayout, PrefixResolution, ProjectedWord, VisiblePostings,
 };
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
-use crate::run::concepts::prefix_pattern_eval::types::AnchorBudget;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::prefix_pattern_eval::types::{AnchorBudget, PatternState};
 use crate::run::types::WorkerStorage;
 use crate::run::types::{
     NativeExtent, NodeTable, PrefixPassInput, SourceSpelling, TextCarriage, WriterSlot,
@@ -190,7 +190,7 @@ impl<
                 matcher_id,
                 &pass_in,
                 AnchorBudget::Unbounded,
-                buffers.prefix_mut(),
+                &mut PatternState::from(buffers.prefix_mut()),
             );
             let mid = usize::try_from(matcher_id.0).unwrap_or(usize::MAX);
             let Some(&resolved) = buffers
