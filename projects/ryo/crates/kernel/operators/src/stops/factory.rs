@@ -8,6 +8,7 @@ use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Share the caller's prefix matcher with the selected decision policy.
+/// The selected scalar vocabulary must be usable by the worker's kernel binder.
 ///
 /// ```compile_fail,E0603
 /// use ryo_operators::stops::service::StopsService;

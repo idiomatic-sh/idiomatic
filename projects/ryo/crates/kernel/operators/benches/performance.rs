@@ -92,11 +92,7 @@ fn stop_replay<const POLICY: bool>(suite: &mut Suite, run_dir: &Path) -> Result<
             builder::prefix(recorder.clone(), &tree),
         );
         let policy = move || {
-            ryo_operators::stops::factory::new::<_, Store, _, _>(
-                selected.0.clone(),
-                selected.1.clone(),
-                &recorder,
-            )
+            ryo_operators::stops::factory::new::<_, Store, _, _>(selected.0, selected.1, &recorder)
         };
         (
             kit,

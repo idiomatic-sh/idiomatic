@@ -14,7 +14,8 @@ pub(super) struct StopsService<D, Prefix> {
     prefix: Prefix,
 }
 impl<D: StopFileServicePort, Prefix: PrefixServicePort> StopsService<D, Prefix> {
-    /// Retain both caller-selected policies.
+    /// Retain both caller-selected policies. Count worker setups independently
+    /// of per-file bindings. Preparing either dependency is outside this point.
     pub(super) fn new(decision: D, prefix: Prefix, instruments: &impl Instruments) -> Self {
         let start = instruments.enter(super::constants::POLICY.into());
         let selected = Self { decision, prefix };

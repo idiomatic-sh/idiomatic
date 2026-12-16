@@ -18,6 +18,7 @@ use crate::run::interface::RunServicePort as _;
 use crate::run::types::{FileBuffers, KnownStop, NativeExtent, Publication, StopEpoch};
 use crate::run::types::{NodeRows, NodeTable, RunPhase};
 use crate::steps::types::PlanNodeId;
+use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
 use crate::test_operations;
 use crate::test_tables::{Store, TestTable};
@@ -29,6 +30,7 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::collections::BTreeMap;
 use std::ops::Index;
 
@@ -333,9 +335,9 @@ fn check(evaluator: &impl EvaluateServicePort) {
 
 fn stop_policy<Tree>(
     tree: &Tree,
-) -> impl crate::stops::interface::StopsServicePort<Store, Selection = FunctionItems> + Clone + use<Tree>
+) -> impl StopsServicePort<Store, Selection = FunctionItems> + Clone + use<Tree>
 where
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Tree: TreeReadServicePort,
 {
     crate::stops::factory::new(
         crate::stops::concepts::decision::factory::new(

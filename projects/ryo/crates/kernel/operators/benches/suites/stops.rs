@@ -186,12 +186,29 @@ impl Counterexample<StopsReplay> for StopAnswer {
     }
 }
 
+/// One fresh input per sample. Cloning the selected policies would time
+/// an operation that the production constructor never performs.
+pub(crate) enum StopStage<F, P> {
+    /// Worker construction remains to be measured.
+    Construct(Option<F>),
+    /// The worker is ready before the binding measurement starts.
+    Bind(P),
+}
+
+/// Keep admission checks for newly constructed workers outside the sample.
+pub(crate) enum StopSample<'a, P, W> {
+    /// The constructed worker and the file used to observe its behavior.
+    Worker(Option<P>, &'a mut W, &'a mut FileBuffers<Store>),
+    /// Admission on the file with an existing empty projection.
+    Bound(StopAnswer),
+}
+
 /// Exercise worker construction on the original projection, and file binding
 /// on a derived empty result. Each replay measures only its own production point.
 pub(crate) struct StopBindingReplay<const POLICY: bool>;
 impl<
     const POLICY: bool,
-    Create: Fn() -> Policy + 'static,
+    Create: FnOnce() -> Policy + 'static,
     Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
     G: LogicalProgramServicePort + 'static,
@@ -209,13 +226,12 @@ impl<
     });
     type Prepared = (
         Work<Tree, Words, D>,
-        Create,
-        Option<Policy>,
+        StopStage<Create, Policy>,
         FileBuffers<Store>,
     );
     type Expected = StopAnswer;
     type Output<'a>
-        = StopAnswer
+        = StopSample<'a, Policy, Work<Tree, Words, D>>
     where
         Self::Prepared: 'a;
     fn prepare(
@@ -242,32 +258,46 @@ impl<
         let shape = PreparedNode::from((&work.plan, work.node)).shape;
         let mut buffers = FileBuffers::from(Store::default());
         let (selected, expected) = if POLICY {
-            (None, StopAnswer::Proceed)
+            (StopStage::Construct(Some(policy)), StopAnswer::Proceed)
         } else {
             buffers.seed(work.node, TestTable::from_rows(shape, &[]));
-            (Some(policy()), StopAnswer::Empty)
+            (StopStage::Bind(policy()), StopAnswer::Empty)
         };
         Ok(Preparation {
-            prepared: (work, policy, selected, buffers),
+            prepared: (work, selected, buffers),
             expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let (work, create, selected, buffers) = state;
-        let constructed;
-        let policy = if let Some(policy) = selected.as_ref() {
-            policy
-        } else {
-            constructed = create();
-            &constructed
-        };
-        decision::new(policy, buffers, &work.input, &mut work.context)
-            .stopped(&work.plan, work.node)
+        let (work, action, buffers) = state;
+        match action {
+            StopStage::Construct(create) => {
+                StopSample::Worker(create.take().map(|build| build()), work, buffers)
+            }
+            StopStage::Bind(policy) => StopSample::Bound(
+                decision::new(&*policy, buffers, &work.input, &mut work.context)
+                    .stopped(&work.plan, work.node),
+            ),
+        }
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
+        let actual = match actual {
+            StopSample::Worker(None, ..) => {
+                checks.check(
+                    "selected-policy-admits-original",
+                    Err(crate::fixtures::err("worker setup needs a fresh sample")),
+                );
+                return;
+            }
+            StopSample::Worker(Some(policy), work, buffers) => {
+                decision::new(&policy, buffers, &work.input, &mut work.context)
+                    .stopped(&work.plan, work.node)
+            }
+            StopSample::Bound(answer) => answer,
+        };
         checks.check(
             if POLICY {
                 "selected-policy-admits-original"
