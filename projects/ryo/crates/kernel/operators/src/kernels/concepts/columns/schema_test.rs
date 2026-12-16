@@ -1,8 +1,9 @@
 //! Verify deduplicated column opening, span validation, and row projection helpers.
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::service::{ordinal, row_numbers};
+use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_tables::{Store, TestTable, TestWriter};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -27,10 +28,13 @@ fn opens_columns_once_and_projects_selected_row() {
     let table = TestTable::from_rows(&shape, &[&[4, 9], &[7, 12]]);
     let reader = table.reader();
     assert_eq!(
-        ordinal(&shape, &String::from("b").into()).expect("b ordinal"),
+        shape.ordinal(&String::from("b").into()).expect("b ordinal"),
         1.into()
     );
-    assert_eq!(row_numbers(reader.rows()).expect("rows").count(), 2);
+    assert_eq!(
+        RowNumbers::try_from(reader.rows()).expect("rows").count(),
+        2
+    );
 
     let mut opened = OpenedColumns::default();
     let first = reader.open_column(&mut opened, 1.into());

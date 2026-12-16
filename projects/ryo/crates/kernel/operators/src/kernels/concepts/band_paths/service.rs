@@ -14,7 +14,7 @@ use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_eval::service as flat_eval;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::{
     ColumnPredicate, Conjuncts, ScoredCandidate, SourcePredicate,
 };
@@ -1401,7 +1401,7 @@ where
         let phase = self.ctx.phase;
         let mut cur = [RowNumber::from(0); 2];
         if preds.is_empty() {
-            return Ok(columns::row_numbers(source.rows())?.collect());
+            return Ok(RowNumbers::try_from(source.rows())?.collect());
         }
         if let Some(IndexedCandidate {
             index: cand_idx,
@@ -1462,10 +1462,10 @@ where
         }
         let checks = flat_compiler::new(self.kit, columns).compile_checks(preds);
         if checks.is_empty() {
-            return Ok(columns::row_numbers(source.rows())?.collect());
+            return Ok(RowNumbers::try_from(source.rows())?.collect());
         }
         let mut kept = Vec::new();
-        for row in columns::row_numbers(source.rows())? {
+        for row in RowNumbers::try_from(source.rows())? {
             set_side(&mut cur, side, row);
             if flat_eval::eval_checks(&checks, &cur, &mut self.eval)? == FlatVerdict::Holds {
                 kept.push(row);
@@ -2159,11 +2159,11 @@ where
             return Ok(filtered);
         }
         if driver_checks.is_empty() {
-            return Ok(columns::row_numbers(driver.rows())?.collect());
+            return Ok(RowNumbers::try_from(driver.rows())?.collect());
         }
         let mut cur = [RowNumber::from(0); 2];
         let mut kept = Vec::new();
-        for d_row in columns::row_numbers(driver.rows())? {
+        for d_row in RowNumbers::try_from(driver.rows())? {
             set_side(&mut cur, driver_side, d_row);
             if flat_eval::eval_checks(driver_checks, &cur, &mut self.eval)? == FlatVerdict::Holds {
                 kept.push(d_row);
@@ -2284,7 +2284,7 @@ where
                 }
             }
         } else {
-            for p_row in columns::row_numbers(self.source(plan.partner_side)?.rows())? {
+            for p_row in RowNumbers::try_from(self.source(plan.partner_side)?.rows())? {
                 if self.probe_streamed_partner_row(
                     &plan,
                     &driver_index,
@@ -2405,7 +2405,7 @@ where
                         }
                     }
                 } else {
-                    for p_row in columns::row_numbers(*partner_len)? {
+                    for p_row in RowNumbers::try_from(*partner_len)? {
                         if partner_key.at(p_row) == key && accept(p_row)? == PartnerStep::Stop {
                             break;
                         }
@@ -2502,7 +2502,7 @@ where
                 )?;
             }
         } else {
-            for d_row in columns::row_numbers(driver.rows())? {
+            for d_row in RowNumbers::try_from(driver.rows())? {
                 self.visit_equijoin_driver(
                     &plan,
                     driving_key,

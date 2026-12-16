@@ -4,7 +4,8 @@ use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServiceP
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operands::types::{EdgeKeys, StepInputs};
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::InputShapes;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::EdgeArguments;
@@ -18,14 +19,14 @@ fn inputs(arguments: &EdgeArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let source = columns::first(shapes)?;
+    let source = <&Shape>::try_from(InputShapes(shapes))?;
     let mut output = match &arguments.keys {
         EdgeKeys::Unwritten => Vec::new(),
-        EdgeKeys::Written(keys) => columns::pick(source, keys)?,
+        EdgeKeys::Written(keys) => source.pick(keys)?,
     };
     output.extend([
-        columns::named(source, &arguments.source)?.clone(),
-        columns::named(source, &arguments.destination)?.clone(),
+        source.named(&arguments.source)?.clone(),
+        source.named(&arguments.destination)?.clone(),
     ]);
     Ok(output.into())
 }

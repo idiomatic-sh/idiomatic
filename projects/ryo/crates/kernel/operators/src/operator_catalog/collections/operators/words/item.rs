@@ -4,8 +4,9 @@ use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, LowOrdinal, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::WordsArguments;
@@ -14,7 +15,7 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellKind;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 /// The input steps read by this call, in written order.
@@ -24,12 +25,12 @@ fn inputs(arguments: &WordsArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &WordsArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let source = columns::first(shapes)?;
-    let _text_column = columns::named(source, &arguments.text)?;
-    Ok(columns::append(
-        source,
-        [columns::field(&arguments.word, CellKind::Symbol)],
-    ))
+    let source = <&Shape>::try_from(InputShapes(shapes))?;
+    let _text_column = source.named(&arguments.text)?;
+    Ok(source.with_columns([ShapeColumn {
+        name: arguments.word.clone(),
+        kind: CellKind::Symbol,
+    }]))
 }
 
 impl<'scan, Session> WordsKernelServicePort for Session
@@ -50,24 +51,21 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let output_columns = input.all_columns()?;
-                let id = columns::ordinal(shape, &arguments.text)?;
+                let id = shape.ordinal(&arguments.text)?;
                 let column = input.column(id);
                 let kind = input.kind(id);
                 let mut text = Vec::new();
                 let mut word = String::new();
-                for at in columns::row_numbers(input.rows())? {
+                for at in RowNumbers::try_from(input.rows())? {
                     let cell = column.at(at);
                     if u64::from(cell) == u64::MAX {
                         continue;
                     }
                     let bytes = match kind {
                         CellKind::File => resources.path(cell),
-                        CellKind::Symbol => TextBytes::from(
-                            &resources.symbols()
-                                [crate::operator_catalog::concepts::columns::service::low_ordinal(
-                                    cell,
-                                )],
-                        ),
+                        CellKind::Symbol => {
+                            TextBytes::from(&resources.symbols()[LowOrdinal::from(cell).0.into()])
+                        }
                         CellKind::Node | CellKind::Span | CellKind::Number | CellKind::Flag => {
                             continue;
                         }

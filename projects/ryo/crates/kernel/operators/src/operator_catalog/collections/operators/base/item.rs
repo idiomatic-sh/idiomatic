@@ -4,7 +4,7 @@ use super::types::BaseTable;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::InputShapes;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SelectedRecipe};
@@ -32,7 +32,7 @@ impl OperatorsItem for BaseItem<'_> {
         inputs(*self.0)
     }
     fn shape(&self, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
-        Ok(columns::first(inputs)?.clone())
+        Ok(<&Shape>::try_from(InputShapes(inputs))?.clone())
     }
     fn prepare(&self, _: &[&Shape]) -> Result<SelectedRecipe, OperatorFault> {
         Ok(SelectedRecipe::Ready(

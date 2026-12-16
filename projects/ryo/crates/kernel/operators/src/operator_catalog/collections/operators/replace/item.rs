@@ -5,7 +5,8 @@ use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::replace_kernel::interface::ReplaceKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ReplaceArguments;
@@ -17,7 +18,7 @@ use ryo_symbols::lookup::types::{TextBytes, TextCount, TextLookup};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellKind;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
@@ -28,10 +29,12 @@ fn inputs(arguments: &ReplaceArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &ReplaceArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(columns::append(
-        columns::first(shapes)?,
-        [columns::field(&arguments.output, CellKind::Symbol)],
-    ))
+    Ok(
+        <&Shape>::try_from(InputShapes(shapes))?.with_columns([ShapeColumn {
+            name: arguments.output.clone(),
+            kind: CellKind::Symbol,
+        }]),
+    )
 }
 
 /// Whether the matcher emitted a replacement for this source spelling.
@@ -67,13 +70,13 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let column = columns::ordinal(shape, &arguments.text)?;
+                let column = shape.ordinal(&arguments.text)?;
                 let text = input.column(column);
 
                 let input_words = u64::from(TextCount::from(&*symbols));
                 let mut changed = MadeText::default();
                 let mut rewritten = Vec::with_capacity(usize::from(input.rows()));
-                for row in columns::row_numbers(input.rows())? {
+                for row in RowNumbers::try_from(input.rows())? {
                     if input.kind(column) != CellKind::Symbol {
                         return Err(OperatorFault::ShapeMismatch);
                     }

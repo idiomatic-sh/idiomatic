@@ -3,8 +3,9 @@ use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelSer
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{CountedRows, FileDomain, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupCountArguments;
@@ -13,7 +14,7 @@ use crate::run::concepts::row_groups::service as groups;
 use instrumentation::Instruments as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::CellKind;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 /// The input steps read by this call, in written order.
@@ -23,8 +24,11 @@ fn inputs(arguments: &GroupCountArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupCountArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let mut output = columns::pick(columns::first(shapes)?, &arguments.keys)?;
-    output.push(columns::field(&arguments.count, CellKind::Number));
+    let mut output = <&Shape>::try_from(InputShapes(shapes))?.pick(&arguments.keys)?;
+    output.push(ShapeColumn {
+        name: arguments.count.clone(),
+        kind: CellKind::Number,
+    });
     Ok(output.into())
 }
 
@@ -46,7 +50,7 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let columns = columns::ordinals(shape, &arguments.keys)?;
+                let columns = shape.ordinals(&arguments.keys)?;
                 let keys = source.cursors(&columns);
                 let shape_cols = shape.as_ref();
                 let non_file_columns: Vec<ColumnNumber> =
@@ -71,9 +75,7 @@ where
                     };
                 let distinct = match &arguments.distinct {
                     CountedRows::Every => None,
-                    CountedRows::Distinct(name) => {
-                        Some(source.column(columns::ordinal(shape, name)?))
-                    }
+                    CountedRows::Distinct(name) => Some(source.column(shape.ordinal(name)?)),
                 };
                 let mut groups = Groups::<usize>::default();
                 let mut distinct_rows = Groups::<()>::default();
@@ -82,7 +84,7 @@ where
                     distinct_keys.push(value);
                 }
                 let mut distinct_count = 0;
-                for index in columns::row_numbers(source.rows())? {
+                for index in RowNumbers::try_from(source.rows())? {
                     if distinct.is_some() {
                         let group = groups::position(&mut distinct_rows, &distinct_keys, index);
                         if group.0 < distinct_count {

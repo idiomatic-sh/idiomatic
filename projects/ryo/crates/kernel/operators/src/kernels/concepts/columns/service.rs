@@ -4,7 +4,7 @@ use super::schema::{OpenedColumns, Pick, ProjectedColumn, Row, Single};
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::Input;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
@@ -81,14 +81,14 @@ impl<Owner: ObservationServicePort> ColumnsServicePort for Owner {
                 for column in output {
                     let (kind, source) = match column.side {
                         Side::Left => {
-                            let at = columns::ordinal(left.shape, &column.column)?;
+                            let at = left.shape.ordinal(&column.column)?;
                             (
                                 left.rows.kind(at),
                                 Pick::Left(left.rows.open_column(left_opened, at)),
                             )
                         }
                         Side::Right => {
-                            let at = columns::ordinal(right.shape, &column.column)?;
+                            let at = right.shape.ordinal(&column.column)?;
                             (
                                 right.rows.kind(at),
                                 Pick::Right(right.rows.open_column(right_opened, at)),

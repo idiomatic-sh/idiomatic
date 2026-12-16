@@ -6,8 +6,9 @@ use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::OptionalColumn::{Unwritten, Written};
 use crate::operands::types::{OptionalColumn, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SourceMatchesArguments;
@@ -16,7 +17,7 @@ use regex::bytes::Regex;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{ByteSpan, CellKind, CellWord, ColumnName, Count};
+use ryo_table::table::types::{ByteSpan, CellKind, CellWord, ColumnName, Count, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 /// The input steps read by this call, in written order.
@@ -26,9 +27,12 @@ fn inputs(arguments: &SourceMatchesArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SourceMatchesArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let mut output = columns::first(shapes)?.as_ref().to_vec();
+    let mut output = <&Shape>::try_from(InputShapes(shapes))?.as_ref().to_vec();
     append_outputs(arguments, |name, kind| {
-        output.push(columns::field(name, kind));
+        output.push(ShapeColumn {
+            name: name.clone(),
+            kind,
+        });
     })?;
     Ok(output.into())
 }
@@ -80,10 +84,10 @@ where
                 if usize::from(source.rows()) > 0 {
                     validate_outputs(arguments)?;
                 }
-                let span_column = columns::ordinal(shape, &arguments.span)?;
+                let span_column = shape.ordinal(&arguments.span)?;
                 let span = source.column(span_column);
                 let base_line = match &arguments.base_line {
-                    Written(name) => Some(source.column(columns::ordinal(shape, name)?)),
+                    Written(name) => Some(source.column(shape.ordinal(name)?)),
                     Unwritten => None,
                 };
                 let output_columns = source.all_columns()?;
@@ -91,7 +95,7 @@ where
                 append_outputs(arguments, |_, kind| generated.push(kind))?;
                 let mut row = vec![CellWord::default(); generated.len()];
                 let mut text = Vec::new();
-                for at in columns::row_numbers(source.rows())? {
+                for at in RowNumbers::try_from(source.rows())? {
                     if source.kind(span_column) != CellKind::Span {
                         return Err(OperatorFault::ShapeMismatch);
                     }

@@ -3,7 +3,9 @@ use super::types::{UnionColumns, UnionSource};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::UnionArguments;
@@ -59,7 +61,7 @@ where
     if aligned {
         RowWriteServicePort::append(writer, source);
     } else {
-        let rows = crate::operator_catalog::concepts::columns::service::row_numbers(source.rows())?;
+        let rows = RowNumbers::try_from(source.rows())?;
         numbers.clear();
         numbers.extend(rows);
         RowWriteServicePort::gather(writer, source, numbers, order);
@@ -84,9 +86,7 @@ fn bind_recipe(
     let mut mappings = Vec::with_capacity(rest.len().saturating_mul(left_cols.len()));
     for &other in rest {
         for col in left_cols {
-            mappings.push(
-                crate::operator_catalog::concepts::columns::service::ordinal(other, &col.name)?,
-            );
+            mappings.push(other.ordinal(&col.name)?);
         }
     }
     Ok(BoundOperation::Columns(mappings.into()))

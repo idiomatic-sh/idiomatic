@@ -7,9 +7,7 @@ use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePor
 use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
 use crate::operands::types::SelectedColumns;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::service as columns;
-use crate::operator_catalog::errors::NoColumnNamedFault;
-use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::SelectArguments;
 use instrumentation::Instruments as _;
 use ryo_table::table::schema::Shape;
@@ -105,7 +103,10 @@ fn shape(arguments: &SelectArguments, inputs: &[&Shape]) -> Result<Shape, Operat
                     | PlanExpression::NotIn(_)
                     | PlanExpression::Or(_) => CellKind::Flag,
                 };
-                Ok(columns::field(&item.name, kind))
+                Ok(ShapeColumn {
+                    name: item.name.clone(),
+                    kind,
+                })
             })
             .collect::<Result<_, OperatorFault>>()?,
     };

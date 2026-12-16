@@ -19,11 +19,10 @@ use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServiceP
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort as _;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
-use crate::operator_catalog::errors::NoColumnNamedFault;
-use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::operator_catalog::types::SubtreeClassArguments;
 use crate::operator_catalog::types::WorklistArguments;
@@ -316,8 +315,9 @@ pub(crate) fn reachable_from(
     if partition.len() != columns.keys.as_ref().len() {
         return Err(GraphFault::ShapeMismatch);
     }
-    let Some(group) =
-        columns::lookup_partition(&scratch.edges.groups, columns.keys.as_ref(), partition)
+    let Some(group) = columns
+        .keys
+        .lookup_partition(&scratch.edges.groups, partition)
     else {
         return Ok(());
     };
@@ -481,7 +481,7 @@ impl<T: TableColumns> GraphIndexServicePort for T {
         };
         let last = last_row(self.rows())?;
 
-        columns::clear_partitions(&mut edges.groups);
+        edges.groups.groups.clear();
 
         edges.starts.clear();
         edges.start_order.clear();
@@ -491,7 +491,7 @@ impl<T: TableColumns> GraphIndexServicePort for T {
         }
         if let Some(last) = last {
             for row in (0..=u32::from(last)).map(RowNumber::from) {
-                let group = columns::enter_partition(&mut edges.groups, columns.keys.as_ref(), row);
+                let group = columns.keys.enter_partition(&mut edges.groups, row);
                 let from = Vertex(from.at(row));
                 let key = PartitionedVertex(group, from);
                 if destinations == Destinations::Fixed && from.0 == to.at(row) {

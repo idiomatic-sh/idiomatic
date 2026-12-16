@@ -4,6 +4,7 @@ use super::schema::{Key, SemanticKey};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, Part, SignedWord, Spelling,
 };
+use crate::operator_catalog::concepts::columns::schema::LowOrdinal;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
@@ -17,10 +18,7 @@ use std::cmp::Ordering;
 pub(crate) fn part(dictionary: &Dictionary, kind: CellKind, word: CellWord) -> Part<'_> {
     match kind {
         CellKind::Symbol => Part::Text(Spelling(
-            TextBytes::from(
-                &dictionary[crate::operator_catalog::concepts::columns::service::low_ordinal(word)],
-            )
-            .into(),
+            TextBytes::from(&dictionary[LowOrdinal::from(word).0.into()]).into(),
         )),
         CellKind::Number => Part::Number(SignedWord(u64::from(word).cast_signed())),
         CellKind::File | CellKind::Node | CellKind::Span | CellKind::Flag => Part::Word(word),

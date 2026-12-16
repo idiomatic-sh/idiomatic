@@ -50,6 +50,7 @@ use crate::kernels::concepts::select_uniqueness::{
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use crate::kernels::concepts::selection_paths::service::SelectionPathsService;
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
@@ -1186,13 +1187,8 @@ where
             target_node.producers.get(1),
             target_node.source_shapes.get(1),
         ) {
-            let left_on = crate::operator_catalog::concepts::columns::service::ordinal(
-                left_shape, left_name,
-            )?;
-            let right_on = crate::operator_catalog::concepts::columns::service::ordinal(
-                right_shape,
-                right_name,
-            )?;
+            let left_on = left_shape.ordinal(left_name)?;
+            let right_on = right_shape.ordinal(right_name)?;
             (keyed::new(self.kit, self.run.buffers).pair_probe_eligibility(
                 self.run.program,
                 &self.run.inputs.phase(),

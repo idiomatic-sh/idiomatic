@@ -4,8 +4,9 @@ use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKerne
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, LowOrdinal, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::{OperatorFault, RenderContext, UnsupportedRenderFault};
 use crate::operator_catalog::types::RenderSyntaxArguments;
@@ -16,7 +17,7 @@ use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellKind;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
@@ -27,10 +28,12 @@ fn inputs(arguments: &RenderSyntaxArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &RenderSyntaxArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(columns::append(
-        columns::first(shapes)?,
-        [columns::field(&arguments.output, CellKind::Symbol)],
-    ))
+    Ok(
+        <&Shape>::try_from(InputShapes(shapes))?.with_columns([ShapeColumn {
+            name: arguments.output.clone(),
+            kind: CellKind::Symbol,
+        }]),
+    )
 }
 
 impl<'scan, Session> RenderSyntaxKernelServicePort for Session
@@ -56,17 +59,15 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let output_columns = input.all_columns()?;
-                let nodes = input.column(columns::ordinal(shape, &arguments.node)?);
+                let nodes = input.column(shape.ordinal(&arguments.node)?);
                 if usize::from(input.rows()) == 0 {
                     return Ok(());
                 }
                 let context = RenderContext::from(arguments.context.as_ref().to_owned());
-                let mut results = columns::row_numbers(input.rows())?;
+                let mut results = RowNumbers::try_from(input.rows())?;
                 let requests =
-                    columns::row_numbers(input.rows())?.map(|row_number| RenderRequest {
-                        node: crate::operator_catalog::concepts::columns::service::low_ordinal(
-                            nodes.at(row_number),
-                        ),
+                    RowNumbers::try_from(input.rows())?.map(|row_number| RenderRequest {
+                        node: LowOrdinal::from(nodes.at(row_number)).0.into(),
                         context: &context,
                     });
                 resources.renderer().render(requests, |result| {

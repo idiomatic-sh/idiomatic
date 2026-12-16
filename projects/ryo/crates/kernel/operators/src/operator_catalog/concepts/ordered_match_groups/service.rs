@@ -7,8 +7,9 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Matches, NumericKey, OrderedKey, OrderedRow, Pairing, Part,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{LowOrdinal, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort as _;
 use crate::operator_catalog::concepts::ordered_match_keys::schema::{Key, SemanticKey};
@@ -84,10 +85,7 @@ where
     let mut groups = groups
         .into_iter()
         .map(|(word, group)| {
-            let bytes: &[u8] = TextBytes::from(
-                &dictionary[crate::operator_catalog::concepts::columns::service::low_ordinal(word)],
-            )
-            .into();
+            let bytes: &[u8] = TextBytes::from(&dictionary[LowOrdinal::from(word).0.into()]).into();
             (bytes, group)
         })
         .collect::<Vec<_>>();
@@ -137,12 +135,12 @@ fn visit_rows<'a, Rows>(
 where
     Rows: TableColumns,
 {
-    let order_position = columns::ordinal(input.shape, input.order)?;
+    let order_position = input.shape.ordinal(input.order)?;
     if input.rows.kind(order_position) != CellKind::Number {
         return Err(OperatorFault::ShapeMismatch);
     }
     let order = input.rows.open_column(opened, order_position);
-    for row in columns::row_numbers(input.rows.rows())? {
+    for row in RowNumbers::try_from(input.rows.rows())? {
         if includes(row) == RowHit::Miss {
             continue;
         }
@@ -311,10 +309,7 @@ fn join_group(
 /// Bind each grouping kind against its own declared input schema.
 fn key_kinds(shape: &Shape, keys: &[ColumnName]) -> Result<Vec<CellKind>, OperatorFault> {
     keys.iter()
-        .map(|key| {
-            crate::operator_catalog::concepts::columns::service::named(shape, key)
-                .map(|column| column.kind)
-        })
+        .map(|key| shape.named(key).map(|column| column.kind))
         .collect()
 }
 
@@ -356,8 +351,8 @@ impl<I: Instruments> OrderedMatchGroupsServicePort for OrderedMatchGroupsService
                 if kinds != key_kinds(right.shape, right.keys)? {
                     return Err(OperatorFault::ShapeMismatch);
                 }
-                let left_ids = columns::ordinals(left.shape, left.keys)?;
-                let right_ids = columns::ordinals(right.shape, right.keys)?;
+                let left_ids = left.shape.ordinals(left.keys)?;
+                let right_ids = right.shape.ordinals(right.keys)?;
                 match (left_ids.as_slice(), right_ids.as_slice(), kinds.as_slice()) {
                     ([left_key], [right_key], [CellKind::Symbol]) => {
                         symbol_groups(
@@ -452,7 +447,7 @@ impl<I: Instruments> OrderedMatchGroupsServicePort for OrderedMatchGroupsService
                 emit,
             )?,
             Pairing::Nearest(bound) => {
-                let left_ids = columns::ordinals(left.shape, left.keys)?;
+                let left_ids = left.shape.ordinals(left.keys)?;
                 let left_keys = left.rows.bind_columns(&mut left_opened, &left_ids);
                 let left_groups = groups(
                     left,
@@ -461,7 +456,7 @@ impl<I: Instruments> OrderedMatchGroupsServicePort for OrderedMatchGroupsService
                     FileScope::All,
                     &mut left_opened,
                 )?;
-                let right_ids = columns::ordinals(right.shape, right.keys)?;
+                let right_ids = right.shape.ordinals(right.keys)?;
                 let right_keys = right.rows.bind_columns(&mut right_opened, &right_ids);
                 let mut right_groups = groups(
                     right,

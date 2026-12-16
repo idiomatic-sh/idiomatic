@@ -5,6 +5,7 @@ use crate::compare::types::{Comparator, Scalar};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
+use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
@@ -171,7 +172,7 @@ where
     };
     let keys = driver.column(key);
     let files = file_column.map(|column| driver.column(column));
-    for row in crate::operator_catalog::concepts::columns::service::row_numbers(driver.rows())? {
+    for row in RowNumbers::try_from(driver.rows())? {
         match *probe {
             Probe::Element(_) | Probe::Parent(_) => {
                 let Ok(id) = u32::try_from(u64::from(keys.at(row))) else {

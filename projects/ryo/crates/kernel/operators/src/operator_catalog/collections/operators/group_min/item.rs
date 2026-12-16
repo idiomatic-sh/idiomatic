@@ -3,8 +3,9 @@ use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelService
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{FileDomain, SortDirection, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupOrderArguments;
@@ -24,7 +25,7 @@ fn inputs(arguments: &GroupOrderArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(_: &GroupOrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(columns::first(shapes)?.clone())
+    Ok(<&Shape>::try_from(InputShapes(shapes))?.clone())
 }
 
 item!(GroupMinItem, GroupMin, GroupOrderArguments);
@@ -58,7 +59,7 @@ where
         file_domain: FileDomain,
     ) -> Result<(), OperatorFault> {
         let UnaryIo { source, writer, .. } = self.active_io();
-        let key_ords = columns::ordinals(shape, &arguments.keys)?;
+        let key_ords = shape.ordinals(&arguments.keys)?;
         let shape_cols = shape.as_ref();
         let non_file: Vec<ColumnNumber> =
             if file_domain == FileDomain::SingleFileClean && key_ords.len() >= 2 {
@@ -87,10 +88,10 @@ where
                     .map_err(|_overflow| OperatorFault::ShapeMismatch)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let order = source.column(columns::ordinal(shape, &arguments.order)?);
+        let order = source.column(shape.ordinal(&arguments.order)?);
         let mut groups = Groups::<Option<i64>>::default();
         let mut selected = Vec::new();
-        for number in columns::row_numbers(source.rows())? {
+        for number in RowNumbers::try_from(source.rows())? {
             let group = groups::position(&mut groups, &keys, number);
             let value = u64::from(order.at(number)).cast_signed();
             let best = groups::data(&mut groups, group)?;
@@ -99,7 +100,7 @@ where
                 SortDirection::Ascending => previous.min(value),
             }));
         }
-        for number in columns::row_numbers(source.rows())? {
+        for number in RowNumbers::try_from(source.rows())? {
             let group = groups::position(&mut groups, &keys, number);
             if *groups::data(&mut groups, group)? == Some(u64::from(order.at(number)).cast_signed())
             {

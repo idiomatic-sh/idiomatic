@@ -5,7 +5,8 @@ use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::InputShapes;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ExtendArguments;
@@ -13,7 +14,7 @@ use instrumentation::Instruments as _;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellKind;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort;
 
 /// The input steps read by this call, in written order.
@@ -23,12 +24,11 @@ fn inputs(arguments: &ExtendArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &ExtendArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(columns::append(
-        columns::first(shapes)?,
-        arguments.values.iter().map(|value| {
-            columns::field(
-                &value.name,
-                match &value.value {
+    Ok(
+        <&Shape>::try_from(InputShapes(shapes))?.with_columns(arguments.values.iter().map(
+            |value| ShapeColumn {
+                name: value.name.clone(),
+                kind: match &value.value {
                     PlanConstant::Number(_) => CellKind::Number,
                     PlanConstant::Text(text) if text.as_ref().parse::<bool>().is_ok() => {
                         CellKind::Flag
@@ -38,9 +38,9 @@ fn shape(arguments: &ExtendArguments, shapes: &[&Shape]) -> Result<Shape, Operat
                     | PlanConstant::Map(_)
                     | PlanConstant::Absent => CellKind::Symbol,
                 },
-            )
-        }),
-    ))
+            },
+        )),
+    )
 }
 
 impl<'scan, Session> ExtendKernelServicePort for Session

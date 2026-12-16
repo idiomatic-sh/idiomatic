@@ -5,6 +5,7 @@ use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _
 use crate::kernels::concepts::storage::schema::{GraphFault, PartitionedVertex, Vertex};
 use crate::kernels::concepts::traversal::service as traversal;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch, Search};
+use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort as _;
 use crate::test_tables::TestTable;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
@@ -51,12 +52,10 @@ fn domain_closure_adjacency_service_test_succeeds() {
             Destinations::Reachable,
         )
         .expect("two partitions");
-    let isolated = crate::operator_catalog::concepts::columns::service::lookup_partition(
-        &traversal::scratch_edges(&graph).groups,
-        bound.keys.as_ref(),
-        &[1.into()],
-    )
-    .expect("second partition");
+    let isolated = bound
+        .keys
+        .lookup_partition(&traversal::scratch_edges(&graph).groups, &[1.into()])
+        .expect("second partition");
     let actual = traversal::scratch_edges(&graph)
         .starts
         .iter()
@@ -255,12 +254,13 @@ fn domain_partition_service_test_succeeds() {
         // outcome and observe the original physical row positions returned from each bucket.
         let mut physical = Vec::new();
         for key in queried {
-            let group = crate::operator_catalog::concepts::columns::service::lookup_partition(
-                &traversal::scratch_edges(&adjacency).groups,
-                bound.keys.as_ref(),
-                &[CellWord::from(key)],
-            )
-            .expect("present partition");
+            let group = bound
+                .keys
+                .lookup_partition(
+                    &traversal::scratch_edges(&adjacency).groups,
+                    &[CellWord::from(key)],
+                )
+                .expect("present partition");
             let slot = traversal::scratch_edges(&adjacency)
                 .starts
                 .get(&PartitionedVertex(group, Vertex(0.into())))

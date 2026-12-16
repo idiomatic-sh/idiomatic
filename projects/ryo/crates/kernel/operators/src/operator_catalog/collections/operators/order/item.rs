@@ -6,8 +6,9 @@ use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::{OrderKind, SortDirection, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderArguments;
@@ -18,7 +19,7 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, CellWord, RowNumber};
+use ryo_table::table::types::{CellKind, CellWord, RowNumber, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use std::cell::{Cell, OnceCell};
@@ -31,13 +32,16 @@ fn inputs(arguments: &OrderArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &OrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(columns::append(
-        columns::first(shapes)?,
-        [
-            columns::field(&arguments.rank, CellKind::Number),
-            columns::field(&arguments.step, CellKind::Number),
-        ],
-    ))
+    Ok(<&Shape>::try_from(InputShapes(shapes))?.with_columns([
+        ShapeColumn {
+            name: arguments.rank.clone(),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: arguments.step.clone(),
+            kind: CellKind::Number,
+        },
+    ]))
 }
 
 /// Compare the same character and decimal runs as a bound natural comparison.
@@ -153,11 +157,11 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let keys = source.cursors(&columns::ordinals(shape, &arguments.keys)?);
-                let position = source.column(columns::ordinal(shape, &arguments.position)?);
+                let keys = source.cursors(&shape.ordinals(&arguments.keys)?);
+                let position = source.column(shape.ordinal(&arguments.position)?);
                 let mut comparisons = Vec::with_capacity(arguments.by.len());
                 for comparison in &arguments.by {
-                    let id = columns::ordinal(shape, &comparison.column)?;
+                    let id = shape.ordinal(&comparison.column)?;
                     comparisons.push((
                         source.column(id),
                         source.kind(id),
@@ -180,7 +184,7 @@ where
                 .take(length)
                 .collect::<Vec<_>>();
                 let mut partitions = Groups::<Vec<Entry<'_>>>::default();
-                for (row, ranking) in columns::row_numbers(source.rows())?.zip(&rankings) {
+                for (row, ranking) in RowNumbers::try_from(source.rows())?.zip(&rankings) {
                     let ordinal = groups::position(&mut partitions, &keys, row);
                     groups::data(&mut partitions, ordinal)?.push(Entry {
                         row,

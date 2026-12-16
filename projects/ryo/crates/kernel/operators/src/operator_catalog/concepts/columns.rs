@@ -6,6 +6,6 @@ mod interface_test;
 pub(crate) mod schema;
 #[cfg(test)]
 mod schema_test;
-pub(crate) mod service;
+mod service;
 #[cfg(test)]
 mod service_test;

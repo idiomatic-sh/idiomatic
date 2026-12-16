@@ -4,14 +4,15 @@ use crate::kernels::concepts::span_between_kernel::interface::SpanBetweenKernelS
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SpanBetweenArguments;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{ByteSpan, CellKind, Count};
+use ryo_table::table::types::{ByteSpan, CellKind, Count, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
@@ -22,10 +23,12 @@ fn inputs(arguments: &SpanBetweenArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SpanBetweenArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(columns::append(
-        columns::first(shapes)?,
-        [columns::field(&arguments.output, CellKind::Span)],
-    ))
+    Ok(
+        <&Shape>::try_from(InputShapes(shapes))?.with_columns([ShapeColumn {
+            name: arguments.output.clone(),
+            kind: CellKind::Span,
+        }]),
+    )
 }
 
 impl<'scan, Session> SpanBetweenKernelServicePort for Session
@@ -54,8 +57,8 @@ where
                 write(
                     input,
                     [
-                        columns::ordinal(shape, &arguments.start)?,
-                        columns::ordinal(shape, &arguments.end)?,
+                        shape.ordinal(&arguments.start)?,
+                        shape.ordinal(&arguments.end)?,
                     ],
                     source_len,
                     writer,
@@ -78,7 +81,7 @@ pub(super) fn write(
         | u64::from(u32::from(ByteSpan::NO_SPAN.end));
     let low = u64::from(u32::MAX);
     let mut spans = Vec::with_capacity(usize::from(input.rows()));
-    for row in columns::row_numbers(input.rows())? {
+    for row in RowNumbers::try_from(input.rows())? {
         let left = u64::from(start.at(row));
         let right = u64::from(end.at(row));
         for word in [left, right] {

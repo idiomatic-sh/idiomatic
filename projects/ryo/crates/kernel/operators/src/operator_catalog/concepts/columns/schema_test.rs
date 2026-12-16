@@ -1,10 +1,11 @@
 //! Checked producer and set-alignment conversions.
-use super::schema::{SetAlignment, StepShape, WrittenStep};
+use super::schema::{LowOrdinal, RowNumbers, SetAlignment, StepShape, WrittenStep};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SetArguments;
 use crate::steps::types::SourceOrdinal;
+use ryo_table::table::types::{CellWord, RowCount};
 use ryo_table::table::{
     schema::Shape,
     types::{CellKind, ShapeColumn},
@@ -74,4 +75,32 @@ fn set_alignment_obeys_declared_sides_and_rejects_incompatible_fields() {
         column("extra", CellKind::Node),
     ]);
     assert_eq!(bind(&wide).unwrap_err(), OperatorFault::ShapeMismatch);
+}
+
+#[test]
+fn cell_addresses_ignore_the_high_half_and_rows_preserve_scan_order() {
+    assert_eq!(
+        LowOrdinal::from(CellWord::from(0xffff_ffff_0000_0017_u64)).0,
+        23
+    );
+    let empty = RowNumbers::try_from(RowCount::from(0_usize)).expect("zero rows");
+    assert_eq!(empty.count(), 0);
+    let mut rows = RowNumbers::try_from(RowCount::from(3_usize)).expect("three rows");
+    assert_eq!(rows.size_hint(), (3, Some(3)));
+    assert_eq!(rows.next(), Some(0.into()));
+    assert_eq!(rows.nth(1), Some(2.into()));
+    assert_eq!(rows.next(), None);
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn the_maximal_row_number_is_addressable_but_the_next_row_is_rejected() {
+    let last = usize::try_from(u32::MAX).expect("64 bit host");
+    let mut rows = RowNumbers::try_from(RowCount::from(last + 1)).expect("last 32 bit address");
+    assert_eq!(rows.nth(last), Some(u32::MAX.into()));
+    assert_eq!(rows.next(), None);
+    assert_eq!(
+        RowNumbers::try_from(RowCount::from(last + 2)).unwrap_err(),
+        OperatorFault::ShapeMismatch
+    );
 }

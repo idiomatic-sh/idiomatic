@@ -3,8 +3,9 @@ use crate::kernels::concepts::group_ordinal_kernel::interface::GroupOrdinalKerne
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupOrdinalArguments;
@@ -14,7 +15,7 @@ use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellKind;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 /// The input steps read by this call, in written order.
@@ -24,10 +25,12 @@ fn inputs(arguments: &GroupOrdinalArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupOrdinalArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(columns::append(
-        columns::first(shapes)?,
-        [columns::field(&arguments.output, CellKind::Number)],
-    ))
+    Ok(
+        <&Shape>::try_from(InputShapes(shapes))?.with_columns([ShapeColumn {
+            name: arguments.output.clone(),
+            kind: CellKind::Number,
+        }]),
+    )
 }
 
 impl<'scan, Session> GroupOrdinalKernelServicePort for Session
@@ -48,12 +51,12 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let whole = source.all_columns()?;
-                let key = source.cursors(&columns::ordinals(shape, &arguments.keys)?);
-                let order = source.column(columns::ordinal(shape, &arguments.order)?);
+                let key = source.cursors(&shape.ordinals(&arguments.keys)?);
+                let order = source.column(shape.ordinal(&arguments.order)?);
                 let mut distinct = Groups::<()>::default();
                 let mut groups = Groups::<Vec<i64>>::default();
                 let mut emitted = Vec::new();
-                for index in columns::row_numbers(source.rows())? {
+                for index in RowNumbers::try_from(source.rows())? {
                     if groups::position(&mut distinct, &whole, index).0 < emitted.len() {
                         continue;
                     }

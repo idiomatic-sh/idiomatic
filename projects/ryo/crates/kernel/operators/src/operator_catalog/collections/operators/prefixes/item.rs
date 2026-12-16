@@ -5,8 +5,9 @@ use crate::kernels::concepts::prefixes_kernel::interface::PrefixesKernelServiceP
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, LowOrdinal, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::PrefixesArguments;
@@ -16,7 +17,7 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellKind;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 /// The input steps read by this call, in written order.
@@ -26,10 +27,12 @@ fn inputs(arguments: &PrefixesArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &PrefixesArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(columns::append(
-        columns::first(shapes)?,
-        [columns::field(&arguments.output, CellKind::Symbol)],
-    ))
+    Ok(
+        <&Shape>::try_from(InputShapes(shapes))?.with_columns([ShapeColumn {
+            name: arguments.output.clone(),
+            kind: CellKind::Symbol,
+        }]),
+    )
 }
 
 impl<'scan, Session> PrefixesKernelServicePort for Session
@@ -55,27 +58,21 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let output_columns = input.all_columns()?;
-                let text_column = input.column(columns::ordinal(shape, &arguments.text)?);
+                let text_column = input.column(shape.ordinal(&arguments.text)?);
                 let sep = arguments.separator.as_ref().as_bytes();
                 if sep.is_empty() {
                     return Err(OperatorFault::WrongBinding);
                 }
                 let mut text = Vec::new();
 
-                for at in columns::row_numbers(input.rows())? {
+                for at in RowNumbers::try_from(input.rows())? {
                     let value = text_column.at(at);
                     if u64::from(value) == u64::MAX {
                         continue;
                     }
                     text.clear();
                     text.extend_from_slice(
-                        TextBytes::from(
-                            &symbols
-                                [crate::operator_catalog::concepts::columns::service::low_ordinal(
-                                    value,
-                                )],
-                        )
-                        .into(),
+                        TextBytes::from(&symbols[LowOrdinal::from(value).0.into()]).into(),
                     );
                     for prefix in text
                         .windows(sep.len())

@@ -2,10 +2,11 @@
 use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort, PairIo, RowWriteServicePort,
 };
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SubtreeClassArguments;
 use hashbrown::HashTable;
@@ -15,7 +16,7 @@ use ryo_relations::cells::types::NodeId;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, CellWord, RowNumber};
+use ryo_table::table::types::{CellKind, CellWord, RowNumber, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
@@ -34,10 +35,12 @@ fn inputs(arguments: &SubtreeClassArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SubtreeClassArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(columns::append(
-        columns::first(shapes)?,
-        [columns::field(&arguments.output, CellKind::Number)],
-    ))
+    Ok(
+        <&Shape>::try_from(InputShapes(shapes))?.with_columns([ShapeColumn {
+            name: arguments.output.clone(),
+            kind: CellKind::Number,
+        }]),
+    )
 }
 
 /// Labels and edges remain stored in their original columns until a reachable node needs them.
@@ -256,17 +259,16 @@ where
                 let [source_shape, edges_shape, nodes_shape, leaves_shape, ..] = shapes else {
                     return Err(OperatorFault::MissingInput);
                 };
-                let id = input.column(columns::ordinal(source_shape, &arguments.id)?);
-                let parent = columns::ordinal(edges_shape, &arguments.parent)?;
-                let child = edges.column(columns::ordinal(edges_shape, &arguments.child)?);
-                let steps = edges.cursors(&columns::ordinals(edges_shape, &arguments.step)?);
-                let node_id = columns::ordinal(nodes_shape, &arguments.id)?;
-                let node_labels = nodes.cursors(&columns::ordinals(nodes_shape, &arguments.label)?);
-                let leaf_id = columns::ordinal(leaves_shape, &arguments.id)?;
-                let leaf_labels =
-                    leaves.cursors(&columns::ordinals(leaves_shape, &arguments.leaf_label)?);
+                let id = input.column(source_shape.ordinal(&arguments.id)?);
+                let parent = edges_shape.ordinal(&arguments.parent)?;
+                let child = edges.column(edges_shape.ordinal(&arguments.child)?);
+                let steps = edges.cursors(&edges_shape.ordinals(&arguments.step)?);
+                let node_id = nodes_shape.ordinal(&arguments.id)?;
+                let node_labels = nodes.cursors(&nodes_shape.ordinals(&arguments.label)?);
+                let leaf_id = leaves_shape.ordinal(&arguments.id)?;
+                let leaf_labels = leaves.cursors(&leaves_shape.ordinals(&arguments.leaf_label)?);
                 let mut frontier = Vec::new();
-                for at in columns::row_numbers(input.rows())? {
+                for at in RowNumbers::try_from(input.rows())? {
                     frontier.push(NodeId::from(u64::from(id.at(at))));
                 }
                 let mut members = FxHashMap::default();
@@ -315,7 +317,7 @@ where
                 };
                 let classes = classify(&order, &members, &fields)?;
                 let output_columns = input.all_columns()?;
-                for at in columns::row_numbers(input.rows())? {
+                for at in RowNumbers::try_from(input.rows())? {
                     if let Some(Some(class)) = classes.get(&NodeId::from(u64::from(id.at(at)))) {
                         RowWriteServicePort::append(
                             out,

@@ -4,8 +4,8 @@ use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServiceP
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::schema::{Endpoints, GraphScratch};
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::service as columns;
-use crate::operator_catalog::concepts::columns::service::named;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::InputShapes;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::CyclesArguments;
@@ -19,10 +19,10 @@ fn inputs(arguments: &CyclesArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &CyclesArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let source = columns::first(shapes)?;
+    let source = <&Shape>::try_from(InputShapes(shapes))?;
     Ok(vec![
-        named(source, &arguments.source)?.clone(),
-        named(source, &arguments.destination)?.clone(),
+        source.named(&arguments.source)?.clone(),
+        source.named(&arguments.destination)?.clone(),
     ]
     .into())
 }

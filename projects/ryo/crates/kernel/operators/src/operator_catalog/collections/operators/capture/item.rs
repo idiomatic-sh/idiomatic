@@ -5,8 +5,9 @@ use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePor
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::{CaptureSeparator, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::columns::service as columns_service;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::CaptureArguments;
@@ -17,7 +18,7 @@ use ryo_symbols::lookup::types::{TextBytes, TextCount};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, CellWord, Count};
+use ryo_table::table::types::{CellKind, CellWord, Count, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use std::collections::VecDeque;
 
@@ -28,13 +29,14 @@ fn inputs(arguments: &CaptureArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &CaptureArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(columns_service::append(
-        columns_service::first(shapes)?,
-        arguments
-            .captures
-            .iter()
-            .map(|name| columns_service::field(name, CellKind::Symbol)),
-    ))
+    Ok(
+        <&Shape>::try_from(InputShapes(shapes))?.with_columns(arguments.captures.iter().map(
+            |name| ShapeColumn {
+                name: name.clone(),
+                kind: CellKind::Symbol,
+            },
+        )),
+    )
 }
 
 /// Enumerate all valid nonempty UTF-8 slot splits in source order.
@@ -206,7 +208,7 @@ where
                     CaptureSeparator::Written(separator) => PathFragment(separator.as_ref()),
                 };
                 let project = matches!(phase, RunPhase::AfterLastFile(_));
-                let path_column = columns_service::ordinal(shape, &arguments.path)?;
+                let path_column = shape.ordinal(&arguments.path)?;
                 let file = source.kind(path_column) == CellKind::File;
                 let path = source.column(path_column);
                 let output_columns = source.all_columns()?;
@@ -214,7 +216,7 @@ where
                 let mut recent = VecDeque::with_capacity(2);
                 let mut slots = Vec::new();
                 let mut spelling = Vec::new();
-                for at in columns_service::row_numbers(source.rows())? {
+                for at in RowNumbers::try_from(source.rows())? {
                     let key = path.at(at);
                     if u64::from(key) == u64::MAX {
                         continue;

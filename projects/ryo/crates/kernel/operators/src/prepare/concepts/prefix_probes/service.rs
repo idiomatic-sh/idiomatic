@@ -7,7 +7,7 @@ use super::schema::{
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{Direction, ProbeMark, RowCondition};
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::constants::AXIS_ID;
 use crate::operator_catalog::types::{AntijoinArguments, AxisArguments, OperatorCall};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
@@ -249,7 +249,7 @@ fn resolve_axis_edges_rel(graph: &BoundGraph, bound: &BoundNode) -> Option<Relat
 
 /// Read the column named by the axis contract from a shape-aligned projection.
 fn axis_id<'a, T>(shape: &Shape, values: &'a [T]) -> Option<&'a T> {
-    let Ok(ordinal) = columns::borrowed_ordinal(shape, AXIS_ID) else {
+    let Ok(ordinal) = shape.borrowed_ordinal(AXIS_ID) else {
         return None;
     };
     let Ok(index) = usize::try_from(u32::from(ordinal)) else {
@@ -511,10 +511,9 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
         let result = (|| {
             let mut id_pairs: Vec<AntijoinRegPair> = Vec::new();
             for (l_name, r_name) in args.left_on.iter().zip(&args.right_on) {
-                let (Ok(l_ord), Ok(r_ord)) = (
-                    columns::ordinal(left_shape, l_name),
-                    columns::ordinal(right_shape, r_name),
-                ) else {
+                let (Ok(l_ord), Ok(r_ord)) =
+                    (left_shape.ordinal(l_name), right_shape.ordinal(r_name))
+                else {
                     return None;
                 };
                 let (Ok(l_idx), Ok(r_idx)) = (

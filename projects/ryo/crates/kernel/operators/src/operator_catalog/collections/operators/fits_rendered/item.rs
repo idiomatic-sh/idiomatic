@@ -4,8 +4,9 @@ use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKerne
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::FitsRenderedArguments;
@@ -26,7 +27,7 @@ fn inputs(arguments: &FitsRenderedArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(_: &FitsRenderedArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(columns::first(shapes)?.clone())
+    Ok(<&Shape>::try_from(InputShapes(shapes))?.clone())
 }
 
 /// Width in terminal display columns.
@@ -105,10 +106,10 @@ where
                     return Err(OperatorFault::ShapeMismatch);
                 }
                 let output_columns = input.all_columns()?;
-                let texts = input.cursors(&columns::ordinals(shape, &arguments.texts)?);
-                let span = input.column(columns::ordinal(shape, &arguments.span)?);
+                let texts = input.cursors(&shape.ordinals(&arguments.texts)?);
+                let span = input.column(shape.ordinal(&arguments.span)?);
                 let mut rendered = String::new();
-                for at in columns::row_numbers(input.rows())? {
+                for at in RowNumbers::try_from(input.rows())? {
                     rendered.clear();
 
                     for (lit, col) in arguments.literals.iter().zip(&texts) {

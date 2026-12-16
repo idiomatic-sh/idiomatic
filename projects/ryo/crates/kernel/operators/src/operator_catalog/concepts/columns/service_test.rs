@@ -1,20 +1,21 @@
 //! Verify catalog column resolution and output shape helpers.
 use super::interface::{ColumnsServicePort, RowWriteServicePort};
-use super::service;
-use super::service::{named, pick};
 use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as _;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
-use crate::kernels::concepts::partitions::schema::GraphColumns;
+use crate::kernels::concepts::partitions::schema::{GraphColumns, Partitions};
 use crate::operands::types::{AsOfBound, OutputColumn, Side, StepInputs};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, SidedOutput};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort;
-use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::AsOfArguments;
 use crate::test_tables::{TestCursor, TestTable, TestWriter};
 use instrumentation::Instruments as _;
@@ -23,7 +24,7 @@ use instrumentation::recording::Recorder;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, CellWord, RowHit, RowNumber, ShapeColumn};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, RowHit, RowNumber, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 #[cfg(target_pointer_width = "64")]
@@ -42,7 +43,11 @@ fn resolves_named_picked_and_sided_columns() {
         name: String::from("b").into(),
         kind: CellKind::Number,
     }]);
-    let _first = service::first(&[&left]).expect("first shape");
+    assert_eq!(<&Shape>::try_from(InputShapes(&[&left])), Ok(&left));
+    assert_eq!(
+        <&Shape>::try_from(InputShapes(&[])),
+        Err(OperatorFault::MissingInput)
+    );
     let steps = StepInputs(vec![0.into(), 1.into()]);
     assert_eq!(
         super::schema::WrittenStep::try_from((&steps, 1.into()))
@@ -58,28 +63,26 @@ fn resolves_named_picked_and_sided_columns() {
         Ok(&right)
     );
     assert_eq!(
-        named(&left, &String::from("a").into()).expect("named").kind,
+        left.named(&String::from("a").into()).expect("named").kind,
         CellKind::Node
     );
     assert_eq!(
-        pick(&left, &[String::from("a").into()])
-            .expect("pick")
-            .len(),
+        left.pick(&[String::from("a").into()]).expect("pick").len(),
         1
     );
-    let combined = service::append(
-        &left,
-        [service::field(&String::from("c").into(), CellKind::Flag)],
-    );
+    let combined = left.with_columns([ShapeColumn {
+        name: String::from("c").into(),
+        kind: CellKind::Flag,
+    }]);
     assert_eq!(combined.as_ref().len(), 2);
-    let out = service::sided(
-        &[&left, &right],
-        &[OutputColumn {
+    let out = Shape::try_from(SidedOutput {
+        inputs: &[&left, &right],
+        output: &[OutputColumn {
             name: String::from("x").into(),
             side: Side::Right,
             column: String::from("b").into(),
         }],
-    )
+    })
     .expect("sided");
     assert_eq!(out.as_ref()[0].kind, CellKind::Number);
 }
@@ -304,6 +307,7 @@ fn check<'a, M>(
     assert_eq!(value.at(0.into()), 5.into());
     let keys = reader.bind_columns(&mut opened, &[1.into()]);
     assert_eq!(keys.as_ref()[0].at(1.into()), 11.into());
+    check_partitions(&keys);
     assert_eq!(usize::from(opened.len), 1);
     assert_eq!(
         reader.require_spans([0.into()]),
@@ -317,27 +321,29 @@ fn check<'a, M>(
     let single = reader.cursors(&ordinals);
     assert_eq!(single[0].at(1.into()), 11.into());
     let counted = reader.with_count(0.into(), &ordinals, &single, Some(31.into()), 2.into());
-    assert_eq!(words(&counted), [5, 31, 2]);
+    check_words(&counted, &[5, 31, 2]);
     let all = reader.all_columns().unwrap();
     assert_eq!(all.len(), 2);
-    assert_eq!(words(&reader.selected(&all, 1.into())), [7, 11]);
-    assert_eq!(
-        words(&reader.with_field(&all, 0.into(), CellKind::Number, 17.into())),
-        [13, 5, 17]
+    check_words(&reader.selected(&all, 1.into()), &[7, 11]);
+    check_words(
+        &reader.with_field(&all, 0.into(), CellKind::Number, 17.into()),
+        &[13, 5, 17],
     );
-    assert_eq!(
-        words(&reader.with_fields(
+    check_words(
+        &reader.with_fields(
             &all,
             1.into(),
             2.into(),
             |_| CellKind::Number,
-            |i| if usize::from(i) == 0 {
-                19.into()
-            } else {
-                23.into()
-            }
-        )),
-        [7, 11, 19, 23]
+            |i| {
+                if usize::from(i) == 0 {
+                    19.into()
+                } else {
+                    23.into()
+                }
+            },
+        ),
+        &[7, 11, 19, 23],
     );
     output.append_row(
         3.into(),
@@ -352,10 +358,74 @@ fn check<'a, M>(
     output.emit_partitioned(&graph, &[CellKind::Number], 1.into(), 42.into(), 47.into());
 }
 
-fn words(row: &impl TableColumnsServicePort) -> Vec<u64> {
+fn check_words(row: &impl TableColumnsServicePort, expected: &[u64]) {
     assert_eq!(usize::from(row.rows()), 1);
-    (0..=u32::MAX)
-        .take(usize::from(row.width()))
-        .map(|index| u64::from(row.column(index.into()).at(0.into())))
-        .collect()
+    assert_eq!(usize::from(row.width()), expected.len());
+    for (index, &word) in (0..=u32::MAX).zip(expected) {
+        assert_eq!(u64::from(row.column(index.into()).at(0.into())), word);
+    }
+}
+
+#[test]
+fn resolution_keeps_the_first_duplicate_and_reports_the_original_missing_name() {
+    let first = ShapeColumn {
+        name: "id".to_owned().into(),
+        kind: CellKind::Node,
+    };
+    let second = ShapeColumn {
+        name: "id".to_owned().into(),
+        kind: CellKind::Number,
+    };
+    let shape = Shape::from(vec![first.clone(), second]);
+    check_resolution(&shape, &first, &shape);
+}
+
+fn check_resolution(
+    service: &impl ColumnResolutionServicePort,
+    first: &ShapeColumn,
+    source: &Shape,
+) {
+    let missing = ColumnName::from("missing".to_owned());
+    let fault = OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+        name: missing.clone(),
+        shape: source.clone(),
+    }));
+    assert_eq!(service.named(&first.name), Ok(first));
+    assert_eq!(service.named(&missing), Err(fault.clone()));
+    assert_eq!(service.ordinal(&first.name), Ok(0.into()));
+    assert_eq!(service.ordinal(&missing), Err(fault.clone()));
+    assert_eq!(service.borrowed_ordinal("id".into()), Ok(0.into()));
+    assert_eq!(
+        service.borrowed_ordinal("missing".into()),
+        Err(fault.clone())
+    );
+    let names = [first.name.clone(), first.name.clone()];
+    assert_eq!(service.ordinals(&names), Ok(vec![0.into(), 0.into()]));
+    assert_eq!(service.pick(&names), Ok(vec![first.clone(), first.clone()]));
+    let bad = [first.name.clone(), missing];
+    assert_eq!(service.ordinals(&bad), Err(fault.clone()));
+    assert_eq!(service.pick(&bad), Err(fault));
+    let extra = ShapeColumn {
+        name: "more".to_owned().into(),
+        kind: CellKind::Flag,
+    };
+    let mut expected = source.as_ref().to_vec();
+    expected.push(extra.clone());
+    assert_eq!(service.with_columns([extra]), Shape::from(expected));
+}
+
+fn check_partitions(service: &impl PartitionKeysServicePort) {
+    let mut index = Partitions::default();
+    assert_eq!(service.lookup_partition(&index, &[5.into()]), None);
+    assert_eq!(service.enter_partition(&mut index, 1.into()), 1.into());
+    assert_eq!(service.enter_partition(&mut index, 0.into()), 0.into());
+    assert_eq!(
+        service.lookup_partition(&index, &[5.into()]),
+        Some(0.into())
+    );
+    assert_eq!(
+        service.lookup_partition(&index, &[11.into()]),
+        Some(1.into())
+    );
+    assert_eq!(service.lookup_partition(&index, &[99.into()]), None);
 }

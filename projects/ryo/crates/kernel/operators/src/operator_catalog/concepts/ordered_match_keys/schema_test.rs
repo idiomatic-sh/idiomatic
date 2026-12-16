@@ -4,6 +4,7 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::SidedOutput;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};
 use crate::{operands::types::AsOfBound, operands::types::OutputColumn, operands::types::Side};
@@ -81,9 +82,11 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
         side,
         column: column.to_owned().into(),
     });
-    let output_shape =
-        crate::operator_catalog::concepts::columns::service::sided(&[&shape, &shape], &output)
-            .expect("valid projection");
+    let output_shape = Shape::try_from(SidedOutput {
+        inputs: &[&shape, &shape],
+        output: &output,
+    })
+    .expect("valid projection");
     let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let store = Store::<true>::default();
     for count in [1_u64, 64] {
@@ -195,9 +198,11 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
             side: Side::Right,
             column: order.clone(),
         });
-        let output_shape =
-            crate::operator_catalog::concepts::columns::service::sided(&[&shape, &shape], &output)
-                .expect("valid projection");
+        let output_shape = Shape::try_from(SidedOutput {
+            inputs: &[&shape, &shape],
+            output: &output,
+        })
+        .expect("valid projection");
         let mut writer = TestWriter::new(&output_shape);
         let _old = PORTS.replace(Some(Vec::new()));
         crate::operator_catalog::concepts::ordered_match_groups::factory::new(Off)
@@ -288,10 +293,10 @@ fn as_of_with_excluded_files_binds_each_column_once() {
             column: order.clone(),
         },
     ];
-    let output_shape = crate::operator_catalog::concepts::columns::service::sided(
-        &[&file_shape, &file_shape],
-        &output,
-    )
+    let output_shape = Shape::try_from(SidedOutput {
+        inputs: &[&file_shape, &file_shape],
+        output: &output,
+    })
     .expect("valid shape");
     let store = Store::<true>::default();
     let excluded = [CellWord::from(1)];
@@ -343,10 +348,10 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
         side: Side::Right,
         column: order.clone(),
     }];
-    let n_out_shape = crate::operator_catalog::concepts::columns::service::sided(
-        &[&numeric_shape, &numeric_shape],
-        &n_output,
-    )
+    let n_out_shape = Shape::try_from(SidedOutput {
+        inputs: &[&numeric_shape, &numeric_shape],
+        output: &n_output,
+    })
     .expect("valid numeric shape");
     let store = Store::<true>::default();
     let excluded = [CellWord::from(1)];

@@ -3,14 +3,15 @@ use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelSer
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SpanBoundsArguments;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::CellKind;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
@@ -21,13 +22,16 @@ fn inputs(arguments: &SpanBoundsArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SpanBoundsArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(columns::append(
-        columns::first(shapes)?,
-        [
-            columns::field(&arguments.start_output, CellKind::Number),
-            columns::field(&arguments.end_output, CellKind::Number),
-        ],
-    ))
+    Ok(<&Shape>::try_from(InputShapes(shapes))?.with_columns([
+        ShapeColumn {
+            name: arguments.start_output.clone(),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: arguments.end_output.clone(),
+            kind: CellKind::Number,
+        },
+    ]))
 }
 
 impl<'scan, Session> SpanBoundsKernelServicePort for Session
@@ -49,19 +53,11 @@ where
             ..
         } = self.active_io();
 
-        owner.operation_observer().measure(
-            concat!(module_path!(), stringify!(::run)).into(),
-            || {
-                write(
-                    input,
-                    crate::operator_catalog::concepts::columns::service::ordinal(
-                        shape,
-                        &arguments.span,
-                    )?,
-                    writer,
-                )
-            },
-        )
+        owner
+            .operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                write(input, shape.ordinal(&arguments.span)?, writer)
+            })
     }
 }
 
@@ -76,7 +72,7 @@ pub(super) fn write(
     let width = usize::from(input.rows());
     let mut starts = Vec::with_capacity(width);
     let mut ends = Vec::with_capacity(width);
-    for row in columns::row_numbers(input.rows())? {
+    for row in RowNumbers::try_from(input.rows())? {
         let word = u64::from(span.at(row));
         let start = word >> u32::BITS;
         let end = word & u64::from(u32::MAX);

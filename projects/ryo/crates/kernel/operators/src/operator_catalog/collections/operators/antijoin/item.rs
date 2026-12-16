@@ -8,10 +8,11 @@ use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operands::types::{FileDomain, StepInputs};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort, RowWriteServicePort,
 };
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use hashbrown::HashTable;
@@ -32,7 +33,7 @@ fn inputs(arguments: &AntijoinArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(_: &AntijoinArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(columns::first(shapes)?.clone())
+    Ok(<&Shape>::try_from(InputShapes(shapes))?.clone())
 }
 
 /// Compute an order-sensitive Fx hash over two or more key columns at `row`.
@@ -119,7 +120,7 @@ fn unmatched_against_right(
     start_row: RowNumber,
 ) -> Result<impl Iterator<Item = RowNumber>, OperatorFault> {
     let mut table: HashTable<RightKeyEntry> = HashTable::with_capacity(usize::from(right_rows));
-    for row in columns::row_numbers(right_rows)? {
+    for row in RowNumbers::try_from(right_rows)? {
         let hash = composite_hash(rhs, row);
         let _entry = table
             .entry(
@@ -133,7 +134,7 @@ fn unmatched_against_right(
             .or_insert(RightKeyEntry { hash, row });
     }
     let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(usize::MAX);
-    Ok(columns::row_numbers(left_rows)?
+    Ok(RowNumbers::try_from(left_rows)?
         .skip(start_idx)
         .filter(move |&number| {
             let hash = composite_hash(lhs, number);
@@ -159,7 +160,7 @@ fn unmatched_left_groups(
     let mut table: HashTable<LeftKeyEntry> = HashTable::with_capacity(remaining_left);
     let mut row_groups: Vec<KeyGroup> = Vec::with_capacity(remaining_left);
     let mut distinct_count = 0_u32;
-    for row in columns::row_numbers(left_rows)?.skip(start_idx) {
+    for row in RowNumbers::try_from(left_rows)?.skip(start_idx) {
         let hash = composite_hash(lhs, row);
         let entry = table
             .entry(
@@ -181,7 +182,7 @@ fn unmatched_left_groups(
         usize::try_from(distinct_count).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
     let mut matched = vec![KeyMatch::Unmatched; group_total];
     let mut remaining = group_total;
-    for right_row in columns::row_numbers(right_rows)? {
+    for right_row in RowNumbers::try_from(right_rows)? {
         let hash = composite_hash(rhs, right_row);
         if let Some(entry) = table.find(hash.0, |existing| {
             existing.hash == hash
@@ -200,7 +201,7 @@ fn unmatched_left_groups(
     if remaining == 0 {
         row_groups.clear();
     }
-    Ok(columns::row_numbers(left_rows)?
+    Ok(RowNumbers::try_from(left_rows)?
         .skip(start_idx)
         .zip(row_groups)
         .filter_map(move |(number, group)| {
@@ -229,13 +230,13 @@ fn unmatched_single_keys(
     let left_len = usize::from(left_rows);
     let mut keys: FxHashMap<CellWord, KeyMatch> =
         FxHashMap::with_capacity_and_hasher(left_len, FxBuildHasher);
-    for number in columns::row_numbers(left_rows)? {
+    for number in RowNumbers::try_from(left_rows)? {
         let _entry = keys
             .entry(left_col.at(number))
             .or_insert(KeyMatch::Unmatched);
     }
     let mut remaining = keys.len();
-    for right_row in columns::row_numbers(right_rows)? {
+    for right_row in RowNumbers::try_from(right_rows)? {
         if let Some(slot) = keys.get_mut(&right_col.at(right_row))
             && *slot == KeyMatch::Unmatched
         {
@@ -247,7 +248,7 @@ fn unmatched_single_keys(
         }
     }
     let pending = if remaining == 0 { 0 } else { left_len };
-    Ok(columns::row_numbers(left_rows)?
+    Ok(RowNumbers::try_from(left_rows)?
         .take(pending)
         .filter(move |&number| keys.get(&left_col.at(number)) == Some(&KeyMatch::Unmatched)))
 }
@@ -346,14 +347,14 @@ where
                 if arguments.left_on.len() != arguments.right_on.len() {
                     return Err(OperatorFault::ShapeMismatch);
                 }
-                let left_ords = columns::ordinals(shapes.left, &arguments.left_on)?;
-                let right_ords = columns::ordinals(shapes.right, &arguments.right_on)?;
+                let left_ords = shapes.left.ordinals(&arguments.left_on)?;
+                let right_ords = shapes.right.ordinals(&arguments.right_on)?;
                 if usize::from(left.rows()) == 0 {
                     return Ok(());
                 }
                 if usize::from(right.rows()) == 0 {
                     let output_columns = left.all_columns()?;
-                    for number in columns::row_numbers(left.rows())? {
+                    for number in RowNumbers::try_from(left.rows())? {
                         RowWriteServicePort::append(
                             io.writer,
                             &left.selected(&output_columns, number),
@@ -416,9 +417,9 @@ where
                 DirectSlice::Contiguous(slice) => Some(slice.get(..right_len).unwrap_or(slice)),
                 DirectSlice::Translated if policy.phase == PairPhase::CrossFile => {
                     if right_len > SMALL_SCAN_RIGHT_LIMIT {
-                        for number in columns::row_numbers(left.rows())? {
+                        for number in RowNumbers::try_from(left.rows())? {
                             let key = left_col.at(number);
-                            if !columns::row_numbers(right.rows())?
+                            if !RowNumbers::try_from(right.rows())?
                                 .any(|row| right_col.at(row) == key)
                             {
                                 RowWriteServicePort::append(
@@ -429,7 +430,7 @@ where
                         }
                         return Ok(());
                     }
-                    for (slot, row) in tiny.iter_mut().zip(columns::row_numbers(right.rows())?) {
+                    for (slot, row) in tiny.iter_mut().zip(RowNumbers::try_from(right.rows())?) {
                         *slot = right_col.at(row);
                     }
                     tiny.get(..right_len)
@@ -437,7 +438,7 @@ where
                 DirectSlice::Translated => None,
             };
             if let Some(slice) = contiguous {
-                for number in columns::row_numbers(left.rows())? {
+                for number in RowNumbers::try_from(left.rows())? {
                     if !slice.contains(&left_col.at(number)) {
                         writer.append(&left.selected(output_columns, number));
                     }
@@ -453,7 +454,7 @@ where
             }
             return Ok(());
         }
-        for number in columns::row_numbers(left.rows())? {
+        for number in RowNumbers::try_from(left.rows())? {
             if right.find(right_ord, left_col.at(number)).next().is_none() {
                 writer.append(&left.selected(output_columns, number));
             }
@@ -485,8 +486,8 @@ where
                     .iter()
                     .all(|col| matches!(col.direct_slice(), DirectSlice::Contiguous(_))))
         {
-            for number in columns::row_numbers(left.rows())? {
-                let matched = columns::row_numbers(right.rows())?
+            for number in RowNumbers::try_from(left.rows())? {
+                let matched = RowNumbers::try_from(right.rows())?
                     .any(|row| composite_equal(lhs, number, &rhs, row) == KeyEquality::Same);
                 if !matched {
                     writer.append(&left.selected(output_columns, number));
@@ -512,7 +513,7 @@ where
             let mut fallback_start: Option<RowNumber> = None;
             let mut checked = 0_usize;
             let mut extra_probes = 0_usize;
-            for (idx, number) in columns::row_numbers(left.rows())?.enumerate() {
+            for (idx, number) in RowNumbers::try_from(left.rows())?.enumerate() {
                 let remaining_left = left_len.saturating_sub(idx);
                 let mut bucket_visits = 0_usize;
                 let mut skewed = false;

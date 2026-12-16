@@ -1,11 +1,14 @@
 //! Resolve the authored source order and derive the checked alignment of both input schemas.
-use super::service;
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operands::types::StepInputs;
+use crate::operands::types::{OutputColumn, Side, StepInputs};
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SetArguments;
 use crate::steps::types::{SourceOrdinal, StepNumber};
 use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellWord, RowCount, RowNumber, ShapeColumn};
+use std::iter::Take;
+use std::ops::RangeInclusive;
 
 /// Step identity in the context of one operator's authored sequence.
 pub(crate) struct WrittenStep {
@@ -71,7 +74,7 @@ impl TryFrom<(&SetArguments, &[&Shape])> for SetAlignment {
         let right_fields = right.as_ref();
         let order = left_fields
             .iter()
-            .map(|field| service::ordinal(right, &field.name))
+            .map(|field| right.ordinal(&field.name))
             .collect::<Result<Vec<_>, _>>()?;
         if order.len() != right_fields.len()
             || left_fields.iter().zip(&order).any(|(field, &index)| {
@@ -86,5 +89,81 @@ impl TryFrom<(&SetArguments, &[&Shape])> for SetAlignment {
             return Err(OperatorFault::ShapeMismatch);
         }
         Ok(Self(order.into()))
+    }
+}
+
+/// Input declarations in encounter order when the operation uses the primary source.
+pub(crate) struct InputShapes<'s, 'a>(pub &'s [&'a Shape]);
+
+impl<'a> TryFrom<InputShapes<'_, 'a>> for &'a Shape {
+    type Error = OperatorFault;
+    fn try_from(InputShapes(inputs): InputShapes<'_, 'a>) -> Result<Self, Self::Error> {
+        inputs.first().copied().ok_or(OperatorFault::MissingInput)
+    }
+}
+
+/// The left and right schemas paired with each requested output's source side.
+pub(crate) struct SidedOutput<'a> {
+    /// Exactly two source declarations in encounter order.
+    pub inputs: &'a [&'a Shape],
+    /// Output names and the columns providing their kinds.
+    pub output: &'a [OutputColumn],
+}
+
+impl TryFrom<SidedOutput<'_>> for Shape {
+    type Error = OperatorFault;
+    fn try_from(SidedOutput { inputs, output }: SidedOutput<'_>) -> Result<Self, Self::Error> {
+        let [left, right] = inputs else {
+            return Err(OperatorFault::MissingInput);
+        };
+        output
+            .iter()
+            .map(|item| {
+                let shape = match item.side {
+                    Side::Left => left,
+                    Side::Right => right,
+                };
+                Ok(ShapeColumn {
+                    name: item.name.clone(),
+                    kind: shape.named(&item.column)?.kind,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Self::from)
+    }
+}
+
+/// Symbol or node address stored in the low half of a table word.
+pub(crate) struct LowOrdinal(pub u32);
+impl From<CellWord> for LowOrdinal {
+    fn from(cell: CellWord) -> Self {
+        let [least, second, third, fourth, ..] = u64::from(cell).to_le_bytes();
+        Self(u32::from_le_bytes([least, second, third, fourth]))
+    }
+}
+
+/// Checked positions in a table, including the maximum 32-bit row number.
+#[derive(Debug)]
+pub(crate) struct RowNumbers(Take<RangeInclusive<u32>>);
+impl TryFrom<RowCount> for RowNumbers {
+    type Error = OperatorFault;
+    fn try_from(count: RowCount) -> Result<Self, Self::Error> {
+        let length = usize::from(count);
+        if length > 0 && u32::try_from(length - 1).is_err() {
+            return Err(OperatorFault::ShapeMismatch);
+        }
+        Ok(Self((0..=u32::MAX).take(length)))
+    }
+}
+impl Iterator for RowNumbers {
+    type Item = RowNumber;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(RowNumber::from)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.0.nth(n).map(RowNumber::from)
     }
 }

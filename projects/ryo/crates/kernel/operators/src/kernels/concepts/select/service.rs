@@ -7,6 +7,7 @@ use crate::operands::types::EdgeKeys;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, Selection,
 };
+use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::SeedJoin;
 use crate::steps::types::NodeAddress;
 
@@ -129,9 +130,7 @@ where
     let keys = driver.column(projection.key);
     let residuals = projection.residual.map(|column| driver.column(column));
     let walked = (|| {
-        for number in
-            crate::operator_catalog::concepts::columns::service::row_numbers(driver.rows())?
-        {
+        for number in RowNumbers::try_from(driver.rows())? {
             let origin = keys.at(number);
             if u64::from(origin) == u64::MAX {
                 continue;

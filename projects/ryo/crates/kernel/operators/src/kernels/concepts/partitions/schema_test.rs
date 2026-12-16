@@ -2,8 +2,7 @@
 use super::schema::{GraphColumns, Partitions};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::service as columns;
-use crate::operator_catalog::concepts::columns::service::{enter_partition, lookup_partition};
+use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort as _;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use ryo_table::table::schema::Shape;
@@ -28,26 +27,14 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
     let mut opened = OpenedColumns::default();
     let keys = reader.bind_columns(&mut opened, &[0.into()]);
     let mut partitions = Partitions::default();
+    assert_eq!(keys.enter_partition(&mut partitions, 0.into()), 0.into());
+    assert_eq!(keys.enter_partition(&mut partitions, 1.into()), 1.into());
+    assert_eq!(keys.enter_partition(&mut partitions, 2.into()), 0.into());
     assert_eq!(
-        enter_partition(&mut partitions, keys.as_ref(), 0.into()),
-        0.into()
-    );
-    assert_eq!(
-        enter_partition(&mut partitions, keys.as_ref(), 1.into()),
-        1.into()
-    );
-    assert_eq!(
-        enter_partition(&mut partitions, keys.as_ref(), 2.into()),
-        0.into()
-    );
-    assert_eq!(
-        lookup_partition(&partitions, keys.as_ref(), &[10.into()]),
+        keys.lookup_partition(&partitions, &[10.into()]),
         Some(0.into())
     );
-    assert_eq!(
-        lookup_partition(&partitions, keys.as_ref(), &[99.into()]),
-        None
-    );
+    assert_eq!(keys.lookup_partition(&partitions, &[99.into()]), None);
 
     let columns = GraphColumns {
         destination: reader.column(1.into()),
@@ -77,9 +64,9 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
         vec![vec![10, 5, 8]]
     );
 
-    columns::clear_partitions(&mut partitions);
+    partitions.groups.clear();
     assert_eq!(
-        lookup_partition(&partitions, columns.keys.as_ref(), &[10.into()]),
+        columns.keys.lookup_partition(&partitions, &[10.into()]),
         None
     );
 }

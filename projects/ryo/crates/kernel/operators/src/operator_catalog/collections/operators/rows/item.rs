@@ -3,7 +3,6 @@ use super::super::interface::OperatorsItem;
 use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -11,7 +10,7 @@ use crate::operator_catalog::types::{OperatorName, SelectedRecipe, SharedRows};
 use instrumentation::Instruments as _;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellKind;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 /// A literal table has no upstream relation and obtains its symbols once during binding.
 #[derive(Clone, Debug)]
@@ -29,7 +28,10 @@ impl OperatorsItem for RowsItem<'_> {
         Ok(rows
             .columns
             .iter()
-            .map(|name| columns::field(name, CellKind::Symbol))
+            .map(|name| ShapeColumn {
+                name: name.clone(),
+                kind: CellKind::Symbol,
+            })
             .collect::<Vec<_>>()
             .into())
     }

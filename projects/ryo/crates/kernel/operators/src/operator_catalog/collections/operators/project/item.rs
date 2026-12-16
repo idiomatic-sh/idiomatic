@@ -3,8 +3,9 @@ use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePor
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ProjectArguments;
@@ -22,7 +23,9 @@ fn inputs(arguments: &ProjectArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &ProjectArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(columns::pick(columns::first(shapes)?, &arguments.columns)?.into())
+    Ok(<&Shape>::try_from(InputShapes(shapes))?
+        .pick(&arguments.columns)?
+        .into())
 }
 
 item!(ProjectItem, Project, ProjectArguments, bind_recipe);
@@ -40,9 +43,7 @@ fn bind_recipe(
             arguments
                 .columns
                 .iter()
-                .map(|name| {
-                    crate::operator_catalog::concepts::columns::service::ordinal(input, name)
-                })
+                .map(|name| input.ordinal(name))
                 .collect::<Result<_, _>>()?,
         )
     })
@@ -67,7 +68,7 @@ impl<Owner: ObservationServicePort> ProjectKernelServicePort for Owner {
                 self.first_rows(
                     seen,
                     &source.cursors(selected),
-                    columns::row_numbers(source.rows())?,
+                    RowNumbers::try_from(source.rows())?,
                     kept,
                 );
                 writer.gather(source, kept, selected);

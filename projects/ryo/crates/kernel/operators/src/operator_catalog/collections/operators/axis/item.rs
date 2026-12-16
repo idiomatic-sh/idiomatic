@@ -2,7 +2,7 @@
 use crate::kernels::concepts::axis::interface::AxisServicePort;
 use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::constants::AXIS_RELATED;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;
@@ -21,13 +21,10 @@ fn shape(_: &AxisArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let [starts, _, _] = shapes else {
         return Err(OperatorFault::MissingInput);
     };
-    Ok(columns::append(
-        starts,
-        [ShapeColumn {
-            name: String::from(<&str>::from(AXIS_RELATED)).into(),
-            kind: CellKind::Node,
-        }],
-    ))
+    Ok(starts.with_columns([ShapeColumn {
+        name: String::from(<&str>::from(AXIS_RELATED)).into(),
+        kind: CellKind::Node,
+    }]))
 }
 
 item!(AxisItem, Axis, AxisArguments);

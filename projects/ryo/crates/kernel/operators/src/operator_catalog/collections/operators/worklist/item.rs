@@ -4,9 +4,9 @@ use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
-use crate::operator_catalog::concepts::columns::schema::StepShape;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{RowNumbers, StepShape};
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::operator_catalog::concepts::worklist_lattice::schema::{
     BoundRow, Bounds, Lattice, Order, Reach, StateId,
@@ -20,7 +20,9 @@ use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, RowCount, RowNumber};
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn,
+};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
 use std::cmp::Ordering;
@@ -44,14 +46,14 @@ fn shape(arguments: &WorklistArguments, shapes: &[&Shape]) -> Result<Shape, Oper
     if arguments.root_keys.len() != arguments.edge_keys.len() {
         return Err(OperatorFault::ShapeMismatch);
     }
-    let mut output = columns::pick(source, &arguments.root_keys)?;
+    let mut output = source.pick(&arguments.root_keys)?;
     for (key, other) in output.iter().zip(&arguments.edge_keys) {
-        if key.kind != columns::named(edges, other)?.kind {
+        if key.kind != edges.named(other)?.kind {
             return Err(OperatorFault::ShapeMismatch);
         }
     }
-    let root = columns::named(source, &arguments.root)?.kind;
-    let state = columns::named(source, &arguments.state)?.kind;
+    let root = source.named(&arguments.root)?.kind;
+    let state = source.named(&arguments.state)?.kind;
     for (shape, column, kind) in [
         (edges, &arguments.source, root),
         (edges, &arguments.destination, root),
@@ -61,17 +63,35 @@ fn shape(arguments: &WorklistArguments, shapes: &[&Shape]) -> Result<Shape, Oper
         (lattice, &arguments.lower, state),
         (lattice, &arguments.upper, state),
     ] {
-        if columns::named(shape, column)?.kind != kind {
+        if shape.named(column)?.kind != kind {
             return Err(OperatorFault::ShapeMismatch);
         }
     }
     output.extend([
-        columns::field(&arguments.root, root),
-        columns::field(&arguments.source, root),
-        columns::field(&arguments.destination, root),
-        columns::field(&arguments.order, CellKind::Number),
-        columns::field(&arguments.before, state),
-        columns::field(&arguments.output, state),
+        ShapeColumn {
+            name: arguments.root.clone(),
+            kind: root,
+        },
+        ShapeColumn {
+            name: arguments.source.clone(),
+            kind: root,
+        },
+        ShapeColumn {
+            name: arguments.destination.clone(),
+            kind: root,
+        },
+        ShapeColumn {
+            name: arguments.order.clone(),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: arguments.before.clone(),
+            kind: state,
+        },
+        ShapeColumn {
+            name: arguments.output.clone(),
+            kind: state,
+        },
     ]);
     Ok(output.into())
 }
@@ -239,7 +259,7 @@ where
         upper: high,
     };
     lattice.states.clear();
-    for row in columns::row_numbers(table.rows())? {
+    for row in RowNumbers::try_from(table.rows())? {
         lattice
             .states
             .extend([BoundRow::Lower(row), BoundRow::Upper(row)]);
@@ -258,7 +278,7 @@ where
     for diagonal in lattice.above.iter_mut().step_by(size + 1) {
         *diagonal = Reach::Present;
     }
-    for row in columns::row_numbers(table.rows())? {
+    for row in RowNumbers::try_from(table.rows())? {
         let from = bound_id(&bounds, &lattice.states, bounds.lower.at(row))?.0;
         let to = bound_id(&bounds, &lattice.states, bounds.upper.at(row))?.0;
         *lattice
@@ -364,7 +384,7 @@ fn order_edges(
     compare: impl Fn(&RowNumber, &RowNumber) -> Ordering,
 ) -> Result<(), OperatorFault> {
     ordered.clear();
-    for row in columns::row_numbers(rows)? {
+    for row in RowNumbers::try_from(rows)? {
         validate(row)?;
         ordered.push(row);
     }
@@ -386,7 +406,7 @@ fn select_keys(
 ) -> Result<(), OperatorFault> {
     target.clear();
     for name in names {
-        target.push(columns::ordinal(shape, name)?);
+        target.push(shape.ordinal(name)?);
     }
     Ok(())
 }
@@ -398,7 +418,7 @@ fn root_groups(
     compare: impl Fn(&RowNumber, &RowNumber) -> Ordering,
 ) -> Result<impl Iterator<Item = &[RowNumber]>, OperatorFault> {
     target.clear();
-    target.extend(columns::row_numbers(rows)?);
+    target.extend(RowNumbers::try_from(rows)?);
     target.sort_unstable_by(&compare);
     Ok(target.chunk_by(move |left, right| compare(left, right).is_eq()))
 }
@@ -441,14 +461,11 @@ where
     C: ColumnReadServicePort,
 {
     let edge_part = |row| edge_keys.iter().map(move |cursor| cursor.at(row));
-    let source = edges.open_column(opened, columns::ordinal(edge_shape, &arguments.source)?);
-    let target = edges.open_column(
-        opened,
-        columns::ordinal(edge_shape, &arguments.destination)?,
-    );
-    let before = edges.open_column(opened, columns::ordinal(edge_shape, &arguments.before)?);
-    let after = edges.open_column(opened, columns::ordinal(edge_shape, &arguments.after)?);
-    let rank = edges.open_column(opened, columns::ordinal(edge_shape, &arguments.order)?);
+    let source = edges.open_column(opened, edge_shape.ordinal(&arguments.source)?);
+    let target = edges.open_column(opened, edge_shape.ordinal(&arguments.destination)?);
+    let before = edges.open_column(opened, edge_shape.ordinal(&arguments.before)?);
+    let after = edges.open_column(opened, edge_shape.ordinal(&arguments.after)?);
+    let rank = edges.open_column(opened, edge_shape.ordinal(&arguments.order)?);
     order_edges(
         ordered,
         edges.rows(),
@@ -507,8 +524,8 @@ where
                 let Some(lattice) = read_lattice(
                     &mut scratch.lattice,
                     order,
-                    columns::ordinal(lattice_shape, &arguments.lower)?,
-                    columns::ordinal(lattice_shape, &arguments.upper)?,
+                    lattice_shape.ordinal(&arguments.lower)?,
+                    lattice_shape.ordinal(&arguments.upper)?,
                 )?
                 else {
                     return empty_lattice(roots.rows(), edges.rows());
@@ -526,8 +543,8 @@ where
                 let (root_keys, edge_keys) = (root_fields.as_ref(), edge_fields.as_ref());
                 let root_part = |row| root_keys.iter().map(move |cursor| cursor.at(row));
                 let edge_part = |row| edge_keys.iter().map(move |cursor| cursor.at(row));
-                let root_column = columns::ordinal(root_shape, &arguments.root)?;
-                let state_column = columns::ordinal(root_shape, &arguments.state)?;
+                let root_column = root_shape.ordinal(&arguments.root)?;
+                let state_column = root_shape.ordinal(&arguments.state)?;
                 let [entity, initial] =
                     [root_column, state_column].map(|col| roots.open_column(&mut root_opened, col));
                 let output_kinds = [root_column, state_column].map(|column| roots.kind(column));

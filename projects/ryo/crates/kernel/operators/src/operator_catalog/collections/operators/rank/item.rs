@@ -6,8 +6,9 @@ use crate::kernels::concepts::rank_kernel::interface::RankKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::RankArguments;
@@ -16,7 +17,7 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, CellWord};
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 /// The input steps read by this call, in written order.
@@ -26,12 +27,12 @@ fn inputs(arguments: &RankArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &RankArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let source = columns::first(shapes)?;
-    let _column = columns::named(source, &arguments.column)?;
-    Ok(columns::append(
-        source,
-        [columns::field(&arguments.output, CellKind::Number)],
-    ))
+    let source = <&Shape>::try_from(InputShapes(shapes))?;
+    let _column = source.named(&arguments.column)?;
+    Ok(source.with_columns([ShapeColumn {
+        name: arguments.output.clone(),
+        kind: CellKind::Number,
+    }]))
 }
 
 impl<'scan, Session> RankKernelServicePort for Session
@@ -57,10 +58,10 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let output_columns = input.all_columns()?;
-                let id = columns::ordinal(shape, &arguments.column)?;
+                let id = shape.ordinal(&arguments.column)?;
                 let column = input.column(id);
                 let kind = input.kind(id);
-                for at in columns::row_numbers(input.rows())? {
+                for at in RowNumbers::try_from(input.rows())? {
                     let ranks = ranks.as_ref().map_err(Clone::clone)?;
                     let cell = column.at(at);
                     if u64::from(cell) == u64::MAX {

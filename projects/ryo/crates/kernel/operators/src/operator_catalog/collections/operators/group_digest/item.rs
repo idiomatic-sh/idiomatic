@@ -4,8 +4,9 @@ use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelS
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupDigestArguments;
@@ -18,7 +19,7 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, CellWord};
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use std::hash::Hasher as _;
 
@@ -29,12 +30,18 @@ fn inputs(arguments: &GroupDigestArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupDigestArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let source = columns::first(shapes)?;
-    let mut output = columns::pick(source, &arguments.keys)?;
-    let _distinct_column = columns::named(source, &arguments.distinct)?;
+    let source = <&Shape>::try_from(InputShapes(shapes))?;
+    let mut output = source.pick(&arguments.keys)?;
+    let _distinct_column = source.named(&arguments.distinct)?;
     output.extend([
-        columns::field(&arguments.digest, CellKind::Number),
-        columns::field(&arguments.count, CellKind::Number),
+        ShapeColumn {
+            name: arguments.digest.clone(),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: arguments.count.clone(),
+            kind: CellKind::Number,
+        },
     ]);
     Ok(output.into())
 }
@@ -65,13 +72,13 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let columns = columns::ordinals(shape, &arguments.keys)?;
+                let columns = shape.ordinals(&arguments.keys)?;
                 let keys = source.cursors(&columns);
-                let at = columns::ordinal(shape, &arguments.distinct)?;
+                let at = shape.ordinal(&arguments.distinct)?;
                 let distinct = source.column(at);
                 let kind = source.kind(at);
                 let mut groups = Groups::<FxHashSet<ValueDigest>>::default();
-                for index in columns::row_numbers(source.rows())? {
+                for index in RowNumbers::try_from(source.rows())? {
                     let word = distinct.at(index);
                     let value = u64::from(word);
                     let mut hash = FxHasher::default();
