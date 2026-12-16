@@ -1,5 +1,6 @@
 //! Frame loans and views observe the same file slots and request seeds.
 use super::interface::FrameOwnerServicePort as _;
+use super::types::FrameLoan;
 use crate::builder;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
@@ -17,12 +18,17 @@ fn views_follow_file_shadowing_and_request_cleanup_through_loans() {
     let seed = TestTable::from_rows(&test_dispatch::numeric_shape(1), &[&[41], &[23]]);
     let driver = builder::evaluator(Off);
     frame.seed(node, seed);
-    let loan = frame.lend();
-    worker_tests::publisher(&driver, loan.0).install(
+    let mut loan = frame.lend();
+    let nested = FrameLoan::from(&mut loan);
+    worker_tests::publisher(&driver, nested.0).install(
         node,
         Publication(NodeTable::Empty),
         StepScope::PerFile,
     );
+    assert!(matches!(
+        NodeTable::from((&*loan.0, node)),
+        NodeTable::Empty
+    ));
     assert!(matches!(
         NodeTable::from((frame.view().0, node)),
         NodeTable::Empty

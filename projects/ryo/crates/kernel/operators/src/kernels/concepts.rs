@@ -32,7 +32,7 @@ pub(crate) mod follow_kernel;
 pub mod graph_index_binding;
 pub(crate) mod graph_output;
 pub mod graph_read_binding;
-pub(crate) mod graph_traversal;
+pub mod graph_traversal;
 pub(crate) mod group_count_kernel;
 pub(crate) mod group_digest_kernel;
 pub(crate) mod group_max_kernel;
@@ -44,7 +44,7 @@ pub(in crate::kernels) mod kernel_dispatch;
 pub(crate) mod kernel_execution;
 pub(in crate::kernels) mod kernel_inputs;
 pub(crate) mod kernel_projection;
-pub(crate) mod keyed;
+pub mod keyed;
 pub(crate) mod order_kernel;
 pub(crate) mod ordered_match_kernel;
 pub mod ordered_sets;
@@ -69,7 +69,7 @@ pub(crate) mod restricted;
 pub mod rows_kernel;
 /// Caller-selected physical scan services.
 pub mod scan_bindings;
-pub(crate) mod seeded_projection;
+pub mod seeded_projection;
 pub(crate) mod select_kernel;
 pub mod select_order;
 /// Select the select uniqueness policy.
@@ -92,7 +92,7 @@ pub(crate) mod subtree_class_kernel;
 pub(crate) mod subtree_signatures;
 pub(crate) mod traversal;
 pub mod traversal_binding;
-pub(crate) mod unary;
+pub mod unary;
 /// Configure the implementation of single-source operations.
 pub mod unary_binding;
 /// Operations on a constructed single-source scan.

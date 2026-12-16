@@ -10,7 +10,7 @@ use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Borrow the active graph and output resources through completion or refusal.
-pub(crate) fn new<'a, I, D, G, C, S>(
+pub fn new<'a, I, D, G, C, S>(
     kit: &'a I,
     driver: &'a D,
     graph: &'a G,

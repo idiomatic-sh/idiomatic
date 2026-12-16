@@ -11,6 +11,7 @@ use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{BoundNode, PreparedProgram};
+use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::steps::schema::NodeAddress;
@@ -166,7 +167,7 @@ impl<'a, K, X, I, Owner: AsRef<Routes<K, X, I>>, D, P, R, Store: Tables + 'a>
         &'a D,
         &'a mut P,
         &'a mut R,
-        FrameLoan<'a, Store>,
+        FrameLoan<&'a mut FileBuffers<Store>>,
         Option<Store::Reader<'a>>,
         KernelRun<'a, Store>,
     )> for KernelPrepareService<&'a Routes<K, X, I>, DispatchFrame<'a, D, Store, P, R>>
@@ -177,7 +178,7 @@ impl<'a, K, X, I, Owner: AsRef<Routes<K, X, I>>, D, P, R, Store: Tables + 'a>
             &'a D,
             &'a mut P,
             &'a mut R,
-            FrameLoan<'a, Store>,
+            FrameLoan<&'a mut FileBuffers<Store>>,
             Option<Store::Reader<'a>>,
             KernelRun<'a, Store>,
         ),

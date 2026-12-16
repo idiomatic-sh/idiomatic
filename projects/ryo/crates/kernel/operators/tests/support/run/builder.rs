@@ -8,7 +8,7 @@ use ops::kernel_prepare::interface::KernelPrepareServicePort;
 use ops::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
-use ops::kernels::concepts::scan_bindings::interface::TraversalPolicies;
+use ops::kernels::concepts::scan_bindings::interface::{ProbePolicies, TraversalPolicies};
 use ops::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use ops::kernels::concepts::selection_access::interface::SelectionAccessServicePort;
 use ops::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
@@ -195,11 +195,14 @@ pub(crate) fn execution_with_scans(
     axis: impl AxisBindingServicePort + Clone + Send + Sync,
     selection: impl SelectionBindingServicePort + Clone + Send + Sync,
 ) -> impl ExecutionPoliciesServicePort {
-    let tables = ops::run::concepts::native_tables::factory::new(kit.clone());
+    let tables = ops::run::concepts::native_tables::factory::new(kit.clone(), writers.clone());
     ops::kernels::concepts::execution_policies::factory::new(
         kit.clone(),
-        evaluator(kit.clone()),
-        ops::run::concepts::inputs::factory::new(kit.clone(), tables.clone()),
+        ops::run::concepts::node_publication::factory::new(
+            kit.clone(),
+            ops::run::concepts::worker_recipe::factory::new(kit.clone(), writers.clone()),
+        ),
+        ops::run::concepts::inputs::factory::new(kit.clone(), tables.clone(), writers.clone()),
         ops::run::concepts::native_keyed::factory::new(kit.clone(), tables),
         ops::kernels::concepts::select_order::factory::new(kit.clone()),
         ops::kernels::concepts::scan_bindings::factory::new(
@@ -225,7 +228,13 @@ pub(crate) fn execution_with_scans(
                 ),
             ),
             selection,
-            ops::kernels::concepts::partition_binding::factory::new(kit),
+            ProbePolicies {
+                keyed: ops::kernels::concepts::keyed::factory::new(kit.clone()),
+                partitions: ops::kernels::concepts::partition_binding::factory::new(
+                    kit,
+                    writers.clone(),
+                ),
+            },
         ),
         writers,
     )
@@ -890,6 +899,7 @@ where
     };
 
     let prefix = move |kit: I| {
+        let writers = ops::run::concepts::writers::factory::new(kit.clone());
         let pass = prefix_match::factory::new(kit.clone(), lookup);
         let walk = prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
         let patterns = prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
@@ -898,8 +908,10 @@ where
             pass.clone(),
             patterns.clone(),
             ops::run::concepts::row_groups::factory::new(kit.clone(), ProjectWriter::default()),
+            writers.clone(),
         );
-        let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables.clone());
+        let unions =
+            prefix_union::factory::new(kit.clone(), patterns.clone(), tables.clone(), writers);
         let scan = prefix_eval::factory::new(kit.clone(), pass, patterns.clone(), unions.clone());
         ops::prefix::factory::new(kit, scan, patterns, tables, unions)
     };
@@ -956,7 +968,10 @@ pub(crate) fn evaluator(
 ) -> impl NodePublicationServicePort + Clone + Send + Sync {
     ops::run::concepts::node_publication::factory::new(
         kit.clone(),
-        ops::run::concepts::worker_recipe::factory::new(kit),
+        ops::run::concepts::worker_recipe::factory::new(
+            kit.clone(),
+            ops::run::concepts::writers::factory::new(kit),
+        ),
     )
 }
 

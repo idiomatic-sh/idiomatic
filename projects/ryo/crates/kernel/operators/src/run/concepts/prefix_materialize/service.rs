@@ -31,9 +31,8 @@ use crate::run::concepts::prefix_pattern_eval::interface::{
 use crate::run::concepts::prefix_pattern_eval::types::{AnchorBudget, PatternState};
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::AggregateCount;
-use crate::run::concepts::writer_store::interface::{
-    WriterSessionServicePort as _, WriterStoreServicePort,
-};
+use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
+use crate::run::types::FileBuffers;
 use crate::run::types::{
     NativeExtent, NodeTable, PrefixPassInput, SourceSpelling, TextCarriage, WriterSlot,
 };
@@ -78,7 +77,9 @@ fn direct_write_spec<'a>(
 
 /// Projects resolved matches into worker tables.
 #[derive(Clone)]
-pub(super) struct PrefixMaterializeService<I, M, P, G> {
+pub(super) struct PrefixMaterializeService<I, M, P, G, Y> {
+    /// Output preparation selected for each file.
+    writers: Y,
     /// Worker recorder.
     instruments: I,
     /// Syntax operations for this worker.
@@ -88,13 +89,14 @@ pub(super) struct PrefixMaterializeService<I, M, P, G> {
     /// Grouping for distinct projections.
     groups: G,
 }
-impl<I, M, P, G> PrefixMaterializeService<I, M, P, G>
+impl<I, M, P, G, Y: WritersServicePort> PrefixMaterializeService<I, M, P, G, Y>
 where
     I: Instruments,
 {
     /// Install the recorder and collaborators before any file is scanned.
-    pub(super) const fn new(instruments: I, pass: M, patterns: P, groups: G) -> Self {
+    pub(super) const fn new(instruments: I, pass: M, patterns: P, groups: G, writers: Y) -> Self {
         Self {
+            writers,
             instruments,
             pass,
             patterns,
@@ -108,7 +110,8 @@ impl<
     M: PrefixMatchServicePort,
     P: PrefixPatternEvalServicePort,
     G: RowGroupsServicePort + ProjectionBinding,
-> PrefixMaterializeServicePort for PrefixMaterializeService<I, M, P, G>
+    Y: WritersServicePort,
+> PrefixMaterializeServicePort for PrefixMaterializeService<I, M, P, G, Y>
 {
     type Kit = I;
     fn observer(&self) -> &I {
@@ -123,9 +126,12 @@ impl<
 }
 
 impl<'a, I: Instruments, A: PrefixMaterializeServicePort<Kit = I>, S: Tables, R>
-    From<(&'a A, FrameLoan<'a, S>, &'a mut R)> for PrefixWriterService<'a, I, A, S, R>
+    From<(&'a A, FrameLoan<&'a mut FileBuffers<S>>, &'a mut R)>
+    for PrefixWriterService<'a, I, A, S, R>
 {
-    fn from((owner, frame, resources): (&'a A, FrameLoan<'a, S>, &'a mut R)) -> Self {
+    fn from(
+        (owner, frame, resources): (&'a A, FrameLoan<&'a mut FileBuffers<S>>, &'a mut R),
+    ) -> Self {
         Self::new(owner.observer(), owner, frame, resources)
     }
 }
@@ -137,7 +143,7 @@ pub(super) struct PrefixWriterService<'a, I, A, S: Tables, R> {
     /// Projection, grouping and pattern policies chosen together by the worker.
     owner: &'a A,
     /// Store and scratch borrowed from the running worker.
-    frame: FrameLoan<'a, S>,
+    frame: FrameLoan<&'a mut FileBuffers<S>>,
     /// Open file and its dictionary.
     resources: &'a mut R,
 }
@@ -146,7 +152,7 @@ impl<'a, I: Instruments, A, S: Tables, R> PrefixWriterService<'a, I, A, S, R> {
     pub(super) const fn new(
         instruments: &'a I,
         owner: &'a A,
-        frame: FrameLoan<'a, S>,
+        frame: FrameLoan<&'a mut FileBuffers<S>>,
         resources: &'a mut R,
     ) -> Self {
         Self {
@@ -157,14 +163,16 @@ impl<'a, I: Instruments, A, S: Tables, R> PrefixWriterService<'a, I, A, S, R> {
         }
     }
 }
-impl<I: Instruments, M, P, G> ObservationServicePort for PrefixMaterializeService<I, M, P, G> {
+impl<I: Instruments, M, P, G, Y: WritersServicePort> ObservationServicePort
+    for PrefixMaterializeService<I, M, P, G, Y>
+{
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
 }
-impl<I, M, P, G: RowGroupsServicePort> GroupWorkerServicePort
-    for PrefixMaterializeService<I, M, P, G>
+impl<I, M, P, G: RowGroupsServicePort, Y: WritersServicePort> GroupWorkerServicePort
+    for PrefixMaterializeService<I, M, P, G, Y>
 {
     type Groups = G;
     fn row_groups(&self) -> &G {
@@ -178,8 +186,9 @@ impl<
     G: RowGroupsServicePort + ProjectionBinding,
     S: Tables,
     R: FileResourcesServicePort,
+    Y: WritersServicePort,
 > PrefixWriterServicePort<S>
-    for PrefixWriterService<'_, I, PrefixMaterializeService<I, M, P, G>, S, R>
+    for PrefixWriterService<'_, I, PrefixMaterializeService<I, M, P, G, Y>, S, R>
 {
     /// Check base text even if the output omits the token.
     fn validate_hit(
@@ -270,9 +279,8 @@ impl<
             .collect::<Result<_, _>>()
             .map_err(|_ovf| OperatorFault::ShapeMismatch)?;
         let frame = &mut *self.frame.0;
-        let mut dedup_out =
-            <S as WriterStoreServicePort>::Session::from((&mut frame.store, &mut frame.scratch))
-                .temporary_writer(WriterSlot::Output(spec.node), spec.shape, room)?;
+        let mut dedup_out = Y::Session::from((&self.owner.writers, FrameLoan(&mut *frame)))
+            .temporary_writer(WriterSlot::Output(spec.node), spec.shape, room)?;
         let dedup_res = {
             let state = &mut frame.scratch;
             let reader = frame.store.read(&raw_table);
@@ -322,11 +330,9 @@ impl<
                 } else {
                     WriterSlot::Output(spec.node)
                 };
-                let mut out = <S as WriterStoreServicePort>::Session::from((
-                    &mut self.frame.0.store,
-                    &mut self.frame.0.scratch,
-                ))
-                .temporary_writer(slot, spec.shape, row_count.into())?;
+                let mut out =
+                    Y::Session::from((&self.owner.writers, FrameLoan::from(&mut self.frame)))
+                        .temporary_writer(slot, spec.shape, row_count.into())?;
                 let mut fields: Vec<_> =
                     std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
                         .take(spec.output.len())
@@ -465,7 +471,9 @@ impl<
         }
     }
 }
-impl<I, M: PrefixMatchServicePort, P, G> PrefixMaterializeService<I, M, P, G> {
+impl<I, M: PrefixMatchServicePort, P, G, Y: WritersServicePort>
+    PrefixMaterializeService<I, M, P, G, Y>
+{
     /// Count visible children satisfying the selected register guard.
     fn child_count_word(
         &self,

@@ -4,7 +4,7 @@ use instrumentation::{Instruments, Off};
 use ordered_study::Study;
 use ryo_operators::operator_catalog::collections::operators::project::types::ProjectWriter;
 use ryo_operators::operator_catalog::concepts::operator_bindings;
-use ryo_operators::run::concepts::{row_groups, writers};
+use ryo_operators::run::concepts::{native_tables, row_groups, writers};
 use ryo_operators::scalar_selection;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
@@ -116,7 +116,7 @@ fn stop_replay<const POLICY: bool>(suite: &mut Suite, run_dir: &Path) -> Result<
 fn bucket_replay(suite: &mut Suite, manifest: &Path) -> Result<(), ReplayError> {
     suite.run_with::<KindBucketReplay, _>(manifest, |kit| {
         let frame = ryo_operators::frame_owner::factory::new(Store::default(), kit.clone());
-        let tables = ryo_operators::run::concepts::native_tables::factory::new(Off);
+        let tables = native_tables::factory::new(Off, writers::factory::new(Off));
         let words = fixtures::bind_words(kit);
         fixtures::bind_scan(builder::empty_tree(), words, (tables, frame))
     })?;

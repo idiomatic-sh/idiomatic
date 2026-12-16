@@ -12,9 +12,8 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::TreeForm;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort;
-use crate::run::concepts::writer_store::interface::{
-    WriterSessionServicePort as _, WriterStoreServicePort,
-};
+use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
+use crate::run::types::FileBuffers;
 use crate::run::types::{NativeExtent, TextCarriage, TraversalFieldWords};
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
@@ -77,9 +76,11 @@ fn cut_positions(slice: &[Position], extent: NativeExtent, limit: Position) -> &
 
 /// Read and measure the worker’s native relation projections.
 #[derive(Clone)]
-pub(super) struct NativeTablesService<I, Buffers = (), Inputs = (), Resources = ()> {
+pub(super) struct NativeTablesService<I, Y, Buffers = (), Inputs = (), Resources = ()> {
     /// Observer shared with the execution that opened this service.
     instruments: I,
+    /// Policy for prepared outputs on this worker.
+    writers: Y,
     /// Exclusive store and file state for an active projection.
     buffers: Buffers,
     /// Bound tree and native input columns.
@@ -87,24 +88,30 @@ pub(super) struct NativeTablesService<I, Buffers = (), Inputs = (), Resources = 
     /// The file dictionary and contents.
     resources: Resources,
 }
-impl<I: Instruments> NativeTablesService<I> {
+impl<I, Y> AsRef<Y> for NativeTablesService<I, Y> {
+    fn as_ref(&self) -> &Y {
+        &self.writers
+    }
+}
+impl<I: Instruments, Y: WritersServicePort> NativeTablesService<I, Y> {
     /// Report projection results to the current execution.
-    pub(super) fn new(instruments: I) -> Self {
+    pub(super) fn new(instruments: I, writers: Y) -> Self {
         Self {
             instruments,
+            writers,
             buffers: (),
             inputs: (),
             resources: (),
         }
     }
 }
-impl<I: Instruments> NativeTablesServicePort for NativeTablesService<I> {
+impl<I: Instruments, Y: WritersServicePort> NativeTablesServicePort for NativeTablesService<I, Y> {
     type Kit = I;
     fn observer(&self) -> &I {
         &self.instruments
     }
     type Rows<'a, S, P, R>
-        = NativeTablesService<&'a I, FrameLoan<'a, S>, &'a P, &'a mut R>
+        = NativeTablesService<&'a I, &'a Y, FrameLoan<&'a mut FileBuffers<S>>, &'a P, &'a mut R>
     where
         Self: 'a,
         S: Tables + 'a,
@@ -112,23 +119,29 @@ impl<I: Instruments> NativeTablesServicePort for NativeTablesService<I> {
         R: FileResourcesServicePort + 'a;
 }
 
-impl<'a, W: NativeTablesServicePort, S: Tables, P, R>
-    From<(&'a W, FrameLoan<'a, S>, &'a P, &'a mut R)>
-    for NativeTablesService<&'a W::Kit, FrameLoan<'a, S>, &'a P, &'a mut R>
+impl<'a, Y: WritersServicePort, W: NativeTablesServicePort + AsRef<Y>, S: Tables, P, R>
+    From<(&'a W, FrameLoan<&'a mut FileBuffers<S>>, &'a P, &'a mut R)>
+    for NativeTablesService<&'a W::Kit, &'a Y, FrameLoan<&'a mut FileBuffers<S>>, &'a P, &'a mut R>
 {
     fn from(
-        (worker, buffers, inputs, resources): (&'a W, FrameLoan<'a, S>, &'a P, &'a mut R),
+        (worker, buffers, inputs, resources): (
+            &'a W,
+            FrameLoan<&'a mut FileBuffers<S>>,
+            &'a P,
+            &'a mut R,
+        ),
     ) -> Self {
         Self {
             instruments: worker.observer(),
+            writers: worker.as_ref(),
             buffers,
             inputs,
             resources,
         }
     }
 }
-impl<'a, I, S, P, R> NativeRowsServicePort
-    for NativeTablesService<&'a I, FrameLoan<'a, S>, &'a P, &'a mut R>
+impl<'a, I, Y: WritersServicePort, S, P, R> NativeRowsServicePort
+    for NativeTablesService<&'a I, &'a Y, FrameLoan<&'a mut FileBuffers<S>>, &'a P, &'a mut R>
 where
     I: Instruments,
     S: Tables,
@@ -254,7 +267,8 @@ where
         )
     }
 }
-impl<'a, I: Instruments, S, P, R> NativeTablesService<&'a I, FrameLoan<'a, S>, &'a P, &'a mut R>
+impl<'a, I: Instruments, Y: WritersServicePort, S, P, R>
+    NativeTablesService<&'a I, &'a Y, FrameLoan<&'a mut FileBuffers<S>>, &'a P, &'a mut R>
 where
     S: Tables,
     P: PlanInputsServicePort<S>,
@@ -355,11 +369,8 @@ where
         } = projection;
         let NativeWidth(width) = NativeWidth::try_from(projection)?;
         let tree = self.inputs.tree();
-        let mut out = <S as WriterStoreServicePort>::Session::from((
-            &mut self.buffers.0.store,
-            &mut self.buffers.0.scratch,
-        ))
-        .temporary_writer(writer, shape, positions.len().into())?;
+        let mut out = Y::Session::from((self.writers, FrameLoan::from(&mut self.buffers)))
+            .temporary_writer(writer, shape, positions.len().into())?;
         let mut fields = std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
             .take(width)
             .collect::<Vec<_>>();

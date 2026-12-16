@@ -9,13 +9,17 @@ use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::execution_policies::service_test::{Loans, TracePolicy};
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
+use crate::kernels::concepts::keyed::interface::{KeyedProbeServicePort, KeyedServicePort};
+use crate::kernels::concepts::keyed::schema::{
+    PairEquijoinColumns, PairTarget, ProbeEligibility, ProbePlan, ProbeTarget,
+};
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
 use crate::kernels::concepts::partition_binding::schema::SlotAvailability;
 use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort as _;
-use crate::kernels::concepts::scan_bindings::interface::TraversalPolicies;
+use crate::kernels::concepts::scan_bindings::interface::{ProbePolicies, TraversalPolicies};
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort as _;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
@@ -40,35 +44,42 @@ use crate::operator_catalog::concepts::output_binding::factory as outputs;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
+use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
-use crate::run::concepts::writer_store::interface::{
-    WriterSessionServicePort as _, WriterStoreServicePort,
-};
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test as worker_tests;
 use crate::run::service_test::{Calls, ScanRecorder};
+use crate::run::types::FileBuffers;
+use crate::run::types::RunPhase;
 use crate::run::types::TestFrame;
 use crate::run::types::{NodeTable, Publication, WriterSlot};
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::test_tables::{Store, TestTable, TestWriter};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{builder, test_kernels, test_operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::RowCount;
 use ryo_table::table::types::{CellKind, KeyReach, RowHit};
 use ryo_table::table_write::interface::TableWriteServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 use std::fmt::{Debug, Formatter, Result as FormatResult};
 use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+const ELIGIBILITY: &str =
+    "ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility";
 const SLOT: &str = "ryo_operators::kernels::concepts::partition_binding::service::slots";
 const BIND: &str = "ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets";
 const AXIS: &str = "ryo_operators::kernels::concepts::axis::service::run_filled";
@@ -87,6 +98,7 @@ fn selected_bindings_are_retained_across_operations() {
     let selection = selected.selection();
     let ordered = selected.ordered();
     let worklist = selected.worklist();
+    let keyed = selected.keyed();
     let partitions = selected.partitions();
     check_operations(selected);
     assert!(ptr::eq(selected, policies.scans()));
@@ -95,6 +107,7 @@ fn selected_bindings_are_retained_across_operations() {
     assert!(ptr::eq(paired, selected.paired_columns()));
     assert!(ptr::eq(sets, selected.sets()));
     assert!(ptr::eq(selection, selected.selection()));
+    assert!(ptr::eq(keyed, selected.keyed()));
     assert!(ptr::eq(partitions, selected.partitions()));
     assert!(ptr::eq(ordered, selected.ordered()));
     assert!(ptr::eq(worklist, selected.worklist()));
@@ -103,7 +116,7 @@ fn selected_bindings_are_retained_across_operations() {
 #[test]
 fn scans_reach_the_independently_selected_policies() {
     let (single, unary_calls) = grouping::traced(Projection::All);
-    let [paired, axis, sets, selection, partitions, worklist] =
+    let [paired, axis, sets, selection, partitions, worklist, keyed] =
         std::array::from_fn(|_| Recorder::default());
     let set_observer = ScanRecorder {
         scope: "sets",
@@ -173,10 +186,23 @@ fn scans_reach_the_independently_selected_policies() {
             crate::operator_catalog::concepts::candidate_cursor::factory::new(Off),
             crate::kernels::concepts::flat_eval::factory::new(Off),
         ),
-        crate::kernels::concepts::partition_binding::factory::new(ScanRecorder {
-            scope: "partitions",
-            events: partitions.clone(),
-        }),
+        ProbePolicies {
+            keyed: TracePolicy {
+                inner: crate::kernels::concepts::keyed::factory::new(ScanRecorder {
+                    scope: "keyed",
+                    events: keyed.clone(),
+                }),
+                calls: Arc::default(),
+                limit: 1,
+            },
+            partitions: crate::kernels::concepts::partition_binding::factory::new(
+                ScanRecorder {
+                    scope: "partitions",
+                    events: partitions.clone(),
+                },
+                crate::run::concepts::writers::factory::new(Off),
+            ),
+        },
     ));
     assert_eq!(unary_calls.first_output_fields.load(Ordering::Relaxed), 2);
     assert_eq!(
@@ -186,6 +212,7 @@ fn scans_reach_the_independently_selected_policies() {
             1
         )
     );
+    assert_eq!(keyed, Calls(ELIGIBILITY, 1));
     assert_eq!(axis, Calls(AXIS, 1));
     assert_eq!(selection, Calls(SELECT, 1));
     assert_eq!(paired, Calls(MATCH, 1));
@@ -321,6 +348,7 @@ fn check(
         Worklist: Debug + PartialEq<Loans>,
         Ordered: Debug + PartialEq<Loans>,
         Selection: ObservationServicePort<Kit = Recorder>,
+        Keyed: KeyedServicePort<Kit = ScanRecorder> + Debug + PartialEq<Loans>,
         Partitions: PartitionBindingServicePort<Kit = ScanRecorder>,
     >,
 ) {
@@ -341,7 +369,17 @@ fn check(
     assert_eq!(service.selection().operation_observer(), &Calls(SELECT, 0));
     assert_eq!(service.paired_columns(), &Loans(0));
     assert_eq!(service.sets(), &Loans(0));
+    assert_eq!(
+        service.keyed().observer(),
+        &ScopedCalls("keyed", Calls(ELIGIBILITY, 0))
+    );
+    assert_eq!(service.keyed(), &Loans(0));
     check_operations(service);
+    assert_eq!(service.keyed(), &Loans(1));
+    assert_eq!(
+        service.keyed().observer(),
+        &ScopedCalls("keyed", Calls(ELIGIBILITY, 1))
+    );
     assert_eq!(service.paired_columns(), &Loans(1));
     assert_eq!(service.sets(), &Loans(2));
     assert_eq!(service.ordered(), &Loans(0));
@@ -376,7 +414,10 @@ fn run_traversal(
         2,
         crate::run::concepts::native_keyed::factory::new(
             Off,
-            crate::run::concepts::native_tables::factory::new(Off),
+            crate::run::concepts::native_tables::factory::new(
+                Off,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
         ),
         service,
         crate::run::concepts::writers::factory::new(Off),
@@ -458,6 +499,21 @@ where
         output: NodeTable::Absent,
     };
     assert_eq!(
+        <S::Keyed as KeyedServicePort>::Probe::from((
+            service.keyed(),
+            &*frame.buffers,
+            service.partitions(),
+        ))
+        .pair_probe_eligibility(
+            frame.program,
+            &RunPhase::File(0.into()),
+            frame.node,
+            0.into(),
+            1.into()
+        ),
+        Ok(ProbeEligibility::Skip)
+    );
+    assert_eq!(
         <S::Partitions as PartitionBindingServicePort>::Probe::from((
             service.partitions(),
             &*frame.buffers
@@ -475,11 +531,11 @@ where
     );
     assert!(matches!(frame.output, NodeTable::Absent));
     let node = &frame.program.as_ref()[frame.node];
-    let _slot = <Store as WriterStoreServicePort>::Session::from((
-        &mut frame.buffers.store,
-        &mut frame.buffers.scratch,
-    ))
-    .ensure_output_slot(WriterSlot::Output(frame.node), &node.shape);
+    let _slot = crate::run::concepts::writers::service_test::prepare(
+        frame.buffers,
+        WriterSlot::Output(frame.node),
+        &node.shape,
+    );
     assert_eq!(
         <S::Sets as OrderedSetsBindingServicePort>::Session::from((
             service.sets().set_policy(),
@@ -537,5 +593,78 @@ impl<'a> OrderedDfsKernelSessionServicePort<'a> for RejectOrdered<'a> {
     ) -> Result<(), OperatorFault> {
         assert!(self.0.calls.fetch_add(1, Ordering::Relaxed) < self.0.limit);
         Err(OperatorFault::WrongBinding)
+    }
+}
+
+/// Count actual loans while preserving the worker's selected probe implementation.
+pub(crate) struct TracedProbe<P>(P);
+
+impl<W: KeyedServicePort> KeyedServicePort for TracePolicy<W> {
+    type Kit = W::Kit;
+
+    fn observer(&self) -> &Self::Kit {
+        self.inner.observer()
+    }
+
+    type Probe<'a, S, B>
+        = TracedProbe<W::Probe<'a, S, B>>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        B: PartitionBindingServicePort + 'a;
+}
+
+impl<'a, W: KeyedServicePort, S: Tables, B: PartitionBindingServicePort>
+    From<(&'a TracePolicy<W>, &'a FileBuffers<S>, &'a B)> for TracedProbe<W::Probe<'a, S, B>>
+{
+    fn from(
+        (worker, buffers, partitions): (&'a TracePolicy<W>, &'a FileBuffers<S>, &'a B),
+    ) -> Self {
+        assert!(worker.calls.fetch_add(1, Ordering::Relaxed) < worker.limit);
+        Self(W::Probe::from((&worker.inner, buffers, partitions)))
+    }
+}
+
+impl<S: Tables, P: KeyedProbeServicePort<S>> KeyedProbeServicePort<S> for TracedProbe<P> {
+    fn probe_target<'a>(
+        &self,
+        program: &'a PreparedProgram,
+        phase: &RunPhase<'_>,
+        owner: PlanNodeId,
+        arguments: &AntijoinArguments,
+        left: &S::Table,
+    ) -> Result<ProbePlan<ProbeTarget<'a, S>>, OperatorFault> {
+        self.0.probe_target(program, phase, owner, arguments, left)
+    }
+    fn pair_equijoin_columns(
+        &self,
+        candidates: &Candidates,
+        partner: SourceOrdinal,
+        source_shapes: &[Shape],
+    ) -> ProbePlan<PairEquijoinColumns> {
+        self.0
+            .pair_equijoin_columns(candidates, partner, source_shapes)
+    }
+    fn pair_probe_target<'a>(
+        &self,
+        program: &'a PreparedProgram,
+        phase: &RunPhase<'_>,
+        target_id: PlanNodeId,
+        target_col: ColumnNumber,
+        driver_rows: RowCount,
+    ) -> Result<ProbePlan<PairTarget<'a>>, OperatorFault> {
+        self.0
+            .pair_probe_target(program, phase, target_id, target_col, driver_rows)
+    }
+    fn pair_probe_eligibility(
+        &self,
+        program: &PreparedProgram,
+        phase: &RunPhase<'_>,
+        target_id: PlanNodeId,
+        target_col: ColumnNumber,
+        driver_rows: RowCount,
+    ) -> Result<ProbeEligibility, OperatorFault> {
+        self.0
+            .pair_probe_eligibility(program, phase, target_id, target_col, driver_rows)
     }
 }

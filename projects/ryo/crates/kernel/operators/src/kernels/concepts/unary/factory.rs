@@ -14,7 +14,7 @@ use instrumentation::Instruments;
 use ryo_table::table_read::interface::TableReadServicePort;
 
 /// Keep the caller's recorder and word binding for the lifetime of the opened tables.
-pub(crate) fn new<'a, I, Worker, Source, File, Writer>(
+pub fn new<'a, I, Worker, Source, File, Writer>(
     owner: &'a Worker,
     source: &'a Source,
     file: &'a mut File,

@@ -1,10 +1,11 @@
 //! Observe the supplied frame across file and request boundaries.
 use super::interface::FrameOwnerServicePort;
-use super::types::{FrameLoan, FrameView};
+use super::types::FrameLoan;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::concepts::{node_publication, worker_recipe};
 use crate::run::service_test::{self as worker_tests, Calls, Protected};
+use crate::run::types::FileBuffers;
 use crate::run::types::{ColoringFingerprint, FrameColoring, FrameSlot, Publication, SlotColoring};
 use crate::run::types::{NodeRows, NodeTable, WordBindingSlot};
 use crate::steps::types::PlanNodeId;
@@ -28,13 +29,13 @@ use std::sync::Arc;
 #[derive(Debug)]
 struct ExpectedNode(PlanNodeId, NodeTable<TestTable>);
 
-impl PartialEq<ExpectedNode> for FrameView<'_, Store> {
+impl PartialEq<ExpectedNode> for FrameLoan<&FileBuffers<Store>> {
     fn eq(&self, other: &ExpectedNode) -> bool {
         NodeTable::from((self.0, other.0)) == other.1
     }
 }
 
-impl PartialEq<ExpectedNode> for FrameLoan<'_, Store> {
+impl PartialEq<ExpectedNode> for FrameLoan<&mut FileBuffers<Store>> {
     fn eq(&self, other: &ExpectedNode) -> bool {
         NodeTable::from((&*self.0, other.0)) == other.1
     }
@@ -69,7 +70,7 @@ impl PartialEq<NodeTable<TestTable>> for NodeRows<'_, Store> {
     }
 }
 
-impl PartialEq<Protected> for FrameView<'_, Store> {
+impl PartialEq<Protected> for FrameLoan<&FileBuffers<Store>> {
     fn eq(&self, other: &Protected) -> bool {
         self.0 == *other
     }
@@ -93,9 +94,12 @@ fn check(service: &mut impl FrameOwnerServicePort<Store = Store, Kit = Recorder>
     assert_eq!(service.rows(node), seeded.1);
     assert_eq!(service.table(node), seeded.1);
     // An empty file result is still live until the owner explicitly drops it.
-    let publish = node_publication::factory::new(Off, worker_recipe::factory::new(Off));
+    let publish = node_publication::factory::new(
+        Off,
+        worker_recipe::factory::new(Off, crate::run::concepts::writers::factory::new(Off)),
+    );
     let forgotten = NodeTable::Absent;
-    let install = |destination, loan: FrameLoan<'_, Store>| {
+    let install = |destination, loan: FrameLoan<&mut FileBuffers<Store>>| {
         worker_tests::publisher(&publish, loan.0).install(
             destination,
             Publication(NodeTable::Empty),

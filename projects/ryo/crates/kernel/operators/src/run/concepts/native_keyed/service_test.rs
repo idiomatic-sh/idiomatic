@@ -67,7 +67,10 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
         &super::factory::new(
             kit.clone(),
             // Isolate the keyed operation from its nested materializer in this snapshot.
-            crate::run::concepts::native_tables::factory::new(Off),
+            crate::run::concepts::native_tables::factory::new(
+                Off,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
         ),
         &kit,
     );

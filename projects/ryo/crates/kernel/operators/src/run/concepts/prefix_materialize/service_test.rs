@@ -59,7 +59,7 @@ where
     W: PrefixMaterializeServicePort,
     R: FileResourcesServicePort,
 {
-    W::Writer::from((owner, FrameLoan(frame), resources))
+    W::Writer::from((owner, FrameLoan(&mut *frame), resources))
 }
 
 #[test]
@@ -157,6 +157,7 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
         pass,
         patterns.clone(),
         crate::run::concepts::row_groups::factory::new(kit.clone(), ProjectWriter::default()),
+        crate::run::concepts::writers::factory::new(kit.clone()),
     );
     let columns = HitColumns {
         tree: work.input.tree(),
@@ -198,7 +199,13 @@ fn scoped_projection_uses_the_active_dictionary_and_releases_duplicate_rows() {
     let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
     let (groups, calls) = grouping::traced(Projection::All);
     let kit = Recorder::default();
-    check(&super::factory::new(kit.clone(), pass, patterns, groups));
+    check(&super::factory::new(
+        kit.clone(),
+        pass,
+        patterns,
+        groups,
+        crate::run::concepts::writers::factory::new(kit.clone()),
+    ));
     let snapshot = kit.snapshot().expect("prefix projection closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::collections::operators::project::item::project"];
     assert_eq!(point.calls, 2);
@@ -373,7 +380,13 @@ fn bound_prefix_writer_retains_the_observer_and_distinct_policy() {
             bytes: Vec::new(),
         };
         let (groups, calls) = grouping::traced(choice);
-        let worker = super::factory::new(kit.clone(), pass.clone(), patterns.clone(), groups);
+        let worker = super::factory::new(
+            kit.clone(),
+            pass.clone(),
+            patterns.clone(),
+            groups,
+            crate::run::concepts::writers::factory::new(kit.clone()),
+        );
         let point =
             "ryo_operators::operator_catalog::collections::operators::project::item::project";
         assert_eq!(&kit, &Calls(point, 0));
@@ -468,7 +481,13 @@ fn refusing_projection_releases_the_source_and_unpublished_destination() {
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
     let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
     let (groups, calls) = grouping::traced(Projection::Refuse);
-    let worker = super::factory::new(Off, pass, patterns, groups);
+    let worker = super::factory::new(
+        Off,
+        pass,
+        patterns,
+        groups,
+        crate::run::concepts::writers::factory::new(Off),
+    );
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let mut file = Context {
         dictionaries: ryo_symbols::factory::new(Off),

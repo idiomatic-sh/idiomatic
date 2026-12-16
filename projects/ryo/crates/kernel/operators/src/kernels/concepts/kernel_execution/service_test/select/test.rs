@@ -40,12 +40,12 @@ fn check<'scope, 'r>(
     let owner = frame.node;
     frame.node = u32::MAX.into();
     assert_eq!(
-        service.step_select(node, step.as_ref(), args, &mut super::super::pending()),
+        service.step_select(node, step, args, &mut super::super::pending()),
         Err(OperatorFault::NotRun)
     );
     super::super::prepare_output(service, owner);
     assert_eq!(
-        service.step_select(node, step.as_ref(), args, &mut super::super::pending()),
+        service.step_select(node, step, args, &mut super::super::pending()),
         Ok(KernelProgress::Done)
     );
     let NodeTable::Materialized(TableHandle::Owned(rows)) = &service.frame().output else {

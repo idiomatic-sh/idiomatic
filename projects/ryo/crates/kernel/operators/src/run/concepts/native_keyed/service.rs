@@ -426,7 +426,7 @@ where
         };
         let BucketedTable { table, column } = match T::Rows::from((
             self.policy.tables,
-            FrameLoan(run.buffers),
+            FrameLoan(&mut *run.buffers),
             &*run.inputs,
             &mut *run.resources,
         ))
@@ -575,7 +575,7 @@ where
         }
         let result = T::Rows::from((
             self.policy.tables,
-            FrameLoan(run.buffers),
+            FrameLoan(&mut *run.buffers),
             &*run.inputs,
             &mut *run.resources,
         ))

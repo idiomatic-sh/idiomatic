@@ -58,11 +58,20 @@ pub(super) struct FactLoan<'a, S: Tables, P, R> {
 }
 
 impl<'a, I, S: Tables, P, R, F: FactSelectionServicePort<Kit = I>>
-    From<(&'a F, FrameLoan<'a, S>, &'a mut P, &'a mut R)>
-    for FactSelectionService<&'a I, FactLoan<'a, S, P, R>>
+    From<(
+        &'a F,
+        FrameLoan<&'a mut FileBuffers<S>>,
+        &'a mut P,
+        &'a mut R,
+    )> for FactSelectionService<&'a I, FactLoan<'a, S, P, R>>
 {
     fn from(
-        (owner, frame, inputs, resources): (&'a F, FrameLoan<'a, S>, &'a mut P, &'a mut R),
+        (owner, frame, inputs, resources): (
+            &'a F,
+            FrameLoan<&'a mut FileBuffers<S>>,
+            &'a mut P,
+            &'a mut R,
+        ),
     ) -> Self {
         Self {
             instruments: owner.observer(),

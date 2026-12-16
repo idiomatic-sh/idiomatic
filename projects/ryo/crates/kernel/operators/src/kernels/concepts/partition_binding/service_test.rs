@@ -46,10 +46,13 @@ use std::sync::Arc;
 #[test]
 fn slot_availability_and_partition_entry_respect_memo_state() {
     let events = Recorder::default();
-    check(&super::factory::new(ScanRecorder {
-        scope: "partition slots",
-        events: events.clone(),
-    }));
+    check(&super::factory::new(
+        ScanRecorder {
+            scope: "partition slots",
+            events: events.clone(),
+        },
+        crate::run::concepts::writers::factory::new(Off),
+    ));
     assert_eq!(
         events,
         Calls(
@@ -226,7 +229,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
         entry,
     );
     assert!(previous.is_none());
-    let binding = super::factory::new(Off);
+    let binding = super::factory::new(Off, crate::run::concepts::writers::factory::new(Off));
     check_lookup(&binding, &plan, join_id, filtered_id);
     check_shared_slot(&binding, &plan, join_id, filtered_id);
 }
@@ -317,7 +320,10 @@ where
 #[test]
 fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing() {
     let kit = Recorder::default();
-    check_restriction(&super::factory::new(kit.clone()));
+    check_restriction(&super::factory::new(
+        kit.clone(),
+        crate::run::concepts::writers::factory::new(kit.clone()),
+    ));
     let snapshot = kit.snapshot().expect("all restriction decisions close");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::partition_binding::service::restrict_source"];
     assert_eq!(point.calls, 4);

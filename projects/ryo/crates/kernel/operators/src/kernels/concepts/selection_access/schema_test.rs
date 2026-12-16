@@ -14,15 +14,11 @@ fn single_source_has_no_seed_projection() {
         panic!("expected select")
     };
     let step = bound.binding.as_ref().expect("bound selection");
-    let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
+    let BoundOperation::Select(_) = &step.as_ref().as_ref().data else {
         panic!("expected selection")
     };
     assert!(
-        Option::<SeededTarget<'_>>::from(SeedCandidate(
-            &work.plan,
-            bound,
-            SeedJoin(selection, args)
-        ))
-        .is_none()
+        Option::<SeededTarget<'_>>::from(SeedCandidate(&work.plan, bound, SeedJoin(step, args)))
+            .is_none()
     );
 }

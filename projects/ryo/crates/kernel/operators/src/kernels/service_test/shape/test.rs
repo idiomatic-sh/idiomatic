@@ -8,9 +8,6 @@ use crate::kernels::types::SelectionPolicies;
 use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
-use crate::run::concepts::writer_store::interface::{
-    WriterSessionServicePort as _, WriterStoreServicePort,
-};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::TestFrame;
 use crate::run::types::{NodeTable, TableHandle, WriterSlot};
@@ -177,11 +174,11 @@ fn project_rows(
     assert_eq!(derived.as_ref().name, OperatorName::Project);
     for step in [explicit, derived] {
         let TestFrame { driver, buffers } = work.worker.split_frame();
-        let _slot = <Store as WriterStoreServicePort>::Session::from((
-            &mut buffers.store,
-            &mut buffers.scratch,
-        ))
-        .ensure_output_slot(WriterSlot::Output(work.node), expected);
+        let _slot = crate::run::concepts::writers::service_test::prepare(
+            buffers,
+            WriterSlot::Output(work.node),
+            expected,
+        );
         let run = KernelRun {
             program: &work.plan,
             node: work.node,

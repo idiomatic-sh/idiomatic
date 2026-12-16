@@ -15,6 +15,7 @@ use ryo_operators::operator_catalog::concepts::occurrence_sink::types::{
     OccurrenceRow, SourceInterval,
 };
 use ryo_operators::operator_catalog::types::SourceMatchesArguments;
+use ryo_operators::run::types::FileBuffers;
 use ryo_table::table::types::CellKind;
 
 use crate::builder::{self, Work};
@@ -167,7 +168,7 @@ impl<'a, K: 'a, I: Instruments, D: 'a, P: 'a, R: 'a, A, S: WorkerTablesServicePo
         &'a D,
         &'a mut P,
         &'a mut R,
-        FrameLoan<'a, S>,
+        FrameLoan<&'a mut FileBuffers<S>>,
         Option<S::Reader<'a>>,
         KernelRun<'a, S>,
     )> for DirectKernel<A, I>
@@ -177,7 +178,7 @@ where
         &'a D,
         &'a mut P,
         &'a mut R,
-        FrameLoan<'a, S>,
+        FrameLoan<&'a mut FileBuffers<S>>,
         Option<S::Reader<'a>>,
         KernelRun<'a, S>,
     )>,
@@ -188,7 +189,7 @@ where
             &'a D,
             &'a mut P,
             &'a mut R,
-            FrameLoan<'a, S>,
+            FrameLoan<&'a mut FileBuffers<S>>,
             Option<S::Reader<'a>>,
             KernelRun<'a, S>,
         ),

@@ -45,7 +45,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// use ryo_operators::{run::types::FileBuffers, frame_owner::types::FrameLoan};
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// fn bypass<S: WorkerTablesServicePort>(frame: &mut FileBuffers<S>) {
-///     let _: FrameLoan<'_, S> = frame.into();
+///     let _: FrameLoan<&mut FileBuffers<S>> = frame.into();
 /// }
 /// ```
 pub fn new<S, I>(store: S, instruments: I) -> impl FrameOwnerServicePort<Store = S, Kit = I>

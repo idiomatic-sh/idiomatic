@@ -55,6 +55,10 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**Operator worker and replay checkpoint · 2026-12-16**
+
+Generated the keyed component in a disposable workspace with `tm scaffold idiomatic.arch/subconcept --at src/kernels/concepts/keyed`. The edge now chooses the probe policy once for seven execution sites. Writer sessions share an injected policy, and shared and exclusive frame loans keep construction private. The benchmark uses qualified calls to the actual selected dispatch. The focused scan using [shared assets at 240eb1f96](https://github.com/idiomatic-sh/idiomatic/commit/240eb1f96) reports 267 findings with zero suppressions, including 245 shared contract checks, 15 structural checks and seven file lengths. The six newly visible routing findings cleared. Asymptote formatting passed. No build, executable replay or caller changes in this batch. Finish shared contracts and remaining structural findings before compiling. Remote evidence is pending.
+
 **Worker ownership and the toolchain sync · 2026-12-16**
 
 - Full local TM 0.1.9 scan of [#1126 at 316fe7888](https://github.com/idiomatic-sh/idiomatic/commit/316fe78887f6ecf340104dfa714dc83dd3c98dfb) with [#1122 Operators at 08d233a2c](https://github.com/idiomatic-sh/idiomatic/commit/08d233a2cd8a0d2593f4c0449f8d7c1ad83d9eb3) found **5,961 findings and 24 suppressions**. Kernel 925, languages 2,571, engine 1,244, workflows 675 and edges 546. Preserve this snapshot separately from focused results.

@@ -33,10 +33,13 @@ use std::sync::{Arc, Mutex};
 
 #[test]
 fn worker_caches_prepared_steps_and_releases_only_new_temporaries() {
-    check(&super::factory::new(ScanRecorder {
-        scope: "recipe",
-        events: Recorder::default(),
-    }));
+    check(&super::factory::new(
+        ScanRecorder {
+            scope: "recipe",
+            events: Recorder::default(),
+        },
+        crate::run::concepts::writers::factory::new(Off),
+    ));
 }
 
 fn check<W>(worker: &W)
@@ -173,12 +176,13 @@ struct RefusingSession<'a, R> {
     events: &'a Mutex<Vec<RecipeEvent>>,
 }
 
-impl<'a, W, S> From<(&'a Refusing<W>, FrameLoan<'a, S>)> for RefusingSession<'a, W::Session<'a, S>>
+impl<'a, W, S> From<(&'a Refusing<W>, FrameLoan<&'a mut FileBuffers<S>>)>
+    for RefusingSession<'a, W::Session<'a, S>>
 where
     W: WorkerRecipeServicePort,
     S: Tables,
 {
-    fn from((policy, frame): (&'a Refusing<W>, FrameLoan<'a, S>)) -> Self {
+    fn from((policy, frame): (&'a Refusing<W>, FrameLoan<&'a mut FileBuffers<S>>)) -> Self {
         Self {
             inner: W::Session::from((&policy.worker, frame)),
             events: &policy.events,
@@ -240,7 +244,7 @@ fn selected_recipe_policy_can_refuse_a_projection_without_poisoning_the_frame()
     let prepared = work.worker.frame().scratch.prepared_shapes.len();
     let events = Arc::new(Mutex::new(Vec::new()));
     let recipes = Refusing {
-        worker: super::factory::new(Off),
+        worker: super::factory::new(Off, crate::run::concepts::writers::factory::new(Off)),
         events: Arc::clone(&events),
     };
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);

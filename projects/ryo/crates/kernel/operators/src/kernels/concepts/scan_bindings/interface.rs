@@ -1,5 +1,6 @@
 //! Reader and writer bindings for the live worker.
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
+use crate::kernels::concepts::keyed::interface::KeyedServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
@@ -30,6 +31,10 @@ pub trait ScanBindingsServicePort: Clone + Send + Sync {
     type Selection: SelectionBindingServicePort;
     /// Borrow the caller-selected selection scan.
     fn selection(&self) -> &Self::Selection;
+    /// Recognition policy for restricted producer probes.
+    type Keyed: KeyedServicePort;
+    /// Use the same policy when a suspended probe resumes.
+    fn keyed(&self) -> &Self::Keyed;
     /// Policy for consulting and restricting a closed partition.
     type Partitions: PartitionBindingServicePort;
     /// Borrow the same policy when a suspended probe resumes.
@@ -53,4 +58,13 @@ pub struct TraversalPolicies<Axis, Ordered, Worklist> {
     pub ordered: Ordered,
     /// Propagate state transitions.
     pub worklist: Worklist,
+}
+
+/// Policies for recognizing a restricted producer and reading its partitions.
+#[derive(Clone, Debug)]
+pub struct ProbePolicies<Keyed, Partitions> {
+    /// Decide whether keys can restrict the producer.
+    pub keyed: Keyed,
+    /// Consult and materialize closed partitions.
+    pub partitions: Partitions,
 }

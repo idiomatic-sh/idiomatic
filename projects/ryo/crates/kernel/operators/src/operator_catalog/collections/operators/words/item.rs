@@ -49,7 +49,7 @@ where
     type Arguments = WordsArguments;
     /// Emit the requested word forms for each text or path in encounter order.
     fn words(&mut self, arguments: &WordsArguments, shape: &Shape) -> Result<(), OperatorFault> {
-        let owner = self.worker();
+        let owner = UnaryServicePort::worker(self);
         let UnaryIo {
             source: input,
             resources,

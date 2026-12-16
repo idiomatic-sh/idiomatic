@@ -16,9 +16,6 @@ use crate::operator_catalog::concepts::output_binding::interface_test as outputs
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::concepts::writer_store::interface::{
-    WriterSessionServicePort as _, WriterStoreServicePort,
-};
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::{Calls, ScanRecorder};
 use crate::run::types::TestFrame;
@@ -106,11 +103,11 @@ where
     );
     assert!(matches!(frame.output, NodeTable::Absent));
     let node = &frame.program.as_ref()[frame.node];
-    let _slot = <Store as WriterStoreServicePort>::Session::from((
-        &mut frame.buffers.store,
-        &mut frame.buffers.scratch,
-    ))
-    .ensure_output_slot(WriterSlot::Output(frame.node), &node.shape);
+    let _slot = crate::run::concepts::writers::service_test::prepare(
+        frame.buffers,
+        WriterSlot::Output(frame.node),
+        &node.shape,
+    );
     // A writer can accept the literal batch while declining to emit any rows.
     let refusing = super::super::super::factory::new(
         Off,

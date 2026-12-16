@@ -8,6 +8,7 @@ use crate::operator_catalog::types::OperatorName;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::PreparedProgram;
+use crate::run::types::FileBuffers;
 use crate::run::types::RunPhase;
 use crate::scalar_selection::service_test::Remap;
 use crate::steps::types::PlanNodeId;
@@ -45,10 +46,22 @@ impl DecisionServicePort for ExcludedFile {
 struct FileDecision(StopAnswer);
 
 impl<Prefix, S: WorkerTablesServicePort, P: PlanInputsServicePort<S>, R>
-    From<(&ExcludedFile, &Prefix, FrameLoan<'_, S>, &P, &mut R)> for FileDecision
+    From<(
+        &ExcludedFile,
+        &Prefix,
+        FrameLoan<&mut FileBuffers<S>>,
+        &P,
+        &mut R,
+    )> for FileDecision
 {
     fn from(
-        (policy, _, _, inputs, _): (&ExcludedFile, &Prefix, FrameLoan<'_, S>, &P, &mut R),
+        (policy, _, _, inputs, _): (
+            &ExcludedFile,
+            &Prefix,
+            FrameLoan<&mut FileBuffers<S>>,
+            &P,
+            &mut R,
+        ),
     ) -> Self {
         match inputs.phase() {
             RunPhase::File(file) if file == policy.file => Self(StopAnswer::Empty),

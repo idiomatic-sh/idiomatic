@@ -9,6 +9,7 @@ use crate::fixtures::Oracle;
 use crate::tables::TestTable;
 use instrumentation::Instruments;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
+use ryo_operators::frame_owner::types::FrameLoan;
 use ryo_operators::kernels::concepts::axis::interface::AxisServicePort;
 use ryo_operators::kernels::concepts::axis::schema::{AxisPlan, TreeDomainCoverage};
 use ryo_operators::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
@@ -32,6 +33,7 @@ use ryo_operators::kernels::concepts::unary_binding::types::{
 };
 use ryo_operators::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use ryo_operators::observation::interface::ObservationServicePort;
+use ryo_operators::operands::types::NullKeyPolicy;
 use ryo_operators::operands::types::OutputColumn;
 use ryo_operators::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
@@ -50,8 +52,12 @@ use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::prepare::types::{BoundNode, PreparedProgram};
 use ryo_operators::run::concepts::worker_output::interface::WorkerOutputServicePort;
 use ryo_operators::run::concepts::worker_output::types::WrittenTable;
+use ryo_operators::run::concepts::writers::interface::WriterSessionServicePort;
 use ryo_operators::run::concepts::writers::interface::WritersServicePort;
+use ryo_operators::run::types::FileBuffers;
 use ryo_operators::run::types::NativeExtent;
+use ryo_operators::run::types::{PreparedShapeId, WriterSlot};
+use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::worker::interface::WorkerServicePort;
 use ryo_operators::{
     operator_catalog::errors::OperatorFault, run::types::NodeTable,
@@ -637,10 +643,10 @@ impl<D: UnaryDispatchServicePort> UnaryDispatchServicePort for Scan<D> {
     where
         Self::Writer: TableWriteServicePort,
     {
-        self.0.columns(step, shape)
+        UnaryDispatchServicePort::columns(self.0, step, shape)
     }
     fn rows(self, step: UnaryStep<'_>, context: &UnaryContext<'_>) -> Result<(), OperatorFault> {
-        self.0.rows(step, context)
+        UnaryDispatchServicePort::rows(self.0, step, context)
     }
 }
 impl<B: WritersServicePort> WritersServicePort for Scan<B> {
@@ -648,11 +654,65 @@ impl<B: WritersServicePort> WritersServicePort for Scan<B> {
     fn observer(&self) -> &Self::Kit {
         self.0.observer()
     }
+    type Session<'a, S>
+        = Scan<B::Session<'a, S>>
+    where
+        Self: 'a,
+        S: Tables + 'a;
     type Writer<'a, S>
         = Scan<B::Writer<'a, S>>
     where
         Self: 'a,
         S: Tables + 'a;
+}
+impl<'a, W: WritersServicePort, S: Tables> From<(&'a Scan<W>, FrameLoan<&'a mut FileBuffers<S>>)>
+    for Scan<W::Session<'a, S>>
+{
+    fn from((binding, frame): (&'a Scan<W>, FrameLoan<&'a mut FileBuffers<S>>)) -> Self {
+        Self(W::Session::from((&binding.0, frame)), binding.1.clone())
+    }
+}
+impl<S: Tables, T: WriterSessionServicePort<S>> WriterSessionServicePort<S> for Scan<T> {
+    fn writer(self, node: PlanNodeId, room: RowCount) -> Result<S::Writer, OperatorFault> {
+        self.0.writer(node, room)
+    }
+    fn temporary_writer(
+        &mut self,
+        slot: WriterSlot,
+        shape: &Shape,
+        room: RowCount,
+    ) -> Result<S::Writer, OperatorFault> {
+        self.0.temporary_writer(slot, shape, room)
+    }
+    fn empty_source(&mut self, node: PlanNodeId, shape: &Shape) -> Result<S::Table, OperatorFault> {
+        self.0.empty_source(node, shape)
+    }
+    fn ensure_output_slot(&mut self, writer: WriterSlot, shape: &Shape) -> PreparedShapeId {
+        self.0.ensure_output_slot(writer, shape)
+    }
+    fn gather_keys(
+        &mut self,
+        shape: &Shape,
+        read: &S::Reader<'_>,
+        column: ColumnNumber,
+        keys: S::DistinctKeys,
+    ) -> Result<S::Table, OperatorFault> {
+        self.0.gather_keys(shape, read, column, keys)
+    }
+    fn gather_keys_ordered(
+        &mut self,
+        shape: &Shape,
+        read: &S::Reader<'_>,
+        column: ColumnNumber,
+        keys: S::DistinctKeys,
+        policy: NullKeyPolicy,
+    ) -> Result<S::Table, OperatorFault> {
+        self.0
+            .gather_keys_ordered(shape, read, column, keys, policy)
+    }
+    fn prepared_shape(&self, node: PlanNodeId) -> Result<PreparedShapeId, OperatorFault> {
+        self.0.prepared_shape(node)
+    }
 }
 impl<'a, B: WritersServicePort, S: Tables + 'a>
     From<(&'a Scan<B>, &'a mut S, &'a S::Prepared, RowCount)> for Scan<B::Writer<'a, S>>

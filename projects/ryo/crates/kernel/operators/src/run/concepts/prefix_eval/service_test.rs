@@ -86,9 +86,14 @@ fn active_pass_records_exact_hits_and_rejects_missing_vocabulary() {
         pass.clone(),
         patterns.clone(),
         crate::run::concepts::row_groups::factory::new(kit.clone(), ProjectWriter::default()),
+        crate::run::concepts::writers::factory::new(kit.clone()),
     );
-    let unions =
-        crate::run::concepts::prefix_union::factory::new(kit.clone(), patterns.clone(), tables);
+    let unions = crate::run::concepts::prefix_union::factory::new(
+        kit.clone(),
+        patterns.clone(),
+        tables,
+        crate::run::concepts::writers::factory::new(kit.clone()),
+    );
     check(
         &super::factory::new(kit.clone(), pass, patterns, unions),
         &program,

@@ -102,8 +102,14 @@ where
         pass.clone(),
         patterns.clone(),
         row_groups::factory::new(kit.clone(), ProjectWriter::default()),
+        ryo_operators::run::concepts::writers::factory::new(kit.clone()),
     );
-    let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables.clone());
+    let unions = prefix_union::factory::new(
+        kit.clone(),
+        patterns.clone(),
+        tables.clone(),
+        ryo_operators::run::concepts::writers::factory::new(kit.clone()),
+    );
     let scan = prefix_eval::factory::new(kit.clone(), pass, patterns.clone(), unions.clone());
     let policy = prefix_policy::new(kit.clone(), scan, patterns, tables, unions);
     fixtures::with_prefix(kit, policy, words)

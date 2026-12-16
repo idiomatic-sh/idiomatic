@@ -94,15 +94,15 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         &[],
         &mut work.context.dictionary,
     )?;
-    let BoundOperation::Select(selection) = &prepared.as_ref().data else {
+    let BoundOperation::Select(_) = &prepared.as_ref().data else {
         panic!("expected select binding");
     };
-    let plan = Option::<SeedProjection<'_>>::from(SeedJoin(selection, args))
+    let plan = Option::<SeedProjection<'_>>::from(SeedJoin(&prepared, args))
         .expect("an unpartitioned seeded join");
     let target = Option::<SeededTarget<'_>>::from(SeedCandidate(
         &work.plan,
         node,
-        SeedJoin(selection, args),
+        SeedJoin(&prepared, args),
     ))
     .expect("eligible single-consumer closure");
     assert_eq!(target.closure_id, 0.into());

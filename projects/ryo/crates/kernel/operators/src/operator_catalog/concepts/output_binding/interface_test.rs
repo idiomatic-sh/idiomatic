@@ -50,7 +50,10 @@ where
     Worker: OutputBindingServicePort,
     S: Tables,
 {
-    <Worker::Base as BaseOutput<_>>::Writer::from((worker.output_policy(), FrameLoan(buffers)))
+    <Worker::Base as BaseOutput<_>>::Writer::from((
+        worker.output_policy(),
+        FrameLoan(&mut *buffers),
+    ))
 }
 
 /// Lend an active store and ordered readers to the selected union.
@@ -113,7 +116,7 @@ impl<W: ObservationServicePort> OutputBindingServicePort for RejectOutputs<'_, W
 }
 impl<W: ObservationServicePort> BaseOutput<Self> for RejectOutputs<'_, W> {
     type Writer<'a, S>
-        = Refusal<'a, FrameLoan<'a, S>>
+        = Refusal<'a, FrameLoan<&'a mut FileBuffers<S>>>
     where
         Self: 'a,
         S: Tables + 'a;
@@ -141,7 +144,7 @@ impl<'a, W, Output> From<(&'a RejectOutputs<'_, W>, Output)> for Refusal<'a, Out
         Self(&owner.1, out)
     }
 }
-impl<S: Tables> BaseKernelServicePort for Refusal<'_, FrameLoan<'_, S>> {
+impl<S: Tables> BaseKernelServicePort for Refusal<'_, FrameLoan<&mut FileBuffers<S>>> {
     type Table = S::Table;
     fn finish_base(
         self,
@@ -325,7 +328,10 @@ fn selected_policy_can_decline_base_publication_and_leave_a_literal_output_empty
 
 #[test]
 fn refused_base_temporary_is_released_once_by_the_demand_session() {
-    check_refusal(&crate::run::concepts::worker_recipe::factory::new(Off));
+    check_refusal(&crate::run::concepts::worker_recipe::factory::new(
+        Off,
+        crate::run::concepts::writers::factory::new(Off),
+    ));
 }
 
 fn check_refusal<W>(policy: &W)

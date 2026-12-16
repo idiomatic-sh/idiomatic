@@ -50,9 +50,6 @@ use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{FaultRisk, InputNumber, InputSet, LogicalNode, RowFailure};
 use crate::prepare::types_test as prepared;
-use crate::run::concepts::writer_store::interface::{
-    WriterSessionServicePort as _, WriterStoreServicePort,
-};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::TestFrame;
 use crate::run::types::{FileBuffers, NodeTable};
@@ -212,7 +209,7 @@ impl<'a, K, D, P, R>
         &'a D,
         &'a mut P,
         &'a mut R,
-        FrameLoan<'a, Store>,
+        FrameLoan<&'a mut FileBuffers<Store>>,
         Option<TestReader<'a>>,
         KernelRun<'a, Store>,
     )> for ProjectOutcome
@@ -223,7 +220,7 @@ impl<'a, K, D, P, R>
             &'a D,
             &'a mut P,
             &'a mut R,
-            FrameLoan<'a, Store>,
+            FrameLoan<&'a mut FileBuffers<Store>>,
             Option<TestReader<'a>>,
             KernelRun<'a, Store>,
         ),
@@ -504,11 +501,11 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
             let expected = if count == 2 {
                 OperatorFault::NotRun
             } else {
-                let _slot = <Store as WriterStoreServicePort>::Session::from((
-                    &mut buffers.store,
-                    &mut buffers.scratch,
-                ))
-                .ensure_output_slot(WriterSlot::Output(work.node), &bound.shape);
+                let _slot = crate::run::concepts::writers::service_test::prepare(
+                    buffers,
+                    WriterSlot::Output(work.node),
+                    &bound.shape,
+                );
                 shape_fault.clone()
             };
             let left = work.input.tables[0].clone();
@@ -601,11 +598,11 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
         &Err(OperatorFault::NotRun),
     );
     assert!(matches!(frame.output, NodeTable::Absent));
-    let _slot = <Store as WriterStoreServicePort>::Session::from((
-        &mut frame.buffers.store,
-        &mut frame.buffers.scratch,
-    ))
-    .ensure_output_slot(WriterSlot::Output(frame.node), &shape);
+    let _slot = crate::run::concepts::writers::service_test::prepare(
+        frame.buffers,
+        WriterSlot::Output(frame.node),
+        &shape,
+    );
     check(worker.execution(&mut frame), step, &Ok(()));
     let NodeTable::Materialized(TableHandle::Owned(result)) = frame.output else {
         panic!("the projection must own its prepared output")
@@ -865,7 +862,7 @@ where
         driver,
         inputs,
         resources,
-        FrameLoan(buffers),
+        FrameLoan(&mut *buffers),
         None,
         run,
     ))
@@ -923,11 +920,11 @@ fn successive_loans_on_one_frame_report_only_to_the_selected_worker() {
     .kernel(step);
     assert_eq!(refused.answer, Err(OperatorFault::NotRun));
     assert!(matches!(refused.output, NodeTable::Absent));
-    let _slot = <Store as WriterStoreServicePort>::Session::from((
-        &mut buffers.store,
-        &mut buffers.scratch,
-    ))
-    .ensure_output_slot(WriterSlot::Output(work.node), &shape);
+    let _slot = crate::run::concepts::writers::service_test::prepare(
+        buffers,
+        WriterSlot::Output(work.node),
+        &shape,
+    );
     let published = open(
         &after,
         driver,

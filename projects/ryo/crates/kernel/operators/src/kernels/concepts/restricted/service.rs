@@ -1,24 +1,25 @@
 //! Execute the selected restricted union or antijoin.
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::execute::schema::AntiPhase;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::keyed::schema::{PendingAnti, RestrictedTarget};
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::restricted::interface::RestrictedServicePort;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
-use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::concepts::output_binding::interface::UnionOutput;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
-use crate::run::concepts::writer_store::interface::{
-    WriterSessionServicePort as _, WriterStoreServicePort,
-};
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writers::interface::WriterSessionServicePort as _;
+use crate::run::concepts::writers::interface::WritersServicePort;
 use crate::run::types::{FileBuffers, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
@@ -43,7 +44,7 @@ impl<
     'work,
     'input: 'work,
     I: Instruments,
-    O: PairedBindingServicePort + ObservationServicePort + OutputBindingServicePort,
+    O: WorkerPoliciesServicePort + ObservationServicePort,
     S: Tables + 'input,
 > RestrictedService<'work, 'input, I, O, S>
 {
@@ -65,7 +66,7 @@ impl<
 impl<
     'input,
     I: Instruments,
-    O: PairedBindingServicePort + ObservationServicePort + OutputBindingServicePort,
+    O: WorkerPoliciesServicePort + ObservationServicePort,
     S: Tables + 'input,
 > RestrictedServicePort<S> for RestrictedService<'_, 'input, I, O, S>
 {
@@ -92,9 +93,9 @@ impl<
         let [left_shape, _] = node.source_shapes.as_slice() else {
             return Err(OperatorFault::MissingInput);
         };
-        let left = <S as WriterStoreServicePort>::Session::from((
-            &mut self.buffers.store,
-            &mut self.buffers.scratch,
+        let left = <O::Writers as WritersServicePort>::Session::from((
+            self.owner.policies().writers(),
+            FrameLoan(&mut *self.buffers),
         ))
         .gather_keys(left_shape, whole, column, keys)?;
         if usize::from(self.buffers.store.read(&left).rows()) == 0 {
@@ -119,9 +120,9 @@ impl<
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::empty_table_of)).into(),
             || {
-                Ok(<S as WriterStoreServicePort>::Session::from((
-                    &mut self.buffers.store,
-                    &mut self.buffers.scratch,
+                Ok(<O::Writers as WritersServicePort>::Session::from((
+                    self.owner.policies().writers(),
+                    FrameLoan(&mut *self.buffers),
                 ))
                 .temporary_writer(WriterSlot::Output(id), shape, 0.into())?
                 .finish())
@@ -171,24 +172,24 @@ impl<
         ) else {
             return Err(OperatorFault::ShapeMismatch);
         };
-        let left = <S as WriterStoreServicePort>::Session::from((
-            &mut self.buffers.store,
-            &mut self.buffers.scratch,
+        let left = <O::Writers as WritersServicePort>::Session::from((
+            self.owner.policies().writers(),
+            FrameLoan(&mut *self.buffers),
         ))
         .gather_keys(left_shape, lhs, column, keys.clone())?;
-        let result = match <S as WriterStoreServicePort>::Session::from((
-            &mut self.buffers.store,
-            &mut self.buffers.scratch,
+        let gathered = <O::Writers as WritersServicePort>::Session::from((
+            self.owner.policies().writers(),
+            FrameLoan(&mut *self.buffers),
         ))
-        .gather_keys(right_shape, rhs, right_column, keys)
-        {
+        .gather_keys(right_shape, rhs, right_column, keys);
+        let result = match gathered {
             Ok(right) => {
-                let state = &mut self.buffers.scratch;
-                let slot = <S as WriterStoreServicePort>::Session::from((
-                    &mut self.buffers.store,
-                    &mut *state,
+                let slot = <O::Writers as WritersServicePort>::Session::from((
+                    self.owner.policies().writers(),
+                    FrameLoan(&mut *self.buffers),
                 ))
                 .ensure_output_slot(WriterSlot::Output(id), &node.shape);
+                let state = &mut self.buffers.scratch;
                 let combined = state
                     .prepared_shapes
                     .get(slot.0)
@@ -249,9 +250,9 @@ impl<
             let left_read = self.buffers.store.read(left);
             let rows = left_read.rows();
             rows_in = u64::try_from(usize::from(rows)).unwrap_or(u64::MAX);
-            let mut writer = <S as WriterStoreServicePort>::Session::from((
-                &mut self.buffers.store,
-                &mut self.buffers.scratch,
+            let mut writer = <O::Writers as WritersServicePort>::Session::from((
+                self.owner.policies().writers(),
+                FrameLoan(&mut *self.buffers),
             ))
             .temporary_writer(WriterSlot::Output(id), &node.shape, rows)?;
             let outcome =

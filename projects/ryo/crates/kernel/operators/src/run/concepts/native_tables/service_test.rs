@@ -49,7 +49,13 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
     let expected = Recording(Snapshot {
         threads: HashMap::from([(std::thread::current().id(), thread)]),
     });
-    check(&super::factory::new(kit.clone()), &expected);
+    check(
+        &super::factory::new(
+            kit.clone(),
+            crate::run::concepts::writers::factory::new(kit.clone()),
+        ),
+        &expected,
+    );
     assert_eq!(kit.snapshot(), Ok(expected.0));
 }
 fn check<T>(tables: &T, expected: &Recording)
@@ -141,7 +147,10 @@ where
 
 #[test]
 fn places_skip_unlocated_nodes_and_properties_before_projection() {
-    check_places(&super::factory::new(Off));
+    check_places(&super::factory::new(
+        Off,
+        crate::run::concepts::writers::factory::new(Off),
+    ));
 }
 fn check_places<T>(tables: &T)
 where
@@ -224,7 +233,10 @@ where
 
 #[test]
 fn indexed_reads_preserve_position_order_and_release_invalid_projections() {
-    check_positions(&super::factory::new(Off));
+    check_positions(&super::factory::new(
+        Off,
+        crate::run::concepts::writers::factory::new(Off),
+    ));
 }
 fn check_positions<T>(tables: &T)
 where
@@ -335,7 +347,10 @@ where
 
 #[test]
 fn indexed_projection_respects_the_host_boundary_before_embedded_rows() {
-    check_extent(&super::factory::new(Off));
+    check_extent(&super::factory::new(
+        Off,
+        crate::run::concepts::writers::factory::new(Off),
+    ));
 }
 fn check_extent<T>(tables: &T)
 where
@@ -418,7 +433,10 @@ where
 
 #[test]
 fn token_spellings_and_byte_coordinates_share_the_open_file() {
-    check_tokens(&super::factory::new(Off));
+    check_tokens(&super::factory::new(
+        Off,
+        crate::run::concepts::writers::factory::new(Off),
+    ));
 }
 
 fn check_tokens<T>(tables: &T)

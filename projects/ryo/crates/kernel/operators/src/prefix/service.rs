@@ -30,6 +30,7 @@ use crate::run::concepts::prefix_union::interface::{
     PrefixExtentServicePort as _, PrefixUnionServicePort, PrefixUnionWriterServicePort as _,
 };
 use crate::run::concepts::prefix_union::types::UnionMaterialize;
+use crate::run::types::FileBuffers;
 use crate::run::types::{
     NativeExtent, NodeTable, PrefixPassInput, RunPhase, TraversalFieldWords, WorkerStorage,
 };
@@ -438,7 +439,7 @@ pub(super) struct PrefixFileService<'a, I, W, S: Tables, D, R> {
     /// Components selected for this worker.
     owner: &'a W,
     /// Frame containing the prefix state and output store.
-    buffers: FrameLoan<'a, S>,
+    buffers: FrameLoan<&'a mut FileBuffers<S>>,
     /// Relation visibility and grammar selected for this file.
     inputs: &'a D,
     /// File source bytes and dictionary.
@@ -449,7 +450,7 @@ impl<'a, I: Instruments, W, S: Tables, D, R> PrefixFileService<'a, I, W, S, D, R
     pub(super) const fn new(
         instruments: &'a I,
         owner: &'a W,
-        buffers: FrameLoan<'a, S>,
+        buffers: FrameLoan<&'a mut FileBuffers<S>>,
         inputs: &'a D,
         resources: &'a mut R,
     ) -> Self {
@@ -483,10 +484,16 @@ impl<'a, I: Instruments, W, S: Tables, D, R> PrefixFileService<'a, I, W, S, D, R
     }
 }
 impl<'a, I: Instruments, W: ObservationServicePort<Kit = I>, S: Tables, D, R>
-    From<(&'a W, FrameLoan<'a, S>, &'a D, &'a mut R)> for PrefixFileService<'a, I, W, S, D, R>
+    From<(&'a W, FrameLoan<&'a mut FileBuffers<S>>, &'a D, &'a mut R)>
+    for PrefixFileService<'a, I, W, S, D, R>
 {
     fn from(
-        (owner, buffers, inputs, resources): (&'a W, FrameLoan<'a, S>, &'a D, &'a mut R),
+        (owner, buffers, inputs, resources): (
+            &'a W,
+            FrameLoan<&'a mut FileBuffers<S>>,
+            &'a D,
+            &'a mut R,
+        ),
     ) -> Self {
         Self::new(
             owner.operation_observer(),
@@ -653,7 +660,7 @@ impl<
                     TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
                 },
             };
-            let frame = FrameLoan(buffers);
+            let frame = FrameLoan(&mut *buffers);
             if let MatcherPlan::Union(branches) = &matcher.plan {
                 if matches!(
                     (entry.status, extent),

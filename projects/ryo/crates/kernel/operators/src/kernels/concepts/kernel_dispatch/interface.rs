@@ -1,7 +1,6 @@
 //! Advance the selected operation and roll back unfinished work.
 use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::execute::schema::{KernelProgress, KernelState};
-use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
@@ -25,7 +24,7 @@ pub(in crate::kernels) trait KernelDispatchServicePort<'r, Store: Tables + 'r, I
     fn step_select(
         &mut self,
         node: &'r BoundNode,
-        step: &StepRecipe,
+        step: &PreparedStep,
         args: &SelectArguments,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault>;

@@ -1,6 +1,7 @@
 //! Execute ordered depth-first, subtree and worklist traversals.
 use super::interface::TraversalServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort as _;
@@ -10,6 +11,7 @@ use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServiceP
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
+use crate::run::concepts::writers::interface::WritersServicePort;
 
 use crate::operator_catalog::concepts::paired_columns::schema::WrittenStep;
 
@@ -22,9 +24,8 @@ use crate::operator_catalog::types::SubtreeClassArguments;
 use crate::operator_catalog::types::WorklistArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
-use crate::run::concepts::writer_store::interface::{
-    WriterSessionServicePort as _, WriterStoreServicePort,
-};
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writers::interface::WriterSessionServicePort as _;
 use instrumentation::Instruments;
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as _,
@@ -117,9 +118,9 @@ where
         let run = self.frame;
         let shapes = &node.source_shapes;
         let result = {
-            let mut out = <S as WriterStoreServicePort>::Session::from((
-                &mut run.buffers.store,
-                &mut run.buffers.scratch,
+            let mut out = <T::Writers as WritersServicePort>::Session::from((
+                worker.policies().writers(),
+                FrameLoan(&mut *run.buffers),
             ))
             .writer(run.node, input.rows())?;
             if let Some([edges, nodes, leaves]) = rest {
@@ -154,9 +155,9 @@ where
             || {
                 let shapes = &node.source_shapes;
                 let result = {
-                    let mut out = <S as WriterStoreServicePort>::Session::from((
-                        &mut run.buffers.store,
-                        &mut run.buffers.scratch,
+                    let mut out = <T::Writers as WritersServicePort>::Session::from((
+                        worker.policies().writers(),
+                        FrameLoan(&mut *run.buffers),
                     ))
                     .writer(run.node, roots.rows())?;
                     {
@@ -201,9 +202,9 @@ where
             return Err(OperatorFault::MissingInput);
         };
         let result = {
-            let mut out = <S as WriterStoreServicePort>::Session::from((
-                &mut run.buffers.store,
-                &mut run.buffers.scratch,
+            let mut out = <T::Writers as WritersServicePort>::Session::from((
+                worker.policies().writers(),
+                FrameLoan(&mut *run.buffers),
             ))
             .writer(run.node, roots.rows())?;
             {

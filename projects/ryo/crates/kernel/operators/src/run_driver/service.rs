@@ -128,7 +128,7 @@ pub(super) struct DemandChainService<'a, D: ObservationServicePort, S: Tables, P
     /// Recorder borrowed from this driver for the entire demand chain.
     instruments: &'a D::Kit,
     /// Output slots and reusable kernel scratch.
-    frame: FrameLoan<'a, S>,
+    frame: FrameLoan<&'a mut FileBuffers<S>>,
     /// Relations for the current file.
     inputs: &'a mut P,
     /// Symbols and other file resources.
@@ -146,7 +146,7 @@ impl<
     pub(super) fn new<I>(
         instruments: &'a I,
         driver: &'a D,
-        frame: FrameLoan<'a, S>,
+        frame: FrameLoan<&'a mut FileBuffers<S>>,
         inputs: &'a mut P,
         resources: &'a mut R,
     ) -> Self
@@ -169,10 +169,21 @@ impl<
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> From<(&'a D, FrameLoan<'a, S>, &'a mut P, &'a mut R)> for DemandChainService<'a, D, S, P, R>
+>
+    From<(
+        &'a D,
+        FrameLoan<&'a mut FileBuffers<S>>,
+        &'a mut P,
+        &'a mut R,
+    )> for DemandChainService<'a, D, S, P, R>
 {
     fn from(
-        (driver, frame, inputs, resources): (&'a D, FrameLoan<'a, S>, &'a mut P, &'a mut R),
+        (driver, frame, inputs, resources): (
+            &'a D,
+            FrameLoan<&'a mut FileBuffers<S>>,
+            &'a mut P,
+            &'a mut R,
+        ),
     ) -> Self {
         Self::new(
             driver.operation_observer(),

@@ -9,6 +9,7 @@ use crate::operator_catalog::types::UnionArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PreparedProgram;
+use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::steps::types::PlanNodeId;
 use crate::stop_file::interface::StopFileServicePort;
@@ -267,7 +268,7 @@ impl<'a, F, Prefix, M, S: WorkerTablesServicePort, P, R>
     From<(
         &'a Proceed<Prefix, F>,
         &'a M,
-        FrameLoan<'a, S>,
+        FrameLoan<&'a mut FileBuffers<S>>,
         &'a P,
         &'a mut R,
     )> for AlwaysProceed<'a, F>
@@ -276,7 +277,7 @@ impl<'a, F, Prefix, M, S: WorkerTablesServicePort, P, R>
         (policy, _, _, _, _): (
             &'a Proceed<Prefix, F>,
             &'a M,
-            FrameLoan<'a, S>,
+            FrameLoan<&'a mut FileBuffers<S>>,
             &'a P,
             &'a mut R,
         ),
@@ -317,7 +318,10 @@ where
             stops,
             crate::run::concepts::node_publication::factory::new(
                 kit.clone(),
-                crate::run::concepts::worker_recipe::factory::new(kit.clone()),
+                crate::run::concepts::worker_recipe::factory::new(
+                    kit.clone(),
+                    crate::run::concepts::writers::factory::new(kit.clone()),
+                ),
             ),
             crate::fact_selection::factory::new(kit.clone()),
             kit.clone(),

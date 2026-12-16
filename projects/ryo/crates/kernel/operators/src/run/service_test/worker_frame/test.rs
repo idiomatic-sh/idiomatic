@@ -2,7 +2,7 @@
 use super::super::test_worker;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::frame_owner::interface::FrameOwnerServicePort;
-use crate::frame_owner::types::{FrameLoan, FrameView};
+use crate::frame_owner::types::FrameLoan;
 use crate::observation::interface::ObservationServicePort;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::node_publication::factory;
@@ -109,7 +109,13 @@ fn check<W>(
     let bound = buffers.store.bound(&slot);
     service.seed(request, bound);
     worker_tests::publisher(
-        &factory::new(Off, crate::run::concepts::worker_recipe::factory::new(Off)),
+        &factory::new(
+            Off,
+            crate::run::concepts::worker_recipe::factory::new(
+                Off,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
+        ),
         frame(service),
     )
     .install(source, Publication(NodeTable::Empty), StepScope::PerFile);
@@ -232,10 +238,10 @@ impl<F: FrameOwnerServicePort> FrameOwnerServicePort for FirstSeed<F> {
     }
 
     type Store = F::Store;
-    fn view(&self) -> FrameView<'_, F::Store> {
+    fn view(&self) -> FrameLoan<&FileBuffers<F::Store>> {
         self.0.view()
     }
-    fn lend(&mut self) -> FrameLoan<'_, F::Store> {
+    fn lend(&mut self) -> FrameLoan<&mut FileBuffers<F::Store>> {
         self.0.lend()
     }
 }

@@ -110,7 +110,7 @@ where
     R: FileResourcesServicePort,
     S: WorkerTablesServicePort,
 {
-    W::Writer::from((owner, FrameLoan(frame), resources))
+    W::Writer::from((owner, FrameLoan(&mut *frame), resources))
 }
 
 #[test]
@@ -496,8 +496,19 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
     let patterns = super::factory::new(kit.clone(), pass.clone(), walk);
     let groups = row_groups::factory::new(kit.clone(), ProjectWriter::default());
-    let tables = prefix_materialize::factory::new(kit.clone(), pass, patterns.clone(), groups);
-    let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables);
+    let tables = prefix_materialize::factory::new(
+        kit.clone(),
+        pass,
+        patterns.clone(),
+        groups,
+        crate::run::concepts::writers::factory::new(kit.clone()),
+    );
+    let unions = prefix_union::factory::new(
+        kit.clone(),
+        patterns.clone(),
+        tables,
+        crate::run::concepts::writers::factory::new(kit.clone()),
+    );
     assert_eq!(
         probe_first(
             &patterns,

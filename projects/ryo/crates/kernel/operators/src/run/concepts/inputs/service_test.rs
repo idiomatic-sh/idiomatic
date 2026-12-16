@@ -83,7 +83,11 @@ fn resolve_input_counts_only_open_readers_and_reports_rejected_acquisitions() {
     let kit = Recorder::default();
     let inputs = super::factory::new(
         kit.clone(),
-        crate::run::concepts::native_tables::factory::new(kit.clone()),
+        crate::run::concepts::native_tables::factory::new(
+            kit.clone(),
+            crate::run::concepts::writers::factory::new(kit.clone()),
+        ),
+        crate::run::concepts::writers::factory::new(kit.clone()),
     );
     check(&inputs);
     let snapshot = kit.snapshot().expect("all input attempts closed");

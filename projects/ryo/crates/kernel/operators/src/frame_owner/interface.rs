@@ -1,6 +1,7 @@
 //! Bind the worker frame and lend its storage to the kernel.
-use super::types::{FrameLoan, FrameView};
+use super::types::FrameLoan;
 use crate::observation::interface::ObservationServicePort;
+use crate::run::types::FileBuffers;
 use crate::worker_frame::interface::WorkerFrameServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
@@ -12,9 +13,9 @@ pub trait FrameOwnerServicePort:
     /// The store whose table handles are valid for this frame.
     type Store: WorkerTablesServicePort;
     /// Lend the same backing storage throughout one worker's lifetime.
-    fn view(&self) -> FrameView<'_, Self::Store>;
+    fn view(&self) -> FrameLoan<&FileBuffers<Self::Store>>;
     /// Lend the frame exclusively without exposing mutable access at the public boundary.
-    fn lend(&mut self) -> FrameLoan<'_, Self::Store>;
+    fn lend(&mut self) -> FrameLoan<&mut FileBuffers<Self::Store>>;
     /// Isolate file slots while preserving this owner's request-wide seed policy.
     /// Restore the caller's slots, coloring and protections on return or unwind.
     /// Saved slots stay with their store. The loan controls when they are

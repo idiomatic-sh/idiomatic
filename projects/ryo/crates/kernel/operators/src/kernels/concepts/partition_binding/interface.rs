@@ -18,7 +18,9 @@ pub trait PartitionBindingServicePort {
         Self: 'a,
         S: Tables + 'a;
     /// Filtering borrows the writer and scratch exclusively for this invocation.
-    type Filter<'a, S>: PartitionFilterServicePort<S> + From<(&'a Self, FrameLoan<'a, S>)> + 'a
+    type Filter<'a, S>: PartitionFilterServicePort<S>
+        + From<(&'a Self, FrameLoan<&'a mut FileBuffers<S>>)>
+        + 'a
     where
         Self: 'a,
         S: Tables + 'a;

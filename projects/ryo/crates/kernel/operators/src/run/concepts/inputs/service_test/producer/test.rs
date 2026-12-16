@@ -21,7 +21,11 @@ use std::cell::OnceCell;
 fn a_completed_producer_remains_readable_after_replacement_and_cleanup() {
     check(&super::super::super::factory::new(
         Off,
-        crate::run::concepts::native_tables::factory::new(Off),
+        crate::run::concepts::native_tables::factory::new(
+            Off,
+            crate::run::concepts::writers::factory::new(Off),
+        ),
+        crate::run::concepts::writers::factory::new(Off),
     ));
 }
 

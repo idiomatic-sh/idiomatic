@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 /// An original column identified by its source in the recipe.
 #[derive(Clone, Copy)]
-pub(crate) struct ProjectedColumn {
+pub struct ProjectedColumn {
     /// Input in the authored source list.
     pub source: SourceOrdinal,
     /// Column in that input.

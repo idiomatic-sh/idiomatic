@@ -1,7 +1,8 @@
 //! Retain the selected scan implementations for the lifetime of this worker.
 use super::interface::ScanBindingsServicePort;
-use super::interface::TraversalPolicies;
+use super::interface::{ProbePolicies, TraversalPolicies};
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
+use crate::kernels::concepts::keyed::interface::KeyedServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
@@ -20,6 +21,7 @@ pub(super) struct ScanBindingsService<
     Paired,
     Sets,
     Selection,
+    Keyed,
     Partitions,
     Ordered,
     Worklist,
@@ -36,15 +38,26 @@ pub(super) struct ScanBindingsService<
     sets: Sets,
     /// Selection scan.
     selection: Selection,
-    /// Binding for partition probes and ordered gather operations.
-    partitions: Partitions,
+    /// Binding for keyed probes and ordered gather operations.
+    probes: ProbePolicies<Keyed, Partitions>,
     /// Ordered traversal chosen at construction.
     ordered: Ordered,
     /// Worklist algorithms bound at worker construction.
     worklist: Worklist,
 }
-impl<I: Instruments, Axis, Unary, Paired, Sets, Selection, Partitions, Ordered, Worklist>
-    ScanBindingsService<I, Axis, Unary, Paired, Sets, Selection, Partitions, Ordered, Worklist>
+impl<I: Instruments, Axis, Unary, Paired, Sets, Selection, Keyed, Partitions, Ordered, Worklist>
+    ScanBindingsService<
+        I,
+        Axis,
+        Unary,
+        Paired,
+        Sets,
+        Selection,
+        Keyed,
+        Partitions,
+        Ordered,
+        Worklist,
+    >
 {
     /// Store each selected binder once.
     pub(super) fn new(
@@ -54,7 +67,7 @@ impl<I: Instruments, Axis, Unary, Paired, Sets, Selection, Partitions, Ordered, 
         paired_columns: Paired,
         sets: Sets,
         selection: Selection,
-        partitions: Partitions,
+        probes: ProbePolicies<Keyed, Partitions>,
     ) -> Self {
         Self {
             instruments,
@@ -63,7 +76,7 @@ impl<I: Instruments, Axis, Unary, Paired, Sets, Selection, Partitions, Ordered, 
             paired_columns,
             sets,
             selection,
-            partitions,
+            probes,
             ordered: traversals.ordered,
             worklist: traversals.worklist,
         }
@@ -76,11 +89,23 @@ impl<
     Paired: PairedBindingServicePort + Clone + Send + Sync,
     Sets: OrderedSetsBindingServicePort + Clone + Send + Sync,
     Selection: SelectionBindingServicePort + Clone + Send + Sync,
+    Keyed: KeyedServicePort + Clone + Send + Sync,
     Partitions: PartitionBindingServicePort + Clone + Send + Sync,
     Ordered: OrderedDfsKernelServicePort,
     Worklist: WorklistKernelServicePort,
 > ScanBindingsServicePort
-    for ScanBindingsService<I, Axis, Unary, Paired, Sets, Selection, Partitions, Ordered, Worklist>
+    for ScanBindingsService<
+        I,
+        Axis,
+        Unary,
+        Paired,
+        Sets,
+        Selection,
+        Keyed,
+        Partitions,
+        Ordered,
+        Worklist,
+    >
 {
     type Axis = Axis;
     fn hierarchy(&self) -> &Axis {
@@ -105,9 +130,13 @@ impl<
     fn selection(&self) -> &Selection {
         &self.selection
     }
+    type Keyed = Keyed;
+    fn keyed(&self) -> &Keyed {
+        &self.probes.keyed
+    }
     type Partitions = Partitions;
     fn partitions(&self) -> &Self::Partitions {
-        &self.partitions
+        &self.probes.partitions
     }
     type Ordered = Ordered;
     fn ordered(&self) -> &Ordered {

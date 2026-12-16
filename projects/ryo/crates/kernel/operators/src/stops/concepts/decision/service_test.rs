@@ -14,6 +14,7 @@ use crate::prepare::types::{PlanInput, PreparedProgram};
 use crate::prepare::types_test as prepared;
 use crate::run::interface::RunServicePort;
 use crate::run::service_test::Calls;
+use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
@@ -226,7 +227,7 @@ fn projected_base()
 fn borrow_file<'a, W, Prefix, P, R>(
     owner: &'a W,
     prefix: &'a Prefix,
-    frame: FrameLoan<'a, Store>,
+    frame: FrameLoan<&'a mut FileBuffers<Store>>,
     inputs: &'a P,
     resources: &'a mut R,
 ) -> W::File<'a, Prefix, Store, P, R>

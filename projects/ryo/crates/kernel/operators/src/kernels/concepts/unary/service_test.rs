@@ -1,5 +1,6 @@
 //! Verify unary relational, aggregation, and text kernels execute on worker buffers.
 use super::interface::UnaryServicePort;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch};
 use crate::kernels::schema::GraphScratch;
@@ -171,16 +172,16 @@ fn check<'scan, W, S>(
         from: 0.into(),
         columns: vec!["key".to_owned().into()],
     });
-    let missing = StepRecipe {
+    let missing = PreparedStep(StepRecipe {
         name: OperatorName::Project,
         data: BoundOperation::Read,
         scope: RecipeScope::Graph,
-    };
-    let compiled = StepRecipe {
+    });
+    let compiled = PreparedStep(StepRecipe {
         name: OperatorName::Project,
         data: BoundOperation::Columns(vec![0.into()].into()),
         scope: RecipeScope::Graph,
-    };
+    });
     assert_eq!(
         service.execute_eager_unary(&project, &compiled, shape),
         Err(OperatorFault::WrongOperation)

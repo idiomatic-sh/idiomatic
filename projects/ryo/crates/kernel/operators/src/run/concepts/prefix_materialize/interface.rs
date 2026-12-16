@@ -8,6 +8,7 @@ use crate::prefix::types::PrefixResolution;
 use crate::prepare::concepts::prefix::types::PrefixOutCol;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
+use crate::run::types::FileBuffers;
 use crate::run::types::{NativeExtent, NodeTable};
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
@@ -23,7 +24,7 @@ pub trait PrefixMaterializeServicePort {
 
     /// Select a writer bound to this file's dictionary and worker frame.
     type Writer<'a, S, R>: PrefixWriterServicePort<S>
-        + From<(&'a Self, FrameLoan<'a, S>, &'a mut R)>
+        + From<(&'a Self, FrameLoan<&'a mut FileBuffers<S>>, &'a mut R)>
         + 'a
     where
         Self: 'a,

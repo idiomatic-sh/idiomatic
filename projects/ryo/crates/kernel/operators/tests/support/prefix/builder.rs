@@ -170,7 +170,10 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
             ),
             ops::run::concepts::node_publication::factory::new(
                 Off,
-                ops::run::concepts::worker_recipe::factory::new(Off),
+                ops::run::concepts::worker_recipe::factory::new(
+                    Off,
+                    ops::run::concepts::writers::factory::new(Off),
+                ),
             ),
             ops::fact_selection::factory::new(Off),
             Off,

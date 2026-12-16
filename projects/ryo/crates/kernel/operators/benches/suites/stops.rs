@@ -224,7 +224,7 @@ pub(crate) enum StopStage<F, P> {
 /// Keep admission checks for newly constructed workers outside the sample.
 pub(crate) enum StopSample<'a, P, W> {
     /// The constructed worker and the file used to observe its behavior.
-    Worker(Option<P>, &'a mut W, FrameLoan<'a, Store>),
+    Worker(Option<P>, &'a mut W, FrameLoan<&'a mut FileBuffers<Store>>),
     /// Admission on the file with an existing empty projection.
     Bound(StopAnswer),
 }

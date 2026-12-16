@@ -12,6 +12,7 @@ use crate::compare::types::{
     SourceAlias, SymbolSet,
 };
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
@@ -21,7 +22,7 @@ use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateRow
 use crate::operator_catalog::concepts::candidate_cursor::schema::{CandidatePlan, CandidateStep};
 use crate::operator_catalog::concepts::candidate_cursor::service_test as cursor_tests;
 use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
-use crate::operator_catalog::types::{OperatorCall, SelectArguments};
+use crate::operator_catalog::types::{OperatorCall, OperatorName, SelectArguments};
 use crate::prepare::types::PlanInput;
 use crate::run::interface::RunServicePort as _;
 use crate::steps::types::PlanNodeId;
@@ -110,10 +111,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
             &mut symbols,
         )
         .expect("selection prepares");
-    let BoundOperation::Select(selection) = &step.as_ref().data else {
-        panic!("expected select binding");
-    };
-    check_recipe(selection, &args);
+    check_recipe(&step, &args);
     let _output = test_worker::execute(&mut work).expect("execute the seeded selection");
     assert_eq!(work.worker.frame().scratch.answers.matchers.len(), 0);
 
@@ -121,9 +119,14 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
     check_inputs(inputs.as_slice());
 }
 
-fn check_recipe(selection: &Selection, args: &SelectArguments) {
+fn check_recipe(step: &PreparedStep, args: &SelectArguments) {
+    let BoundOperation::Select(selection) = &step.as_ref().data else {
+        panic!("expected select binding");
+    };
+    let unrelated = PreparedStep::from((OperatorName::Extend, BoundOperation::Read));
+    assert!(Option::<SeedProjection<'_>>::from(SeedJoin(&unrelated, args)).is_none());
     let projection =
-        Option::<SeedProjection<'_>>::from(SeedJoin(selection, args)).expect("seed equality");
+        Option::<SeedProjection<'_>>::from(SeedJoin(step, args)).expect("seed equality");
     assert_eq!(projection.key, 0.into());
     assert_eq!(projection.residual, None);
     assert_eq!(projection.terms.len(), 3);

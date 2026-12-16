@@ -9,7 +9,10 @@ use instrumentation::Off;
 
 #[test]
 fn releasing_temporaries_preserves_tables_below_the_mark() {
-    check_release(&crate::run::concepts::worker_recipe::factory::new(Off));
+    check_release(&crate::run::concepts::worker_recipe::factory::new(
+        Off,
+        crate::run::concepts::writers::factory::new(Off),
+    ));
 }
 
 fn check_release<W>(policy: &W)

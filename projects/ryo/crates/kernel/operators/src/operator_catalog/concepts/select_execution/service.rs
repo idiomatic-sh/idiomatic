@@ -8,6 +8,7 @@ use crate::compare::schema::WorkerFork;
 use crate::compare::types::{
     BoundComparison, Comparator, Function, LiteralWord, Membership, Scalar,
 };
+use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, Selection,
@@ -317,7 +318,10 @@ fn candidates(condition: &Scalar, sources: Count) -> Candidates {
 }
 
 impl<'a> From<SeedJoin<'a, '_>> for Option<SeedProjection<'a>> {
-    fn from(SeedJoin(selection, arguments): SeedJoin<'a, '_>) -> Self {
+    fn from(SeedJoin(step, arguments): SeedJoin<'a, '_>) -> Self {
+        let BoundOperation::Select(selection) = &step.as_ref().data else {
+            return None;
+        };
         if !matches!(arguments.probe, ProbeMark::Unmarked)
             || !matches!(arguments.count, CountMark::Unmarked)
             || !selection

@@ -9,6 +9,7 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PlanInput;
 use crate::run::interface::RunServicePort;
 use crate::run::service_test::Calls;
+use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
@@ -49,7 +50,7 @@ impl<
 >
     From<(
         &'a RefuseOnce<'_, F>,
-        FrameLoan<'a, S>,
+        FrameLoan<&'a mut FileBuffers<S>>,
         &'a mut P,
         &'a mut R,
     )> for Attempt<'a, F::Session<'a, S, P, R>>
@@ -57,7 +58,7 @@ impl<
     fn from(
         (owner, frame, provider, resources): (
             &'a RefuseOnce<'_, F>,
-            FrameLoan<'a, S>,
+            FrameLoan<&'a mut FileBuffers<S>>,
             &'a mut P,
             &'a mut R,
         ),

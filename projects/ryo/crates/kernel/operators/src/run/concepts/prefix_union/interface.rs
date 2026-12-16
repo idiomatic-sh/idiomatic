@@ -9,6 +9,7 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::prefix_pattern_eval::types::PatternState;
+use crate::run::types::FileBuffers;
 use crate::run::types::{NativeExtent, NodeTable, PrefixPassInput};
 use crate::steps::types::RelationInput;
 use instrumentation::Instruments;
@@ -31,7 +32,7 @@ pub trait PrefixUnionServicePort {
 
     /// Select a writer bound to this file's dictionary and worker frame.
     type Writer<'a, S, R>: PrefixUnionWriterServicePort<S>
-        + From<(&'a Self, FrameLoan<'a, S>, &'a mut R)>
+        + From<(&'a Self, FrameLoan<&'a mut FileBuffers<S>>, &'a mut R)>
         + 'a
     where
         Self: 'a,

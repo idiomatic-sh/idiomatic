@@ -86,8 +86,8 @@ let prefix = move |kit: instrumentation::Off| {
     let walk = prefix_pattern_walk::factory::new(kit, pass.clone());
     let patterns = prefix_pattern_eval::factory::new(kit, pass.clone(), walk);
     let groups = ryo_operators::run::concepts::row_groups::factory::new(kit, ProjectWriter::default());
-    let tables = prefix_materialize::factory::new(kit, pass.clone(), patterns.clone(), groups);
-    let unions = prefix_union::factory::new(kit, patterns.clone(), tables.clone());
+    let tables = prefix_materialize::factory::new(kit, pass.clone(), patterns.clone(), groups, ryo_operators::run::concepts::writers::factory::new(kit));
+    let unions = prefix_union::factory::new(kit, patterns.clone(), tables.clone(), ryo_operators::run::concepts::writers::factory::new(kit));
     let scan = prefix_eval::factory::new(kit, pass, patterns.clone(), unions.clone());
     ryo_operators::prefix::factory::new(kit, scan, patterns, tables, unions)
 };

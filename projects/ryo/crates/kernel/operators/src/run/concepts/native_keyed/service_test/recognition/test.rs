@@ -17,6 +17,7 @@ use crate::run::concepts::native_tables::schema::{
     BucketMaterialize, BucketScan, NativeProjection,
 };
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::FileBuffers;
 use crate::run::types::TestFrame;
 use crate::test_tables::TestTable;
 use crate::{
@@ -211,13 +212,18 @@ impl<
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> From<(&'a CountedTables<T>, FrameLoan<'a, S>, &'a P, &'a mut R)>
-    for CountedRows<T::Rows<'a, S, P, R>>
+>
+    From<(
+        &'a CountedTables<T>,
+        FrameLoan<&'a mut FileBuffers<S>>,
+        &'a P,
+        &'a mut R,
+    )> for CountedRows<T::Rows<'a, S, P, R>>
 {
     fn from(
         (worker, buffers, inputs, resources): (
             &'a CountedTables<T>,
-            FrameLoan<'a, S>,
+            FrameLoan<&'a mut FileBuffers<S>>,
             &'a P,
             &'a mut R,
         ),
@@ -260,7 +266,10 @@ fn bucket_and_partner_share_the_selected_materializer() {
         Off,
         CountedTables {
             calls: Arc::clone(&calls),
-            inner: crate::run::concepts::native_tables::factory::new(Off),
+            inner: crate::run::concepts::native_tables::factory::new(
+                Off,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
         },
     );
     check_both_paths(&native, &calls);

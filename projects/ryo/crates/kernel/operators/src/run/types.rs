@@ -319,7 +319,7 @@ pub(crate) struct KnownStop {
 
 /// Deduplicated index into `WorkerStorage::prepared_shapes` for one canonical `Shape`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct PreparedShapeId(pub usize);
+pub struct PreparedShapeId(pub(crate) usize);
 
 /// Protection is inherited by restricted frames. Save it only on the first
 /// change in each scope so ordinary restricted reads copy no node sets.

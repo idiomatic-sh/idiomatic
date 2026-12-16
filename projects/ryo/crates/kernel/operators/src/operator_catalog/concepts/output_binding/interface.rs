@@ -5,6 +5,7 @@ use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::run::types::FileBuffers;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// The observer and writer selections retained together on one worker.
@@ -47,7 +48,8 @@ pub trait OutputBindingServicePort {
 /// Select a borrowed base writer for each destination without opening it yet.
 pub trait BaseOutput<I> {
     /// This operation borrows the configured observer and the current destination.
-    type Writer<'a, S>: BaseKernelServicePort<Table = S::Table> + From<(&'a I, FrameLoan<'a, S>)>
+    type Writer<'a, S>: BaseKernelServicePort<Table = S::Table>
+        + From<(&'a I, FrameLoan<&'a mut FileBuffers<S>>)>
     where
         I: 'a,
         S: Tables + 'a;

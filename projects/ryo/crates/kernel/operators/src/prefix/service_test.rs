@@ -494,8 +494,14 @@ fn shared_prefix_contract_distinguishes_matchers_from_bound_nodes() {
         pass.clone(),
         patterns.clone(),
         row_groups::factory::new(Off, ProjectWriter::default()),
+        crate::run::concepts::writers::factory::new(Off),
     );
-    let unions = prefix_union::factory::new(Off, patterns.clone(), tables.clone());
+    let unions = prefix_union::factory::new(
+        Off,
+        patterns.clone(),
+        tables.clone(),
+        crate::run::concepts::writers::factory::new(Off),
+    );
     let scan_kit = Recorder::default();
     let scan = prefix_eval::factory::new(scan_kit.clone(), pass, patterns.clone(), unions.clone());
     let kit = Recorder::default();

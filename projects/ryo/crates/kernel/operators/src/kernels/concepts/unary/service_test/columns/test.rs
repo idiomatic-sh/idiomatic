@@ -1,4 +1,5 @@
 //! A projection followed by an eager extension on one bound sink.
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::concepts::unary_binding::types::UnaryScratch;
@@ -68,16 +69,16 @@ fn check<'scan>(service: &mut impl UnaryServicePort<'scan, Writer = TestWriter>,
         from: 0.into(),
         columns: vec!["key".to_owned().into()],
     });
-    let missing = StepRecipe {
+    let missing = PreparedStep(StepRecipe {
         name: OperatorName::Project,
         data: BoundOperation::Read,
         scope: RecipeScope::Graph,
-    };
-    let compiled = StepRecipe {
+    });
+    let compiled = PreparedStep(StepRecipe {
         name: OperatorName::Project,
         data: BoundOperation::Columns(vec![0.into()].into()),
         scope: RecipeScope::Graph,
-    };
+    });
     assert_eq!(service.project_bound(&missing), Err(OperatorFault::Unbound));
     assert_eq!(service.project_bound(&compiled), Ok(()));
     assert_eq!(
@@ -85,10 +86,10 @@ fn check<'scan>(service: &mut impl UnaryServicePort<'scan, Writer = TestWriter>,
         Err(OperatorFault::WrongOperation)
     );
     let extend = test_streams::extend(vec![("answer", test_streams::number(42))]);
-    let step = StepRecipe {
+    let step = PreparedStep(StepRecipe {
         name: OperatorName::Extend,
         data: BoundOperation::Read,
         scope: RecipeScope::Graph,
-    };
+    });
     assert_eq!(service.execute_eager_unary(&extend, &step, shape), Ok(()));
 }

@@ -173,7 +173,7 @@ impl<'a, F, Prefix, S: WorkerTablesServicePort, P, R>
     From<(
         &'a KnownEmpty<F>,
         &'a Prefix,
-        FrameLoan<'a, S>,
+        FrameLoan<&'a mut FileBuffers<S>>,
         &'a P,
         &'a mut R,
     )> for SelectedNode<'a, F>
@@ -182,7 +182,7 @@ impl<'a, F, Prefix, S: WorkerTablesServicePort, P, R>
         (policy, _, _, _, _): (
             &'a KnownEmpty<F>,
             &'a Prefix,
-            FrameLoan<'a, S>,
+            FrameLoan<&'a mut FileBuffers<S>>,
             &'a P,
             &'a mut R,
         ),

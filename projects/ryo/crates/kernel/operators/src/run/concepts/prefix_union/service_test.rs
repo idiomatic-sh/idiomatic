@@ -52,7 +52,7 @@ where
     W: PrefixUnionServicePort,
     R: FileResourcesServicePort,
 {
-    W::Writer::from((owner, FrameLoan(frame), resources))
+    W::Writer::from((owner, FrameLoan(&mut *frame), resources))
 }
 
 #[test]
@@ -66,8 +66,14 @@ fn prescreen_union_settles_empty_and_propagates_fallback() {
         pass,
         patterns.clone(),
         crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
+        crate::run::concepts::writers::factory::new(Off),
     );
-    check(&super::factory::new(Recorder::default(), patterns, tables));
+    check(&super::factory::new(
+        Recorder::default(),
+        patterns,
+        tables,
+        crate::run::concepts::writers::factory::new(Off),
+    ));
 }
 
 fn check<U>(service: &U)
@@ -257,8 +263,14 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         pass,
         patterns.clone(),
         crate::run::concepts::row_groups::factory::new(kit.clone(), ProjectWriter::default()),
+        crate::run::concepts::writers::factory::new(kit.clone()),
     );
-    let owner = super::factory::new(kit.clone(), patterns, tables);
+    let owner = super::factory::new(
+        kit.clone(),
+        patterns,
+        tables,
+        crate::run::concepts::writers::factory::new(kit.clone()),
+    );
     let columns = HitColumns {
         tree: work.input.tree(),
         kind_words: work.input.kind_words(),
@@ -388,8 +400,14 @@ fn hits_own_text_uses_the_active_file_dictionary_for_the_union_cell() {
         pass,
         patterns.clone(),
         crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
+        crate::run::concepts::writers::factory::new(Off),
     );
-    let owner = super::factory::new(Off, patterns, tables);
+    let owner = super::factory::new(
+        Off,
+        patterns,
+        tables,
+        crate::run::concepts::writers::factory::new(Off),
+    );
     let result = writer(&owner, worker, &mut work.context)
         .materialize_union(&ctx, &columns)
         .unwrap();
@@ -513,8 +531,14 @@ fn overlapping_all_kind_branches_emit_one_row_per_distinct_position() {
         pass,
         patterns.clone(),
         crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
+        crate::run::concepts::writers::factory::new(Off),
     );
-    let owner = super::factory::new(Off, patterns, tables);
+    let owner = super::factory::new(
+        Off,
+        patterns,
+        tables,
+        crate::run::concepts::writers::factory::new(Off),
+    );
     let result = writer(&owner, worker, &mut work.context)
         .materialize_union(&ctx, &columns)
         .expect("valid union");

@@ -3,6 +3,7 @@ use crate::fact_reader::interface::FactReaderServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::types::FrameLoan;
 use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::run::types::FileBuffers;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -14,8 +15,12 @@ pub trait FactSelectionServicePort: Sync {
     fn observer(&self) -> &Self::Kit;
     /// The frame and file are exclusive for the duration of the demand only.
     type Session<'a, S, P, R>: FactReaderServicePort<S>
-        + From<(&'a Self, FrameLoan<'a, S>, &'a mut P, &'a mut R)>
-        + 'a
+        + From<(
+            &'a Self,
+            FrameLoan<&'a mut FileBuffers<S>>,
+            &'a mut P,
+            &'a mut R,
+        )> + 'a
     where
         Self: 'a,
         S: Tables + 'a,

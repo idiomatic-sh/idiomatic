@@ -245,7 +245,10 @@ fn scan_rows(
     let policies = super::super::policies(
         crate::run::concepts::native_keyed::factory::new(
             Off,
-            crate::run::concepts::native_tables::factory::new(Off),
+            crate::run::concepts::native_tables::factory::new(
+                Off,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
         ),
         axis::factory::new(Off),
         binding,

@@ -1023,5 +1023,5 @@ where
     E: NodePublicationServicePort,
     S: Tables,
 {
-    E::Session::from((policy, FrameLoan(frame)))
+    E::Session::from((policy, FrameLoan(&mut *frame)))
 }

@@ -1,7 +1,7 @@
 //! Publish request seeds and dictionary bindings on the caller-selected frame.
 
 use super::interface::FrameOwnerServicePort;
-use super::types::{FrameLoan, FrameView};
+use super::types::FrameLoan;
 use crate::compare::constants::{
     SOFT_CAP_DYNAMIC_LOCAL, SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS, SOFT_CAP_TESTED_PAGES,
 };
@@ -134,10 +134,10 @@ impl<S: Tables, I: Instruments, Storage: BorrowMut<FrameState<S, I>>, const ROOT
         }
     }
     type Store = S;
-    fn view(&self) -> FrameView<'_, S> {
-        FrameView::from(&self.storage.borrow().frame)
+    fn view(&self) -> FrameLoan<&FileBuffers<S>> {
+        FrameLoan(&self.storage.borrow().frame)
     }
-    fn lend(&mut self) -> FrameLoan<'_, S> {
+    fn lend(&mut self) -> FrameLoan<&mut FileBuffers<S>> {
         FrameLoan(&mut self.storage.borrow_mut().frame)
     }
 }

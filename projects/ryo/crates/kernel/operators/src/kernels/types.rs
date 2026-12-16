@@ -110,7 +110,7 @@ pub(crate) struct DispatchFrame<'a, D, S: Tables, P, R> {
     /// File-local rendering and symbol resources.
     pub(crate) resources: &'a mut R,
     /// Reusable storage for the worker.
-    pub(crate) buffers: FrameLoan<'a, S>,
+    pub(crate) buffers: FrameLoan<&'a mut FileBuffers<S>>,
     /// A source reader already opened by the driver to check emptiness.
     pub(crate) primary_reader: Option<S::Reader<'a>>,
     /// Plan and publication state retained through execution.

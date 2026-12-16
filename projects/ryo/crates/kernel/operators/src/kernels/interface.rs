@@ -8,6 +8,7 @@ use crate::kernel_prepare::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PreparedProgram;
+use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::steps::types::PlanNodeId;
@@ -25,12 +26,13 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// #     kernels::{interface::KernelsServicePort, types::KernelRun},
 /// #     plan_inputs::interface::PlanInputsServicePort,
 /// #     frame_owner::types::FrameLoan,
+/// #     run::types::FileBuffers,
 /// #     run_driver::interface::RunDriverServicePort,
 /// # };
 /// # use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # fn activate<'a, S, K, D, P, R>(
 /// #     worker: &'a K, driver: &'a D, inputs: &'a mut P, resources: &'a mut R,
-/// #     left: FrameLoan<'a, S>, right: FrameLoan<'a, S>,
+/// #     left: FrameLoan<&'a mut FileBuffers<S>>, right: FrameLoan<&'a mut FileBuffers<S>>,
 /// #     a: KernelRun<'a, S>, b: KernelRun<'a, S>,
 /// # ) where S: WorkerTablesServicePort, K: KernelsServicePort<S>, D: RunDriverServicePort<S>,
 /// #     P: PlanInputsServicePort<S>, R: FileResourcesServicePort {
@@ -61,7 +63,7 @@ pub trait KernelsServicePort<S: WorkerTablesServicePort>:
     /// ```compile_fail,E0616
     /// # use ryo_operators::{frame_owner::types::FrameLoan, run::types::FileBuffers};
     /// # use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-    /// # fn replace<S: WorkerTablesServicePort>(loan: FrameLoan<'_, S>, other: &mut FileBuffers<S>) {
+    /// # fn replace<S: WorkerTablesServicePort>(loan: FrameLoan<&mut FileBuffers<S>>, other: &mut FileBuffers<S>) {
     /// std::mem::swap(loan.0, other);
     /// # }
     /// ```
@@ -71,7 +73,7 @@ pub trait KernelsServicePort<S: WorkerTablesServicePort>:
             &'a D,
             &'a mut P,
             &'a mut R,
-            FrameLoan<'a, S>,
+            FrameLoan<&'a mut FileBuffers<S>>,
             Option<S::Reader<'a>>,
             KernelRun<'a, S>,
         )> + 'a

@@ -16,9 +16,7 @@ use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
 use crate::run::concepts::native_tables::interface::{NativeReadPolicy, NativeTablesServicePort};
 use crate::run::concepts::native_tables::schema::NativeProjection;
-use crate::run::concepts::writer_store::interface::{
-    WriterSessionServicePort as _, WriterStoreServicePort,
-};
+use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
 use crate::run::types::{
     FactRows, FrameColoring, HeldRows, NativeExtent, NodeTable, RunPhase, WriterSlot,
 };
@@ -27,44 +25,55 @@ use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::borrow::Borrow;
 use std::cell::OnceCell;
 
 /// Select the native table reader once for all inputs of this worker.
 #[derive(Clone)]
-pub(super) struct InputsService<Policy, Run = ()> {
+pub(super) struct InputsService<Policy, Y, Run = ()> {
     /// Borrow the observer and materializer as one configured unit.
     policy: Policy,
+    /// Output allocation for inputs with a known shape but no rows.
+    writers: Y,
     /// Exclusive evaluation loan, present only during a read.
     run: Run,
 }
 
-impl<I: Instruments, T: NativeTablesServicePort> InputsService<NativeReadPolicy<I, T>> {
+impl<I: Instruments, T: NativeTablesServicePort, Y: WritersServicePort>
+    InputsService<NativeReadPolicy<I, T>, Y>
+{
     /// Retain each independently selected collaborator.
-    pub(super) fn new(instruments: I, tables: T) -> Self {
+    pub(super) fn new(instruments: I, tables: T, writers: Y) -> Self {
         Self {
             policy: NativeReadPolicy {
                 instruments,
                 tables,
             },
+            writers,
             run: (),
         }
     }
 }
 
-impl<I, T: NativeTablesServicePort> AsRef<T> for InputsService<NativeReadPolicy<I, T>> {
+impl<I, T, Y> AsRef<T> for InputsService<NativeReadPolicy<I, T>, Y> {
     fn as_ref(&self) -> &T {
         &self.policy.tables
     }
 }
-impl<I: Instruments, T: NativeTablesServicePort> InputsServicePort
-    for InputsService<NativeReadPolicy<I, T>>
+impl<I, T, Y> Borrow<Y> for InputsService<NativeReadPolicy<I, T>, Y> {
+    fn borrow(&self) -> &Y {
+        &self.writers
+    }
+}
+impl<I: Instruments, T: NativeTablesServicePort, Y: WritersServicePort> InputsServicePort
+    for InputsService<NativeReadPolicy<I, T>, Y>
 {
     type Kit = I;
     fn observer(&self) -> &I {
         &self.policy.instruments
     }
     type Reader<'a, 'p, D, S, P, R>
-        = InputsService<NativeReadPolicy<&'a I, &'a T>, &'a mut Evaluation<'p, D, S, P, R>>
+        = InputsService<NativeReadPolicy<&'a I, &'a T>, &'a Y, &'a mut Evaluation<'p, D, S, P, R>>
     where
         Self: 'a,
         'p: 'a,
@@ -78,14 +87,15 @@ impl<
     'a,
     'p,
     I: Instruments,
-    W: InputsServicePort<Kit = I> + AsRef<T>,
     T: NativeTablesServicePort,
+    Y: WritersServicePort,
+    W: InputsServicePort<Kit = I> + AsRef<T> + Borrow<Y>,
     D,
     S: Tables,
     P,
     R,
 > From<(&'a W, &'a mut Evaluation<'p, D, S, P, R>)>
-    for InputsService<NativeReadPolicy<&'a I, &'a T>, &'a mut Evaluation<'p, D, S, P, R>>
+    for InputsService<NativeReadPolicy<&'a I, &'a T>, &'a Y, &'a mut Evaluation<'p, D, S, P, R>>
 {
     fn from((worker, run): (&'a W, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
         Self {
@@ -93,6 +103,7 @@ impl<
                 instruments: worker.observer(),
                 tables: worker.as_ref(),
             },
+            writers: <W as Borrow<Y>>::borrow(worker),
             run,
         }
     }
@@ -101,12 +112,13 @@ impl<
     'p,
     I: Instruments,
     T: NativeTablesServicePort,
+    Y: WritersServicePort,
     D,
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 > InputReaderServicePort<'p, S>
-    for InputsService<NativeReadPolicy<&I, &T>, &mut Evaluation<'p, D, S, P, R>>
+    for InputsService<NativeReadPolicy<&I, &T>, &Y, &mut Evaluation<'p, D, S, P, R>>
 {
     fn resolve_input<'t>(
         &mut self,
@@ -162,7 +174,7 @@ impl<
                             };
                             T::Rows::from((
                                 self.policy.tables,
-                                FrameLoan(run.buffers),
+                                FrameLoan(&mut *run.buffers),
                                 &*run.inputs,
                                 &mut *run.resources,
                             ))
@@ -228,11 +240,8 @@ impl<
                 let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
                     return Err(OperatorFault::MissingInput);
                 };
-                <S as WriterStoreServicePort>::Session::from((
-                    &mut run.buffers.store,
-                    &mut run.buffers.scratch,
-                ))
-                .empty_source(producer, shape)?
+                Y::Session::from((self.writers, FrameLoan(&mut *run.buffers)))
+                    .empty_source(producer, shape)?
             }
         };
         let reader = run.buffers.store.read_held(slot, result)?;

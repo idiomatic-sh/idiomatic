@@ -1,6 +1,7 @@
 //! Run single-input operations with the worker’s bound instrumentation.
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort as _;
 use crate::kernels::concepts::closure_kernel::interface::ClosureKernelServicePort as _;
 use crate::kernels::concepts::cycles_kernel::interface::CyclesKernelServicePort as _;
@@ -22,7 +23,7 @@ use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort as
 use crate::kernels::concepts::prefixes_kernel::interface::PrefixesKernelServicePort as _;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
 use crate::kernels::concepts::rank_kernel::interface::RankKernelServicePort as _;
-use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
+use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::replace_kernel::interface::ReplaceKernelServicePort as _;
 use crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKernelServicePort as _;
 use crate::kernels::concepts::span_between_kernel::interface::SpanBetweenKernelServicePort as _;
@@ -127,7 +128,7 @@ where
     fn execute_eager_unary(
         &mut self,
         operation: &Call,
-        step: &StepRecipe,
+        step: &PreparedStep,
         shape: &Shape,
     ) -> Result<(), OperatorFault>
     where
@@ -139,7 +140,7 @@ where
             Call::SpanBetween(arguments) => self.span_between(arguments, shape),
             Call::SpanBounds(arguments) => self.span_bounds(arguments, shape),
             Call::Replace(arguments) => {
-                let pattern = pattern(&step.data)?;
+                let pattern = pattern(&step.as_ref().data)?;
                 self.replace(arguments, pattern, shape)
             }
             Call::Antijoin(_)
@@ -178,7 +179,7 @@ where
         &mut self,
         ctx: &UnaryContext<'_>,
         operation: &Call,
-        step: &StepRecipe,
+        step: &PreparedStep,
     ) -> Result<(), OperatorFault> {
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::execute_unary)).into(),
@@ -228,8 +229,8 @@ where
         )
     }
     /// Use the worker’s project scratch for the bound source columns.
-    fn project_bound(&mut self, step: &StepRecipe) -> Result<(), OperatorFault> {
-        let BoundOperation::Columns(columns) = &step.data else {
+    fn project_bound(&mut self, step: &PreparedStep) -> Result<(), OperatorFault> {
+        let BoundOperation::Columns(columns) = &step.as_ref().data else {
             return Err(OperatorFault::Unbound);
         };
         <<Worker::Groups as ProjectionBinding>::Output as ProjectionOutput>::Writer::from((
@@ -246,20 +247,20 @@ where
         &mut self,
         ctx: &UnaryContext<'_>,
         operation: &Call,
-        step: &StepRecipe,
+        step: &PreparedStep,
     ) -> Result<(), OperatorFault> {
         let shape = ctx.shape;
         let phase = &ctx.phase;
         match operation {
             Call::Capture(arguments) => self.capture(arguments, shape, phase),
             Call::SourceMatches(arguments) => {
-                let pattern = pattern(&step.data)?;
+                let pattern = pattern(&step.as_ref().data)?;
                 self.source_matches(arguments, pattern, shape)
             }
             Call::Words(arguments) => self.words(arguments, shape),
             Call::Prefixes(arguments) => self.prefixes(arguments, shape),
             Call::Rank(arguments) => {
-                let BoundOperation::Ranks(ranks) = &step.data else {
+                let BoundOperation::Ranks(ranks) = &step.as_ref().data else {
                     return Err(OperatorFault::Unbound);
                 };
                 self.rank(arguments, ranks, shape)

@@ -370,10 +370,13 @@ fn only_overwriting_a_live_slot_invalidates_cached_stop_answers() {
     let published = Recorder::default();
     check_installations(&super::factory::new(
         published.clone(),
-        crate::run::concepts::worker_recipe::factory::new(ScanRecorder {
-            scope: "recipe-only",
-            events: observed.clone(),
-        }),
+        crate::run::concepts::worker_recipe::factory::new(
+            ScanRecorder {
+                scope: "recipe-only",
+                events: observed.clone(),
+            },
+            crate::run::concepts::writers::factory::new(Off),
+        ),
     ));
     assert_eq!(published, Calls(INSTALL, 8));
     // Publishing and rolling over these slots must not reinspect the recipe output.
@@ -387,11 +390,17 @@ fn publishing_keeps_the_recipe_and_publication_recorders_separate() {
     let published = Recorder::default();
     check_rollover(&super::factory::new(
         recipe.clone(),
-        crate::run::concepts::worker_recipe::factory::new(Off),
+        crate::run::concepts::worker_recipe::factory::new(
+            Off,
+            crate::run::concepts::writers::factory::new(Off),
+        ),
     ));
     check(&super::factory::new(
         published.clone(),
-        crate::run::concepts::worker_recipe::factory::new(recipe.clone()),
+        crate::run::concepts::worker_recipe::factory::new(
+            recipe.clone(),
+            crate::run::concepts::writers::factory::new(Off),
+        ),
     ));
     assert_eq!(recipe, Calls(INSTALL, 4));
     assert_eq!(published, Calls(INSTALL, 1));
@@ -522,7 +531,7 @@ fn check_recipe_rows<W>(
     W: WorkerRecipeServicePort,
 {
     assert_eq!(
-        W::Session::from((recipes, FrameLoan(buffers))).output_rows(publication),
+        W::Session::from((recipes, FrameLoan(&mut *buffers))).output_rows(publication),
         2_usize.into()
     );
 }

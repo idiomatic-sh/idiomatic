@@ -1,4 +1,5 @@
 //! A text transform after an incompatible expression.
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::concepts::unary_binding::types::UnaryContext;
@@ -65,11 +66,11 @@ fn check<'scan>(
         from: 0.into(),
         columns: vec!["key".to_owned().into()],
     });
-    let step = StepRecipe {
+    let step = PreparedStep(StepRecipe {
         name: OperatorName::Words,
         data: BoundOperation::Read,
         scope: RecipeScope::Graph,
-    };
+    });
     assert_eq!(
         service.transform(&ctx, &project, &step),
         Err(OperatorFault::WrongOperation)

@@ -1,14 +1,15 @@
 //! Keyed antijoin right-side recognition and restricted union/antijoin helpers.
+use super::interface::{KeyedProbeServicePort, KeyedServicePort};
 use super::schema::{
-    Form, PairEquijoinColumns, PairTarget, ProbeEligibility, ProbeTarget, SelectedKey,
+    Form, PairEquijoinColumns, PairTarget, ProbeEligibility, ProbePlan, ProbeTarget, SelectedKey,
 };
-use crate::kernels::concepts::keyed::interface::KeyedServicePort;
+use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
 use crate::kernels::concepts::partition_binding::schema::PartitionLookup;
 use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark};
+use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
-use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::prepare::constants::{
     HEAVY_PARTITION_MIN_NODES, SHARED_PROBE_MAX_CONSUMERS, SHARED_PROBE_MAX_DRIVER_ROWS,
     SHARED_PROBE_MIN_WEIGHT,
@@ -74,24 +75,55 @@ fn form<'a>(
 /// Minimum static subgraph weight required before attempting two-source `Select` keyed pushdown.
 const PAIR_PROBE_MIN_WEIGHT: u16 = 48;
 
-/// Read-only view of the current worker when deciding whether to probe.
-pub(super) struct KeyedService<'work, I, S: Tables, Q> {
-    /// Worker recorder.
-    kit: &'work I,
-    /// Current materializations and protected nodes.
-    buffers: &'work FileBuffers<S>,
-    /// Selected closed-partition reader for this frame.
+/// The selected probe policy, optionally bound to one read-only scan.
+#[derive(Clone)]
+pub(super) struct KeyedService<I, Frame = (), Q = ()> {
+    /// Recorder supplied by the caller.
+    kit: I,
+    /// Materializations and protected nodes for a borrowed scan.
+    buffers: Frame,
+    /// Selected closed-partition reader.
     partitions: Q,
 }
-impl<'work, I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedService<'work, I, S, Q> {
-    /// Reuse the active materializations without taking an exclusive borrow.
-    pub(super) const fn new(kit: &'work I, buffers: &'work FileBuffers<S>, partitions: Q) -> Self {
+
+impl<I: Instruments> KeyedService<I> {
+    /// Bind the recorder once, before any file is opened.
+    pub(super) const fn new(kit: I) -> Self {
         Self {
             kit,
-            buffers,
-            partitions,
+            buffers: (),
+            partitions: (),
         }
     }
+}
+
+impl<I: Instruments> KeyedServicePort for KeyedService<I> {
+    type Kit = I;
+    fn observer(&self) -> &I {
+        &self.kit
+    }
+    type Probe<'a, S, B>
+        = KeyedService<&'a I, &'a FileBuffers<S>, B::Probe<'a, S>>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        B: PartitionBindingServicePort + 'a;
+}
+
+impl<'a, W: KeyedServicePort, S: Tables, B: PartitionBindingServicePort>
+    From<(&'a W, &'a FileBuffers<S>, &'a B)>
+    for KeyedService<&'a W::Kit, &'a FileBuffers<S>, B::Probe<'a, S>>
+{
+    fn from((worker, buffers, partitions): (&'a W, &'a FileBuffers<S>, &'a B)) -> Self {
+        Self {
+            kit: worker.observer(),
+            buffers,
+            partitions: B::Probe::from((partitions, buffers)),
+        }
+    }
+}
+
+impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedService<&I, &FileBuffers<S>, Q> {
     /// Decide cheaply whether `(target_id, target_col)` merits keyed pushdown for `driver_rows`.
     fn probe_decision(
         &self,
@@ -116,9 +148,8 @@ impl<'work, I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServic
             return Ok(ProbeEligibility::Skip);
         }
         if driver_count <= DIRECT_PROBE_MAX_DRIVER_ROWS
-            && self
-                .pair_probe_target(program, phase, target_id, target_col, driver_rows)?
-                .is_some()
+            && let ProbePlan::Keyed(_) =
+                self.pair_probe_target(program, phase, target_id, target_col, driver_rows)?
         {
             return Ok(ProbeEligibility::Eligible);
         }
@@ -133,8 +164,8 @@ impl<'work, I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServic
         }
     }
 }
-impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServicePort<S>
-    for KeyedService<'_, I, S, Q>
+impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedProbeServicePort<S>
+    for KeyedService<&I, &FileBuffers<S>, Q>
 {
     /// Check whether the right side of an antijoin admits keyed restriction for `left`.
     fn probe_target<'a>(
@@ -144,7 +175,7 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServicePort<S
         owner: PlanNodeId,
         arguments: &AntijoinArguments,
         left: &S::Table,
-    ) -> Result<Option<ProbeTarget<'a, S>>, OperatorFault> {
+    ) -> Result<ProbePlan<ProbeTarget<'a, S>>, OperatorFault> {
         let Some(parent) = program.as_ref().nodes.get(NodeAddress::from(owner).0) else {
             return Err(OperatorFault::MissingInput);
         };
@@ -154,7 +185,7 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServicePort<S
             parent.producers.get(1),
             phase,
         ) else {
-            return Ok(None);
+            return Ok(ProbePlan::Fallback);
         };
         let Some(producer) = program.as_ref().nodes.get(NodeAddress::from(*id).0) else {
             return Err(OperatorFault::MissingInput);
@@ -165,19 +196,19 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServicePort<S
             || self.buffers.scratch.protected.contains(id)
             || !matches!(NodeRows::from((self.buffers, *id)), NodeRows::Absent)
         {
-            return Ok(None);
+            return Ok(ProbePlan::Fallback);
         }
         let column =
             ColumnNumber::from(DeclaredFieldIndex::try_from((&producer.shape, right_name))?);
         let Some(form) = form(program, producer, column) else {
-            return Ok(None);
+            return Ok(ProbePlan::Fallback);
         };
         let Some(left_shape) = parent.source_shapes.first() else {
             return Err(OperatorFault::MissingInput);
         };
         let key = ColumnNumber::from(DeclaredFieldIndex::try_from((left_shape, left_name))?);
         let keys = self.buffers.store.each_key(left, key);
-        Ok(Some(ProbeTarget {
+        Ok(ProbePlan::Keyed(ProbeTarget {
             id: *id,
             node: producer,
             form,
@@ -189,38 +220,44 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServicePort<S
     /// Extract oriented non-`File` equijoin columns `(kept, partner)` for a two-source `Select`.
     fn pair_equijoin_columns(
         &self,
-        selection: &Selection,
+        candidates: &Candidates,
         partner: SourceOrdinal,
         source_shapes: &[Shape],
-    ) -> Option<PairEquijoinColumns> {
-        let Candidates::Pair { left, right } = selection.candidates else {
-            return None;
+    ) -> ProbePlan<PairEquijoinColumns> {
+        let Candidates::Pair { left, right } = *candidates else {
+            return ProbePlan::Fallback;
         };
         let (kept_ord, kept_col, partner_col) = if usize::from(partner) == 0 {
             (1_usize, right, left)
         } else {
             (0_usize, left, right)
         };
-        let kept_kind = source_shapes
+        let Some(kept_kind) = source_shapes
             .get(kept_ord)
             .and_then(|shape| {
                 shape
                     .as_ref()
                     .get(usize::try_from(u32::from(kept_col)).unwrap_or(usize::MAX))
             })
-            .map(|col| col.kind)?;
-        let partner_kind = source_shapes
+            .map(|col| col.kind)
+        else {
+            return ProbePlan::Fallback;
+        };
+        let Some(partner_kind) = source_shapes
             .get(usize::from(partner))
             .and_then(|shape| {
                 shape
                     .as_ref()
                     .get(usize::try_from(u32::from(partner_col)).unwrap_or(usize::MAX))
             })
-            .map(|col| col.kind)?;
+            .map(|col| col.kind)
+        else {
+            return ProbePlan::Fallback;
+        };
         if kept_kind != partner_kind || kept_kind == CellKind::File {
-            return None;
+            return ProbePlan::Fallback;
         }
-        Some(PairEquijoinColumns {
+        ProbePlan::Keyed(PairEquijoinColumns {
             kept: kept_col,
             partner: partner_col,
         })
@@ -234,9 +271,9 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServicePort<S
         target_id: PlanNodeId,
         target_col: ColumnNumber,
         driver_rows: RowCount,
-    ) -> Result<Option<PairTarget<'a>>, OperatorFault> {
+    ) -> Result<ProbePlan<PairTarget<'a>>, OperatorFault> {
         if !matches!(phase, RunPhase::File(_)) {
-            return Ok(None);
+            return Ok(ProbePlan::Fallback);
         }
         let Some(producer) = program.as_ref().nodes.get(NodeAddress::from(target_id).0) else {
             return Err(OperatorFault::MissingInput);
@@ -253,10 +290,10 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServicePort<S
             || self.buffers.scratch.protected.contains(&target_id)
             || !matches!(NodeRows::from((self.buffers, target_id)), NodeRows::Absent)
         {
-            return Ok(None);
+            return Ok(ProbePlan::Fallback);
         }
         let Some(form) = form(program, producer, target_col) else {
-            return Ok(None);
+            return Ok(ProbePlan::Fallback);
         };
         let supported = match form {
             Form::Anti(_) => true,
@@ -264,9 +301,9 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServicePort<S
             Form::Union(_) => false,
         };
         if !supported {
-            return Ok(None);
+            return Ok(ProbePlan::Fallback);
         }
-        Ok(Some(PairTarget {
+        Ok(ProbePlan::Keyed(PairTarget {
             id: target_id,
             node: producer,
             form,

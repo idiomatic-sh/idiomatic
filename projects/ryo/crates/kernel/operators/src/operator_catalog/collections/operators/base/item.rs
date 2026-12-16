@@ -11,6 +11,7 @@ use crate::operator_catalog::concepts::paired_columns::schema::InputShapes;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::types::FileBuffers;
 use crate::run::types::{NodeTable, Publication, TableHandle};
 use crate::steps::types::RelationInput;
 use instrumentation::Instruments;
@@ -52,14 +53,14 @@ impl OperatorsItem for BaseItem<'_> {
 
 impl<I: Instruments, R, U> BaseOutput<OutputPolicies<I, BaseWriter, R, U>> for BaseWriter {
     type Writer<'a, S>
-        = BaseWriter<&'a OutputPolicies<I, BaseWriter, R, U>, FrameLoan<'a, S>>
+        = BaseWriter<&'a OutputPolicies<I, BaseWriter, R, U>, FrameLoan<&'a mut FileBuffers<S>>>
     where
         OutputPolicies<I, BaseWriter, R, U>: 'a,
         S: Tables + 'a;
 }
 
 impl<I: Instruments, R, U, S: Tables> BaseKernelServicePort
-    for BaseWriter<&OutputPolicies<I, BaseWriter, R, U>, FrameLoan<'_, S>>
+    for BaseWriter<&OutputPolicies<I, BaseWriter, R, U>, FrameLoan<&mut FileBuffers<S>>>
 {
     type Table = S::Table;
     fn finish_base(
@@ -86,10 +87,10 @@ impl<I: Instruments, R, U, S: Tables> BaseKernelServicePort
     }
 }
 
-impl<'a, Worker, S: Tables> From<(&'a Worker, FrameLoan<'a, S>)>
-    for BaseWriter<&'a Worker, FrameLoan<'a, S>>
+impl<'a, Worker, S: Tables> From<(&'a Worker, FrameLoan<&'a mut FileBuffers<S>>)>
+    for BaseWriter<&'a Worker, FrameLoan<&'a mut FileBuffers<S>>>
 {
-    fn from((worker, buffers): (&'a Worker, FrameLoan<'a, S>)) -> Self {
+    fn from((worker, buffers): (&'a Worker, FrameLoan<&'a mut FileBuffers<S>>)) -> Self {
         Self(worker, buffers)
     }
 }

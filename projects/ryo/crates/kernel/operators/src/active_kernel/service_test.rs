@@ -2,9 +2,6 @@
 use super::interface::ActiveKernelServicePort;
 use crate::kernels::service_test;
 use crate::kernels::types::KernelOutcome;
-use crate::run::concepts::writer_store::interface::{
-    WriterSessionServicePort as _, WriterStoreServicePort,
-};
 use crate::run::types::TableHandle;
 use crate::run::types::WriterSlot;
 use ryo_replay::{Capture, OperationId, RecordingKit};
@@ -159,11 +156,11 @@ fn active_span_leaves_the_component_dispatch_to_extend() {
     let node = Index::index(work.plan.as_ref(), work.node);
     let step = node.binding.as_ref().unwrap();
     let TestFrame { driver, buffers } = work.worker.split_frame();
-    let _slot = <Store as WriterStoreServicePort>::Session::from((
-        &mut buffers.store,
-        &mut buffers.scratch,
-    ))
-    .ensure_output_slot(WriterSlot::Output(work.node), &node.shape);
+    let _slot = crate::run::concepts::writers::service_test::prepare(
+        buffers,
+        WriterSlot::Output(work.node),
+        &node.shape,
+    );
     let frame_slots = [const { OnceCell::new() }; 2];
     let run = KernelRun {
         program: &work.plan,

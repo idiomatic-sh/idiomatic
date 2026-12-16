@@ -36,9 +36,7 @@ use crate::run::concepts::inputs::schema::ProducerLoan;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::recipe_session::schema::RecipeLookup;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
-use crate::run::concepts::writer_store::interface::{
-    WriterSessionServicePort as _, WriterStoreServicePort,
-};
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::FileBuffers;
 use crate::run::types::Publication;
 use crate::run_driver::interface::RunDriverServicePort;
@@ -50,11 +48,10 @@ use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
-use crate::kernels::concepts::keyed::factory as keyed;
-use crate::kernels::concepts::keyed::interface::KeyedServicePort as _;
+use crate::kernels::concepts::keyed::interface::{KeyedProbeServicePort as _, KeyedServicePort};
 use crate::kernels::concepts::keyed::schema::{
-    Form, PairProbePhase, PendingPairFrame, ProbeEligibility, ProbeTarget, RestrictedTarget,
-    SelectProbe, SelectedKey,
+    Form, PairProbePhase, PendingPairFrame, ProbeEligibility, ProbePlan, ProbeTarget,
+    RestrictedTarget, SelectProbe, SelectedKey,
 };
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::ordered_sets_binding::interface::{
@@ -67,7 +64,7 @@ use crate::kernels::concepts::partition_binding::schema::{
 };
 use crate::kernels::concepts::partition_filter::interface::PartitionFilterServicePort;
 use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort as _;
-use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
+use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::restricted::factory as restricted;
 use crate::kernels::concepts::restricted::interface::RestrictedServicePort as _;
 use crate::kernels::concepts::seeded_projection::factory as seeded_projection;
@@ -103,7 +100,7 @@ use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
 use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
-use crate::run::concepts::writers::interface::WritersServicePort;
+use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
 use crate::run::types::NativeExtent;
 use crate::run::types::{NodeRows, NodeTable, RunPhase, TableHandle, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
@@ -113,6 +110,9 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{KeyReach, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
+
+/// Probe policy selected by the worker's composition root.
+type Keyed<O> = <<O as WorkerPoliciesServicePort>::Scans as ScanBindingsServicePort>::Keyed;
 
 /// The same policy checks a candidate and gathers its boundary rows.
 type Partitions<O> =
@@ -541,9 +541,9 @@ where
             .get(source)
             .ok_or(OperatorFault::MissingInput)?;
         let buffers = &mut *self.run.buffers;
-        let filtered = <Store as WriterStoreServicePort>::Session::from((
-            &mut buffers.store,
-            &mut buffers.scratch,
+        let filtered = <O::Writers as WritersServicePort>::Session::from((
+            self.owner.policies().writers(),
+            FrameLoan(&mut *buffers),
         ))
         .gather_keys(shape, selected, term.column, keys)?;
         // Preparation and projection can both fail after gathering. Return the
@@ -553,7 +553,7 @@ where
             let step = {
                 let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
                     self.evaluator.recipes(),
-                    FrameLoan(buffers),
+                    FrameLoan(&mut *buffers),
                 ));
                 if let RecipeLookup::Hit(found) = recipes.cached_recipe(id, bound) {
                     found
@@ -744,9 +744,9 @@ where
         let Some(left_shape) = target_node.source_shapes.first() else {
             return Err(OperatorFault::MissingInput);
         };
-        let filtered_left = <Store as WriterStoreServicePort>::Session::from((
-            &mut self.run.buffers.store,
-            &mut self.run.buffers.scratch,
+        let filtered_left = <O::Writers as WritersServicePort>::Session::from((
+            self.owner.policies().writers(),
+            FrameLoan(&mut *self.run.buffers),
         ))
         .gather_keys_ordered(left_shape, &left_reader, target_col, keys, policy)?;
         let filtered_rows = self.run.buffers.store.read(&filtered_left).rows();
@@ -772,11 +772,11 @@ where
                 ColumnNumber::from(DeclaredFieldIndex::try_from((left_shape, left_name))?);
             let right_on =
                 ColumnNumber::from(DeclaredFieldIndex::try_from((right_shape, right_name))?);
-            (keyed::new(
-                self.kit,
-                self.run.buffers,
+            (<Keyed<O> as KeyedServicePort>::Probe::from((
+                self.owner.policies().scans().keyed(),
+                &*self.run.buffers,
                 self.owner.policies().scans().partitions(),
-            )
+            ))
             .pair_probe_eligibility(
                 self.run.program,
                 &self.run.inputs.phase(),
@@ -844,9 +844,9 @@ where
         let Some(keyed_shape) = target_node.source_shapes.get(usize::from(keyed_ord)) else {
             return Err(OperatorFault::MissingInput);
         };
-        let filtered_source = <Store as WriterStoreServicePort>::Session::from((
-            &mut self.run.buffers.store,
-            &mut self.run.buffers.scratch,
+        let filtered_source = <O::Writers as WritersServicePort>::Session::from((
+            self.owner.policies().writers(),
+            FrameLoan(&mut *self.run.buffers),
         ))
         .gather_keys_ordered(
             keyed_shape,
@@ -870,17 +870,21 @@ where
             target_node.binding.as_ref(),
             target_node.producers.get(usize::from(other_ord)),
         ) && let BoundOperation::Select(inner_sel) = &step.as_ref().as_ref().data
-            && let Some(eq_cols) = keyed::new(
-                self.kit,
-                self.run.buffers,
+            && let ProbePlan::Keyed(eq_cols) = <Keyed<O> as KeyedServicePort>::Probe::from((
+                self.owner.policies().scans().keyed(),
+                &*self.run.buffers,
                 self.owner.policies().scans().partitions(),
+            ))
+            .pair_equijoin_columns(
+                &inner_sel.candidates,
+                other_ord,
+                &target_node.source_shapes,
             )
-            .pair_equijoin_columns(inner_sel, other_ord, &target_node.source_shapes)
-            && keyed::new(
-                self.kit,
-                self.run.buffers,
+            && <Keyed<O> as KeyedServicePort>::Probe::from((
+                self.owner.policies().scans().keyed(),
+                &*self.run.buffers,
                 self.owner.policies().scans().partitions(),
-            )
+            ))
             .pair_probe_eligibility(
                 self.run.program,
                 &self.run.inputs.phase(),
@@ -928,12 +932,12 @@ where
     where
         Store: 't,
     {
-        let st = &mut self.run.buffers.scratch;
-        let slot = <Store as WriterStoreServicePort>::Session::from((
-            &mut self.run.buffers.store,
-            &mut *st,
+        let slot = <O::Writers as WritersServicePort>::Session::from((
+            self.owner.policies().writers(),
+            FrameLoan(&mut *self.run.buffers),
         ))
         .ensure_output_slot(WriterSlot::Output(frame.id), &frame.node.shape);
+        let st = &mut self.run.buffers.scratch;
         let Some(prepared) = st.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
@@ -1020,7 +1024,7 @@ where
         let step_result = {
             let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
                 self.evaluator.recipes(),
-                FrameLoan(self.run.buffers),
+                FrameLoan(&mut *self.run.buffers),
             ));
             if let RecipeLookup::Hit(found) = recipes.cached_recipe(frame.id, frame.node) {
                 Ok(found)
@@ -1170,7 +1174,7 @@ where
         let step = {
             let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
                 self.evaluator.recipes(),
-                FrameLoan(self.run.buffers),
+                FrameLoan(&mut *self.run.buffers),
             ));
             if let RecipeLookup::Hit(found) =
                 recipes.cached_recipe(entry.entry_id, entry.entry_node)
@@ -1211,12 +1215,12 @@ where
             self.run_restricted_pair_table(frame, spec, filtered_source, other_read)
                 .map(Some)
         } else {
-            let st = &mut self.run.buffers.scratch;
-            let slot = <Store as WriterStoreServicePort>::Session::from((
-                &mut self.run.buffers.store,
-                &mut *st,
+            let slot = <O::Writers as WritersServicePort>::Session::from((
+                self.owner.policies().writers(),
+                FrameLoan(&mut *self.run.buffers),
             ))
             .ensure_output_slot(WriterSlot::Output(entry.entry_id), &entry.entry_node.shape);
+            let st = &mut self.run.buffers.scratch;
             let Some(prepared) = st.prepared_shapes.get(slot.0) else {
                 return Err(OperatorFault::NotRun);
             };
@@ -1304,7 +1308,7 @@ where
             }
             NodeTable::Materialized(table) => table,
             NodeTable::Empty => {
-                Eval::Session::from((self.evaluator, FrameLoan(self.run.buffers))).install(
+                Eval::Session::from((self.evaluator, FrameLoan(&mut *self.run.buffers))).install(
                     entry.entry_id,
                     Publication(NodeTable::Empty),
                     StepScope::PerFile,
@@ -1330,7 +1334,7 @@ where
                 }
             }
         };
-        Eval::Session::from((self.evaluator, FrameLoan(self.run.buffers))).install(
+        Eval::Session::from((self.evaluator, FrameLoan(&mut *self.run.buffers))).install(
             entry.entry_id,
             Publication(installed),
             StepScope::PerFile,
@@ -1366,8 +1370,12 @@ where
                     let partitions = self.owner.policies().scans().partitions();
                     let program = self.run.program;
                     let phase = self.run.inputs.phase();
-                    let Some(target) = keyed::new(self.kit, self.run.buffers, partitions)
-                        .pair_probe_target(program, &phase, target_id, target_col, key_rows)?
+                    let ProbePlan::Keyed(target) = <Keyed<O> as KeyedServicePort>::Probe::from((
+                        self.owner.policies().scans().keyed(),
+                        &*self.run.buffers,
+                        partitions,
+                    ))
+                    .pair_probe_target(program, &phase, target_id, target_col, key_rows)?
                     else {
                         let partition =
                             <Partitions<O> as PartitionBindingServicePort>::Probe::from((
@@ -1475,23 +1483,23 @@ where
         ) {
             return Ok(PairProbeOutcome::Fallback);
         }
-        let Some(eq_cols) = keyed::new(
-            self.kit,
-            self.run.buffers,
+        let ProbePlan::Keyed(eq_cols) = <Keyed<O> as KeyedServicePort>::Probe::from((
+            self.owner.policies().scans().keyed(),
+            &*self.run.buffers,
             self.owner.policies().scans().partitions(),
-        )
-        .pair_equijoin_columns(select, partner, &node.source_shapes) else {
+        ))
+        .pair_equijoin_columns(&select.candidates, partner, &node.source_shapes) else {
             return Ok(PairProbeOutcome::Fallback);
         };
         let Some(kept_table) = self.primary_table(node, kept_ord) else {
             return Ok(PairProbeOutcome::Fallback);
         };
         let kept_rows = self.run.buffers.store.read(kept_table).rows();
-        if keyed::new(
-            self.kit,
-            self.run.buffers,
+        if <Keyed<O> as KeyedServicePort>::Probe::from((
+            self.owner.policies().scans().keyed(),
+            &*self.run.buffers,
             self.owner.policies().scans().partitions(),
-        )
+        ))
         .pair_probe_eligibility(
             self.run.program,
             &self.run.inputs.phase(),
@@ -1715,15 +1723,15 @@ where
     fn step_select(
         &mut self,
         node: &'r BoundNode,
-        step: &StepRecipe,
+        step: &PreparedStep,
         args: &SelectArguments,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault> {
         let owner = self.run.node;
-        let BoundOperation::Select(select) = &step.data else {
+        let BoundOperation::Select(select) = &step.as_ref().data else {
             return Err(OperatorFault::Unbound);
         };
-        let candidate = SeedCandidate(self.run.program, node, SeedJoin(select, args));
+        let candidate = SeedCandidate(self.run.program, node, SeedJoin(step, args));
         let frame = &*self.run.buffers;
         if let Some(target) = Option::<SeededTarget<'_>>::from(candidate)
             && !frame.scratch.protected.contains(&target.closure_id)
@@ -1751,9 +1759,11 @@ where
                 Destinations::Reachable,
             )?;
             let buffers = &mut *self.run.buffers;
-            let loan = (&mut buffers.store, &mut buffers.scratch);
-            let out = <Store as WriterStoreServicePort>::Session::from(loan)
-                .writer(owner, driving.rows())?;
+            let out = <O::Writers as WritersServicePort>::Session::from((
+                self.owner.policies().writers(),
+                FrameLoan(&mut *buffers),
+            ))
+            .writer(owner, driving.rows())?;
             let table = seeded_projection::new(
                 self.kit,
                 &driving,
@@ -1833,17 +1843,17 @@ where
             .anti_stack
             .last()
             .map_or(left_table, |frame| &frame.left);
-        let Some(ProbeTarget {
+        let ProbePlan::Keyed(ProbeTarget {
             id,
             node,
             form,
             column,
             keys,
-        }) = keyed::new(
-            self.kit,
-            self.run.buffers,
+        }) = <Keyed<O> as KeyedServicePort>::Probe::from((
+            self.owner.policies().scans().keyed(),
+            &*self.run.buffers,
             self.owner.policies().scans().partitions(),
-        )
+        ))
         .probe_target(
             self.run.program,
             &self.run.inputs.phase(),
@@ -2154,7 +2164,7 @@ where
                 self.ordered_sets().run_paired(node, &left, &right)?;
                 Ok(KernelProgress::Done)
             }
-            KernelDispatch::Select(args) => self.step_select(node, step.as_ref(), args, state),
+            KernelDispatch::Select(args) => self.step_select(node, step, args, state),
             KernelDispatch::Antijoin(args) => self.step_antijoin(node, args, state),
             KernelDispatch::RenderSyntax(args) => {
                 if let Some(id) = self.ensure_primary(owner, 0.into(), state)? {

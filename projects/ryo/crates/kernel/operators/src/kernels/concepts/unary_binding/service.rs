@@ -207,10 +207,10 @@ where
         Self::Writer: TableWriteServicePort,
     {
         self.open()
-            .execute_eager_unary(step.operation, step.recipe.as_ref(), shape)
+            .execute_eager_unary(step.operation, step.recipe, shape)
     }
     fn rows(self, step: UnaryStep<'_>, context: &UnaryContext<'_>) -> Result<(), OperatorFault> {
         self.open()
-            .execute_unary(context, step.operation, step.recipe.as_ref())
+            .execute_unary(context, step.operation, step.recipe)
     }
 }

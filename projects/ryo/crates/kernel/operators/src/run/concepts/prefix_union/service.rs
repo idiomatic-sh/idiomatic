@@ -23,9 +23,8 @@ use crate::run::concepts::prefix_pattern_eval::types::{AnchorBudget, PatternStat
 use crate::run::concepts::prefix_union::interface::{
     PrefixExtentServicePort, PrefixUnionServicePort, PrefixUnionWriterServicePort,
 };
-use crate::run::concepts::writer_store::interface::{
-    WriterSessionServicePort as _, WriterStoreServicePort,
-};
+use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
+use crate::run::types::FileBuffers;
 use crate::run::types::{NativeExtent, NodeTable, PrefixPassInput, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
@@ -103,7 +102,9 @@ fn union_slot(resolved: &ResolvedUnion, node: PlanNodeId) -> WriterSlot {
 
 /// Resolves alternative syntax branches.
 #[derive(Clone)]
-pub(super) struct PrefixUnionService<I, P, U> {
+pub(super) struct PrefixUnionService<I, P, U, Y> {
+    /// Output preparation selected for each file.
+    writers: Y,
     /// Worker recorder.
     instruments: I,
     /// Evaluation of deferred patterns.
@@ -111,13 +112,14 @@ pub(super) struct PrefixUnionService<I, P, U> {
     /// Projection and deduplication of resolved hits.
     tables: U,
 }
-impl<I, P, U> PrefixUnionService<I, P, U>
+impl<I, P, U, Y: WritersServicePort> PrefixUnionService<I, P, U, Y>
 where
     I: Instruments,
 {
     /// Install the recorder and collaborators before any file is scanned.
-    pub(super) const fn new(instruments: I, patterns: P, tables: U) -> Self {
+    pub(super) const fn new(instruments: I, patterns: P, tables: U, writers: Y) -> Self {
         Self {
+            writers,
             instruments,
             patterns,
             tables,
@@ -125,8 +127,12 @@ where
     }
 }
 
-impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServicePort>
-    PrefixUnionServicePort for PrefixUnionService<I, P, U>
+impl<
+    I: Instruments,
+    P: PrefixPatternEvalServicePort,
+    U: PrefixMaterializeServicePort,
+    Y: WritersServicePort,
+> PrefixUnionServicePort for PrefixUnionService<I, P, U, Y>
 {
     type Kit = I;
     fn observer(&self) -> &I {
@@ -224,7 +230,7 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
     }
 }
 
-impl<I, P: PrefixPatternEvalServicePort, U> PrefixUnionService<I, P, U> {
+impl<I, P: PrefixPatternEvalServicePort, U, Y: WritersServicePort> PrefixUnionService<I, P, U, Y> {
     /// Settle a union only when every branch proves empty within the probe budget.
     fn probe_branches(
         &self,
@@ -327,9 +333,12 @@ impl<I, P: PrefixPatternEvalServicePort, U> PrefixUnionService<I, P, U> {
 }
 
 impl<'a, I: Instruments, A: PrefixUnionServicePort<Kit = I>, S: Tables, R>
-    From<(&'a A, FrameLoan<'a, S>, &'a mut R)> for PrefixUnionWriterService<'a, I, A, S, R>
+    From<(&'a A, FrameLoan<&'a mut FileBuffers<S>>, &'a mut R)>
+    for PrefixUnionWriterService<'a, I, A, S, R>
 {
-    fn from((owner, frame, resources): (&'a A, FrameLoan<'a, S>, &'a mut R)) -> Self {
+    fn from(
+        (owner, frame, resources): (&'a A, FrameLoan<&'a mut FileBuffers<S>>, &'a mut R),
+    ) -> Self {
         Self::new(owner.observer(), owner, frame, resources)
     }
 }
@@ -341,7 +350,7 @@ pub(super) struct PrefixUnionWriterService<'a, I, A, S: Tables, R> {
     /// Selected branch evaluation and projection policies.
     owner: &'a A,
     /// Store and scratch borrowed from the running worker.
-    frame: FrameLoan<'a, S>,
+    frame: FrameLoan<&'a mut FileBuffers<S>>,
     /// Open file and its dictionary.
     resources: &'a mut R,
 }
@@ -350,7 +359,7 @@ impl<'a, I: Instruments, A, S: Tables, R> PrefixUnionWriterService<'a, I, A, S, 
     pub(super) const fn new(
         instruments: &'a I,
         owner: &'a A,
-        frame: FrameLoan<'a, S>,
+        frame: FrameLoan<&'a mut FileBuffers<S>>,
         resources: &'a mut R,
     ) -> Self {
         Self {
@@ -382,9 +391,15 @@ impl<'a, I: Instruments, A, S: Tables, R> PrefixUnionWriterService<'a, I, A, S, 
         })
     }
 }
-impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResourcesServicePort>
-    PrefixUnionWriterServicePort<S>
-    for PrefixUnionWriterService<'_, I, PrefixUnionService<I, P, U>, S, R>
+impl<
+    I: Instruments,
+    P,
+    U: PrefixMaterializeServicePort,
+    S: Tables,
+    R: FileResourcesServicePort,
+    Y: WritersServicePort,
+> PrefixUnionWriterServicePort<S>
+    for PrefixUnionWriterService<'_, I, PrefixUnionService<I, P, U, Y>, S, R>
 {
     /// Resolve and materialize a [`MatcherPlan::Union`] node across all branches with full fault parity.
     fn materialize_union(
@@ -427,11 +442,9 @@ impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResou
                 let slot = union_slot(&resolved, ctx.node);
                 let bound = Index::index(ctx.program.as_ref(), ctx.node);
                 let frame = &mut *self.frame.0;
-                let mut out = <S as WriterStoreServicePort>::Session::from((
-                    &mut frame.store,
-                    &mut frame.scratch,
-                ))
-                .temporary_writer(slot, &bound.shape, 0_usize.into())?;
+                let mut out =
+                    Y::Session::from((&self.owner.writers, FrameLoan::from(&mut self.frame)))
+                        .temporary_writer(slot, &bound.shape, 0_usize.into())?;
                 let mut fields: Vec<_> =
                     std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
                         .take(bound.shape.as_ref().len())

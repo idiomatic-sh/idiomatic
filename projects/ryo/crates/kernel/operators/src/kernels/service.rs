@@ -30,6 +30,7 @@ use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServiceP
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
+use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::scalar_selection::interface::ScalarSelectionServicePort;
@@ -579,7 +580,7 @@ impl<'a, I: Instruments, K: ObservationServicePort<Kit = I>, D, S: Tables + 'a, 
         &'a D,
         &'a mut P,
         &'a mut R,
-        FrameLoan<'a, S>,
+        FrameLoan<&'a mut FileBuffers<S>>,
         Option<S::Reader<'a>>,
         KernelRun<'a, S>,
     )> for KernelLoanService<'a, I, K, D, S, P, R>
@@ -590,7 +591,7 @@ impl<'a, I: Instruments, K: ObservationServicePort<Kit = I>, D, S: Tables + 'a, 
             &'a D,
             &'a mut P,
             &'a mut R,
-            FrameLoan<'a, S>,
+            FrameLoan<&'a mut FileBuffers<S>>,
             Option<S::Reader<'a>>,
             KernelRun<'a, S>,
         ),

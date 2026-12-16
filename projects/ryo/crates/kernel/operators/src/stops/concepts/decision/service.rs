@@ -112,7 +112,7 @@ impl<'a, Prefix, I: Instruments, E, B, S: Tables, P, R>
     From<(
         &'a DecisionPolicy<I, E, B>,
         &'a Prefix,
-        FrameLoan<'a, S>,
+        FrameLoan<&'a mut FileBuffers<S>>,
         &'a P,
         &'a mut R,
     )> for DecisionService<&'a DecisionPolicy<I, E, B>, DecisionFrame<'a, Prefix, S, P, R>>
@@ -121,7 +121,7 @@ impl<'a, Prefix, I: Instruments, E, B, S: Tables, P, R>
         (policy, prefix, buffers, inputs, resources): (
             &'a DecisionPolicy<I, E, B>,
             &'a Prefix,
-            FrameLoan<'a, S>,
+            FrameLoan<&'a mut FileBuffers<S>>,
             &'a P,
             &'a mut R,
         ),
@@ -213,7 +213,7 @@ impl<
         if try_prefix
             && Prefix::File::from((
                 self.frame.prefix,
-                FrameLoan(self.frame.buffers),
+                FrameLoan(&mut *self.frame.buffers),
                 self.frame.inputs,
                 &mut *self.frame.resources,
             ))

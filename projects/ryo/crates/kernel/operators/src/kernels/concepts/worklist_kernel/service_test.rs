@@ -351,7 +351,10 @@ fn worker_routes_the_entire_worklist_to_the_supplied_frontier() {
         2,
         crate::run::concepts::native_keyed::factory::new(
             Off,
-            crate::run::concepts::native_tables::factory::new(Off),
+            crate::run::concepts::native_tables::factory::new(
+                Off,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
         ),
         crate::kernels::concepts::axis::factory::new(Off),
         crate::kernels::concepts::unary_binding::factory::new(

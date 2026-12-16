@@ -111,10 +111,7 @@ pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
                     ryo_operators::run_driver::factory::new(
                         items,
                         stop_policy,
-                        ryo_operators::run::concepts::node_publication::factory::new(
-                            Off,
-                            ryo_operators::run::concepts::worker_recipe::factory::new(Off),
-                        ),
+                        builder::evaluator(Off),
                         ryo_operators::fact_selection::factory::new(Off),
                         Off,
                     ),

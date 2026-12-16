@@ -1,41 +1,45 @@
 //! A frame implementation can lend its buffers to the kernel without exposing them to clients.
-use crate::run::types::FileBuffers;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
-/// Shared access to the kernel's current table handles.
-#[derive(Debug)]
-pub struct FrameView<'a, S: WorkerTablesServicePort>(pub(crate) &'a FileBuffers<S>);
-
-impl<'a, S: WorkerTablesServicePort> From<&'a FileBuffers<S>> for FrameView<'a, S> {
-    fn from(frame: &'a FileBuffers<S>) -> Self {
-        Self(frame)
-    }
-}
-
-/// Exclusive access for one file, prefix selection or frame restriction.
+/// A shared or exclusive borrow supplied by the frame owner.
+/// Only an existing exclusive loan can yield another, shorter exclusive loan.
+///
+/// ```compile_fail,E0423
+/// use ryo_operators::frame_owner::types::FrameLoan;
+/// fn inject<T>(dependency: &mut T) {
+///     let _ = FrameLoan(dependency);
+/// }
+/// ```
+///
+/// ```compile_fail,E0277
+/// use ryo_operators::{frame_owner::types::FrameLoan, run::types::FileBuffers};
+/// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+/// fn borrow_store<S: WorkerTablesServicePort>(loan: &FrameLoan<&FileBuffers<S>>) {
+///     let _ = AsRef::<S>::as_ref(loan);
+/// }
+/// ```
 ///
 /// A session can reborrow a loan without exchanging storage between workers.
 ///
 /// ```
-/// use ryo_operators::frame_owner::types::FrameLoan;
+/// use ryo_operators::{frame_owner::types::FrameLoan, run::types::FileBuffers};
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-/// fn reborrow<'a, S: WorkerTablesServicePort>(loan: &'a mut FrameLoan<'_, S>) -> FrameLoan<'a, S> {
+/// fn reborrow<'a, S: WorkerTablesServicePort>(loan: &'a mut FrameLoan<&mut FileBuffers<S>>) -> FrameLoan<&'a mut FileBuffers<S>> {
 ///     FrameLoan::from(loan)
 /// }
 /// ```
 ///
 /// ```compile_fail,E0616
-/// use ryo_operators::frame_owner::types::FrameLoan;
+/// use ryo_operators::{frame_owner::types::FrameLoan, run::types::FileBuffers};
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-/// fn swap_storage<S: WorkerTablesServicePort>(left: FrameLoan<'_, S>, right: FrameLoan<'_, S>) {
+/// fn swap_storage<S: WorkerTablesServicePort>(left: FrameLoan<&mut FileBuffers<S>>, right: FrameLoan<&mut FileBuffers<S>>) {
 ///     std::mem::swap(left.0, right.0);
 /// }
 /// ```
 #[derive(Debug)]
-pub struct FrameLoan<'a, S: WorkerTablesServicePort>(pub(crate) &'a mut FileBuffers<S>);
+pub struct FrameLoan<B>(pub(crate) B);
 
-impl<'a, S: WorkerTablesServicePort> From<&'a mut FrameLoan<'_, S>> for FrameLoan<'a, S> {
-    fn from(loan: &'a mut FrameLoan<'_, S>) -> Self {
+impl<'a, T> From<&'a mut FrameLoan<&mut T>> for FrameLoan<&'a mut T> {
+    fn from(loan: &'a mut FrameLoan<&mut T>) -> Self {
         Self(loan.0)
     }
 }

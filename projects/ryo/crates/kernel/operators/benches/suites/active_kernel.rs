@@ -186,6 +186,10 @@ impl<P: ExecutionPoliciesServicePort> ScanBindingsServicePort for Trace<P> {
     fn sets(&self) -> &Self::Sets {
         self
     }
+    type Keyed = <P::Scans as ScanBindingsServicePort>::Keyed;
+    fn keyed(&self) -> &Self::Keyed {
+        self.inner.scans().keyed()
+    }
     type Partitions = Self;
     fn partitions(&self) -> &Self::Partitions {
         self
@@ -227,10 +231,11 @@ impl<'a, P: ExecutionPoliciesServicePort, S: Tables> From<(&'a Trace<P>, &'a Fil
         }
     }
 }
-impl<'a, P: ExecutionPoliciesServicePort, S: Tables> From<(&'a Trace<P>, FrameLoan<'a, S>)>
+impl<'a, P: ExecutionPoliciesServicePort, S: Tables>
+    From<(&'a Trace<P>, FrameLoan<&'a mut FileBuffers<S>>)>
     for Trace<<Partitions<P> as PartitionBindingServicePort>::Filter<'a, S>>
 {
-    fn from((policy, frame): (&'a Trace<P>, FrameLoan<'a, S>)) -> Self {
+    fn from((policy, frame): (&'a Trace<P>, FrameLoan<&'a mut FileBuffers<S>>)) -> Self {
         Self {
             inner: (policy.inner.scans().partitions(), frame).into(),
             kit: policy.kit.clone(),

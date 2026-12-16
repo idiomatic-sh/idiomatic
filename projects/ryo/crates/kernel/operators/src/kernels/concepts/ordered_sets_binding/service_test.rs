@@ -25,9 +25,6 @@ use crate::prepare::types::PlanInput;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
-use crate::run::concepts::writer_store::interface::{
-    WriterSessionServicePort as _, WriterStoreServicePort,
-};
 use crate::run::interface::RunServicePort;
 use crate::run::service_test::{Calls, ScanRecorder};
 use crate::run::types::TestFrame;
@@ -176,11 +173,11 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
             panic!("expected a bound antijoin")
         };
         if prepared {
-            let _slot = <Store<true> as WriterStoreServicePort>::Session::from((
-                &mut buffers.store,
-                &mut buffers.scratch,
-            ))
-            .ensure_output_slot(WriterSlot::Output(work.node), &node.shape);
+            let _slot = crate::run::concepts::writers::service_test::prepare(
+                buffers,
+                WriterSlot::Output(work.node),
+                &node.shape,
+            );
         }
         let mut frame = Evaluation {
             driver,
@@ -259,11 +256,11 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
     );
     assert!(matches!(frame.output, NodeTable::Absent));
     assert_eq!(frame.buffers.scratch.temporaries.len(), mark);
-    let _slot = <Store as WriterStoreServicePort>::Session::from((
-        &mut frame.buffers.store,
-        &mut frame.buffers.scratch,
-    ))
-    .ensure_output_slot(WriterSlot::Output(frame.node), &node.shape);
+    let _slot = crate::run::concepts::writers::service_test::prepare(
+        frame.buffers,
+        WriterSlot::Output(frame.node),
+        &node.shape,
+    );
     assert_eq!(
         union(&mut worker.execution(&mut frame), node, step, &sources),
         Ok(())
@@ -285,7 +282,10 @@ fn release_output<D, P, R, const COUNTED: bool>(
         frame.buffers.store.release(table);
     }
     release_temporaries(
-        &crate::run::concepts::worker_recipe::factory::new(Off),
+        &crate::run::concepts::worker_recipe::factory::new(
+            Off,
+            crate::run::concepts::writers::factory::new(Off),
+        ),
         frame.buffers,
         mark,
     );
@@ -299,7 +299,7 @@ fn release_temporaries<W, const COUNTED: bool>(
 ) where
     W: WorkerRecipeServicePort,
 {
-    W::Session::from((worker, FrameLoan(buffers))).release_temporaries(mark.into());
+    W::Session::from((worker, FrameLoan(&mut *buffers))).release_temporaries(mark.into());
 }
 
 fn verify_output<D, P, R>(
@@ -376,11 +376,11 @@ fn ordered_operations_require_their_output_slot() {
             &Err(OperatorFault::NotRun),
         );
         assert!(matches!(frame.output, NodeTable::Absent));
-        let _slot = <Store as WriterStoreServicePort>::Session::from((
-            &mut frame.buffers.store,
-            &mut frame.buffers.scratch,
-        ))
-        .ensure_output_slot(WriterSlot::Output(frame.node), &node.shape);
+        let _slot = crate::run::concepts::writers::service_test::prepare(
+            frame.buffers,
+            WriterSlot::Output(frame.node),
+            &node.shape,
+        );
         check_output_slot(
             &mut worker.execution(&mut frame),
             node,
@@ -486,11 +486,11 @@ where
 {
     let node = Index::index(work.plan.as_ref(), work.node);
     let TestFrame { driver, buffers } = work.worker.split_frame();
-    let _slot = <Store as WriterStoreServicePort>::Session::from((
-        &mut buffers.store,
-        &mut buffers.scratch,
-    ))
-    .ensure_output_slot(WriterSlot::Output(work.node), &node.shape);
+    let _slot = crate::run::concepts::writers::service_test::prepare(
+        buffers,
+        WriterSlot::Output(work.node),
+        &node.shape,
+    );
     Evaluation {
         driver,
         program: &work.plan,

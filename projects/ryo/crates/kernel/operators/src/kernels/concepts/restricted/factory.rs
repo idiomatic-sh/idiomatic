@@ -1,9 +1,8 @@
 //! Bind keyed probes to a worker's table storage.
 use super::interface::RestrictedServicePort;
 use super::service::RestrictedService;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::run::types::FileBuffers;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
@@ -17,7 +16,7 @@ pub(crate) fn new<'work, 'input, I, O, S>(
 ) -> impl RestrictedServicePort<S> + 'work
 where
     I: Instruments,
-    O: PairedBindingServicePort + ObservationServicePort + OutputBindingServicePort,
+    O: WorkerPoliciesServicePort + ObservationServicePort,
     S: WorkerTablesServicePort + 'input,
     'input: 'work,
 {
