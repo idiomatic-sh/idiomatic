@@ -6,7 +6,9 @@ use tastemaker_values::domain::applications::types::{Compared, Plan};
 use tastemaker_values::domain::contracts::types::{Contract, Holding};
 use tastemaker_values::domain::definitions::types::Exactness;
 use tastemaker_values::domain::files::types::BorrowedText;
-use tastemaker_values::domain::findings::constants::{IGNORE, TASTEMAKER, TEMPLATE, UNKNOWN};
+use tastemaker_values::domain::findings::constants::{
+    DELETE, IGNORE, TASTEMAKER, TEMPLATE, UNKNOWN,
+};
 use tastemaker_values::domain::findings::service::{check_id, error, finding, whole_identity};
 use tastemaker_values::domain::findings::types::{
     Finding, Fingerprint, FirstLine, Help, Identifying, Place, Report, Suppression,
@@ -22,6 +24,7 @@ pub fn report_of(
 ) -> Report {
     let mut evaluated = plan.evaluated.clone();
     let _: bool = evaluated.insert(check_id(TASTEMAKER, IGNORE));
+    let _: bool = evaluated.insert(check_id(TASTEMAKER, DELETE));
     Report {
         workspace: plan.workspace.clone(),
         findings: standing,

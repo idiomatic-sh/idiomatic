@@ -1,15 +1,48 @@
 //! The `comments` service: free functions named by verb that read a file's comments, as the shared `comment` relation
 //! gives them, and its lines as its comments leave them, with no IO and no ports.
 
-use super::constants::MARKER;
+use super::constants::{DELETE_MARKER, LEGACY_MARKER, MARKER};
 use super::types::{
-    ByteSpan, Comment, CommentBody, CommentKind, CommentText, Commentary, Documentation, LineCode,
-    LineIndex, Passing, SourceLines,
+    ByteSpan, Comment, CommentBody, CommentKind, CommentText, Commentary, Documentation,
+    IgnoreMarker, LineCode, LineIndex, Passing, SourceLines,
 };
 use crate::domain::findings::types::{ByteOffset, SourceText};
 use crate::domain::findings::types::{Column, Line, Region};
 use crate::domain::paths::types::RepoPath;
 use std::collections::BTreeMap;
+
+/// A remaining instruction always fails, including an empty marker or a missing colon.
+/// Ignore prose and identifiers that merely start with the same characters.
+#[must_use]
+pub fn deletion(body: CommentText<'_>) -> Option<CommentText<'_>> {
+    let rest = body.0.trim_start().strip_prefix(DELETE_MARKER)?;
+    if rest
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_alphanumeric() || matches!(character, '_' | '-'))
+    {
+        return None;
+    }
+    Some(CommentText(rest.strip_prefix(':').unwrap_or(rest).trim()))
+}
+
+/// Match the first word only. Retain malformed directives so the ignore reader can report them.
+#[must_use]
+pub fn ignore_marker(body: &CommentBody) -> Option<IgnoreMarker<'_>> {
+    let text = body.trim_start();
+    if let Some(rest) = text.strip_prefix(LEGACY_MARKER) {
+        return Some(IgnoreMarker::Legacy(CommentText(rest)));
+    }
+    let rest = text.strip_prefix(MARKER)?;
+    if rest
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_alphanumeric() || matches!(character, '_' | '-'))
+    {
+        return None;
+    }
+    Some(IgnoreMarker::Bracketed(CommentText(rest)))
+}
 
 /// A comment as the shared `comment` relation gives it, its content without its delimiters at `span`: a comment of one
 /// line is one an ignore may be written in, whatever language reads it; one of several lines is not. A finding's shown line
@@ -21,7 +54,7 @@ pub fn comment(span: ByteSpan, documentation: Documentation, text: CommentText<'
     } else {
         CommentKind::Line(CommentBody(text.0.into()))
     };
-    let ignore = matches!(&kind, CommentKind::Line(body) if body.trim_start().starts_with(MARKER));
+    let ignore = matches!(&kind, CommentKind::Line(body) if ignore_marker(body).is_some());
     let passing = if documentation == Documentation::Documents || ignore {
         Passing::Passed
     } else {
@@ -258,7 +291,7 @@ pub fn ignoring(comments: &BTreeMap<RepoPath, Vec<Comment>>) -> impl Iterator<It
         found
             .iter()
             .any(
-                |comment| matches!(&comment.kind, CommentKind::Line(body) if body.contains(MARKER)),
+                |comment| matches!(&comment.kind, CommentKind::Line(body) if ignore_marker(body).is_some()),
             )
             .then_some(path)
     })

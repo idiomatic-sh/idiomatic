@@ -5,14 +5,16 @@
 
 use std::collections::BTreeSet;
 
-use super::constants::{LATE_NOTE, NO_RULE};
+use super::constants::{LATE_NOTE, MALFORMED, NO_RULE};
 use super::types::{
     BadIgnore, Covered, Covering, Ignore, ReadIgnores, Sifted, Suppressed, Usage, Written,
 };
-use tastemaker_values::domain::comments::constants::MARKER;
-use tastemaker_values::domain::comments::service::{code_before, holds_code, line_of, shown_line};
+use tastemaker_values::domain::comments::service::{
+    code_before, holds_code, ignore_marker, line_of, shown_line,
+};
 use tastemaker_values::domain::comments::types::{
-    ByteSpan, Comment, CommentBody, CommentKind, LineCode, LineIndex, SourceLines,
+    ByteSpan, Comment, CommentBody, CommentKind, CommentText, IgnoreMarker, LineCode, LineIndex,
+    SourceLines,
 };
 use tastemaker_values::domain::findings::constants::{IGNORE, TASTEMAKER};
 use tastemaker_values::domain::findings::service::{check_id, error, spanning};
@@ -24,29 +26,60 @@ use tastemaker_values::domain::findings::types::{
 /// What `comment`, a line comment's text after its marker, says; none when it is not an ignore.
 #[must_use]
 pub fn read(comment: &CommentBody) -> Option<Written> {
-    let body = comment.0.trim_start().strip_prefix(MARKER)?.trim();
-    // The separator is a `-` standing alone: rule ids hold `-` only inside words.
-    let separator = body.char_indices().find(|(index, character)| {
-        *character == '-'
-            && body
-                .get(..*index)
-                .unwrap_or_default()
-                .chars()
-                .next_back()
-                .is_none_or(char::is_whitespace)
-            && body
-                .get(index + 1..)
-                .unwrap_or_default()
-                .chars()
-                .next()
-                .is_none_or(char::is_whitespace)
-    });
-    let (rule, reason) = match separator {
-        Some((index, _)) => (
-            body.get(..index).unwrap_or_default().trim(),
-            body.get(index + 1..).unwrap_or_default().trim(),
-        ),
-        None => (body, body.get(body.len()..).unwrap_or_default()),
+    let (rule, reason) = match ignore_marker(comment)? {
+        IgnoreMarker::Bracketed(CommentText(body)) => {
+            let Some((rule, suffix)) = body.strip_prefix('[').and_then(|rest| rest.split_once(']'))
+            else {
+                return Some(Written::Malformed);
+            };
+            let Some(reason) = suffix.strip_prefix(':') else {
+                return Some(Written::Malformed);
+            };
+            if rule.trim().is_empty() {
+                return Some(Written::NoRule);
+            }
+            if rule.contains('[')
+                || rule.contains(char::is_whitespace)
+                || !rule.contains('/')
+                || rule.split('/').any(str::is_empty)
+            {
+                return Some(Written::Malformed);
+            }
+            (rule, reason.trim())
+        }
+        IgnoreMarker::Legacy(CommentText(text)) => {
+            let body = text.trim();
+            if body.is_empty() {
+                return Some(Written::NoRule);
+            }
+            // The separator is a `-` standing alone: rule ids hold `-` only inside words.
+            let separator = body.char_indices().find(|(index, character)| {
+                *character == '-'
+                    && body
+                        .get(..*index)
+                        .unwrap_or_default()
+                        .chars()
+                        .next_back()
+                        .is_none_or(char::is_whitespace)
+                    && body
+                        .get(index + 1..)
+                        .unwrap_or_default()
+                        .chars()
+                        .next()
+                        .is_none_or(char::is_whitespace)
+            });
+            match separator {
+                Some((index, _)) => (
+                    body.get(..index).unwrap_or_default().trim(),
+                    body.get(index + 1..).unwrap_or_default().trim(),
+                ),
+                None => {
+                    return Some(Written::NoReason {
+                        rule: RuleId(body.into()),
+                    });
+                }
+            }
+        }
     };
     Some(if rule.is_empty() {
         Written::NoRule
@@ -135,6 +168,10 @@ pub fn ignores(
         let Some(written) = read(line) else { continue };
         let at = comment.span;
         match written {
+            Written::Malformed => problems.push(BadIgnore {
+                at,
+                message: MessageText(MALFORMED.into()),
+            }),
             Written::NoRule => problems.push(BadIgnore {
                 at,
                 message: MessageText(NO_RULE.into()),
@@ -143,7 +180,7 @@ pub fn ignores(
                 at,
                 message: MessageText(
                     format!(
-                        "`ignore: {}` gives no reason: write `ignore: {} - <why the finding is accepted>`",
+                        "`tastemaker-ignore[{}]` gives no reason. Write `tastemaker-ignore[{}]: <why the finding is accepted>`.",
                         rule.0, rule.0
                     )
                     .into(),
@@ -152,7 +189,7 @@ pub fn ignores(
             Written::Ignore { rule, .. } if !known.contains(&rule) => problems.push(BadIgnore {
                 at,
                 message: MessageText(
-                    format!("`ignore: {}` names a rule this workspace does not load", rule.0).into(),
+                    format!("`tastemaker-ignore[{}]` names a rule this workspace does not load", rule.0).into(),
                 ),
             }),
             Written::Ignore { rule, reason } => {
@@ -230,7 +267,10 @@ pub fn apply(
         .into_iter()
         .filter(|ignore| ignore.used == Usage::Unused)
     {
-        let mut message = format!("`ignore: {}` suppresses nothing: remove it", ignore.rule.0);
+        let mut message = format!(
+            "`tastemaker-ignore[{}]` suppresses nothing. Remove it.",
+            ignore.rule.0
+        );
         if ignore.reach != Covered::File && whole.contains(&ignore.rule.0) {
             message.push_str(LATE_NOTE);
         }

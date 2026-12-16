@@ -1,5 +1,8 @@
-//! The text a comment is told apart by.
+//! Markers at the start of a comment body.
 
-/// What starts an ignore after the comment's marker: the shown line passes over such a comment, and the ignore is read from
-/// what follows it.
-pub const MARKER: &str = "ignore:";
+/// Recognize the directive before validating the brackets, rule and reason.
+pub const MARKER: &str = "tastemaker-ignore";
+/// Continue reading suppressions written before bracketed directives.
+pub const LEGACY_MARKER: &str = "ignore:";
+/// A pending deletion directive, handled separately from finding suppression.
+pub const DELETE_MARKER: &str = "tastemaker-delete";
