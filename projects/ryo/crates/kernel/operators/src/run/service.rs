@@ -267,6 +267,8 @@ where
         let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
         let state = &mut frame.scratch;
         frame.store.clear_constants(state);
+        // Indirect consumers can still have an Empty decision derived from a seed.
+        frame.store.clear_known(state);
         if matches!(state.frame_protection, FrameProtection::Inherited) {
             state.frame_protection = FrameProtection::Saved(std::mem::take(&mut state.protected));
         } else {
@@ -333,6 +335,7 @@ where
         let known = std::mem::take(&mut state.known);
         let known_epoch = state.known_epoch;
         frame.store.clear_known(state);
+        let entry_epoch = state.known_epoch;
         let prefix = state.prefix.get_or_insert_default().as_mut();
         prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| visit(self)));
@@ -354,8 +357,14 @@ where
         {
             restored.released_nodes = original_released;
         }
+        // Request seeds are shared. Carry invalidation across every enclosing
+        // frame, but keep the caller's cache after a read-only restriction.
+        let invalidated = restored.known_epoch != entry_epoch;
         restored.known = known;
         restored.known_epoch = known_epoch;
+        if invalidated {
+            active.store.clear_known(restored);
+        }
         match result {
             Ok(answer) => answer,
             Err(panic) => std::panic::resume_unwind(panic),

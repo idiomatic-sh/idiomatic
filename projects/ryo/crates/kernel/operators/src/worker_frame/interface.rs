@@ -77,6 +77,8 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     /// Inherit slot coloring and protections while isolating output rows.
     /// Release temporary tables and restore the caller's slots, coloring and
     /// protections on return or unwind, including nested restrictions.
+    /// Changes to request-wide seeds and prepared bindings persist. Invalidated
+    /// stop decisions cannot be reused when returning to the caller.
     fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut Self) -> R) -> R;
     /// Install the worker's word map only on the first whole bind.
     fn bind_words(&mut self, slot: &S::Validated, make: impl FnOnce() -> WordMap);
