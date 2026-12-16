@@ -6,13 +6,15 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, ExtendedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::span_endpoints::interface::SpanEndpointsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SpanBoundsArguments;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ShapeColumn};
-use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
 /// The input steps read by this call, in written order.
@@ -50,49 +52,48 @@ where
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
         let owner = self.worker();
-        let UnaryIo {
-            source: input,
-            writer,
-            ..
-        } = self.active_io();
 
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                write(
-                    input,
-                    ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.span))?,
-                    writer,
-                )
+                self.append_endpoints(ColumnNumber::try_from(DeclaredFieldIndex(
+                    shape,
+                    &arguments.span,
+                ))?)
             },
         )
     }
 }
 
-/// Append the checked start and end offsets of each input span.
-pub(super) fn write(
-    input: &impl TableColumnsServicePort,
-    column: ColumnNumber,
-    writer: &mut impl TableWriteServicePort,
-) -> Result<(), OperatorFault> {
-    input.require_spans([column])?;
-    let span = input.column(column);
-    let width = usize::from(input.rows());
-    let mut starts = Vec::with_capacity(width);
-    let mut ends = Vec::with_capacity(width);
-    for row in RowNumbers::try_from(input.rows())? {
-        let word = u64::from(span.at(row));
-        let start = word >> u32::BITS;
-        let end = word & u64::from(u32::MAX);
-        if start > end {
-            return Err(OperatorFault::InvalidSpanBounds);
+impl<'scan, Session> SpanEndpointsServicePort<'scan> for Session
+where
+    Session: UnaryServicePort<'scan>,
+    Session::Writer: TableWriteServicePort,
+{
+    fn append_endpoints(&mut self, column: ColumnNumber) -> Result<(), OperatorFault> {
+        let UnaryIo {
+            source: input,
+            writer,
+            ..
+        } = self.active_io();
+        input.require_spans([column])?;
+        let span = input.column(column);
+        let width = usize::from(input.rows());
+        let mut starts = Vec::with_capacity(width);
+        let mut ends = Vec::with_capacity(width);
+        for row in RowNumbers::try_from(input.rows())? {
+            let word = u64::from(span.at(row));
+            let start = word >> u32::BITS;
+            let end = word & u64::from(u32::MAX);
+            if start > end {
+                return Err(OperatorFault::InvalidSpanBounds);
+            }
+            starts.push(start.into());
+            ends.push(end.into());
         }
-        starts.push(start.into());
-        ends.push(end.into());
+        writer.column(starts);
+        writer.column(ends);
+        Ok(())
     }
-    writer.column(starts);
-    writer.column(ends);
-    Ok(())
 }
-
 item!(SpanBoundsItem, SpanBounds, SpanBoundsArguments);

@@ -1,5 +1,8 @@
 //! Original named span contracts, executed through the destination’s column writer.
 use crate::cases::Recipe;
+use crate::kernels::concepts::unary_binding::types::UnaryScratch;
+use crate::operator_catalog::concepts::span_endpoints::interface::SpanEndpointsServicePort as _;
+use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
@@ -52,7 +55,16 @@ fn subject((row, column): (Vec<Cell>, u32)) -> Result<[Cell; 2], OperatorFault> 
     let source = table(&row);
     let original = source.rows_as_words();
     let mut writer = TestWriter::new(&shape([CellKind::Number; 2]));
-    let result = super::item::write(&source.reader(), column.into(), &mut writer);
+    let mut work = crate::test_operations::workload(OperatorName::SpanBounds, 1, Off).unwrap();
+    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let result = crate::kernels::concepts::unary::factory::new(
+        &owner,
+        &source.reader(),
+        &mut work.context,
+        &mut writer,
+        UnaryScratch::from(&mut work.worker.frame_mut().scratch),
+    )
+    .append_endpoints(column.into());
     assert_eq!(source.rows_as_words(), original);
     result?;
     let rows = writer.finish().rows_as_words();

@@ -2,6 +2,7 @@ pub(crate) mod candidate_cursor;
 pub(crate) mod candidate_inputs;
 pub(crate) mod column_access;
 pub mod columns;
+pub(crate) mod line_fit;
 /// Recorder ownership for measured operations.
 pub mod observation;
 pub(crate) mod ordered_dfs_execution;
@@ -13,6 +14,8 @@ pub mod ordered_pair;
 /// Row and column streams supplied to the selected output.
 pub mod row_write;
 pub(crate) mod select_execution;
+pub(crate) mod span_endpoints;
+pub(crate) mod span_interval;
 pub(crate) mod worklist_columns;
 pub(crate) mod worklist_execution;
 pub(crate) mod worklist_lattice;

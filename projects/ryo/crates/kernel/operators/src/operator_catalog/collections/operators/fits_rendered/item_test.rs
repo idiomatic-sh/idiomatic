@@ -1,11 +1,14 @@
 //! Original Unicode width, tab stop, newline and invalid-source cases.
-use super::item;
-use super::item::{LineFit, LineWidth};
+use crate::operator_catalog::concepts::line_fit::schema::{LineFit, LineWidth};
+
 use crate::cases::Recipe;
 use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort as _;
 use crate::kernels::concepts::unary_binding::types::UnaryScratch;
 use crate::kernels::schema::GraphScratch;
+use crate::operator_catalog::types::OperatorCall;
+use crate::prepare::types::PlanInput;
 use crate::run::concepts::row_groups::schema::DistinctRows;
+use crate::run::types::NodeTable;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::test_worker::Context;
 use crate::{
@@ -16,6 +19,7 @@ use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::collections::BTreeMap;
 
@@ -59,12 +63,12 @@ fn domain_fits_rendered_service_test_succeeds() {
             } else {
                 LineFit::Exceeds
             }),
-            &item::fits(
+            &LineFit::try_from((
                 text.chars(),
                 prefix.chars(),
                 LineWidth(maximum),
                 LineWidth(tab),
-            ),
+            )),
         );
     }
 }
@@ -75,15 +79,15 @@ fn refuses() {
         SOURCE,
         "a_zero_tab_width_is_not_an_operation",
         &Err(OperatorFault::WrongOperation),
-        &item::fits("x".chars(), "".chars(), LineWidth(5), LineWidth(0)),
+        &LineFit::try_from(("x".chars(), "".chars(), LineWidth(5), LineWidth(0))),
     );
 }
 
 #[test]
 fn source_not_text_before_rows() {
-    let shape: Shape = vec![ryo_table::table::types::ShapeColumn {
+    let shape: Shape = vec![ShapeColumn {
         name: "span".to_owned().into(),
-        kind: ryo_table::table::types::CellKind::Span,
+        kind: CellKind::Span,
     }]
     .into();
     let source = TestTable::from_rows(&shape, &[]);
@@ -135,4 +139,38 @@ fn operator_contract() {
         crate::test_operations::schema(),
         Recipe::Read,
     );
+}
+
+#[test]
+fn dispatch_filters_the_wide_replacement_after_a_tab_but_keeps_it_on_a_fresh_line() {
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "span".to_owned().into(),
+        kind: CellKind::Span,
+    }]);
+    let first = (1_u64 << u32::BITS) | 2;
+    let second = (3_u64 << u32::BITS) | 4;
+    let data = TestTable::from_rows(&shape, &[&[first], &[second]]);
+    let call = OperatorCall::FitsRendered(FitsRenderedArguments {
+        from: 0.into(),
+        texts: Vec::new(),
+        literals: vec!["界".to_owned().into()],
+        span: "span".to_owned().into(),
+        max_line: 5.into(),
+        tab_width: 4.into(),
+    });
+    let mut work = crate::test_worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &call,
+        [PlanInput::Relation(0.into())],
+        &[shape],
+        vec![data],
+        Off,
+    )
+    .unwrap();
+    work.context.bytes = b"\tx\nx".to_vec();
+    let NodeTable::Materialized(result) = crate::test_worker::execute(&mut work).unwrap() else {
+        panic!("expected one fitting row")
+    };
+    assert_eq!(result.rows_as_words(), [[second]]);
 }
