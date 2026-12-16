@@ -4,6 +4,7 @@
 
 use super::operator_catalog::PrefixInput;
 use super::prefix;
+use super::run::WorkerCase;
 use crate::fixtures::Oracle;
 use crate::tables::TestTable;
 use instrumentation::Instruments;
@@ -495,7 +496,7 @@ impl<T: OrderedPairServicePort> OrderedPairServicePort for Scan<T> {
 
 /// Exercise rendering with alternating present and absent expression results.
 pub(super) struct RenderPolicy;
-impl super::run::WorkerCase for RenderPolicy {
+impl WorkerCase for RenderPolicy {
     const KIND: OperatorName = OperatorName::RenderSyntax;
     const OPERATION: OperationId = OperationId::new("policy.render");
     type Observer = RecordingKit;
@@ -505,7 +506,7 @@ impl super::run::WorkerCase for RenderPolicy {
 }
 /// Exercise the lazy writer on the rows selected by group minimum.
 pub(super) struct GatherPolicy;
-impl super::run::WorkerCase for GatherPolicy {
+impl WorkerCase for GatherPolicy {
     const KIND: OperatorName = OperatorName::GroupMin;
     const OPERATION: OperationId = OperationId::new("policy.gather");
     type Observer = RecordingKit;

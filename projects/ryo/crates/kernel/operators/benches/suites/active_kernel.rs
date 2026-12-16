@@ -1,7 +1,8 @@
 //! Replay active kernel entry and the policy loans used to dispatch captured operations.
 use super::run::{HistoricalWorkerReplay, PartitionCase, WorkerCase};
+use super::run_driver::DirectKernel;
 use super::stops;
-use super::worker::{self, Scan};
+use super::worker::{self, GatherPolicy, RenderPolicy, Scan};
 use crate::builder;
 use crate::builder::Work;
 use crate::fixtures::{self, Oracle, PartitionGraph, Services};
@@ -401,7 +402,7 @@ where
 {
     fixtures::with_stops(
         Off,
-        super::run_driver::DirectKernel(kernels(dictionaries, Off, kit.clone()), kit.clone()),
+        DirectKernel(kernels(dictionaries, Off, kit.clone()), kit.clone()),
         stops::observed(builder::prefix(Off, tree), kit),
     )
 }
@@ -514,11 +515,11 @@ pub(crate) fn paired_policies(suite: &mut Suite, directory: &Path) -> Result<(),
             policy_services,
         )
     };
-    suite.run_with::<HistoricalWorkerReplay<worker::RenderPolicy>, _>(
+    suite.run_with::<HistoricalWorkerReplay<RenderPolicy>, _>(
         &Capture::manifest(&directory.join("render-syntax")),
         bind,
     )?;
-    suite.run_with::<HistoricalWorkerReplay<worker::GatherPolicy>, _>(
+    suite.run_with::<HistoricalWorkerReplay<GatherPolicy>, _>(
         &Capture::manifest(&directory.join("group-min")),
         bind,
     )?;
