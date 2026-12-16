@@ -1,8 +1,8 @@
 //! Verify distinct hashing for one-column projections.
+use super::interface::RowGroupsServicePort;
 use super::service::ODD_K_64;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::{
     DistinctRows, GroupHash, GroupIndex, Groups, Occurrence,
 };
@@ -97,7 +97,7 @@ fn encounter_order_and_collisions_preserve_the_original_row() {
 
 fn check<W>(service: &W)
 where
-    W: super::interface::RowGroupsServicePort<Kit = Recorder>,
+    W: RowGroupsServicePort<Kit = Recorder>,
 {
     assert_eq!(
         service.operation_observer(),
