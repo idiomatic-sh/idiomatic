@@ -358,10 +358,43 @@ impl PartialEq<ExpectedProjection<'_>> for FlatProj<'_, DirectCol<'_>> {
 }
 
 #[test]
-fn the_scan_reuses_direct_columns_and_the_selected_fallback() {
+fn the_scan_uses_direct_columns_and_the_selected_fallback() {
     let symbols = [10_u64, 20, 10].map(CellWord::from);
     let columns = [vec![DirectCol(&symbols)]];
     check(&super::factory::new(&Off, &columns));
+}
+
+#[test]
+fn the_plan_checks_and_projections_borrow_the_original_column() {
+    let symbols = [10_u64, 20, 10].map(CellWord::from);
+    let columns = [vec![DirectCol(&symbols)]];
+    let service = super::factory::new(&Off, &columns);
+    let selection = selection();
+    let plan = service.plan_select_scan(&selection, 1_usize.into(), None);
+    let checks = service.compile_checks(&[&selection.condition]);
+    let projections = service.compile_projections(&selection.values);
+    for compiled in [plan.checks.as_slice(), checks.as_slice()] {
+        let [
+            FlatCheck::EqCK {
+                col: FlatCol::Slice(words),
+                ..
+            },
+        ] = compiled
+        else {
+            panic!("expected a direct equality check")
+        };
+        assert!(std::ptr::eq(words.as_ptr(), symbols.as_ptr()));
+        assert_eq!(words.len(), symbols.len());
+    }
+    let FlatProj::Column {
+        col: FlatCol::Slice(words),
+        ..
+    } = &projections[0]
+    else {
+        panic!("expected a direct projection")
+    };
+    assert!(std::ptr::eq(words.as_ptr(), symbols.as_ptr()));
+    assert_eq!(words.len(), symbols.len());
 }
 
 fn selection() -> Selection {
@@ -415,16 +448,17 @@ fn check<'a>(service: &impl FlatEvalServicePort<'a, DirectCol<'a>>) {
     let no = Scalar::Value(CellKind::Flag, 0.into());
     let rejects = [ExpectedCheck::Reject];
     assert_eq!(service.compile_checks(&[&yes, &no]), rejects);
+    assert_eq!(
+        service.compile_checks(&[&selection.condition, &yes]),
+        equality
+    );
     let residual = Scalar::Column(0.into(), 0.into(), CellKind::Flag);
     let expected = [
         ExpectedCheck::Equals(&symbols, 10.into()),
         ExpectedCheck::Fallback(&residual),
     ];
-    assert_eq!(
-        service.compile_checks(&[&selection.condition, &residual]),
-        expected
-    );
     let checks = service.compile_checks(&[&selection.condition, &residual]);
+    assert_eq!(checks, expected);
     let outputs = [
         ExpectedProjection::FirstColumn(&symbols),
         ExpectedProjection::Fallback(&selection.values[1]),

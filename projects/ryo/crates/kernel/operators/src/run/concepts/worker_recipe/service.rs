@@ -1,14 +1,15 @@
 //! Recipe lifetime and temporary ownership for the selected worker.
-use super::interface::{RecipeSessionServicePort, WorkerRecipeServicePort};
+use super::interface::WorkerRecipeServicePort;
 use crate::compare::types::{
     AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundPredicate, Scalar,
 };
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::recipe::types::RecipeScope;
 use crate::kernels::types::PreparedStep;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
+use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort;
+use crate::run::concepts::recipe_session::types::{RecipeHandle, RecipeLookup};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::{FileBuffers, NodeTable, Publication, WriterSlot};
 use crate::steps::types::NodeAddress;
@@ -31,13 +32,11 @@ impl<I: Instruments> WorkerRecipeService<I> {
         Self { instruments }
     }
 }
-impl<I: Instruments> ObservationServicePort for WorkerRecipeService<I> {
+impl<I: Instruments> WorkerRecipeServicePort for WorkerRecipeService<I> {
     type Kit = I;
-    fn operation_observer(&self) -> &I {
+    fn observer(&self) -> &I {
         &self.instruments
     }
-}
-impl<I: Instruments> WorkerRecipeServicePort for WorkerRecipeService<I> {
     type Session<'a, S>
         = RecipeSessionService<'a, I, S>
     where
@@ -65,11 +64,11 @@ where
     S: Tables,
 {
     fn from((worker, frame): (&'a W, &'a mut FileBuffers<S>)) -> Self {
-        Self::new(worker.operation_observer(), frame)
+        Self::new(worker.observer(), frame)
     }
 }
 impl<I: Instruments, S: Tables> RecipeSessionServicePort<S> for RecipeSessionService<'_, I, S> {
-    fn cached_recipe(&mut self, id: PlanNodeId, node: &BoundNode) -> Option<Arc<PreparedStep>> {
+    fn cached_recipe(&mut self, id: PlanNodeId, node: &BoundNode) -> RecipeLookup {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::cached_recipe)).into(),
             || {
@@ -93,7 +92,10 @@ impl<I: Instruments, S: Tables> RecipeSessionServicePort<S> for RecipeSessionSer
                     let _slot =
                         store.ensure_output_slot(state, WriterSlot::Output(id), &node.shape);
                 }
-                found
+                match found {
+                    Some(step) => RecipeLookup::Hit(RecipeHandle(step)),
+                    None => RecipeLookup::Miss,
+                }
             },
         )
     }
@@ -102,7 +104,7 @@ impl<I: Instruments, S: Tables> RecipeSessionServicePort<S> for RecipeSessionSer
         id: PlanNodeId,
         node: &BoundNode,
         mut step: PreparedStep,
-    ) -> Result<Arc<PreparedStep>, OperatorFault> {
+    ) -> Result<RecipeHandle, OperatorFault> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::store_recipe)).into(),
             || {
@@ -126,7 +128,7 @@ impl<I: Instruments, S: Tables> RecipeSessionServicePort<S> for RecipeSessionSer
                 let bound = Arc::new(step);
                 *slot = Some(Arc::clone(&bound));
                 let _slot = store.ensure_output_slot(state, WriterSlot::Output(id), &node.shape);
-                Ok(bound)
+                Ok(RecipeHandle(bound))
             },
         )
     }

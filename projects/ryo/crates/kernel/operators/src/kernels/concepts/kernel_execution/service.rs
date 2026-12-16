@@ -31,7 +31,9 @@ use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::InputCount;
 use crate::run::concepts::inputs::schema::RelationSource;
-use crate::run::concepts::worker_recipe::interface::RecipeSessionServicePort as _;
+use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
+use crate::run::concepts::recipe_session::types::RecipeLookup;
+use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::Publication;
 use crate::run_driver::interface::RunDriverServicePort;
@@ -85,7 +87,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall, SelectArguments};
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, Producer, StepScope};
-use crate::run::concepts::evaluate::interface::{EvaluateServicePort, RecipeSession};
+use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::inputs::types::ResolvedInput;
@@ -540,9 +542,11 @@ where
         let result = (|| {
             let bound = <&BoundNode>::try_from((self.run.program, NodeAddress::from(id)))?;
             let step = {
-                let mut recipes =
-                    RecipeSession::<Eval, Store>::from((self.evaluator.recipes(), &mut *buffers));
-                if let Some(found) = recipes.cached_recipe(id, bound) {
+                let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
+                    self.evaluator.recipes(),
+                    &mut *buffers,
+                ));
+                if let RecipeLookup::Hit(found) = recipes.cached_recipe(id, bound) {
                     found
                 } else {
                     let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
@@ -1011,11 +1015,11 @@ where
         current: Option<Store::Table>,
     ) -> Result<Store::Table, OperatorFault> {
         let step_result = {
-            let mut recipes = RecipeSession::<Eval, Store>::from((
+            let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
                 self.evaluator.recipes(),
                 &mut *self.run.buffers,
             ));
-            if let Some(found) = recipes.cached_recipe(frame.id, frame.node) {
+            if let RecipeLookup::Hit(found) = recipes.cached_recipe(frame.id, frame.node) {
                 Ok(found)
             } else {
                 let shapes = frame.node.source_shapes.iter().collect::<Vec<_>>();
@@ -1163,11 +1167,13 @@ where
         filtered_source: &Store::Table,
     ) -> Result<Option<Store::Table>, OperatorFault> {
         let step = {
-            let mut recipes = RecipeSession::<Eval, Store>::from((
+            let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
                 self.evaluator.recipes(),
                 &mut *self.run.buffers,
             ));
-            if let Some(found) = recipes.cached_recipe(entry.entry_id, entry.entry_node) {
+            if let RecipeLookup::Hit(found) =
+                recipes.cached_recipe(entry.entry_id, entry.entry_node)
+            {
                 found
             } else {
                 let shapes = entry.entry_node.source_shapes.iter().collect::<Vec<_>>();

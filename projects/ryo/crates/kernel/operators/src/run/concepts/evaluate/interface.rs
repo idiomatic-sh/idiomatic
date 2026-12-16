@@ -23,7 +23,3 @@ pub trait EvaluateServicePort {
     ) where
         S: Tables;
 }
-
-/// A short-lived borrow of the selected evaluator's recipe policy and current frame.
-pub(crate) type RecipeSession<'a, E, S> =
-    <<E as EvaluateServicePort>::Recipes as WorkerRecipeServicePort>::Session<'a, S>;

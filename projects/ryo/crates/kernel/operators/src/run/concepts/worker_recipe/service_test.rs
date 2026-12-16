@@ -1,13 +1,14 @@
 //! Shared recipe checks use the worker and store selected by the caller.
-use super::interface::{RecipeSessionServicePort, WorkerRecipeServicePort};
+use super::interface::WorkerRecipeServicePort;
 use crate::compare::types::FunctionItems;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::types::PreparedStep;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::BoundNode;
+use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort;
+use crate::run::concepts::recipe_session::types::{RecipeHandle, RecipeLookup};
 use crate::run::interface::RunServicePort;
 use crate::run::types::{FileBuffers, NodeTable, Publication, TableHandle};
 use crate::run_driver::interface::RunDriverServicePort;
@@ -43,20 +44,21 @@ where
     let step = kernels
         .prepare(&work.plan, id, &shapes, &[], &mut work.context.dictionary)
         .unwrap();
-    assert!(
-        W::Session::from((worker, &mut buffers))
-            .cached_recipe(id, node)
-            .is_none()
-    );
+    assert!(matches!(
+        W::Session::from((worker, &mut buffers)).cached_recipe(id, node),
+        RecipeLookup::Miss
+    ));
     let saved = W::Session::from((worker, &mut buffers))
         .store_recipe(id, node, step)
         .unwrap();
-    assert_eq!(saved.0.name, OperatorName::Project);
+    assert_eq!(OperatorName::from(saved.as_ref()), OperatorName::Project);
     assert!(buffers.scratch.prepared.contains_key(&id));
-    let cached = W::Session::from((worker, &mut buffers))
-        .cached_recipe(id, node)
-        .unwrap();
-    assert!(Arc::ptr_eq(&saved, &cached));
+    let RecipeLookup::Hit(cached) =
+        W::Session::from((worker, &mut buffers)).cached_recipe(id, node)
+    else {
+        panic!("cached step missing")
+    };
+    assert!(std::ptr::eq(saved.as_ref(), cached.as_ref()));
     let shape = test_dispatch::numeric_shape(1);
     let rows = TestTable::from_rows(&shape, &[&[5], &[9]]);
     assert_eq!(
@@ -98,14 +100,11 @@ struct Refusing<W> {
     events: Arc<Mutex<Vec<RecipeEvent>>>,
 }
 
-impl<W: WorkerRecipeServicePort> ObservationServicePort for Refusing<W> {
-    type Kit = W::Kit;
-    fn operation_observer(&self) -> &Self::Kit {
-        self.worker.operation_observer()
-    }
-}
-
 impl<W: WorkerRecipeServicePort> WorkerRecipeServicePort for Refusing<W> {
+    type Kit = W::Kit;
+    fn observer(&self) -> &Self::Kit {
+        self.worker.observer()
+    }
     type Session<'a, S>
         = RefusingSession<'a, W::Session<'a, S>>
     where
@@ -135,9 +134,9 @@ where
 impl<S: Tables, R: RecipeSessionServicePort<S>> RecipeSessionServicePort<S>
     for RefusingSession<'_, R>
 {
-    fn cached_recipe(&mut self, id: PlanNodeId, _node: &BoundNode) -> Option<Arc<PreparedStep>> {
+    fn cached_recipe(&mut self, id: PlanNodeId, _node: &BoundNode) -> RecipeLookup {
         self.events.lock().unwrap().push(RecipeEvent::Lookup(id));
-        None
+        RecipeLookup::Miss
     }
 
     fn store_recipe(
@@ -145,7 +144,7 @@ impl<S: Tables, R: RecipeSessionServicePort<S>> RecipeSessionServicePort<S>
         id: PlanNodeId,
         _node: &BoundNode,
         step: PreparedStep,
-    ) -> Result<Arc<PreparedStep>, OperatorFault> {
+    ) -> Result<RecipeHandle, OperatorFault> {
         self.events
             .lock()
             .unwrap()
@@ -183,6 +182,7 @@ where
 fn selected_recipe_policy_can_refuse_a_projection_without_poisoning_the_frame()
 -> Result<(), OperatorFault> {
     let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
+    let prepared = work.worker.frame().scratch.prepared_shapes.len();
     let events = Arc::new(Mutex::new(Vec::new()));
     let recipes = Refusing {
         worker: super::factory::new(Off),
@@ -212,6 +212,15 @@ fn selected_recipe_policy_can_refuse_a_projection_without_poisoning_the_frame()
         ]
     );
     assert!(matches!(work.worker.table(work.node), NodeTable::Absent));
+    let state = &work.worker.frame().scratch;
+    assert_eq!(state.prepared_shapes.len(), prepared);
+    assert!(
+        state
+            .steps
+            .get(NodeAddress::from(work.node).0)
+            .and_then(Option::as_ref)
+            .is_none()
+    );
     // Retry the identical node and store through the fixture's original recipe policy.
     let NodeTable::Materialized(rows) = test_worker::execute(&mut work)? else {
         panic!("the projection must still be available");

@@ -1,5 +1,6 @@
 //! Verify the scoped stop decision against a real prepared plan.
 use super::interface::DecisionServicePort;
+use super::service::DecisionFactory;
 use crate::compare::service_test::Calls;
 use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -11,7 +12,7 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::StopDeps;
 use crate::prepare::types::{PlanInput, PreparedProgram};
-use crate::run::interface::RunServicePort as _;
+use crate::run::interface::RunServicePort;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::steps::types::{NodeAddress, PlanNodeId};
@@ -21,11 +22,13 @@ use crate::stops::concepts::proof::interface::ProofServicePort;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
-use crate::test_worker;
+use crate::test_worker::{self, Work};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::types::CellWord;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 #[test]
 fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
@@ -141,8 +144,13 @@ fn replacing_an_empty_producer_invalidates_the_decision_without_filling_inputs()
     assert_eq!(points["operators.stop.bind"].calls, 2);
     assert_eq!(points["operators.stop"].outcomes["Empty"], 1);
     assert_eq!(points["operators.stop"].outcomes["Proceed"], 2);
-    assert_eq!(probes, Calls("operators.stop", 0));
-    assert_eq!(probes, Calls("operators.stop.bind", 0));
+    let probe_snapshot = probes.snapshot().expect("all probe spans closed");
+    assert!(
+        probe_snapshot
+            .threads
+            .values()
+            .all(|thread| thread.points.is_empty())
+    );
 }
 
 fn check(policy: &(impl StopFileServicePort + ObservationServicePort<Kit = Recorder>)) {
@@ -185,11 +193,8 @@ fn check(policy: &(impl StopFileServicePort + ObservationServicePort<Kit = Recor
 }
 
 /// A projection depends on the first relation. The independent second base stays unfilled.
-fn projected_base() -> test_worker::Work<
-    impl ryo_tree::tree_read::interface::TreeReadServicePort,
-    impl ryo_symbols::intern::interface::InternServicePort,
-    impl crate::run::interface::RunServicePort<Store>,
-> {
+fn projected_base()
+-> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     let shape = crate::test_dispatch::numeric_shape(1);
     let rows = TestTable::from_rows(&shape, &[&[42]]);
     let project = OperatorCall::Project(ProjectArguments {
@@ -239,7 +244,7 @@ where
 fn recursive_proofs_for_a_stored_empty_producer_expire_after_replacement() {
     let mut work = projected_base();
     work.input.fail_next_fill = true;
-    let owner = super::service::DecisionFactory::new(
+    let owner = DecisionFactory::new(
         crate::builder::evaluation(FunctionItems, &Off),
         crate::stops::concepts::sets::factory::new(Off),
         Off,

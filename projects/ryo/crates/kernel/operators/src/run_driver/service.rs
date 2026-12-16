@@ -18,12 +18,14 @@ use crate::prepare::types::BoundNode;
 use crate::prepare::types::Producer;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
-use crate::run::concepts::evaluate::interface::{EvaluateServicePort, RecipeSession};
+use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::RelationSource;
-use crate::run::concepts::worker_recipe::interface::RecipeSessionServicePort as _;
+use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
+use crate::run::concepts::recipe_session::types::RecipeLookup;
+use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::schema::NodePhase;
 use crate::run::types::FrameSlot;
 use crate::run::types::OperatorsPoint;
@@ -267,8 +269,11 @@ where
         } else {
             self.compute(program, node, excluded)
         };
-        RecipeSession::<E, Store>::from((self.driver.evaluator.recipes(), &mut *self.buffers))
-            .release_temporaries(mark);
+        <E::Recipes as WorkerRecipeServicePort>::Session::from((
+            self.driver.evaluator.recipes(),
+            &mut *self.buffers,
+        ))
+        .release_temporaries(mark);
         if !cached && excluded.is_none() && outcome.is_ok() {
             self.release_single_consumers(program, node);
         }
@@ -386,11 +391,11 @@ where
             None
         };
         let step = {
-            let mut recipes = RecipeSession::<E, Store>::from((
+            let mut recipes = <E::Recipes as WorkerRecipeServicePort>::Session::from((
                 self.driver.evaluator.recipes(),
                 &mut *self.buffers,
             ));
-            if let Some(found) = recipes.cached_recipe(node, bound) {
+            if let RecipeLookup::Hit(found) = recipes.cached_recipe(node, bound) {
                 found
             } else {
                 let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
@@ -423,11 +428,13 @@ where
             &mut *self.inputs,
             &mut *self.resources,
         ))
-        .kernel(&step, run);
+        .kernel(step.as_ref(), run);
         let publication = Publication(result.output);
-        let rows_out =
-            RecipeSession::<E, Store>::from((self.driver.evaluator.recipes(), &mut *self.buffers))
-                .output_rows(&publication);
+        let rows_out = <E::Recipes as WorkerRecipeServicePort>::Session::from((
+            self.driver.evaluator.recipes(),
+            &mut *self.buffers,
+        ))
+        .output_rows(&publication);
         self.instruments.leave(
             kernel_start,
             &[

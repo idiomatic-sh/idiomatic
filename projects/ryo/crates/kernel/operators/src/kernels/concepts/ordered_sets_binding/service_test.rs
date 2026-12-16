@@ -13,9 +13,8 @@ use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
 use crate::operator_catalog::types::OperatorItems;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::{BoundNode, PreparedProgram};
-use crate::run::concepts::worker_recipe::interface::{
-    RecipeSessionServicePort as _, WorkerRecipeServicePort,
-};
+use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
+use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::{FileBuffers, TableHandle, WriterSlot};

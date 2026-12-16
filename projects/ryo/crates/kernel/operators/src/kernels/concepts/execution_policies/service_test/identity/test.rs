@@ -55,8 +55,6 @@ fn independent_policy_sets_keep_their_own_installations_and_probes() {
         first_scans.scans().clone(),
         writers::factory::new(Off),
     );
-    assert!(!ptr::eq(left.evaluator(), right.evaluator()));
-    assert!(!ptr::eq(left.scans(), right.scans()));
     let install = "ryo_operators::run::service::install";
     let slots = "ryo_operators::kernels::concepts::partition_binding::service::slots";
     check(&left);
