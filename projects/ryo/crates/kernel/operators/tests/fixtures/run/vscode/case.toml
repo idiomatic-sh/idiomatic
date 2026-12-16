@@ -26,6 +26,7 @@ roles = ["expected"]
 sha256 = "53df7db74c8392e1a6e2e96370e8a3a569f23a55140247f10d01011c9877cdab"
 
 [components]
+"worker.frame" = "src/run/service.rs"
 "kernel.active" = "src/active_kernel/service.rs"
 "kernel_prepare.shape" = "src/kernel_prepare/service.rs"
 "run.driver" = "src/run_driver/service.rs"

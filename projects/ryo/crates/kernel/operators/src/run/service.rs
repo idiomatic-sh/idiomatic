@@ -1,6 +1,8 @@
 //! Lifetime and access of a worker's table handles.
+use super::constants::ROWS_IN;
 use super::interface::RunServicePort;
 use super::schema::FrameLoan;
+use super::types::OperatorsPoint;
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
 use crate::compare::types::AnswerBank;
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -16,6 +18,7 @@ use crate::prefix::types::{PrefixKindDispatch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::PrefixFingerprint;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::concepts::prefix_eval;
+use crate::run::concepts::request_seed::interface::RequestSeedServicePort;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::constants::{
     SOFT_CAP_FRAME_DIRTY, SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ, SOFT_CAP_GRAPH_EDGES, SOFT_CAP_LINES,
@@ -31,8 +34,9 @@ use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
 use crate::worker_frame::interface::WorkerFrameServicePort;
 use crate::worker_write::interface::WorkerWriteServicePort;
-use instrumentation::Instruments;
+use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellWord, Count, PackedColumn, RowCount, WordBinding, WordMap};
@@ -135,8 +139,40 @@ impl<'a, S: Tables> From<&'a mut FileBuffers<S>> for FrameLoan<&'a mut FileBuffe
     }
 }
 
+impl<S: Tables> RequestSeedServicePort<S> for &mut FileBuffers<S> {
+    fn publish(self, node: PlanNodeId, value: S::Table) {
+        let frame = self;
+        let state = &mut frame.scratch;
+        frame.store.clear_known(state);
+        let _replaced = frame.store.replace_constant(
+            state,
+            node,
+            NodeTable::Materialized(TableHandle::Owned(value)),
+        );
+    }
+}
+
+impl<D, S: Tables, I: Instruments> RequestSeedServicePort<S> for &mut RunService<D, S, I> {
+    fn publish(self, node: PlanNodeId, value: S::Table) {
+        let worker = self;
+        let rows = worker.frame.store.read(&value).rows();
+        let input = MeasurementCount {
+            name: ROWS_IN.into(),
+            value: u64::try_from(usize::from(rows)).unwrap_or(u64::MAX).into(),
+        };
+        worker.instruments.measure_with_counts(
+            OperatorsPoint::WorkerFrame.into(),
+            &[input],
+            || {
+                (&mut worker.frame).publish(node, value);
+            },
+        );
+    }
+}
+
 impl<S: Tables, F> WorkerFrameServicePort<S> for F
 where
+    for<'a> &'a mut F: RequestSeedServicePort<S>,
     for<'a> FrameLoan<&'a FileBuffers<S>>: From<&'a F>,
     for<'a> FrameLoan<&'a mut FileBuffers<S>>: From<&'a mut F>,
 {
@@ -173,14 +209,7 @@ where
         }
     }
     fn seed(&mut self, node: PlanNodeId, value: S::Table) {
-        let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
-        let state = &mut frame.scratch;
-        frame.store.clear_known(state);
-        let _replaced = frame.store.replace_constant(
-            state,
-            node,
-            NodeTable::Materialized(TableHandle::Owned(value)),
-        );
+        self.publish(node, value);
     }
     fn set_coloring(&mut self, coloring: FrameColoring) {
         let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();

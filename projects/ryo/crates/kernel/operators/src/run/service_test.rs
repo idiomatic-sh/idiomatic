@@ -143,6 +143,35 @@ fn stop_and_gate_answer_before_the_kernel() {
 }
 
 #[test]
+fn seeding_records_input_rows_and_replaces_the_request_table() {
+    let kit = Recorder::default();
+    let mut work = test_operations::workload(OperatorName::Project, 3, kit.clone()).unwrap();
+    let shape = test_dispatch::numeric_shape(1);
+    let node = work.node;
+    work.worker
+        .seed(node, TestTable::from_rows(&shape, &[&[8], &[13]]));
+    let first = kit.snapshot().expect("the seed transfer completed");
+    let first_point = &first.threads[&std::thread::current().id()].points["operators.worker.frame"];
+    assert_eq!(first_point.calls, 1);
+    assert_eq!(first_point.counts["rows_in"], 2);
+    work.worker.ended();
+    let NodeTable::Materialized(carried) = work.worker.table(node) else {
+        panic!("the request table must survive the file boundary");
+    };
+    assert_eq!(carried.rows_as_words(), [[8], [13]]);
+    work.worker
+        .seed(node, TestTable::from_rows(&shape, &[&[21]]));
+    let NodeTable::Materialized(replacement) = work.worker.table(node) else {
+        panic!("the replacement must be visible to subsequent reads");
+    };
+    assert_eq!(replacement.rows_as_words(), [[21]]);
+    let snapshot = kit.snapshot().expect("both seed transfers completed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["operators.worker.frame"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.counts["rows_in"], 3);
+}
+
+#[test]
 fn request_ended_clears_the_constant_memo() {
     let mut work = projections(&[&[15], &[19]]);
     assert!(matches!(

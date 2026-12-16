@@ -824,6 +824,7 @@ impl<Owner: ?Sized> Counterexample<Owner> for PackedAnswer {
 
 /// Restore the original union before measuring its worker's packing loan.
 pub(crate) fn restore_union<Words>(
+    kit: RecordingKit,
     dictionaries: Words,
     data: Invocation,
 ) -> Result<
@@ -844,7 +845,7 @@ where
         sources,
         &data.shapes,
         data.tables,
-        Off,
+        kit,
     )?;
     Ok((work, data.oracle))
 }
@@ -857,11 +858,15 @@ impl<
     Words: InternServicePort,
     Tree: TreeReadServicePort,
     D: RunServicePort<Store> + 'static,
-    Bind: FnOnce(Words, Invocation) -> Result<(Work<Tree, Words, D>, Oracle), OperatorFault>,
+    Bind: FnOnce(
+        RecordingKit,
+        Words,
+        Invocation,
+    ) -> Result<(Work<Tree, Words, D>, Oracle), OperatorFault>,
 > ReplayCase<RecordingKit, (RecordingKit, Words, Bind)> for WorkerFrameReplay
 {
     const OPERATION: OperationId = OperationId::new("worker.frame");
-    type Prepared = (Work<Tree, Words, D>, RecordingKit, MeasurementCount);
+    type Prepared = Work<Tree, Words, D>;
     type Expected = Oracle;
     type Output<'a>
         = Result<TestTable, ReplayError>
@@ -873,7 +878,7 @@ impl<
         (kit, dictionaries, bind): (RecordingKit, Words, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data = fixtures::invocation(capture, false, OperationId::new("union"))?;
-        let (mut work, expected) = bind(dictionaries, data).map_err(fixtures::err)?;
+        let (mut work, expected) = bind(kit, dictionaries, data).map_err(fixtures::err)?;
         // The recorded union operates on catalog inputs and is the only plan node.
         if u32::from(work.node) != 0 {
             return Err(fixtures::err("union must occupy the single colored node"));
@@ -884,74 +889,64 @@ impl<
                 slot_count: 1_usize.into(),
                 ..SlotColoring::default()
             })));
-        let NodeTable::Materialized(output) = builder::execute(&mut work).map_err(fixtures::err)?
-        else {
+        if !matches!(
+            builder::execute(&mut work).map_err(fixtures::err)?,
+            NodeTable::Materialized(_)
+        ) {
             return Err(fixtures::err("recorded union produced no file table"));
-        };
-        let input = MeasurementCount {
-            name: "rows_in".into(),
-            value: u64::try_from(usize::from(output.rows()))
-                .map_err(fixtures::err)?
-                .into(),
-        };
+        }
         Ok(Preparation {
-            prepared: (work, kit, input),
+            prepared: work,
             expected,
         })
     }
 
-    fn run((work, kit, input): &mut Self::Prepared) -> Self::Output<'_> {
-        kit.measure_with_counts(
-            "operators.worker.frame".into(),
-            std::slice::from_ref(input),
-            || {
-                let node = work.node;
-                let worker = &mut work.worker;
-                let before = worker.counts();
-                worker.protect(&[node]);
-                worker.release_frame_nodes(&[node]);
-                let isolated = worker.with_restricted_frame(|frame| frame.table(node));
-                if !matches!(isolated, NodeTable::Absent) {
-                    return Err(fixtures::err("restricted frame exposed file output"));
-                }
-                let NodeTable::Materialized(carried) = worker.table(node) else {
-                    return Err(fixtures::err("protected output was lost"));
-                };
-                worker.clear_file_memo();
-                let after = worker.counts();
-                if after.step_runs != before.step_runs
-                    || after.nodes_made != before.nodes_made
-                    || !matches!(worker.table(node), NodeTable::Absent)
-                {
-                    return Err(fixtures::err(
-                        "file cleanup retained output or reset counters",
-                    ));
-                }
-                worker.set_coloring(FrameColoring::Identity);
-                worker.seed(node, carried);
-                let seeded = worker.counts();
-                if seeded.step_runs != before.step_runs || seeded.nodes_made != before.nodes_made {
-                    return Err(fixtures::err("seeding changed execution counts"));
-                }
-                worker.ended();
-                let ended = worker.counts();
-                if ended.step_runs != 0.into() || ended.nodes_made != 0.into() {
-                    return Err(fixtures::err("file end retained execution counts"));
-                }
-                let NodeTable::Materialized(output) = worker.table(node) else {
-                    return Err(fixtures::err("request seed did not survive file end"));
-                };
-                worker.request_ended();
-                let cleared = worker.counts();
-                if cleared.step_runs != ended.step_runs || cleared.nodes_made != ended.nodes_made {
-                    return Err(fixtures::err("request cleanup changed execution counts"));
-                }
-                if !matches!(worker.table(node), NodeTable::Absent) {
-                    return Err(fixtures::err("request seed outlived request"));
-                }
-                Ok(output)
-            },
-        )
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let node = state.node;
+        let worker = &mut state.worker;
+        let before = worker.counts();
+        worker.protect(&[node]);
+        worker.release_frame_nodes(&[node]);
+        let isolated = worker.with_restricted_frame(|frame| frame.table(node));
+        if !matches!(isolated, NodeTable::Absent) {
+            return Err(fixtures::err("restricted frame exposed file output"));
+        }
+        let NodeTable::Materialized(carried) = worker.table(node) else {
+            return Err(fixtures::err("protected output was lost"));
+        };
+        worker.clear_file_memo();
+        let after = worker.counts();
+        if after.step_runs != before.step_runs
+            || after.nodes_made != before.nodes_made
+            || !matches!(worker.table(node), NodeTable::Absent)
+        {
+            return Err(fixtures::err(
+                "file cleanup retained output or reset counters",
+            ));
+        }
+        worker.set_coloring(FrameColoring::Identity);
+        worker.seed(node, carried);
+        let seeded = worker.counts();
+        if seeded.step_runs != before.step_runs || seeded.nodes_made != before.nodes_made {
+            return Err(fixtures::err("seeding changed execution counts"));
+        }
+        worker.ended();
+        let ended = worker.counts();
+        if ended.step_runs != 0.into() || ended.nodes_made != 0.into() {
+            return Err(fixtures::err("file end retained execution counts"));
+        }
+        let NodeTable::Materialized(output) = worker.table(node) else {
+            return Err(fixtures::err("request seed did not survive file end"));
+        };
+        worker.request_ended();
+        let cleared = worker.counts();
+        if cleared.step_runs != ended.step_runs || cleared.nodes_made != ended.nodes_made {
+            return Err(fixtures::err("request cleanup changed execution counts"));
+        }
+        if !matches!(worker.table(node), NodeTable::Absent) {
+            return Err(fixtures::err("request seed outlived request"));
+        }
+        Ok(output)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -977,7 +972,11 @@ impl<
     Words: InternServicePort,
     Tree: TreeReadServicePort,
     D: RunServicePort<Store> + 'static,
-    Bind: FnOnce(Words, Invocation) -> Result<(Work<Tree, Words, D>, Oracle), OperatorFault>,
+    Bind: FnOnce(
+        RecordingKit,
+        Words,
+        Invocation,
+    ) -> Result<(Work<Tree, Words, D>, Oracle), OperatorFault>,
 > ReplayCase<RecordingKit, (RecordingKit, Words, Bind)> for WorkerWriteReplay
 {
     const OPERATION: OperationId = OperationId::new("worker.pack");
@@ -990,7 +989,8 @@ impl<
         (kit, dictionaries, bind): (RecordingKit, Words, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data = fixtures::invocation(capture, false, OperationId::new("union"))?;
-        let (mut prepared, expected) = bind(dictionaries, data).map_err(fixtures::err)?;
+        let (mut prepared, expected) =
+            bind(kit.clone(), dictionaries, data).map_err(fixtures::err)?;
         let NodeTable::Materialized(output) =
             builder::execute(&mut prepared).map_err(fixtures::err)?
         else {
@@ -1161,7 +1161,11 @@ impl<
     Words: InternServicePort,
     Tree: TreeReadServicePort,
     D: RunServicePort<Store> + 'static,
-    Bind: FnOnce(Words, Invocation) -> Result<(Work<Tree, Words, D>, Oracle), OperatorFault>,
+    Bind: FnOnce(
+        RecordingKit,
+        Words,
+        Invocation,
+    ) -> Result<(Work<Tree, Words, D>, Oracle), OperatorFault>,
     W: WritersServicePort + 'static,
 > ReplayCase<RecordingKit, ((RecordingKit, Words, Bind), W)> for OutputReplay
 {
@@ -1178,7 +1182,7 @@ impl<
         ((kit, dictionaries, bind), policy): ((RecordingKit, Words, Bind), W),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data = fixtures::invocation(capture, false, OperationId::new("run.output"))?;
-        let (mut work, expected) = bind(dictionaries, data).map_err(fixtures::err)?;
+        let (mut work, expected) = bind(kit.clone(), dictionaries, data).map_err(fixtures::err)?;
         let NodeTable::Materialized(source) = builder::execute(&mut work).map_err(fixtures::err)?
         else {
             return Err(fixtures::err("union produced no input for publication"));

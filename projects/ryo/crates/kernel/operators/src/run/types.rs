@@ -365,6 +365,8 @@ pub(crate) enum OperatorsPoint {
     Shape,
     /// One external request, including its recursive producers.
     WorkerRun,
+    /// Installing an external request table in the worker frame.
+    WorkerFrame,
     /// Around a node asked of `run`.
     Run,
     /// Publish a finished table into its frame or request scope.

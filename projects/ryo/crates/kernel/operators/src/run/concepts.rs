@@ -23,6 +23,7 @@ pub mod prefix_pattern_eval;
 pub mod prefix_pattern_walk;
 /// Combine syntax alternatives.
 pub mod prefix_union;
+pub(in crate::run) mod request_seed;
 pub mod row_groups;
 /// Finalize a scoped output once for publication or disposal.
 pub mod worker_output;

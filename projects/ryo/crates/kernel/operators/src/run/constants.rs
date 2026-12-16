@@ -278,6 +278,9 @@ impl From<OperatorsPoint> for PointName {
             OperatorsPoint::Install => {
                 const { timing::point_literal(b"ryo_operators::run::service::install") }
             }
+            OperatorsPoint::WorkerFrame => {
+                const { timing::point_literal(b"operators.worker.frame") }
+            }
             OperatorsPoint::WorkerRun => const { timing::point_literal(b"operators.worker.run") },
             OperatorsPoint::Run => const { timing::point_literal(b"operators.run") },
             OperatorsPoint::StopPolicy => const { timing::point_literal(b"operators.stop.policy") },
