@@ -44,6 +44,7 @@ use suites::run::{
 use suites::run_driver::DirectKernel;
 use suites::run_driver::RunDriverReplay;
 use suites::snapshot::SnapshotReplay;
+use suites::stops::FileGateReplay;
 use suites::stops::{StopBindingReplay, StopsReplay};
 use suites::worker::WorkerReplay;
 use suites::{compare, kernels, operator_catalog, prepare, run, stops};
@@ -152,6 +153,14 @@ fn replay() -> Result<(), ReplayError> {
         bind_scan,
     )?;
     compare::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
+    suite.run_with::<FileGateReplay, _>(&scalar_manifest, |kit| {
+        let (kit, words) = fixtures::bind_words(kit);
+        (
+            ryo_operators::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off),
+            words,
+            kit,
+        )
+    })?;
     suite.run_with::<CompareReplay, _>(&scalar_manifest, |kit| {
         ryo_operators::compare::factory::new(builder::evaluation(FunctionItems, &kit), kit)
     })?;

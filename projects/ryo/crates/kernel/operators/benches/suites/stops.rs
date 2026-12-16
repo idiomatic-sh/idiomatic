@@ -1,12 +1,24 @@
 //! Construct the observer-backed stop service.
-use crate::builder::Work;
+use super::compare::affix_rows;
+use crate::builder::{Context, Work};
+use ryo_operators::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use ryo_operators::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
+use ryo_operators::compare::interface::CompareServicePort;
+use ryo_operators::compare::schema::FileDecision;
 use ryo_operators::compare::types::Scalar;
+use ryo_operators::compare::types::{AnswerBank, AnswerScope, Function, PredicateOutcome};
+use ryo_operators::operands::types::FileDomain;
+use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::prepare::types::{BoundNode, PreparedProgram};
 use ryo_operators::stops::concepts::sets::interface::{SetsBindingServicePort, SetsServicePort};
 use ryo_operators::stops::types::FactPredicate;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::types::CellKind;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::collections::BTreeMap;
 
 use crate::fixtures::Services;
 use crate::tables::{Store, TestTable};
@@ -418,5 +430,141 @@ impl<T: SetsServicePort> SetsServicePort for Admission<T> {
         exclusion(&self.1, "operators.admission.facts", || {
             self.0.excludes_facts(program, bound, predicate)
         })
+    }
+}
+
+/// Reference decisions for row-dependent and constant subjects, respectively.
+#[derive(serde::Deserialize, Eq, PartialEq)]
+pub(crate) enum Gate {
+    /// The file may still contain a matching row.
+    Proceed,
+    /// This term rules out the entire file.
+    Rejected,
+}
+impl<Owner: ?Sized> Counterexample<Owner> for Gate {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = match self {
+            Self::Proceed => Self::Rejected,
+            Self::Rejected => Self::Proceed,
+        };
+        Ok(())
+    }
+}
+
+/// Direct scalar component replay. No admission or worker dispatch is timed.
+pub(crate) struct FileGateReplay;
+impl<C: CompareServicePort + EvaluationBindingServicePort + 'static, W: InternServicePort>
+    ReplayCase<RecordingKit, (C, W, RecordingKit)> for FileGateReplay
+{
+    const OPERATION: OperationId = OperationId::new("compare.file-rejection");
+    type Prepared = (C, Context<W>, Vec<(String, [Scalar; 2])>, RecordingKit);
+    type Expected = BTreeMap<String, [Gate; 2]>;
+    type Output<'a>
+        = Result<BTreeMap<String, [Gate; 2]>, OperatorFault>
+    where
+        Self::Prepared: 'a;
+    fn prepare(
+        capture: &Capture,
+        (service, dictionaries, kit): (C, W, RecordingKit),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (rows, answers) = affix_rows(capture)?;
+        let expected: Self::Expected =
+            serde_json::from_slice(capture.file("file-decisions.capture")?)
+                .map_err(crate::fixtures::err)?;
+        let operation = <Self as ReplayCase<RecordingKit, (C, W, RecordingKit)>>::OPERATION;
+        if expected.len() != rows.len()
+            || u64::try_from(rows.len() * 2).map_err(crate::fixtures::err)?
+                != capture.operation_count(operation)?
+        {
+            return Err(crate::fixtures::err(
+                "each affix requires two file decisions",
+            ));
+        }
+        let dictionary = dictionaries.layer(&FrozenDictionary::default());
+        let mut context = Context {
+            dictionaries,
+            dictionary,
+            rendered: BTreeMap::new(),
+            bytes: Vec::new(),
+        };
+        let mut cases = Vec::new();
+        for ([name, left, right], answer) in rows.into_iter().zip(answers) {
+            let id = context
+                .dictionaries
+                .intern(&mut context.dictionary, left.as_bytes().into());
+            let word = u64::from(u32::from(id));
+            let bind = |subject| {
+                service
+                    .bind(Function::StartsWith, right.as_bytes().into())
+                    .map(|bound| Scalar::Test(bound, Box::new(subject), AnswerScope::Shared))
+                    .map_err(crate::fixtures::err)
+            };
+            let row = bind(Scalar::Column(0.into(), 0.into(), CellKind::Symbol))?;
+            let constant = bind(Scalar::Value(CellKind::Symbol, word.into()))?;
+            // Validate the row independently of the gate, including the false row that must proceed.
+            let (_, table) =
+                crate::fixtures::source(&[vec![word]], &["text".into()], &["Symbol".into()], 1)?;
+            let reader = table.reader();
+            let value = service
+                .evaluation(&mut context)
+                .evaluate_row(
+                    &row,
+                    &[vec![reader.column(0.into())]],
+                    &[0.into()],
+                    &mut AnswerBank::default(),
+                )
+                .map_err(crate::fixtures::err)?;
+            if name != answer.name
+                || (PredicateOutcome::from(value) == PredicateOutcome::Holds) != answer.holds
+            {
+                return Err(crate::fixtures::err(
+                    "row-dependent operand differs from captured predicate",
+                ));
+            }
+            cases.push((name, [row, constant]));
+        }
+        Ok(Preparation {
+            prepared: (service, context, cases, kit),
+            expected,
+        })
+    }
+    fn run((service, context, cases, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        let mut evaluator = service.evaluation(context);
+        let point = "operators.compare.file_rejection".into();
+        let mut decide = |term: &Scalar| {
+            kit.measure(point, || {
+                let decision = evaluator.file_rejection(term, 1_u64.into(), FileDomain::General);
+                match decision {
+                    FileDecision::Proceed => {
+                        kit.outcome(point, "Proceed".into());
+                        Ok(Gate::Proceed)
+                    }
+                    FileDecision::Rejected(cause) if std::ptr::eq(cause, term) => {
+                        kit.outcome(point, "Rejected".into());
+                        Ok(Gate::Rejected)
+                    }
+                    FileDecision::Rejected(_) => Err(OperatorFault::WrongBinding),
+                }
+            })
+        };
+        cases
+            .iter()
+            .map(|(name, [row, constant])| Ok((name.clone(), [decide(row)?, decide(constant)?])))
+            .collect()
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "file-decisions",
+            if actual.as_ref() == Ok(expected) {
+                Ok(())
+            } else {
+                Err(crate::fixtures::err(
+                    "row-dependent or constant file decision differs",
+                ))
+            },
+        );
     }
 }

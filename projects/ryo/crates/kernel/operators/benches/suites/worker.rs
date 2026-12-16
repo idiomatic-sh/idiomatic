@@ -494,7 +494,7 @@ impl<T: OrderedPairServicePort> OrderedPairServicePort for Scan<T> {
     }
 }
 
-/// Exercise rendering with alternating present and absent expression results.
+/// Exercise one render dispatch over six captured expression responses.
 pub(super) struct RenderPolicy;
 impl WorkerCase for RenderPolicy {
     const KIND: OperatorName = OperatorName::RenderSyntax;

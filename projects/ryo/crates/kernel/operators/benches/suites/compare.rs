@@ -8,7 +8,7 @@ use divan::Bencher;
 use glob_matching::interface::GlobMatchingServicePort as _;
 use glob_pattern::interface::GlobPatternServicePort;
 use glob_pattern::types::{GlobText, TextGlobProgram};
-use instrumentation::{Instruments, Off};
+use instrumentation::Off;
 use op::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use op::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use op::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
@@ -120,9 +120,9 @@ pub(crate) struct CompareReplay;
 #[derive(Eq, PartialEq)]
 pub(crate) struct NamedVerdict {
     /// Original comparison label.
-    name: String,
+    pub(super) name: String,
     /// Independently recorded answer.
-    holds: bool,
+    pub(super) holds: bool,
 }
 
 impl<Owner: ?Sized> Counterexample<Owner> for NamedVerdict {
@@ -136,6 +136,17 @@ impl<Owner: ?Sized> Counterexample<Owner> for NamedVerdict {
 fn prefix_inputs(
     capture: &Capture,
     operation: OperationId,
+) -> Result<(Vec<[String; 3]>, Vec<NamedVerdict>), ReplayError> {
+    let (rows, expected) = affix_rows(capture)?;
+    if u64::try_from(rows.len()).map_err(fixtures::err)? != capture.operation_count(operation)? {
+        return Err(fixtures::err("original scalar case count differs"));
+    }
+    Ok((rows, expected))
+}
+
+/// Keep row answers separate from any file decision the same inputs exercise.
+pub(super) fn affix_rows(
+    capture: &Capture,
 ) -> Result<(Vec<[String; 3]>, Vec<NamedVerdict>), ReplayError> {
     let rows: Vec<[String; 3]> =
         serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
@@ -152,10 +163,8 @@ fn prefix_inputs(
             })
         })
         .collect::<Result<Vec<_>, ReplayError>>()?;
-    if u64::try_from(rows.len()).map_err(fixtures::err)? != capture.operation_count(operation)?
-        || expected.len() != rows.len()
-    {
-        return Err(fixtures::err("original scalar case count differs"));
+    if expected.len() != rows.len() {
+        return Err(fixtures::err("original scalar answer count differs"));
     }
     Ok((rows, expected))
 }
@@ -529,16 +538,12 @@ macro_rules! scalar_cases {
                 );
                 (op::compare::factory::new(builder::evaluation(FunctionItems, &observer), observer), words)
             })?;
-            suite.run_with::<EvaluationReplay<true>,_>(&Capture::manifest(&root.join("affix")), |kit| {
-                let (kit, words) = fixtures::bind_words(kit);
-                (op::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off), words, kit)
-            })?;
-            suite.run_with::<EvaluationReplay<false>,_>(&Capture::manifest(&root.join("affix")), |kit| {
+            suite.run_with::<EvaluationReplay,_>(&Capture::manifest(&root.join("affix")), |kit| {
                 let (kit, words) = fixtures::bind_words(kit);
                 let observer = kit.at_batch_point(
                     "ryo_operators::compare::concepts::evaluation_binding::service::evaluation",
                 );
-                (op::compare::factory::new(builder::evaluation(FunctionItems, &observer), observer), words, Off)
+                (op::compare::factory::new(builder::evaluation(FunctionItems, &observer), observer), words)
             })?;
             suite.run_with::<PredicateReplay<InterpretedGlob>, _>(Capture::manifest(&root.join("glob_any")), |kit| predicate::<InterpretedGlob>(&kit))?;
             suite.run_with::<PredicateReplay<GlobCompiler>, _>(Capture::manifest(&root.join("glob_compiled")), |kit| predicate::<GlobCompiler>(&kit))?;
@@ -623,20 +628,12 @@ impl<W: InternServicePort, C: CompareServicePort + MatchBindingServicePort + 'st
 }
 
 /// Resolve the historical predicate as a row, file expression and rejection gate.
-struct EvaluationReplay<const GATE: bool>;
-impl<
-    const GATE: bool,
-    I: Instruments,
-    W: InternServicePort,
-    C: CompareServicePort + EvaluationBindingServicePort + 'static,
-> ReplayCase<RecordingKit, (C, W, I)> for EvaluationReplay<GATE>
+struct EvaluationReplay;
+impl<W: InternServicePort, C: CompareServicePort + EvaluationBindingServicePort + 'static>
+    ReplayCase<RecordingKit, (C, W)> for EvaluationReplay
 {
-    const OPERATION: OperationId = OperationId::new(if GATE {
-        "compare.file-rejection"
-    } else {
-        "compare.evaluate-cell"
-    });
-    type Prepared = (C, Context<W>, Vec<(String, Scalar)>, I);
+    const OPERATION: OperationId = OperationId::new("compare.evaluate-cell");
+    type Prepared = (C, Context<W>, Vec<(String, Scalar)>);
     type Expected = Vec<NamedVerdict>;
     type Output<'a>
         = Result<Vec<(String, bool)>, OperatorFault>
@@ -644,11 +641,11 @@ impl<
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        (service, dictionaries, kit): (C, W, I),
+        (service, dictionaries): (C, W),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (rows, expected) = prefix_inputs(
             capture,
-            <Self as ReplayCase<RecordingKit, (C, W, I)>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, (C, W)>>::OPERATION,
         )?;
         let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
         let mut cells = Vec::with_capacity(rows.len());
@@ -670,11 +667,11 @@ impl<
             bytes: Vec::new(),
         };
         Ok(Preparation {
-            prepared: (service, context, cells, kit),
+            prepared: (service, context, cells),
             expected,
         })
     }
-    fn run((service, context, cells, kit): &mut Self::Prepared) -> Self::Output<'_> {
+    fn run((service, context, cells): &mut Self::Prepared) -> Self::Output<'_> {
         let columns: &[Vec<TestCursor<'_>>] = &[];
         let mut answers = AnswerBank::default();
         cells
@@ -682,24 +679,6 @@ impl<
             .map(|(name, term)| {
                 let mut evaluator = service.evaluation(context);
                 let file = 1_u64.into();
-                if GATE {
-                    let point = "operators.compare.file_rejection".into();
-                    let accepted = kit.measure(point, || {
-                        let decision = evaluator.file_rejection(term, file, FileDomain::General);
-                        match decision {
-                            FileDecision::Proceed => {
-                                kit.outcome(point, "Proceed".into());
-                                Ok(true)
-                            }
-                            FileDecision::Rejected(cause) if std::ptr::eq(cause, term) => {
-                                kit.outcome(point, "Rejected".into());
-                                Ok(false)
-                            }
-                            FileDecision::Rejected(_) => Err(OperatorFault::WrongBinding),
-                        }
-                    })?;
-                    return Ok((name.clone(), accepted));
-                }
                 let value = evaluator.evaluate_row(term, columns, &[], &mut answers)?;
                 let holds = PredicateOutcome::from(value) == PredicateOutcome::Holds;
                 let accepted = matches!(
