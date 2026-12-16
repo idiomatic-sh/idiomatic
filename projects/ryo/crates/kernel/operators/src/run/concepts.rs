@@ -1,6 +1,7 @@
 /// Publication of completed node tables.
 pub mod evaluate;
 pub(crate) mod frame_accounting;
+pub(in crate::run) mod frame_storage;
 pub mod inputs;
 pub mod native_keyed;
 pub mod native_tables;
@@ -17,4 +18,6 @@ pub mod prefix_pattern_walk;
 /// Combine syntax alternatives.
 pub mod prefix_union;
 pub(crate) mod row_groups;
+pub(crate) mod worker_recipe;
+pub(crate) mod writer_store;
 pub(crate) mod writers;

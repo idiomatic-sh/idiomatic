@@ -17,7 +17,7 @@ use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServi
 use crate::run::concepts::prefix_union::interface::{
     PrefixUnionServicePort, PrefixUnionWriterServicePort,
 };
-use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::{NativeExtent, NodeTable, PrefixPassInput, WorkerStorage, WriterSlot};
 use crate::steps::types::RelationInput;
 use instrumentation::Instruments;

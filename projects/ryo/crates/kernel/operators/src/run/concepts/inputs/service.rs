@@ -11,7 +11,7 @@ use crate::relation_fill::interface::RelationFillServicePort as _;
 use crate::run::concepts::inputs::types::{FactSource, ResolvedInput};
 use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
 use crate::run::concepts::native_tables::schema::Projection;
-use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::FrameSlotEntry;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{

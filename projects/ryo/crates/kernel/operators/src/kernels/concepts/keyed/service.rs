@@ -23,7 +23,7 @@ use crate::prepare::types::{
     BoundNode, Consumers, FaultRisk, PreparedProgram, ProbeReachability, Producer, StepScope,
 };
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
-use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::{FileBuffers, NodeRows, RunPhase, WriterSlot};
 use crate::steps::types::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};

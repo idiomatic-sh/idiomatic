@@ -11,7 +11,7 @@ use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
-use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
+use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NativeExtent;
 use crate::run::types::{NodeRows, NodeTable, RunPhase};

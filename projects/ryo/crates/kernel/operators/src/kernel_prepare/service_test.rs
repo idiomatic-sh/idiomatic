@@ -5,7 +5,7 @@ use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
-use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
 use crate::run::types::WriterSlot;

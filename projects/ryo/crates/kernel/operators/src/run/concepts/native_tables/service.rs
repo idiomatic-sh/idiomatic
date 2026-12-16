@@ -9,7 +9,7 @@ use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::TreeForm;
-use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent, TextCarriage};
 use crate::steps::types::SourceOrdinal;

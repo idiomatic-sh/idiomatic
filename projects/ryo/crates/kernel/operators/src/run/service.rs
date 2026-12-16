@@ -13,7 +13,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::evaluate::interface::FrameStorageServicePort as _;
+use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::service::absent_slot_entry;
 use crate::run::concepts::row_groups::schema::DistinctRows;

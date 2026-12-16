@@ -37,7 +37,7 @@ use crate::prepare::types::PlanInputList;
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{FaultRisk, InputNumber, InputSet, LogicalNode, RowFailure};
-use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
 use crate::run::types::{TableHandle, WriterSlot};

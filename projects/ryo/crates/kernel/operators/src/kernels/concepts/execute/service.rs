@@ -25,7 +25,7 @@ use crate::operator_catalog::types::{
 };
 use crate::plan_inputs::interface::PlanInputsServicePort as _;
 use crate::prepare::types::BoundNode;
-use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::service as execution;
 use crate::run::types::NativeExtent;

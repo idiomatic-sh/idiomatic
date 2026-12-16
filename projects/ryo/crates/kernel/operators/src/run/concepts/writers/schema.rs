@@ -9,11 +9,11 @@ where
     S: Tables,
 {
     /// Worker table store used to open or release the underlying writer on demand.
-    pub(crate) store: &'a mut S,
+    pub(super) store: &'a mut S,
     /// Prepared output schema borrowed from `WorkerStorage::prepared_shapes`.
-    pub(crate) shape: &'a S::Prepared,
+    pub(super) shape: &'a S::Prepared,
     /// Initial row capacity hint passed to `Tables::write` if opened.
-    pub(crate) room: RowCount,
+    pub(super) room: RowCount,
     /// Underlying store writer, opened lazily on first emitted row.
-    pub(crate) inner: Option<S::Writer>,
+    pub(super) inner: Option<S::Writer>,
 }

@@ -52,8 +52,8 @@ use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePor
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
-use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::Publication;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::NodeAddress;

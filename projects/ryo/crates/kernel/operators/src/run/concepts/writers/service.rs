@@ -1,11 +1,11 @@
 //! Prepare each worker-local table shape deduplicated by canonical `Shape` and open its writer.
-use super::interface::WriterStoreServicePort;
 use super::interface::WritersServicePort;
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort;
 use crate::run::concepts::writers::schema::LazyWriter;
 use crate::run::types::{PreparedShapeId, WorkerStorage, WriterSlot};
 use crate::steps::types::PlanNodeId;
@@ -20,7 +20,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Ensure the underlying `S::Writer` inside `lazy` is open and return a mutable borrow to it.
 #[inline]
-pub(super) fn open_lazy<'w, S>(lazy: &'w mut LazyWriter<'_, S>) -> &'w mut S::Writer
+fn open_lazy<'w, S>(lazy: &'w mut LazyWriter<'_, S>) -> &'w mut S::Writer
 where
     S: Tables,
 {

@@ -1,8 +1,8 @@
 //! Verify temporary table writers and empty source allocation.
 use super::interface::WritersServicePort as _;
-use super::service;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort as _;
-use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::WriterSlot;
 use crate::test_tables::{PORTS, PortCall, Store};
 use crate::{operator_catalog::errors::OperatorFault, run::types::FileBuffers};
@@ -12,7 +12,7 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_fill::interface::TableFillServicePort as _;
-use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort;
 
 #[test]
 fn allocates_temporary_and_empty_tables() {
@@ -30,7 +30,7 @@ fn allocates_temporary_and_empty_tables() {
             1.into(),
         )
         .expect("temporary writer");
-    writer.row(&[42.into()]);
+    TableWriteServicePort::row(&mut writer, &[42.into()]);
     let table = writer.finish();
     assert_eq!(table.rows_as_words(), vec![vec![42]]);
 
@@ -95,7 +95,7 @@ fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
             let _prior = PORTS.replace(Some(Vec::new()));
             let mut writer = store.lazy_writer_from(&shape, 1.into());
             if written {
-                service::open_lazy(&mut writer).row(&[42.into()]);
+                RowWriteServicePort::row(&mut writer, &[42.into()]);
             }
             let result = kernels.finish_lazy(writer, outcome.clone());
             let trace = PORTS.take().expect("table release trace");

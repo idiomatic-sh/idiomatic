@@ -1,6 +1,5 @@
 //! Worker recipe caching and installation of completed results.
-use super::interface::WorkerRecipeServicePort;
-use super::interface::{EvaluateServicePort, FrameStorageServicePort};
+use super::interface::EvaluateServicePort;
 use crate::compare::types::{
     AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundPredicate, Scalar,
 };
@@ -10,8 +9,10 @@ use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort;
+use crate::run::concepts::frame_storage::interface::FrameStorageServicePort;
 use crate::run::concepts::inputs::service as inputs;
-use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::schema::SlotReplacement;
 use crate::run::types::FrameSlotEntry;
 use crate::run::types::Materialization::{Counted, Unseen};

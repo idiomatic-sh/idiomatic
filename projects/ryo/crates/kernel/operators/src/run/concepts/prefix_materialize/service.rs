@@ -20,7 +20,7 @@ use crate::run::concepts::prefix_materialize::types::{
     HitColumns, HitLayout, PrefixResolution, ProjectedWord, VisiblePostings,
 };
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
-use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{
     NativeExtent, NodeTable, PrefixPassInput, SourceSpelling, TextCarriage, WriterSlot,

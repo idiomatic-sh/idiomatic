@@ -28,7 +28,7 @@ use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::operator_catalog::types::SubtreeClassArguments;
 use crate::operator_catalog::types::WorklistArguments;
 use crate::prepare::types::BoundNode;
-use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::service as execution;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments as _;
