@@ -393,6 +393,8 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
     WorkerPoliciesServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
+    type Scans = Policies::Scans;
+    type Writers = Policies::Writers;
     type Policies = Policies;
     fn policies(&self) -> &Policies {
         &self.policies

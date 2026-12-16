@@ -1,5 +1,6 @@
 //! A step can publish only to the execution frame with a prepared output.
 use super::interface::KernelExecutionServicePort;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort as _;
 use crate::kernels::service_test;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
@@ -8,16 +9,16 @@ use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::{NodeTable, TableHandle, WriterSlot};
 use crate::test_tables::{Store, TestTable};
-use crate::test_worker;
+use crate::test_worker::{self, Work};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
+use std::ptr;
 
 fn projection(
     values: &[&[u64]],
-) -> test_worker::Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>
-{
+) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     let (shape, project, _) = service_test::unary();
     test_worker::restore(
         crate::builder::empty_tree(),
@@ -39,7 +40,7 @@ fn only_the_prepared_worker_publishes_its_rows() {
     let _slot = buffers.store.ensure_output_slot(
         &mut buffers.scratch,
         WriterSlot::Output(ready.node),
-        &ready.plan.as_ref().nodes[0].shape,
+        &ready.plan.as_ref()[ready.node].shape,
     );
     let mut first = Evaluation {
         driver,
@@ -70,10 +71,12 @@ fn only_the_prepared_worker_publishes_its_rows() {
     };
     let words = ryo_symbols::factory::new(Off);
     let owner = service_test::worker(words, Off);
+    let retained = owner.policies();
     check(
         super::factory::new(&owner, &mut first),
         super::factory::new(&owner, &mut second),
     );
+    assert!(ptr::eq(retained, owner.policies()));
     let NodeTable::Materialized(TableHandle::Owned(rows)) = first.output else {
         panic!("the prepared worker must publish the selected rows")
     };
@@ -86,8 +89,8 @@ fn check<'a, 'b, 'r, 's>(
     missing: impl KernelExecutionServicePort<'b, 's>,
 ) {
     // Bind the same operation independently of either execution frame.
-    let plan = projection(&[&[9]]).plan;
-    let step = plan.as_ref().nodes[0].binding.as_ref().unwrap();
+    let work = projection(&[&[9]]);
+    let step = work.plan.as_ref()[work.node].binding.as_ref().unwrap();
     assert_eq!(ready.execute(step), Ok(()));
     assert_eq!(missing.execute(step), Err(OperatorFault::NotRun));
 }

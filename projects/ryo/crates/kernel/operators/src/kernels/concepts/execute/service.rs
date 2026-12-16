@@ -8,14 +8,13 @@ use crate::kernels::concepts::execute::interface::ExecuteServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::traversal;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort as _;
-use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort as _;
-use crate::kernels::concepts::worker_policies::types::{Hierarchy, Unary, WorkerWriters};
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::kernels::types::PreparedStep;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -42,9 +41,18 @@ use ryo_table::table::types::RowHit;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
+/// Scan types supplied when the worker is bound.
+type Scans<W> = <W as WorkerPoliciesServicePort>::Scans;
+/// Hierarchy policy supplied by those scans.
+type Hierarchy<W> = <Scans<W> as ScanBindingsServicePort>::Axis;
 /// The worker selects the dispatch type before a table is opened.
 type UnaryDispatch<'a, Worker, Source, File, Writer> =
-    <Unary<Worker> as UnaryBindingServicePort>::Dispatch<'a, Source, File, Writer>;
+    <<Scans<Worker> as ScanBindingsServicePort>::Unary as UnaryBindingServicePort>::Dispatch<
+        'a,
+        Source,
+        File,
+        Writer,
+    >;
 
 /// Writer allocation mode for a single-input unary operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -324,12 +332,13 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 .buffers
                 .store
                 .prepared_shape(&run.buffers.scratch, run.node)?;
-            let mut out = <WorkerWriters<T::Worker> as Writers>::Writer::from((
-                worker.policies().writers(),
-                &mut run.buffers.store,
-                prepared,
-                0.into(),
-            ));
+            let mut out =
+                <<T::Worker as WorkerPoliciesServicePort>::Writers as Writers>::Writer::from((
+                    worker.policies().writers(),
+                    &mut run.buffers.store,
+                    prepared,
+                    0.into(),
+                ));
             let outcome = <Hierarchy<T::Worker> as AxisBindingServicePort>::Walk::<
                 '_,
                 '_,
@@ -421,7 +430,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                     let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                         return Err(OperatorFault::NotRun);
                     };
-                    let mut out = <WorkerWriters<T::Worker> as Writers>::Writer::from((
+                    let mut out = <<T::Worker as WorkerPoliciesServicePort>::Writers as Writers>::Writer::from((
                         worker.policies().writers(),
                         &mut run.buffers.store,
                         prepared,

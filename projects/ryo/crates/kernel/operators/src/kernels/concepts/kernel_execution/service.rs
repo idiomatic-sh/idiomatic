@@ -16,9 +16,8 @@ use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServ
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort;
 use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
-use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
-use crate::kernels::concepts::worker_policies::types::{Hierarchy, WorkerWriters};
 use crate::kernels::schema::{
     PairDescent, PairPartner, PairProbeOutcome, RestrictedSelectFrame, SubgraphDescent,
 };
@@ -248,7 +247,7 @@ where
             }
             OperatorCall::Axis(args) => {
                 if axis_plan.is_none() {
-                    let plan = <Hierarchy<O> as AxisBindingServicePort>::Plan::<'_, Store, P>::from(
+                    let plan = <<O::Scans as ScanBindingsServicePort>::Axis as AxisBindingServicePort>::Plan::<'_, Store, P>::from(
                         (self.owner.policies().scans().hierarchy(), &*self.run.inputs),
                     );
                     let extent = plan.extent(self.run.program, node)?;
@@ -560,7 +559,7 @@ where
                     next_readers.push(buffers.store.read(input));
                 }
             }
-            let mut out = <WorkerWriters<O> as WritersServicePort>::Writer::from((
+            let mut out = <O::Writers as WritersServicePort>::Writer::from((
                 self.owner.policies().writers(),
                 &mut buffers.store,
                 prepared,
@@ -628,7 +627,7 @@ where
             let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                 return Err(OperatorFault::NotRun);
             };
-            let mut out = <WorkerWriters<O> as WritersServicePort>::Writer::from((
+            let mut out = <O::Writers as WritersServicePort>::Writer::from((
                 self.owner.policies().writers(),
                 &mut self.run.buffers.store,
                 prepared,
@@ -901,7 +900,7 @@ where
         let readers = self
             .order
             .order_pair_readers(frame.other_source, filtered_read, other_read);
-        let mut out = <WorkerWriters<O> as WritersServicePort>::Writer::from((
+        let mut out = <O::Writers as WritersServicePort>::Writer::from((
             self.owner.policies().writers(),
             &mut self.run.buffers.store,
             prepared,
@@ -1193,7 +1192,7 @@ where
                 return Err(OperatorFault::NotRun);
             };
             let filtered_read = self.run.buffers.store.read(filtered_source);
-            let mut out = <WorkerWriters<O> as WritersServicePort>::Writer::from((
+            let mut out = <O::Writers as WritersServicePort>::Writer::from((
                 self.owner.policies().writers(),
                 &mut self.run.buffers.store,
                 prepared,
