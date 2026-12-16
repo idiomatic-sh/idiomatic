@@ -136,14 +136,9 @@ impl<'loan, S: Tables> WorkerWriteServicePort for &'loan mut S {
 
 impl<S: Tables> RequestSeedServicePort<S> for &mut FileBuffers<S> {
     fn publish(self, node: PlanNodeId, value: S::Table) {
-        let frame = self;
-        let state = &mut frame.scratch;
-        frame.store.clear_known(state);
-        let _replaced = frame.store.replace_constant(
-            state,
-            node,
-            NodeTable::Materialized(TableHandle::Owned(value)),
-        );
+        self.clear_known();
+        let _replaced =
+            self.replace_constant(node, NodeTable::Materialized(TableHandle::Owned(value)));
     }
     fn publish_words(self, slot: &S::Validated, map: WordMap) {
         self.store.bind_words(slot, map);
@@ -221,8 +216,7 @@ where
     }
     fn set_coloring(&mut self, coloring: FrameColoring) {
         let frame = self.borrow_mut();
-        let state = &mut frame.scratch;
-        let unchanged = match (&state.coloring, &coloring) {
+        let unchanged = match (&frame.scratch.coloring, &coloring) {
             (FrameColoring::Identity, FrameColoring::Identity) => true,
             (FrameColoring::Colored(current), FrameColoring::Colored(next)) => {
                 current.fingerprint == next.fingerprint
@@ -234,10 +228,11 @@ where
         if unchanged {
             return;
         }
-        frame.store.clear_dirty(state);
+        frame.clear_dirty();
         #[cfg(debug_assertions)]
-        state.released_nodes.clear();
-        frame.store.clear_known(state);
+        frame.scratch.released_nodes.clear();
+        frame.clear_known();
+        let state = &mut frame.scratch;
         if let Some(prefix) = state.prefix.as_mut() {
             prefix.clear_file();
         }
@@ -252,8 +247,8 @@ where
     }
     fn ended(&mut self) {
         let frame = self.borrow_mut();
+        frame.clear_dirty();
         let state = &mut frame.scratch;
-        frame.store.clear_dirty(state);
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         state.fills.clear();
@@ -277,37 +272,37 @@ where
         let graph_cap = Count::from(SOFT_CAP_GRAPH);
         shrink_worklist(&mut state.worklist, graph_cap);
         shrink_ordered_dfs(&mut state.ordered_walk, graph_cap);
-        frame.store.clear_known(state);
-        if let Some(prefix) = state.prefix.as_mut() {
+        frame.clear_known();
+        if let Some(prefix) = frame.scratch.prefix.as_mut() {
             prefix.end_file_and_shrink();
         }
-        clear_local(&mut state.answers);
-        state.counts = RunCounts {
+        clear_local(&mut frame.scratch.answers);
+        frame.scratch.counts = RunCounts {
             nodes_made: 0.into(),
             step_runs: 0.into(),
         };
     }
     fn clear_file_memo(&mut self) {
         let frame = self.borrow_mut();
+        frame.clear_dirty();
         let state = &mut frame.scratch;
-        frame.store.clear_dirty(state);
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         state.fills.clear();
         state.pending_loans.clear();
         state.empty_fills_mask = RunEmptyRelationMask(0);
         state.empty_fills_overflow = RunOverflowEpoch(0);
-        frame.store.clear_known(state);
-        if let Some(prefix) = state.prefix.as_mut() {
+        frame.clear_known();
+        if let Some(prefix) = frame.scratch.prefix.as_mut() {
             prefix.clear_file();
         }
     }
     fn request_ended(&mut self) {
         let frame = self.borrow_mut();
-        let state = &mut frame.scratch;
-        frame.store.clear_constants(state);
+        frame.clear_constants();
         // Indirect consumers can still have an Empty decision derived from a seed.
-        frame.store.clear_known(state);
+        frame.clear_known();
+        let state = &mut frame.scratch;
         if matches!(state.frame_protection, FrameProtection::Inherited) {
             state.frame_protection = FrameProtection::Saved(std::mem::take(&mut state.protected));
         } else {
@@ -322,8 +317,8 @@ where
     }
     fn protect(&mut self, nodes: &[PlanNodeId]) {
         let frame = self.borrow_mut();
-        let state = &mut frame.scratch;
         for &node in nodes {
+            let state = &mut frame.scratch;
             let old_slot = FrameSlot::from((&state.coloring, &state.protected, node));
             if matches!(state.frame_protection, FrameProtection::Inherited) {
                 if state.protected.contains(&node) {
@@ -343,22 +338,22 @@ where
                 {
                     entry.owner = PlanNodeId::from(u32::MAX);
                     let moved = std::mem::replace(&mut entry.value, NodeTable::Absent);
-                    let _replaced = frame.store.replace_frame(state, new_slot, node, moved);
+                    let _replaced = frame.replace_frame(new_slot, node, moved);
                 }
             }
         }
     }
     fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]) {
         let frame = self.borrow_mut();
-        let state = &mut frame.scratch;
         for &node in nodes {
+            let state = &mut frame.scratch;
             if state.protected.contains(&node) {
                 continue;
             }
-            frame.store.release_frame_slot(state, node);
+            frame.release_frame_slot(node);
             #[cfg(debug_assertions)]
             {
-                let _inserted = state.released_nodes.insert(node);
+                let _inserted = frame.scratch.released_nodes.insert(node);
             }
         }
     }
@@ -376,9 +371,9 @@ where
         let original_released = std::mem::take(&mut state.released_nodes);
         let known = std::mem::take(&mut state.known);
         let known_epoch = state.known_epoch;
-        frame.store.clear_known(state);
-        let entry_epoch = state.known_epoch;
-        let prefix = state.prefix.get_or_insert_default().as_mut();
+        frame.clear_known();
+        let entry_epoch = frame.scratch.known_epoch;
+        let prefix = frame.scratch.prefix.get_or_insert_default().as_mut();
         prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
         SuspendedFrame {
             worker: self,
@@ -423,11 +418,11 @@ impl<S: Tables, W: BorrowMut<FileBuffers<S>>> DerefMut for SuspendedFrame<'_, S,
 impl<S: Tables, W: BorrowMut<FileBuffers<S>>> Drop for SuspendedFrame<'_, S, W> {
     fn drop(&mut self) {
         let active = self.worker.borrow_mut();
-        let restored = &mut active.scratch;
-        if let Some(restored_prefix) = restored.prefix.as_deref_mut() {
+        if let Some(restored_prefix) = active.scratch.prefix.as_deref_mut() {
             restored_prefix.suspended_depth.0 = restored_prefix.suspended_depth.0.saturating_sub(1);
         }
-        active.store.clear_dirty(restored);
+        active.clear_dirty();
+        let restored = &mut active.scratch;
         std::mem::swap(&mut restored.coloring, &mut self.coloring);
         std::mem::swap(&mut restored.frame_protection, &mut self.protection);
         if let FrameProtection::Saved(nodes) = &mut self.protection {
@@ -445,7 +440,7 @@ impl<S: Tables, W: BorrowMut<FileBuffers<S>>> Drop for SuspendedFrame<'_, S, W> 
         restored.known = std::mem::take(&mut self.known);
         restored.known_epoch = self.known_epoch;
         if invalidated {
-            active.store.clear_known(restored);
+            active.clear_known();
         }
     }
 }

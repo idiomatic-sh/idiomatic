@@ -743,10 +743,7 @@ where
         )?;
         let filtered_rows = self.run.buffers.store.read(&filtered_left).rows();
         if usize::from(filtered_rows) == 0 {
-            self.run
-                .buffers
-                .store
-                .count_run(&mut self.run.buffers.scratch, target_id);
+            self.run.buffers.count_run(target_id);
             probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(filtered_left),
             });
@@ -850,10 +847,7 @@ where
         let filtered_rows = self.run.buffers.store.read(&filtered_source).rows();
         if usize::from(filtered_rows) == 0 {
             self.run.buffers.store.release(filtered_source);
-            self.run
-                .buffers
-                .store
-                .count_run(&mut self.run.buffers.scratch, target_id);
+            self.run.buffers.count_run(target_id);
             let empty = restricted::new(self.kit, self.owner, self.run.buffers, &[])
                 .empty_table_of(target_id, &target_node.shape)?;
             probe.phase = Some(PairProbePhase::Unwind {
@@ -1001,10 +995,7 @@ where
         };
         self.run.buffers.store.release(filtered_left);
         let table = next?;
-        self.run
-            .buffers
-            .store
-            .count_run(&mut self.run.buffers.scratch, id);
+        self.run.buffers.count_run(id);
         Ok(table)
     }
 
@@ -1065,10 +1056,7 @@ where
         }
         self.run.buffers.store.release(filtered_source);
         let table = result?;
-        self.run
-            .buffers
-            .store
-            .count_run(&mut self.run.buffers.scratch, frame.id);
+        self.run.buffers.count_run(frame.id);
         Ok(table)
     }
 
@@ -1306,10 +1294,7 @@ where
                     Publication(NodeTable::Empty),
                     StepScope::PerFile,
                 );
-                self.run
-                    .buffers
-                    .store
-                    .count_run(&mut self.run.buffers.scratch, entry.entry_id);
+                self.run.buffers.count_run(entry.entry_id);
                 probe.phase = Some(PairProbePhase::RunSubgraph {
                     target_id,
                     subgraph_nodes: entry.subgraph_nodes,
@@ -1335,10 +1320,7 @@ where
             Publication(installed),
             StepScope::PerFile,
         );
-        self.run
-            .buffers
-            .store
-            .count_run(&mut self.run.buffers.scratch, entry.entry_id);
+        self.run.buffers.count_run(entry.entry_id);
         probe.phase = Some(PairProbePhase::RunSubgraph {
             target_id,
             subgraph_nodes: entry.subgraph_nodes,
@@ -1438,9 +1420,7 @@ where
                         }
                         NodeTable::Absent => None,
                     };
-                    buffers
-                        .store
-                        .clear_temporary_subgraph(&mut buffers.scratch, subgraph_nodes);
+                    buffers.clear_temporary_subgraph(subgraph_nodes);
                     probe.phase = Some(PairProbePhase::Unwind { current: owned });
                 }
                 Some(PairProbePhase::Unwind { current }) => {
@@ -1894,10 +1874,7 @@ where
                     };
                     let ans = self.finish_restricted_select(probe, &readers, &handles)?;
                     if ans.is_some() {
-                        self.run
-                            .buffers
-                            .store
-                            .count_run(&mut self.run.buffers.scratch, id);
+                        self.run.buffers.count_run(id);
                     }
                     AntiPhase::Unwind { current: ans }
                 }
@@ -2224,9 +2201,7 @@ where
                 }
                 Some(PairProbePhase::RunSubgraph { subgraph_nodes, .. }) => {
                     let buffers = &mut *self.run.buffers;
-                    buffers
-                        .store
-                        .clear_temporary_subgraph(&mut buffers.scratch, subgraph_nodes);
+                    buffers.clear_temporary_subgraph(subgraph_nodes);
                 }
                 Some(PairProbePhase::Descend { .. } | PairProbePhase::Unwind { current: None })
                 | None => {}

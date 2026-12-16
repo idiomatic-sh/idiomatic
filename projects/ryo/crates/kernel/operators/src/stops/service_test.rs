@@ -581,9 +581,7 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     );
     // Re-checking node 0 after clearing its stored slot still sees relation 0's empty fill bit.
     let frame = work.worker.frame_mut();
-    frame
-        .store
-        .clear_temporary_subgraph(&mut frame.scratch, &[0.into()]);
+    frame.clear_temporary_subgraph(&[0.into()]);
     assert_eq!(
         file_run::new(&mut work.worker, &mut work.input, &mut work.context)
             .stopped(&work.plan, 0.into()),

@@ -318,9 +318,7 @@ fn empty_loan_after_refusal_invalidates_the_file_memo_without_refilling()
     let frame = work.worker.frame_mut();
     // Remove only the table. The original Proceed must still be cached so the
     // stop check can only discover emptiness by invalidating that decision.
-    frame
-        .store
-        .release_frame_slot(&mut frame.scratch, work.node);
+    frame.release_frame_slot(work.node);
     let cached = frame.scratch.known[0];
     assert_eq!(cached.epoch, frame.scratch.known_epoch);
     assert_eq!(cached.answer, StopAnswer::Proceed);

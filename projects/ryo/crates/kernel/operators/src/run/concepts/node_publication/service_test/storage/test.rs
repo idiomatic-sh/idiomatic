@@ -3,23 +3,22 @@ use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePor
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort;
 use crate::run::schema::SlotReplacement;
 use crate::run::types::{
-    FileBuffers, FrameSlot, KnownStop, NodeTable, SlotDirty, StopEpoch, TableHandle, WorkerStorage,
+    FileBuffers, FrameSlot, KnownStop, NodeTable, SlotDirty, StopEpoch, TableHandle,
 };
 use crate::stops::types::StopAnswer;
 use crate::test_dispatch;
 use crate::test_tables::{Store, TestTable};
-use ryo_table::table::schema::Shape;
+use std::borrow::BorrowMut;
 
 #[test]
 fn retirement_returns_owned_tables_and_preserves_other_nodes() {
     let mut buffers = FileBuffers::from(Store::<false>::default());
-    check_storage(&mut buffers.store, &mut buffers.scratch);
+    check_storage(&mut buffers);
     assert_eq!(buffers.store.pooled_tables(), 3);
 }
 
 fn check_storage(
-    store: &mut impl FrameStorageServicePort<Table = TestTable, Prepared = Shape>,
-    state: &mut WorkerStorage<TestTable, Shape>,
+    store: &mut (impl FrameStorageServicePort<Table = TestTable> + BorrowMut<FileBuffers<Store<false>>>),
 ) {
     let shape = test_dispatch::numeric_shape(1);
     let owned = |value| {
@@ -32,94 +31,146 @@ fn check_storage(
     let other = 1.into();
     let slot = FrameSlot(0);
     assert!(matches!(
-        store.replace_frame(state, slot, node, owned(11)),
+        store.replace_frame(slot, node, owned(11)),
         SlotReplacement::FirstWrite
     ));
     assert!(matches!(
-        store.replace_frame(state, slot, node, owned(13)),
+        store.replace_frame(slot, node, owned(13)),
         SlotReplacement::Overwritten
     ));
-    assert_eq!(state.frame_dirty, [slot]);
+    assert_eq!(store.borrow().scratch.frame_dirty, [slot]);
     assert_eq!(
-        super::super::Published::from(&state.frame[0].value),
+        super::super::Published::from(&store.borrow().scratch.frame[0].value),
         super::super::Published::Owned(vec![vec![13]])
     );
-    store.release_frame_slot(state, node);
-    assert!(matches!(state.frame[0].value, NodeTable::Absent));
+    store.release_frame_slot(node);
     assert!(matches!(
-        store.replace_frame(state, slot, other, NodeTable::Empty),
-        SlotReplacement::FirstWrite
-    ));
-    store.release_frame_slot(state, node);
-    assert_eq!(state.frame[0].owner, other);
-    assert!(matches!(state.frame[0].value, NodeTable::Empty));
-    assert!(matches!(
-        store.replace_constant(state, node, owned(17)),
-        SlotReplacement::FirstWrite
+        store.borrow().scratch.frame[0].value,
+        NodeTable::Absent
     ));
     assert!(matches!(
-        store.replace_constant(state, other, NodeTable::Empty),
+        store.replace_frame(slot, other, NodeTable::Empty),
         SlotReplacement::FirstWrite
     ));
-    check_retirement(store, state);
+    store.release_frame_slot(node);
+    assert_eq!(store.borrow().scratch.frame[0].owner, other);
+    assert!(matches!(
+        store.borrow().scratch.frame[0].value,
+        NodeTable::Empty
+    ));
+    assert!(matches!(
+        store.replace_constant(node, owned(17)),
+        SlotReplacement::FirstWrite
+    ));
+    assert!(matches!(
+        store.replace_constant(other, NodeTable::Empty),
+        SlotReplacement::FirstWrite
+    ));
+    check_retirement(store);
 }
 
 fn check_retirement(
-    store: &mut impl FrameStorageServicePort<Table = TestTable, Prepared = Shape>,
-    state: &mut WorkerStorage<TestTable, Shape>,
+    store: &mut (impl FrameStorageServicePort<Table = TestTable> + BorrowMut<FileBuffers<Store<false>>>),
 ) {
     let node = 0.into();
     let other = 1.into();
     let slot = FrameSlot(0);
-    assert_eq!(state.known_epoch, StopEpoch(1));
-    store.clear_known(state);
-    assert_eq!(state.known_epoch, StopEpoch(2));
-    assert_eq!(state.frame_dirty, [slot]);
-    store.clear_dirty(state);
-    assert_eq!(state.frame_dirty, Vec::<FrameSlot>::new());
-    assert_eq!(state.frame[0].dirty, SlotDirty::Clean);
-    assert!(matches!(state.frame[0].value, NodeTable::Absent));
+    assert_eq!(store.borrow().scratch.known_epoch, StopEpoch(1));
+    store.clear_known();
+    assert_eq!(store.borrow().scratch.known_epoch, StopEpoch(2));
+    assert_eq!(store.borrow().scratch.frame_dirty, [slot]);
+    store.clear_dirty();
+    assert_eq!(store.borrow().scratch.frame_dirty, Vec::<FrameSlot>::new());
+    assert_eq!(store.borrow().scratch.frame[0].dirty, SlotDirty::Clean);
+    assert!(matches!(
+        store.borrow().scratch.frame[0].value,
+        NodeTable::Absent
+    ));
     assert_eq!(
-        super::super::Published::from(&state.constants[&node]),
+        super::super::Published::from(&store.borrow().scratch.constants[&node]),
         super::super::Published::Owned(vec![vec![17]])
     );
-    assert!(matches!(state.constants[&other], NodeTable::Empty));
-    store.clear_constants(state);
-    assert!(state.constants.is_empty());
+    assert!(matches!(
+        store.borrow().scratch.constants[&other],
+        NodeTable::Empty
+    ));
+    store.clear_constants();
+    assert!(store.borrow().scratch.constants.is_empty());
 }
 
 #[test]
 fn repeated_runs_count_once_and_only_restricted_nodes_are_invalidated() {
     let mut buffers = FileBuffers::from(Store::<false>::default());
-    let state = &mut buffers.scratch;
     for id in [0, 1] {
-        let _first = buffers
-            .store
-            .replace_frame(state, FrameSlot(id), id.into(), NodeTable::Empty);
-        state.known.push(KnownStop {
+        let _first = buffers.replace_frame(FrameSlot(id), id.into(), NodeTable::Empty);
+        buffers.scratch.known.push(KnownStop {
             epoch: StopEpoch(1),
-            seen_empty_mask: state.empty_fills_mask,
-            seen_overflow: state.empty_fills_overflow,
+            seen_empty_mask: buffers.scratch.empty_fills_mask,
+            seen_overflow: buffers.scratch.empty_fills_overflow,
             answer: StopAnswer::Empty,
         });
     }
-    check_accounting(&mut buffers.store, state);
+    check_accounting(&mut buffers);
 }
 
 fn check_accounting(
-    store: &mut impl FrameAccountingServicePort<Table = TestTable, Prepared = Shape>,
-    state: &mut WorkerStorage<TestTable, Shape>,
+    store: &mut (impl FrameAccountingServicePort + BorrowMut<FileBuffers<Store<false>>>),
 ) {
-    store.count_run(state, 1.into());
-    store.count_run(state, 0.into());
-    store.count_run(state, 1.into());
-    assert_eq!(u64::from(state.counts.nodes_made), 2);
-    assert_eq!(u64::from(state.counts.step_runs), 3);
-    assert_eq!(state.known[1].epoch, StopEpoch(1));
-    assert!(matches!(state.frame[1].value, NodeTable::Empty));
-    store.clear_temporary_subgraph(state, &[1.into()]);
-    assert_eq!(state.known[1].epoch, StopEpoch(0));
-    assert!(matches!(state.frame[1].value, NodeTable::Absent));
-    assert_eq!(state.known[0].epoch, StopEpoch(1));
-    assert!(matches!(state.frame[0].value, NodeTable::Empty));
+    store.count_run(1.into());
+    store.count_run(0.into());
+    store.count_run(1.into());
+    assert_eq!(u64::from(store.borrow().scratch.counts.nodes_made), 2);
+    assert_eq!(u64::from(store.borrow().scratch.counts.step_runs), 3);
+    assert_eq!(store.borrow().scratch.known[1].epoch, StopEpoch(1));
+    assert!(matches!(
+        store.borrow().scratch.frame[1].value,
+        NodeTable::Empty
+    ));
+    store.clear_temporary_subgraph(&[1.into()]);
+    assert_eq!(store.borrow().scratch.known[1].epoch, StopEpoch(0));
+    assert!(matches!(
+        store.borrow().scratch.frame[1].value,
+        NodeTable::Absent
+    ));
+    assert_eq!(store.borrow().scratch.known[0].epoch, StopEpoch(1));
+    assert!(matches!(
+        store.borrow().scratch.frame[0].value,
+        NodeTable::Empty
+    ));
+}
+
+#[test]
+fn identical_node_ids_in_different_workers_keep_separate_frames_and_pools() {
+    let mut left = FileBuffers::from(Store::<false>::default());
+    let mut right = FileBuffers::from(Store::<false>::default());
+    let shape = test_dispatch::numeric_shape(1);
+    let node = 0.into();
+    for (frame, value) in [(&mut left, 11), (&mut right, 19)] {
+        let table = TestTable::from_rows(&shape, &[&[value]]);
+        assert!(matches!(
+            frame.replace_frame(
+                FrameSlot(0),
+                node,
+                NodeTable::Materialized(TableHandle::Owned(table))
+            ),
+            SlotReplacement::FirstWrite
+        ));
+        frame.count_run(node);
+    }
+    left.count_run(node);
+    left.clear_temporary_subgraph(&[node]);
+    left.clear_dirty();
+    assert_eq!(left.store.pooled_tables(), 1);
+    assert_eq!(right.store.pooled_tables(), 0);
+    assert_eq!(u64::from(left.scratch.counts.step_runs), 2);
+    assert_eq!(u64::from(right.scratch.counts.step_runs), 1);
+    assert_eq!(left.scratch.frame_dirty, Vec::<FrameSlot>::new());
+    assert_eq!(right.scratch.frame_dirty, [FrameSlot(0)]);
+    assert_eq!(
+        super::super::Published::from(&right.scratch.frame[0].value),
+        super::super::Published::Owned(vec![vec![19]])
+    );
+    right.clear_dirty();
+    assert_eq!(right.store.pooled_tables(), 1);
+    assert_eq!(left.store.pooled_tables(), 1);
 }

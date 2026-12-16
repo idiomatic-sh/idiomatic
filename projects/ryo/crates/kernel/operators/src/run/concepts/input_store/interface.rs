@@ -4,8 +4,8 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort;
 use crate::run::concepts::inputs::types::FactSource;
+use crate::run::types::FactRows;
 use crate::run::types::FileBuffers;
-use crate::run::types::{FactRows, WorkerStorage};
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
@@ -32,16 +32,6 @@ pub(crate) trait InputStoreServicePort: Tables + Sized {
     /// Verify an already filled relation against the declared shape.
     fn read_filled_fact<'t>(
         &self,
-        source: FactSource<'_>,
-        slot: &'t OnceCell<Self::Table>,
-        facts: FactRows<Self::Table>,
-    ) -> Result<Self::Reader<'t>, OperatorFault>
-    where
-        Self: 't;
-    /// Record a successful fill and invalidate stale empty-dependency checks as needed.
-    fn read_new_fact<'t>(
-        &mut self,
-        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
         source: FactSource<'_>,
         slot: &'t OnceCell<Self::Table>,
         facts: FactRows<Self::Table>,

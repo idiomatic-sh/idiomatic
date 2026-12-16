@@ -11,6 +11,7 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundSource, Producer, TreeForm};
 use crate::relation_fill::interface::RelationFillServicePort as _;
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort;
+use crate::run::concepts::fill_accounting::interface::FillAccountingServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
@@ -20,8 +21,7 @@ use crate::run::concepts::native_tables::schema::NativeProjection;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::FileBuffers;
 use crate::run::types::{
-    FactRows, FrameColoring, HeldRows, NativeExtent, NodeTable, OverflowEpoch, RunPhase,
-    WorkerStorage, WriterSlot,
+    FactRows, FrameColoring, HeldRows, NativeExtent, NodeTable, OverflowEpoch, RunPhase, WriterSlot,
 };
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
@@ -288,21 +288,25 @@ impl<S: Tables> InputStoreServicePort for S {
             FactRows::Refused(reason) => Err(reason),
         }
     }
+}
 
+impl<S: Tables> FillAccountingServicePort for FileBuffers<S> {
+    type Store = S;
     fn read_new_fact<'t>(
         &mut self,
-        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
         source: FactSource<'_>,
-        slot: &'t OnceCell<Self::Table>,
-        facts: FactRows<Self::Table>,
-    ) -> Result<Self::Reader<'t>, OperatorFault>
+        slot: &'t OnceCell<S::Table>,
+        facts: FactRows<S::Table>,
+    ) -> Result<S::Reader<'t>, OperatorFault>
     where
-        Self: 't,
+        S: 't,
     {
+        let state = &mut self.scratch;
         let newly_filled = state.fills.insert(source.relation);
         // A successful provider fill survives a refused loan. Only the first
         // validated table can establish emptiness for the stop memo.
         let reader = self
+            .store
             .read_filled_fact(source, slot, facts)
             .inspect_err(|_| {
                 if newly_filled {
@@ -327,7 +331,7 @@ impl<S: Tables> InputStoreServicePort for S {
                 state.empty_fills_overflow = OverflowEpoch(next);
             } else {
                 state.empty_fills_overflow = OverflowEpoch(0);
-                self.clear_known(state);
+                self.clear_known();
             }
         }
         Ok(reader)
@@ -394,12 +398,7 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>, R: FileResourcesSer
         if self.buffers.scratch.fills.contains(&relation) {
             let facts = self.inputs.facts(relation);
             if self.buffers.scratch.pending_loans.contains(&relation) {
-                return self.buffers.store.read_new_fact(
-                    &mut self.buffers.scratch,
-                    source,
-                    slot,
-                    facts,
-                );
+                return self.buffers.read_new_fact(source, slot, facts);
             }
             return self.buffers.store.read_filled_fact(source, slot, facts);
         }
@@ -411,12 +410,8 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>, R: FileResourcesSer
         ))
         .fill(relation, source.into())
         .and_then(|()| {
-            self.buffers.store.read_new_fact(
-                &mut self.buffers.scratch,
-                source,
-                slot,
-                self.inputs.facts(relation),
-            )
+            self.buffers
+                .read_new_fact(source, slot, self.inputs.facts(relation))
         });
         let rows = filled
             .as_ref()

@@ -96,7 +96,7 @@ impl<
             keys,
         )?;
         if usize::from(self.buffers.store.read(&left).rows()) == 0 {
-            self.buffers.store.count_run(&mut self.buffers.scratch, id);
+            self.buffers.count_run(id);
             return Ok(AntiPhase::Unwind {
                 current: Some(left),
             });
@@ -143,9 +143,7 @@ impl<
         );
         self.buffers.store.release(frame.left);
         let table = next?;
-        self.buffers
-            .store
-            .count_run(&mut self.buffers.scratch, frame.id);
+        self.buffers.count_run(frame.id);
         Ok(table)
     }
     /// Complete a restricted union probe and transition into unwind.
@@ -229,7 +227,7 @@ impl<
         };
         self.buffers.store.release(left);
         let table = result?;
-        self.buffers.store.count_run(&mut self.buffers.scratch, id);
+        self.buffers.count_run(id);
         Ok(AntiPhase::Unwind {
             current: Some(table),
         })

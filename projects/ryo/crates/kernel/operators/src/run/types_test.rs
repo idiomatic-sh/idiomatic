@@ -17,7 +17,7 @@ fn per_file_counters_retain_the_workers_prior_made_marks() {
         crate::run::types::NodeRows::Absent
     ));
     for ordinal in [5, 5] {
-        worker.store.count_run(&mut worker.scratch, ordinal.into());
+        worker.count_run(ordinal.into());
     }
     let first = worker.counts();
     assert_eq!(
@@ -25,8 +25,8 @@ fn per_file_counters_retain_the_workers_prior_made_marks() {
         (1, 2)
     );
     worker.ended();
-    worker.store.count_run(&mut worker.scratch, 5.into());
-    worker.store.count_run(&mut worker.scratch, 1.into());
+    worker.count_run(5.into());
+    worker.count_run(1.into());
     let second = worker.counts();
     assert_eq!(
         (u64::from(second.nodes_made), u64::from(second.step_runs)),

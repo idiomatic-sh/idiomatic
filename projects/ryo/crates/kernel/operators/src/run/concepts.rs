@@ -1,4 +1,5 @@
 pub(crate) mod fact_reader;
+pub(in crate::run) mod fill_accounting;
 pub(crate) mod frame_accounting;
 pub(in crate::run) mod frame_storage;
 pub mod group_keys;

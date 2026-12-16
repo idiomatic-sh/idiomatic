@@ -321,9 +321,7 @@ where
                 Publication(output),
                 lifetime,
             );
-            self.buffers
-                .store
-                .count_run(&mut self.buffers.scratch, node);
+            self.buffers.count_run(node);
             return Ok(());
         }
 
@@ -382,9 +380,7 @@ where
                     Publication(NodeTable::Empty),
                     lifetime,
                 );
-                self.buffers
-                    .store
-                    .count_run(&mut self.buffers.scratch, node);
+                self.buffers.count_run(node);
                 return Ok(());
             };
             Some(reader)
@@ -461,9 +457,7 @@ where
             publication,
             lifetime,
         );
-        self.buffers
-            .store
-            .count_run(&mut self.buffers.scratch, node);
+        self.buffers.count_run(node);
         Ok(())
     }
     /// Release materialized single-consumer intermediate tables whose sole consumer is `node` (and
