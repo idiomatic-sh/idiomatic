@@ -1,12 +1,26 @@
 //! The `input_store` contract.
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::run::concepts::fact_reader::interface::FactReaderServicePort;
 use crate::run::concepts::inputs::types::FactSource;
+use crate::run::types::FileBuffers;
 use crate::run::types::{FactRows, WorkerStorage};
+use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
 /// Open acquired handles using the physical reader of the selected store.
 pub(crate) trait InputStoreServicePort: Tables + Sized {
+    /// Bind the current provider, storage and file resources to a single demand.
+    type Facts<'a, I, P, R>: FactReaderServicePort<Self>
+        + From<(&'a I, &'a mut FileBuffers<Self>, &'a mut P, &'a mut R)>
+        + 'a
+    where
+        Self: 'a,
+        I: Instruments + 'a,
+        P: PlanInputsServicePort<Self> + 'a,
+        R: FileResourcesServicePort + 'a;
     /// Retain the acquired handle once for the entire lifetime of its reader.
     fn read_held<'t>(
         &self,

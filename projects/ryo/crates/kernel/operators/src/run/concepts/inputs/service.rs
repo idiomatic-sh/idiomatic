@@ -9,6 +9,8 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundSource, Producer, TreeForm};
+use crate::relation_fill::interface::RelationFillServicePort as _;
+use crate::run::concepts::fact_reader::interface::FactReaderServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
@@ -16,12 +18,15 @@ use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
 use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
 use crate::run::concepts::native_tables::schema::NativeProjection;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::types::FileBuffers;
 use crate::run::types::{
     FactRows, FrameColoring, HeldRows, NativeExtent, NodeTable, OverflowEpoch, RunPhase,
     WorkerStorage, WriterSlot,
 };
 use crate::steps::types::{NodeAddress, PlanNodeId, SourceOrdinal};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;
+use instrumentation::MeasurementCount;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
@@ -230,6 +235,13 @@ impl<
 }
 
 impl<S: Tables> InputStoreServicePort for S {
+    type Facts<'a, I, P, R>
+        = FactReaderService<'a, I, S, P, R>
+    where
+        Self: 'a,
+        I: Instruments + 'a,
+        P: PlanInputsServicePort<Self> + 'a,
+        R: FileResourcesServicePort + 'a;
     fn read_held<'t>(
         &self,
         slot: &'t OnceCell<Self::Table>,
@@ -293,5 +305,97 @@ impl<S: Tables> InputStoreServicePort for S {
             }
         }
         Ok(reader)
+    }
+}
+
+/// A single demand over the selected store and file provider.
+pub(crate) struct FactReaderService<'a, I, S: Tables, P, R> {
+    /// Recorder of the kernel or gate issuing this demand.
+    instruments: &'a I,
+    /// Retained storage for this invocation.
+    buffers: &'a mut FileBuffers<S>,
+    /// Provider that selects the concrete fill implementation.
+    inputs: &'a mut P,
+    /// Current file dictionary.
+    resources: &'a mut R,
+}
+
+impl<'a, I: Instruments, S: Tables, P, R> FactReaderService<'a, I, S, P, R> {
+    /// Borrow the active dependencies without opening or filling a relation.
+    pub(super) fn new(
+        instruments: &'a I,
+        buffers: &'a mut FileBuffers<S>,
+        inputs: &'a mut P,
+        resources: &'a mut R,
+    ) -> Self {
+        Self {
+            instruments,
+            buffers,
+            inputs,
+            resources,
+        }
+    }
+}
+
+impl<'a, I: Instruments, S: Tables, P, R>
+    From<(&'a I, &'a mut FileBuffers<S>, &'a mut P, &'a mut R)>
+    for FactReaderService<'a, I, S, P, R>
+{
+    fn from(
+        (instruments, buffers, inputs, resources): (
+            &'a I,
+            &'a mut FileBuffers<S>,
+            &'a mut P,
+            &'a mut R,
+        ),
+    ) -> Self {
+        Self::new(instruments, buffers, inputs, resources)
+    }
+}
+
+impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>, R: FileResourcesServicePort>
+    FactReaderServicePort<S> for FactReaderService<'_, I, S, P, R>
+{
+    fn read_fact<'t>(
+        self,
+        source: FactSource<'_>,
+        slot: &'t OnceCell<S::Table>,
+    ) -> Result<S::Reader<'t>, OperatorFault>
+    where
+        S: 't,
+    {
+        let relation = source.relation;
+        if self.buffers.scratch.fills.contains(&relation) {
+            return self
+                .buffers
+                .store
+                .read_filled_fact(source, slot, self.inputs.facts(relation));
+        }
+        let start = self.instruments.enter(crate::run::constants::FILL.into());
+        let filled = P::Fill::from((
+            &mut *self.inputs,
+            self.buffers.writes(),
+            self.resources.symbols(),
+        ))
+        .fill(relation, source.into())
+        .and_then(|()| {
+            self.buffers.store.read_new_fact(
+                &mut self.buffers.scratch,
+                source,
+                slot,
+                self.inputs.facts(relation),
+            )
+        });
+        let rows = filled
+            .as_ref()
+            .map_or(0, |reader| usize::from(reader.rows()));
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: crate::run::constants::ROWS_OUT.into(),
+                value: u64::try_from(rows).unwrap_or(u64::MAX).into(),
+            }],
+        );
+        filled
     }
 }

@@ -49,9 +49,9 @@ use crate::operator_catalog::collections::operators::select::types::Multiplicity
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::prepare::types::PreparedProgram;
-use crate::relation_fill::interface::RelationFillServicePort as _;
+use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
-use crate::run::concepts::input_store::interface::InputStoreServicePort as _;
+use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::InputCount;
 use crate::run::concepts::inputs::schema::RelationSource;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -60,7 +60,6 @@ use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::Publication;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::NodeAddress;
-use instrumentation::MeasurementCount;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -801,40 +800,13 @@ where
         match resolved {
             ResolvedInput::Ready(reader) => Ok(reader),
             ResolvedInput::Fact(fact) => {
-                let reader = if self.run.buffers.scratch.fills.contains(&fact.relation) {
-                    self.run.buffers.store.read_filled_fact(
-                        fact,
-                        slot,
-                        self.run.inputs.facts(fact.relation),
-                    )?
-                } else {
-                    let start = self.kit.enter(crate::run::constants::FILL.into());
-                    let filled = P::Fill::from((
-                        &mut *self.run.inputs,
-                        self.run.buffers.writes(),
-                        self.run.resources.symbols(),
-                    ))
-                    .fill(fact.relation, fact.into())
-                    .and_then(|()| {
-                        self.run.buffers.store.read_new_fact(
-                            &mut self.run.buffers.scratch,
-                            fact,
-                            slot,
-                            self.run.inputs.facts(fact.relation),
-                        )
-                    });
-                    let rows = filled
-                        .as_ref()
-                        .map_or(0, |reader| usize::from(reader.rows()));
-                    self.kit.leave(
-                        start,
-                        &[MeasurementCount {
-                            name: crate::run::constants::ROWS_OUT.into(),
-                            value: u64::try_from(rows).unwrap_or(u64::MAX).into(),
-                        }],
-                    );
-                    filled?
-                };
+                let reader = <Store as InputStoreServicePort>::Facts::from((
+                    self.kit,
+                    &mut *self.run.buffers,
+                    &mut *self.run.inputs,
+                    &mut *self.run.resources,
+                ))
+                .read_fact(fact, slot)?;
                 self.run.rows_in = InputCount::from((self.run.rows_in, reader.rows())).0;
                 Ok(reader)
             }

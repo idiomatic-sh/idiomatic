@@ -15,11 +15,11 @@ use crate::prepare::types::BoundNode;
 use crate::prepare::types::Producer;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
-use crate::relation_fill::interface::RelationFillServicePort as _;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::evaluate::service as evaluate;
+use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
-use crate::run::concepts::input_store::interface::InputStoreServicePort as _;
+use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::RelationSource;
 use crate::run::types::FrameSlot;
 use crate::run::types::OperatorsPoint;
@@ -38,7 +38,7 @@ use crate::stops::types::StopAnswer;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;
 use instrumentation::MeasurementCount;
-use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::{CellWord, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -294,39 +294,13 @@ where
             &self.buffers.scratch,
             &self.inputs.phase(),
         )) {
-            if self.buffers.scratch.fills.contains(&source.relation) {
-                self.buffers.store.read_filled_fact(
-                    source,
-                    slot,
-                    self.inputs.facts(source.relation),
-                )?
-            } else {
-                let fill = self
-                    .driver
-                    .instruments
-                    .enter(crate::run::constants::FILL.into());
-                let filled = P::Fill::from((
-                    &mut *self.inputs,
-                    self.buffers.writes(),
-                    self.resources.symbols(),
-                ))
-                .fill(source.relation, source.into())
-                .and_then(|()| {
-                    self.buffers.store.read_new_fact(
-                        &mut self.buffers.scratch,
-                        source,
-                        slot,
-                        self.inputs.facts(source.relation),
-                    )
-                });
-                let rows_filled = filled
-                    .as_ref()
-                    .map_or(RowCount::from(0), StoredReadServicePort::rows);
-                self.driver
-                    .instruments
-                    .leave(fill, &rows_out_count(rows_filled));
-                filled?
-            }
+            <Store as InputStoreServicePort>::Facts::from((
+                &self.driver.instruments,
+                &mut *self.buffers,
+                &mut *self.inputs,
+                &mut *self.resources,
+            ))
+            .read_fact(source, slot)?
         } else {
             self.run(program, producer)?;
             match self.buffers.table(producer) {

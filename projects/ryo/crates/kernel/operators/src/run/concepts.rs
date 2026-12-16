@@ -1,5 +1,6 @@
 /// Publication of completed node tables.
 pub mod evaluate;
+pub(crate) mod fact_reader;
 pub(crate) mod frame_accounting;
 pub(in crate::run) mod frame_storage;
 pub mod group_keys;
