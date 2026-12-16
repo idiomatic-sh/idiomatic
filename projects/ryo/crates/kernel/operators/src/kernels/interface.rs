@@ -3,10 +3,16 @@ use super::types::KernelRun;
 use crate::active_kernel::interface::ActiveKernelServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernel_prepare::types::PreparedStep;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prepare::types::PreparedProgram;
 use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::steps::types::PlanNodeId;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// A complete worker must support both preparation and execution for the same store.
@@ -36,6 +42,18 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 pub trait KernelsServicePort<S: WorkerTablesServicePort>:
     KernelPrepareServicePort + ScalarBindingsServicePort
 {
+    /// Bind a missing worker recipe from the program's resolved source schemas.
+    ///
+    /// # Errors
+    /// Return a missing-node fault or the binding fault for this file's symbols.
+    fn prepare_for_run(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        kind_words: &[CellWord],
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedStep, OperatorFault>;
+
     /// Bind the worker's execution policy to one exclusive set of file resources.
     type Active<'a, D, P, R>: ActiveKernelServicePort<'a, S>
         + From<(

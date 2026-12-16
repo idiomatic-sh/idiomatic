@@ -41,10 +41,14 @@ fn replacement_handles_both_binding_and_dispatch() {
         visits["ryo_operators::kernel_prepare::service::kernel"].calls,
         2
     );
+    let binding = &visits["ryo_operators::kernel_prepare::service::prepare_for_run"];
+    assert_eq!(binding.outcomes["Failed"], 1);
+    assert_eq!(binding.outcomes["Succeeded"], 1);
     assert!(primary.snapshot().expect("idle worker").threads.is_empty());
     let snapshot = selected.snapshot().expect("all operations finished");
     let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(points["operators.prepare.project"].calls, 2);
+    // Explicit invalid and valid schemas, then one cache miss using the program schema.
+    assert_eq!(points["operators.prepare.project"].calls, 3);
     assert_eq!(
         points["ryo_operators::active_kernel::service::kernel"].calls,
         2
@@ -68,7 +72,8 @@ fn unselected_project_uses_the_primary_worker_through_publication() {
     ));
     let snapshot = primary.snapshot().expect("primary dispatch completed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(points["operators.prepare.project"].calls, 2);
+    // Explicit invalid and valid schemas, then one cache miss using the program schema.
+    assert_eq!(points["operators.prepare.project"].calls, 3);
     assert_eq!(
         points["ryo_operators::active_kernel::service::kernel"].calls,
         2
@@ -110,6 +115,23 @@ fn check(service: &impl KernelsServicePort<Store>) {
         )
         .expect("bound projection");
     assert_eq!(step.as_ref().name, OperatorName::Project);
+    assert_eq!(
+        service
+            .prepare_for_run(
+                &work.plan,
+                u32::MAX.into(),
+                &[],
+                &mut work.context.dictionary
+            )
+            .map(|prepared| prepared.as_ref().name),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(
+        service
+            .prepare_for_run(&work.plan, work.node, &[], &mut work.context.dictionary)
+            .map(|prepared| prepared.as_ref().name),
+        Ok(OperatorName::Project)
+    );
     let slots = [const { OnceCell::new() }; 2];
     let TestFrame { driver, buffers } = work.worker.split_frame();
     let missing = KernelRun {

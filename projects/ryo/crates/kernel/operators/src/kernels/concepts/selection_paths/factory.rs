@@ -1,25 +1,30 @@
 //! Construct an opened selection over the current worker.
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 
 use super::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
-use crate::kernels::schema::SelectScratch;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use crate::kernels::types::SelectScratch;
+use crate::observation::interface::ObservationServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
 use super::service::SelectionPathsService;
 
-/// Bind the worker supplying scalar evaluation and pair processing.
-pub(crate) fn new<'scan, O, S, W, R>(
+/// Borrow the worker's evaluator and grouping policy alongside the chosen scan binding.
+/// Supply the same binding when opening the scan so both paths share its compiler.
+pub fn new<'scan, O, B, S, W, R>(
     owner: &'scan O,
-    policies: &'scan O::Binding,
+    policies: &'scan B,
     inputs: &'scan [S],
     resources: &'scan mut R,
     writer: &'scan mut W,
     scratch: SelectScratch<'scan>,
 ) -> impl SelectionPathsServicePort + 'scan
 where
-    O: SelectionWorkerServicePort,
+    O: EvaluationBindingServicePort + GroupWorkerServicePort + ObservationServicePort,
+    B: SelectionBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,

@@ -14,6 +14,9 @@ use ops::kernels::concepts::selection_access::interface::SelectionAccessServiceP
 use ops::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use ops::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use ops::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
+use ops::operator_catalog::collections::operators::base::types::BaseWriter;
+use ops::operator_catalog::collections::operators::rows::types::RowsWriter;
+use ops::operator_catalog::collections::operators::union::types::UnionWriter;
 use ops::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
 use ops::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
 use ops::operator_catalog::interface::OperatorCatalogServicePort;
@@ -174,7 +177,12 @@ pub(crate) fn execution_with_scans(
                 kit.clone(),
                 paired,
                 writers.clone(),
-                ops::operator_catalog::concepts::output_binding::factory::new(kit.clone()),
+                ops::operator_catalog::concepts::output_binding::factory::new::<
+                    _,
+                    BaseWriter,
+                    RowsWriter,
+                    UnionWriter,
+                >(kit.clone()),
             ),
             selection,
             ops::kernels::concepts::partition_binding::factory::new(kit),

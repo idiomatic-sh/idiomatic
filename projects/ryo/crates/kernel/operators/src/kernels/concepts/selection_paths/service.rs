@@ -1,21 +1,23 @@
 //! Evaluate pair and general SELECT plans over the same opened writer and projection state.
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
-use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairContext, PairPhase};
+use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::band_paths::factory as band_paths;
+use crate::kernels::concepts::band_paths::types::PairContext;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort as _;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::flat_eval::schema::{FlatVerdict, ScanFilter};
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
-use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
-use crate::kernels::schema::SelectScratch;
+use crate::kernels::types::SelectScratch;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
@@ -34,22 +36,15 @@ use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use std::cell::OnceCell;
 
-/// Pair policy configured for the worker owning this scan.
-type PairPolicy<O> =
-    <<O as SelectionWorkerServicePort>::Binding as SelectionBindingServicePort>::Band;
-
-/// Compiler selected for both paired and general scans.
-type CompilerPolicy<O> =
-    <<O as SelectionWorkerServicePort>::Binding as SelectionBindingServicePort>::Flat;
-/// Candidate policy selected for general scans.
-type CursorPolicy<O> =
-    <<O as SelectionWorkerServicePort>::Binding as SelectionBindingServicePort>::Candidates;
-
-/// Scan-scoped compiler borrowing the worker and the current columns.
-type Compiler<'a, O, C> = <CompilerPolicy<O> as FlatEvalServicePort>::Compiler<'a, C>;
+/// Scan-scoped compiler borrowing the selected binding and the current columns.
+type Compiler<'a, B, C> =
+    <<B as SelectionBindingServicePort>::Flat as FlatEvalServicePort>::Compiler<'a, C>;
 /// Scan-scoped cursor over the validated candidate path.
-type SelectedCursor<'a, O, S> =
-    <CursorPolicy<O> as CandidateCursorServicePort>::CandidateCursor<'a, S>;
+type SelectedCursor<'a, B, S> =
+    <<B as SelectionBindingServicePort>::Candidates as CandidateCursorServicePort>::CandidateCursor<
+        'a,
+        S,
+    >;
 
 /// Whether an empty-width distinct select has already emitted its single empty row.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -125,9 +120,10 @@ impl ActiveDedupCols {
 }
 
 /// A single scan borrows all tables and the file's reusable projection buffers.
-pub(super) struct SelectionPathsService<'scan, I, O, S, W, R>
+pub(super) struct SelectionPathsService<'scan, I, O, B, S, W, R>
 where
-    O: SelectionWorkerServicePort,
+    O: EvaluationBindingServicePort + GroupWorkerServicePort,
+    B: SelectionBindingServicePort,
     W: ProjectionWriterServicePort,
 {
     /// Worker recorder used for individual path attempts.
@@ -135,7 +131,7 @@ where
     /// Selected projection compiler and scalar evaluator.
     owner: &'scan O,
     /// The same selection used to open this scan.
-    policies: &'scan O::Binding,
+    policies: &'scan B,
     /// Readers in authored order.
     inputs: &'scan [S],
     /// Active file and dictionary state.
@@ -146,9 +142,10 @@ where
     scratch: SelectScratch<'scan>,
 }
 
-impl<'scan, I: Instruments, O, S, W, R> SelectionPathsService<'scan, I, O, S, W, R>
+impl<'scan, I: Instruments, O, B, S, W, R> SelectionPathsService<'scan, I, O, B, S, W, R>
 where
-    O: SelectionWorkerServicePort,
+    O: EvaluationBindingServicePort + GroupWorkerServicePort,
+    B: SelectionBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
@@ -157,7 +154,7 @@ where
     pub(super) const fn new(
         kit: &'scan I,
         owner: &'scan O,
-        policies: &'scan O::Binding,
+        policies: &'scan B,
         inputs: &'scan [S],
         resources: &'scan mut R,
         writer: &'scan mut W,
@@ -228,10 +225,11 @@ where
     }
 }
 
-impl<I: Instruments, O, S, W, R> SelectionPathsServicePort
-    for SelectionPathsService<'_, I, O, S, W, R>
+impl<I: Instruments, O, B, S, W, R> SelectionPathsServicePort
+    for SelectionPathsService<'_, I, O, B, S, W, R>
 where
-    O: SelectionWorkerServicePort,
+    O: EvaluationBindingServicePort + GroupWorkerServicePort,
+    B: SelectionBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
@@ -250,10 +248,9 @@ where
             concat!(module_path!(), stringify!(::), stringify!(run_select_pair)).into(),
             || {
                 let select = spec.select;
-                let pair = self.pair_inputs(&select.condition);
-                if pair.is_none() {
+                let Some(pair) = self.pair_inputs(&select.condition) else {
                     return Ok(BandHandled::Fallback);
-                }
+                };
                 let columns = self.input_columns()?;
                 let width = select.values.len();
                 let (mut projections, mut fields) = (None, Vec::new());
@@ -262,14 +259,9 @@ where
                 let distinct = (select.multiplicity == Multiplicity::Distinct)
                     .then(|| self.owner.row_groups());
                 let eval = evaluator.row_evaluator()(&columns, self.scratch.answers);
-                let ctx = PairContext {
-                    columns: &columns,
-                    bucketed: spec.bucketed,
-                    phase: spec.phase,
-                    reaches: spec.reaches,
-                };
-                let compiler = Compiler::<O, _>::from((self.policies.flat(), columns.as_slice()));
-                let binding = self.owner.selection().bands();
+                let ctx = PairContext::from((columns.as_slice(), spec));
+                let compiler = Compiler::<B, _>::from((self.policies.flat(), columns.as_slice()));
+                let binding = self.policies.bands();
                 let request = BandRequest {
                     select,
                     probe: &spec.args.probe,
@@ -294,8 +286,8 @@ where
                 let outcome = match distinct {
                     None => {
                         let emit = |rows, eval_fn: &mut _| append(rows, eval_fn, &mut fields);
-                        let paths = band_paths::new(self.kit, pair, ctx, &compiler, eval, emit);
-                        <PairPolicy<O> as BandBindingServicePort>::Pair::from((binding, paths))
+                        let paths = band_paths::new(self.kit, &pair, ctx, &compiler, eval, emit);
+                        <B::Band as BandBindingServicePort>::Pair::from((binding, paths))
                             .run_pair(request)
                     }
                     Some(groups) => {
@@ -329,8 +321,8 @@ where
                             }
                             Ok(())
                         };
-                        let paths = band_paths::new(self.kit, pair, ctx, &compiler, eval, emit);
-                        <PairPolicy<O> as BandBindingServicePort>::Pair::from((binding, paths))
+                        let paths = band_paths::new(self.kit, &pair, ctx, &compiler, eval, emit);
+                        <B::Band as BandBindingServicePort>::Pair::from((binding, paths))
                             .run_pair(request)
                     }
                 };
@@ -364,7 +356,7 @@ where
         let reset = OnceCell::new();
         let (mut empty_emit, mut last_hit) = (EmptyEmit::NoneYet, RowHit::Miss);
         let policies = self.policies;
-        let compiler = Compiler::<O, _>::from((policies.flat(), columns.as_slice()));
+        let compiler = Compiler::<B, _>::from((policies.flat(), columns.as_slice()));
         let filter = ScanFilter::from((select, inputs.len().into(), spec.bucketed[0]));
         let plan = compiler.plan_select_scan(filter);
         let request = CandidatePlan {
@@ -374,8 +366,8 @@ where
             phase: spec.phase,
         };
         let bound =
-            <CursorPolicy<O> as CandidateCursorServicePort>::Scan::try_from((inputs, request))?;
-        let mut scan = SelectedCursor::<O, _>::from((policies.candidates(), bound));
+            <B::Candidates as CandidateCursorServicePort>::Scan::try_from((inputs, request))?;
+        let mut scan = SelectedCursor::<B, _>::from((policies.candidates(), bound));
         let mut evaluator = self.owner.evaluation()(resources);
         let groups = self.owner.row_groups();
         let projected = unique

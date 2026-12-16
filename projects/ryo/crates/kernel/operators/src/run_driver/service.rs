@@ -395,11 +395,9 @@ where
             if let RecipeLookup::Hit(found) = recipes.cached_recipe(node, bound) {
                 found
             } else {
-                let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
-                let built = self.driver.kernels.prepare(
+                let built = self.driver.kernels.prepare_for_run(
                     program,
                     node,
-                    &shapes,
                     self.inputs.kind_words(),
                     self.resources.symbols(),
                 )?;

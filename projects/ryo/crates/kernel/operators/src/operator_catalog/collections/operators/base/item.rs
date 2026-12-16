@@ -5,6 +5,7 @@ use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
+use crate::operator_catalog::concepts::output_binding::interface::BaseOutput;
 use crate::operator_catalog::concepts::paired_columns::schema::InputShapes;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
@@ -48,7 +49,15 @@ impl OperatorsItem for BaseItem<'_> {
     }
 }
 
-impl<I: Instruments, S: Tables> BaseKernelServicePort for BaseWriter<'_, I, S> {
+impl<I: Instruments> BaseOutput<I> for BaseWriter {
+    type Writer<'a, S>
+        = BaseWriter<&'a I, &'a mut FileBuffers<S>>
+    where
+        I: 'a,
+        S: Tables + 'a;
+}
+
+impl<I: Instruments, S: Tables> BaseKernelServicePort for BaseWriter<&I, &mut FileBuffers<S>> {
     type Table = S::Table;
     fn finish_base(
         self,
@@ -73,7 +82,9 @@ impl<I: Instruments, S: Tables> BaseKernelServicePort for BaseWriter<'_, I, S> {
     }
 }
 
-impl<'a, I, S: Tables> From<(&'a I, &'a mut FileBuffers<S>)> for BaseWriter<'a, I, S> {
+impl<'a, I, S: Tables> From<(&'a I, &'a mut FileBuffers<S>)>
+    for BaseWriter<&'a I, &'a mut FileBuffers<S>>
+{
     fn from((instruments, buffers): (&'a I, &'a mut FileBuffers<S>)) -> Self {
         Self(instruments, buffers)
     }

@@ -614,13 +614,22 @@ where
         S: 'a,
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
-    type File<'a, P, R>
-        = FileLoan<'a, I, D::Demand<'a, P, R>>
+    fn file<'a, P, R>(
+        &'a mut self,
+    ) -> impl FnOnce(&'a mut P, &'a mut R) -> FileLoan<'a, I, Self::Demand<'a, P, R>> + 'a
     where
-        Self: 'a,
         S: 'a,
         P: PlanInputsServicePort<S> + 'a,
-        R: FileResourcesServicePort + 'a;
+        R: FileResourcesServicePort + 'a,
+    {
+        let driver = &self.driver;
+        let observer = &self.instruments;
+        let frame = self.frame.lend();
+        move |inputs, resources| {
+            let demand = D::Demand::from((driver, frame, inputs, resources));
+            FileLoan::from((observer, demand))
+        }
+    }
     fn selection<'a>(&'a mut self) -> impl PrefixSelectionServicePort + 'a
     where
         S: 'a,
@@ -726,24 +735,6 @@ impl GraphScratch {
         shrink_vec(&mut comp.walk, graph_cap);
         shrink_vec(&mut comp.pending, graph_cap);
         shrink_vec(&mut comp.members, graph_cap);
-    }
-}
-
-impl<'a, D, S, F: FrameOwnerServicePort<Store = S>, I, P, R>
-    From<(&'a mut RunService<D, F, I>, &'a mut P, &'a mut R)>
-    for FileLoan<'a, I, D::Demand<'a, P, R>>
-where
-    S: Tables,
-    D: RunDriverServicePort<S>,
-    I: Instruments,
-    P: PlanInputsServicePort<S>,
-    R: FileResourcesServicePort,
-{
-    fn from(
-        (worker, inputs, resources): (&'a mut RunService<D, F, I>, &'a mut P, &'a mut R),
-    ) -> Self {
-        let demand = D::Demand::from((&worker.driver, worker.frame.lend(), inputs, resources));
-        Self::from((&worker.instruments, demand))
     }
 }
 

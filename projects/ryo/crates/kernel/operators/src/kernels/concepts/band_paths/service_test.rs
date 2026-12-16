@@ -2,10 +2,11 @@
 
 use super::interface::BandPathsServicePort;
 use super::service;
+use super::types::PairContext;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::band::schema::BandSide;
-use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairContext, PairPhase};
+use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
 use crate::kernels::concepts::flat_eval::service_test as flat_tests;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{
@@ -99,7 +100,7 @@ fn both_paths_retry_the_first_failed_publication_and_preserve_pair_order() {
     let mut emitted = Vec::new();
     check(&mut super::factory::new(
         &Off,
-        Some(readers.each_ref()),
+        &readers.each_ref(),
         ctx,
         &flat_tests::open_compiler(&flat, &columns),
         |expr, rows| {
@@ -156,7 +157,7 @@ fn a_false_constant_stops_both_paths_before_the_next_operand_or_publication() {
     {
         let mut paths = super::factory::new(
             &Off,
-            Some([&reader, &reader]),
+            &[&reader, &reader],
             ctx,
             &compiler,
             |term, _| {
@@ -254,7 +255,7 @@ fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluati
     {
         let mut paths = super::factory::new(
             &Off,
-            Some(readers.each_ref()),
+            &readers.each_ref(),
             ctx,
             &compiler,
             {

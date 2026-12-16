@@ -1,7 +1,7 @@
 //! Bind caller-selected dependencies behind the component contract.
+use super::types::PairContext;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
-use crate::kernels::concepts::band::schema::PairContext;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
 use ryo_table::table::types::RowNumber;
@@ -11,10 +11,11 @@ use super::interface::BandPathsServicePort;
 use super::service::BandPathsService;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
 
-/// Retain the opened columns used by both the evaluator and the output sink.
-pub(crate) fn new<'scan, 'read, 'cols, I, S, E, F, P>(
+/// Bind opened readers in source order to the supplied compiler, evaluator and sink.
+/// A scan with any other arity declines the pair paths before calling the sink.
+pub fn new<'scan, 'read, 'cols, I, S, E, F, P>(
     kit: &'scan I,
-    inputs: Option<[&'scan S; 2]>,
+    inputs: &[&'scan S],
     ctx: PairContext<'read, S::Cursor<'cols>>,
     compiler: &'scan P,
     eval: E,
@@ -29,5 +30,9 @@ where
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
-    BandPathsService::new(kit, inputs, ctx, compiler, eval, emit)
+    let pair = match inputs {
+        [left, right] => Some([*left, *right]),
+        _ => None,
+    };
+    BandPathsService::new(kit, pair, ctx, compiler, eval, emit)
 }

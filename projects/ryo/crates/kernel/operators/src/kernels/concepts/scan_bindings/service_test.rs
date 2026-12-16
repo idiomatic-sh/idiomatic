@@ -20,12 +20,16 @@ use crate::kernels::concepts::selection_binding::interface::SelectionBindingServ
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort as _;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
-use crate::kernels::schema::SelectScratch;
 use crate::kernels::types::Evaluation;
+use crate::kernels::types::SelectScratch;
 use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::collections::operators::base::types::BaseWriter;
+use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
+use crate::operator_catalog::collections::operators::union::types::UnionWriter;
+use crate::operator_catalog::concepts::output_binding::factory as outputs;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::errors::OperatorFault;
@@ -133,7 +137,7 @@ fn scans_reach_the_independently_selected_policies() {
                 },
                 builder::paired_columns(Off),
                 crate::run::concepts::writers::factory::new(Off),
-                crate::operator_catalog::concepts::output_binding::factory::new(ScanRecorder {
+                outputs::new::<_, BaseWriter, RowsWriter, UnionWriter>(ScanRecorder {
                     scope: "sets",
                     events: sets.clone(),
                 }),

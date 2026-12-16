@@ -19,6 +19,9 @@ use crate::kernels::types::Evaluation;
 use crate::kernels::types::SelectionPolicies;
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::ProbeMark;
+use crate::operator_catalog::collections::operators::base::types::BaseWriter;
+use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
+use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -379,7 +382,12 @@ pub(crate) fn with_worklist(
                 Off,
                 paired,
                 crate::run::concepts::writers::factory::new(Off),
-                crate::operator_catalog::concepts::output_binding::factory::new(Off),
+                crate::operator_catalog::concepts::output_binding::factory::new::<
+                    _,
+                    BaseWriter,
+                    RowsWriter,
+                    UnionWriter,
+                >(Off),
             ),
             selection_policy(),
             crate::kernels::concepts::partition_binding::factory::new(Off),
@@ -544,7 +552,12 @@ fn policies(
                 Off,
                 paired,
                 crate::run::concepts::writers::factory::new(Off),
-                crate::operator_catalog::concepts::output_binding::factory::new(Off),
+                crate::operator_catalog::concepts::output_binding::factory::new::<
+                    _,
+                    BaseWriter,
+                    RowsWriter,
+                    UnionWriter,
+                >(Off),
             ),
             selection,
             crate::kernels::concepts::partition_binding::factory::new(Off),

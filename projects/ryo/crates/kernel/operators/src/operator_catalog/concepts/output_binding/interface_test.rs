@@ -1,5 +1,5 @@
 //! Open the same typed loans as the worker from item-specific tests.
-use super::interface::OutputBindingServicePort;
+use super::interface::{BaseOutput, OutputBindingServicePort, RowsOutput, UnionOutput};
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
@@ -44,12 +44,12 @@ use std::sync::{
 pub(crate) fn base<'a, Worker, S>(
     worker: &'a Worker,
     buffers: &'a mut FileBuffers<S>,
-) -> Worker::Base<'a, S>
+) -> <Worker::Base as BaseOutput<Worker::OutputPolicy>>::Writer<'a, S>
 where
     Worker: OutputBindingServicePort,
     S: Tables,
 {
-    Worker::Base::from((worker.output_policy(), buffers))
+    <Worker::Base as BaseOutput<_>>::Writer::from((worker.output_policy(), buffers))
 }
 
 /// Lend an active store and ordered readers to the selected union.
@@ -57,13 +57,13 @@ pub(crate) fn union<'a, 'table, Worker, S>(
     worker: &'a Worker,
     store: &'a mut S,
     sources: &'a [UnionSource<S::Reader<'table>>],
-) -> Worker::Union<'a, 'table, S>
+) -> <Worker::Union as UnionOutput<Worker::OutputPolicy>>::Writer<'a, 'table, S>
 where
     Worker: OutputBindingServicePort,
     S: Tables + 'table,
     'table: 'a,
 {
-    Worker::Union::from((worker.output_policy(), store, sources))
+    <Worker::Union as UnionOutput<_>>::Writer::from((worker.output_policy(), store, sources))
 }
 
 /// Keep pairing and observation unchanged while rejecting writes.
@@ -106,17 +106,26 @@ impl<W: ObservationServicePort> OutputBindingServicePort for RejectOutputs<'_, W
     fn output_policy(&self) -> &Self {
         self
     }
-    type Base<'a, S>
+    type Base = Self;
+    type Rows = Self;
+    type Union = Self;
+}
+impl<W: ObservationServicePort> BaseOutput<Self> for RejectOutputs<'_, W> {
+    type Writer<'a, S>
         = Refusal<'a, FileBuffers<S>>
     where
         Self: 'a,
         S: Tables + 'a;
-    type Rows<'a, Writer>
+}
+impl<W: ObservationServicePort> RowsOutput<Self> for RejectOutputs<'_, W> {
+    type Writer<'a, Writer>
         = Refusal<'a, Writer>
     where
         Self: 'a,
         Writer: RowWriteServicePort + 'a;
-    type Union<'a, 'table, S>
+}
+impl<W: ObservationServicePort> UnionOutput<Self> for RejectOutputs<'_, W> {
+    type Writer<'a, 'table, S>
         = Refusal<'a, S>
     where
         Self: 'a,
@@ -226,11 +235,14 @@ fn restricted_union_uses_the_selected_writer() {
     assert_eq!(refusing.1.load(Ordering::Relaxed), 1);
 }
 
-fn rows<'a, Worker>(worker: &'a Worker, out: &'a mut TestWriter) -> Worker::Rows<'a, TestWriter>
+fn rows<'a, Worker>(
+    worker: &'a Worker,
+    out: &'a mut TestWriter,
+) -> <Worker::Rows as RowsOutput<Worker::OutputPolicy>>::Writer<'a, TestWriter>
 where
     Worker: OutputBindingServicePort,
 {
-    Worker::Rows::from((worker.output_policy(), out))
+    <Worker::Rows as RowsOutput<_>>::Writer::from((worker.output_policy(), out))
 }
 
 #[test]

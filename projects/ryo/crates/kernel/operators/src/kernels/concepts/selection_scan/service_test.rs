@@ -10,7 +10,7 @@ use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServ
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
-use crate::kernels::schema::SelectScratch;
+use crate::kernels::types::SelectScratch;
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::collections::operators::select::types::{

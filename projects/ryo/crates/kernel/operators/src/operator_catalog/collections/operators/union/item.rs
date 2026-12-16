@@ -4,6 +4,7 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::output_binding::interface::UnionOutput;
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -62,7 +63,17 @@ fn bind_recipe(
     Ok(BoundOperation::Columns(mappings.into()))
 }
 
-impl<'table, I, S> UnionKernelServicePort for UnionWriter<'_, 'table, I, S>
+impl<I: Instruments> UnionOutput<I> for UnionWriter {
+    type Writer<'a, 'table, S>
+        = UnionWriter<&'a I, &'a mut S, &'a [UnionSource<S::Reader<'table>>]>
+    where
+        I: 'a,
+        'table: 'a,
+        S: WorkerTablesServicePort + 'table;
+}
+
+impl<'table, I, S> UnionKernelServicePort
+    for UnionWriter<&I, &mut S, &[UnionSource<S::Reader<'table>>]>
 where
     I: Instruments,
     S: WorkerTablesServicePort + 'table,
@@ -163,7 +174,7 @@ where
 
 impl<'a, 'table, I, S: WorkerTablesServicePort + 'table>
     From<(&'a I, &'a mut S, &'a [UnionSource<S::Reader<'table>>])>
-    for UnionWriter<'a, 'table, I, S>
+    for UnionWriter<&'a I, &'a mut S, &'a [UnionSource<S::Reader<'table>>]>
 {
     fn from(
         (instruments, store, sources): (&'a I, &'a mut S, &'a [UnionSource<S::Reader<'table>>]),

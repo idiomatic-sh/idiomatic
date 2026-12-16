@@ -283,7 +283,7 @@ counts = {}
 [[points]]
 operation = "band"
 point = "operators.policy.selection"
-calls = 2
+calls = 1
 counts = {}
 
 [[points]]
@@ -325,7 +325,7 @@ counts = {}
 [[points]]
 operation = "policy.band"
 point = "operators.policy.selection"
-calls = 2
+calls = 1
 counts = {}
 
 [[points]]

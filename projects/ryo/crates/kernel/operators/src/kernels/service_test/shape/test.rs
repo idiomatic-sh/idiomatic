@@ -7,7 +7,7 @@ use crate::kernels::types::KernelRun;
 use crate::kernels::types::SelectionPolicies;
 use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
-use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::run::concepts::writer_store::interface::{
     WriterSessionServicePort as _, WriterStoreServicePort,
 };
@@ -150,7 +150,18 @@ fn project_rows(
             shape: unrelated,
         })))
     );
-    let step = service
+    assert_eq!(
+        service
+            .prepare_for_run(
+                &work.plan,
+                u32::MAX.into(),
+                &[],
+                &mut work.context.dictionary
+            )
+            .map(|step| step.as_ref().name),
+        Err(OperatorFault::NotRun)
+    );
+    let explicit = service
         .prepare(
             &work.plan,
             work.node,
@@ -159,33 +170,40 @@ fn project_rows(
             &mut work.context.dictionary,
         )
         .unwrap();
-    let TestFrame { driver, buffers } = work.worker.split_frame();
-    let _slot = <Store as WriterStoreServicePort>::Session::from((
-        &mut buffers.store,
-        &mut buffers.scratch,
-    ))
-    .ensure_output_slot(WriterSlot::Output(work.node), expected);
-    let run = KernelRun {
-        program: &work.plan,
-        node: work.node,
-        excluded: None,
-        frame_slots: &[const { OnceCell::new() }; 2],
-        rows_in: 0_u64.into(),
-        output: NodeTable::Absent,
-    };
-    let outcome = crate::kernels::service_test::open(
-        service,
-        driver,
-        &mut work.input,
-        &mut work.context,
-        buffers,
-        run,
-    )
-    .kernel(&step);
-    assert_eq!(outcome.answer, Ok(()));
-    assert_eq!(outcome.rows_in, 3_u64.into());
-    let NodeTable::Materialized(TableHandle::Owned(output)) = outcome.output else {
-        panic!("the projection must publish its owned table");
-    };
-    assert_eq!(output.rows_as_words(), [vec![41], vec![43]]);
+    assert_eq!(explicit.as_ref().name, OperatorName::Project);
+    let derived = service
+        .prepare_for_run(&work.plan, work.node, &[], &mut work.context.dictionary)
+        .unwrap();
+    assert_eq!(derived.as_ref().name, OperatorName::Project);
+    for step in [explicit, derived] {
+        let TestFrame { driver, buffers } = work.worker.split_frame();
+        let _slot = <Store as WriterStoreServicePort>::Session::from((
+            &mut buffers.store,
+            &mut buffers.scratch,
+        ))
+        .ensure_output_slot(WriterSlot::Output(work.node), expected);
+        let run = KernelRun {
+            program: &work.plan,
+            node: work.node,
+            excluded: None,
+            frame_slots: &[const { OnceCell::new() }; 2],
+            rows_in: 0_u64.into(),
+            output: NodeTable::Absent,
+        };
+        let outcome = crate::kernels::service_test::open(
+            service,
+            driver,
+            &mut work.input,
+            &mut work.context,
+            buffers,
+            run,
+        )
+        .kernel(&step);
+        assert_eq!(outcome.answer, Ok(()));
+        assert_eq!(outcome.rows_in, 3_u64.into());
+        let NodeTable::Materialized(TableHandle::Owned(output)) = outcome.output else {
+            panic!("the projection must publish its owned table");
+        };
+        assert_eq!(output.rows_as_words(), [vec![41], vec![43]]);
+    }
 }

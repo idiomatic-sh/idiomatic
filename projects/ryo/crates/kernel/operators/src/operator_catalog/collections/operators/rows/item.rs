@@ -4,6 +4,7 @@ use super::types::RowsWriter;
 use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
+use crate::operator_catalog::concepts::output_binding::interface::RowsOutput;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
@@ -47,7 +48,15 @@ impl OperatorsItem for RowsItem<'_> {
     }
 }
 
-impl<I, Writer> RowsKernelServicePort for RowsWriter<'_, I, Writer>
+impl<I: Instruments> RowsOutput<I> for RowsWriter {
+    type Writer<'a, Writer>
+        = RowsWriter<&'a I, &'a mut Writer>
+    where
+        I: 'a,
+        Writer: RowWriteServicePort + 'a;
+}
+
+impl<I, Writer> RowsKernelServicePort for RowsWriter<&I, &mut Writer>
 where
     I: Instruments,
     Writer: RowWriteServicePort,
@@ -66,7 +75,7 @@ where
     }
 }
 
-impl<'a, I, Writer> From<(&'a I, &'a mut Writer)> for RowsWriter<'a, I, Writer> {
+impl<'a, I, Writer> From<(&'a I, &'a mut Writer)> for RowsWriter<&'a I, &'a mut Writer> {
     fn from((instruments, writer): (&'a I, &'a mut Writer)) -> Self {
         Self(instruments, writer)
     }

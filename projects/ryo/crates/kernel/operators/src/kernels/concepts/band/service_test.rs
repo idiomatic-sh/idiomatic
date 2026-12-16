@@ -1,7 +1,7 @@
 //! Verify sorted-band join/semi-join and pushdown exact parity against brute-force evaluation.
 #![cfg(test)]
 use super::interface::BandServicePort;
-use super::schema::{BandHandled, BandRequest, PairContext, PairPhase};
+use super::schema::{BandHandled, BandRequest, PairPhase};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanExpression, PlanNumber, RowComparison,
@@ -9,6 +9,7 @@ use crate::compare::types::{
 };
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
+use crate::kernels::concepts::band_paths::types::PairContext;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
 use crate::kernels::concepts::flat_eval::service_test as flat_tests;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort as _;
@@ -49,7 +50,7 @@ where
 fn open_pair<'scan, 'cols, 'read, O, S, E, F, P>(
     owner: &'scan O,
     compiler: &'scan P,
-    inputs: Option<[&'scan S; 2]>,
+    inputs: &[&'scan S],
     ctx: PairContext<'read, S::Cursor<'cols>>,
     eval: E,
     emit: F,
@@ -599,7 +600,7 @@ fn run_no_rows_of_join(
         open_pair(
             &kernels,
             &flat_tests::open_compiler(&flat, &columns),
-            Some([lhs, rhs]),
+            &[lhs, rhs],
             ctx,
             eval,
             |pair, _| {
@@ -740,10 +741,7 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
             phase: PairPhase::CrossFile,
             reaches: [KeyReach::EveryPiece; 2],
         };
-        let pair = match &readers[..count] {
-            [left, right] => Some([left, right]),
-            _ => None,
-        };
+        let pair = &readers.each_ref()[..count];
         open_pair(
             &kernels,
             &flat_tests::open_compiler(&flat, &columns),
@@ -834,7 +832,7 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
         let mut worker = open_pair(
             &kernels,
             &compiler,
-            Some(readers.each_ref()),
+            &readers.each_ref(),
             ctx,
             |_, _| {
                 evaluated += 1;
@@ -901,7 +899,7 @@ fn factory_retries_the_failed_row_before_advancing() {
         &super::factory::new(Recorder::default()),
         crate::kernels::concepts::band_paths::factory::new(
             &Off,
-            Some(readers.each_ref()),
+            &readers.each_ref(),
             ctx,
             &flat_tests::open_compiler(&flat, ctx.columns),
             |_, _| Ok(ScalarCell(CellKind::Flag, 1_u64.into())),

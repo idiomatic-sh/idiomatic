@@ -1,8 +1,9 @@
 //! Selected policies and live loans for evaluating one operator.
-use crate::compare::types::Scalar;
+use crate::compare::types::{AnswerBank, Scalar};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::PreparedProgram;
-use crate::run::types::{FileBuffers, NodeTable, TableHandle};
+use crate::run::concepts::row_groups::schema::DistinctRows;
+use crate::run::types::{FileBuffers, NodeTable, TableHandle, WorkerStorage};
 use crate::steps::types::PlanNodeId;
 use instrumentation::CountAmount;
 use ryo_table::table::types::CellWord;
@@ -113,4 +114,22 @@ pub(crate) struct DispatchFrame<'a, D, S: Tables, P, R> {
     pub(crate) primary_reader: Option<S::Reader<'a>>,
     /// Plan and publication state retained through execution.
     pub(crate) run: KernelRun<'a, S>,
+}
+
+/// Borrowed worker scratch passed into `select` and sorted-band evaluation.
+#[derive(Debug)]
+pub struct SelectScratch<'a> {
+    /// Deduplication table for single-source distinct projections.
+    pub(crate) seen: &'a mut DistinctRows,
+    /// Lock-free 2-bit answer pages owned by the worker.
+    pub(crate) answers: &'a mut AnswerBank,
+}
+
+impl<'a, T, P> From<&'a mut WorkerStorage<T, P>> for SelectScratch<'a> {
+    fn from(storage: &'a mut WorkerStorage<T, P>) -> Self {
+        Self {
+            seen: &mut storage.projected,
+            answers: &mut storage.answers,
+        }
+    }
 }

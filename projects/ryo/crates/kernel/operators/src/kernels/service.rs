@@ -30,11 +30,12 @@ use crate::kernels::concepts::traversal_binding::types::OrderedLoanService;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
-use crate::prepare::types::PreparedProgram;
+use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::scalar_selection::interface::ScalarSelectionServicePort;
+use crate::steps::schema::NodeAddress;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -65,6 +66,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -225,6 +227,22 @@ impl<
         Fns,
     >
 {
+    fn prepare_for_run(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        kind_words: &[CellWord],
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedStep, OperatorFault> {
+        let bound = <&BoundNode>::try_from((program, NodeAddress::from(node)))
+            .map_err(|_missing| OperatorFault::NotRun)?;
+        if let Some(fault) = &bound.fault {
+            return Err(fault.clone());
+        }
+        let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
+        self.prepare(program, node, &shapes, kind_words, symbols)
+    }
+
     type Active<'a, D, P, R>
         = KernelLoanService<'a, I, Self, D, Store, P, R>
     where
@@ -421,30 +439,12 @@ where
     fn output_policy(&self) -> &Self::OutputPolicy {
         self.outputs().output_policy()
     }
-    type Base<'a, S>
-        =
-        <<Self as OrderedSetsBindingServicePort>::Outputs as OutputBindingServicePort>::Base<'a, S>
-    where
-        Self: 'a,
-        S: Tables + 'a;
-    type Rows<'a, Writer>
-        = <<Self as OrderedSetsBindingServicePort>::Outputs as OutputBindingServicePort>::Rows<
-        'a,
-        Writer,
-    >
-    where
-        Self: 'a,
-        Writer: RowWriteServicePort + 'a;
-    type Union<'a, 'table, S>
-        = <<Self as OrderedSetsBindingServicePort>::Outputs as OutputBindingServicePort>::Union<
-        'a,
-        'table,
-        S,
-    >
-    where
-        Self: 'a,
-        'table: 'a,
-        S: Tables + 'table;
+    type Base =
+        <<Self as OrderedSetsBindingServicePort>::Outputs as OutputBindingServicePort>::Base;
+    type Rows =
+        <<Self as OrderedSetsBindingServicePort>::Outputs as OutputBindingServicePort>::Rows;
+    type Union =
+        <<Self as OrderedSetsBindingServicePort>::Outputs as OutputBindingServicePort>::Union;
 }
 impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
     WorkerPoliciesServicePort

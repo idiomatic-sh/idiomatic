@@ -1,8 +1,6 @@
-//! Graph storage and selection scratch reused during file execution.
-use crate::compare::types::AnswerBank;
+//! Graph storage reused during file execution.
 use crate::kernels::concepts::partitions::schema::Partitions;
 use crate::kernels::concepts::storage::schema::{Components, NodeSlot, PartitionedVertex, Vertex};
-use crate::run::concepts::row_groups::schema::DistinctRows;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, ColumnName, RowCount, RowNumber};
@@ -71,12 +69,4 @@ pub(crate) struct Search {
     pub touched: Vec<Vertex>,
     /// Reachable fixed points sorted before emission for the current source.
     pub found: Vec<Vertex>,
-}
-
-/// Borrowed worker scratch passed into `select` and sorted-band evaluation.
-pub(crate) struct SelectScratch<'a> {
-    /// Deduplication table for single-source distinct projections.
-    pub seen: &'a mut DistinctRows,
-    /// Lock-free 2-bit answer pages owned by the worker.
-    pub answers: &'a mut AnswerBank,
 }

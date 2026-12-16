@@ -18,6 +18,6 @@ where
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
-    let loan = W::File::from((worker, inputs, resources)).into();
+    let loan = worker.file()(inputs, resources);
     FileRunService::new(loan.observer, loan.demand)
 }

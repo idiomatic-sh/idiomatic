@@ -4,7 +4,7 @@ use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::schema::{BandHandled, PairPhase};
 use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
-use crate::kernels::schema::SelectScratch;
+use crate::kernels::types::SelectScratch;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
@@ -84,10 +84,7 @@ fn a_declined_pair_and_failed_projection_do_not_publish_extra_rows() {
             &[table.reader()],
             &mut work.context,
             &mut writer,
-            SelectScratch {
-                seen: &mut state.projected,
-                answers: &mut state.answers,
-            },
+            SelectScratch::from(&mut *state),
         ),
         &mut super::factory::new(
             &worker,
@@ -95,10 +92,7 @@ fn a_declined_pair_and_failed_projection_do_not_publish_extra_rows() {
             &[table.reader()],
             &mut invalid.context,
             &mut rejected,
-            SelectScratch {
-                seen: &mut other.projected,
-                answers: &mut other.answers,
-            },
+            SelectScratch::from(&mut *other),
         ),
         args,
     );
@@ -154,10 +148,7 @@ fn a_rejected_pair_emits_nothing_before_a_valid_cartesian_scan() {
             &[left.reader(), right.reader()],
             &mut work.context,
             &mut writer,
-            SelectScratch {
-                seen: &mut state.projected,
-                answers: &mut state.answers,
-            },
+            SelectScratch::from(&mut *state),
         ),
         args,
     );
@@ -203,10 +194,7 @@ fn distinct_pairs_keep_the_first_projected_row_even_with_no_output_columns() {
                 &readers,
                 &mut work.context,
                 &mut writer,
-                SelectScratch {
-                    seen: &mut state.projected,
-                    answers: &mut state.answers
-                },
+                SelectScratch::from(&mut *state),
             )
             .run_select_pair(spec),
             Ok(BandHandled::Handled)
@@ -246,10 +234,7 @@ fn missing_second_projection_discards_the_partial_pair_in_both_modes() {
                 &readers,
                 &mut work.context,
                 &mut writer,
-                SelectScratch {
-                    seen: &mut state.projected,
-                    answers: &mut state.answers
-                },
+                SelectScratch::from(&mut *state),
             )
             .run_select_pair(request(&recipe, args)),
             Err(OperatorFault::MissingInput)

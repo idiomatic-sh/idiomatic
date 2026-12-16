@@ -183,6 +183,17 @@ impl<K: ScalarBindingsServicePort> ScalarBindingsServicePort for ProjectOverride
 }
 
 impl<K: KernelsServicePort<Store>> KernelsServicePort<Store> for ProjectOverride<K> {
+    fn prepare_for_run(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        kind_words: &[CellWord],
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedStep, OperatorFault> {
+        self.primary
+            .prepare_for_run(program, node, kind_words, symbols)
+    }
+
     type Active<'a, D, P, R>
         = ProjectOutcome
     where

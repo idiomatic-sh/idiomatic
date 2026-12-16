@@ -120,6 +120,16 @@ impl<K: ScalarBindingsServicePort, I> ScalarBindingsServicePort for DirectKernel
 impl<I: Instruments, S: WorkerTablesServicePort, K: KernelsServicePort<S>> KernelsServicePort<S>
     for DirectKernel<K, I>
 {
+    fn prepare_for_run(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        kind_words: &[CellWord],
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedStep, OperatorFault> {
+        self.0.prepare_for_run(program, node, kind_words, symbols)
+    }
+
     type Active<'a, D, P, R>
         = DirectKernel<K::Active<'a, D, P, R>, I>
     where

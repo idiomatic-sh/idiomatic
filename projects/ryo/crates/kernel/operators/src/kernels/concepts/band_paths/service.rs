@@ -1,5 +1,6 @@
 //! Evaluate sorted, indexed and product paths over a bound reader pair.
 use super::interface::BandPathsServicePort;
+use super::types::PairContext;
 use super::types::{
     BandAttempt, BandEntry, BandIndex, BandInputs, BandKey, BandOrder, BandOutput, BandPlacement,
     BandPlan, BandSlot, BestCandidate, BitmapWord, BoundKindMatch, BucketSkew, CandidateKind,
@@ -14,8 +15,8 @@ use crate::compare::collections::functions::interface::FunctionKind;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Comparator, PredicateOutcome, Scalar};
 use crate::kernels::concepts::band::schema::{
-    BandBound, BandDomain, BandEq, BandHandled, BandRequest, BandShape, BandSide, PairContext,
-    PairPhase, SplitPair,
+    BandBound, BandDomain, BandEq, BandHandled, BandRequest, BandShape, BandSide, PairPhase,
+    SplitPair,
 };
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};

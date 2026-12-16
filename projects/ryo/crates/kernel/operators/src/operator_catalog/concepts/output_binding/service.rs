@@ -1,35 +1,48 @@
 //! Bind the physical output operations to the recorder selected for this worker.
 use super::interface::OutputBindingServicePort;
+use super::interface::{BaseOutput, RowsOutput, UnionOutput};
 use crate::observation::interface::ObservationServicePort;
-use crate::operator_catalog::collections::operators::base::types::BaseWriter;
-use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
-use crate::operator_catalog::collections::operators::union::types::UnionWriter;
-use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use instrumentation::Instruments;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::marker::PhantomData;
 
-/// Default output operations selected once at the composition root.
+/// Output operations selected once at the composition root.
 #[derive(Clone)]
-pub(super) struct OutputBindingService<I> {
+pub(super) struct OutputBindingService<I, B, R, U> {
     /// Shared by the table, literal and union writers.
     instruments: I,
+    /// Base publication policy.
+    base: PhantomData<B>,
+    /// Literal emission policy.
+    rows: PhantomData<R>,
+    /// Set union policy.
+    union: PhantomData<U>,
 }
 
-impl<I: Instruments> OutputBindingService<I> {
+impl<I: Instruments, B, R, U> OutputBindingService<I, B, R, U> {
     /// Retain the caller's observer without constructing another recorder.
     pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            instruments,
+            base: PhantomData,
+            rows: PhantomData,
+            union: PhantomData,
+        }
     }
 }
 
-impl<I: Instruments> ObservationServicePort for OutputBindingService<I> {
+impl<I: Instruments, B, R, U> ObservationServicePort for OutputBindingService<I, B, R, U> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
 }
 
-impl<I: Instruments> OutputBindingServicePort for OutputBindingService<I> {
+impl<I: Instruments, B, R, U> OutputBindingServicePort for OutputBindingService<I, B, R, U>
+where
+    B: BaseOutput<I>,
+    R: RowsOutput<I>,
+    U: UnionOutput<I>,
+{
     type OutputPolicy = I;
     fn output_policy(&self) -> &I {
         self.instruments.measure_leaf(
@@ -37,20 +50,7 @@ impl<I: Instruments> OutputBindingServicePort for OutputBindingService<I> {
             || &self.instruments,
         )
     }
-    type Base<'a, S>
-        = BaseWriter<'a, I, S>
-    where
-        Self: 'a,
-        S: Tables + 'a;
-    type Rows<'a, Writer>
-        = RowsWriter<'a, I, Writer>
-    where
-        Self: 'a,
-        Writer: RowWriteServicePort + 'a;
-    type Union<'a, 'table, S>
-        = UnionWriter<'a, 'table, I, S>
-    where
-        Self: 'a,
-        'table: 'a,
-        S: Tables + 'table;
+    type Base = B;
+    type Rows = R;
+    type Union = U;
 }

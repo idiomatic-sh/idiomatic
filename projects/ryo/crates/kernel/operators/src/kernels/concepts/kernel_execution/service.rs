@@ -25,6 +25,7 @@ use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::BaseOutput;
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
@@ -79,8 +80,8 @@ use crate::kernels::concepts::selection_paths::factory as selection_paths;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::schema::Destinations;
-use crate::kernels::schema::SelectScratch;
 use crate::kernels::types::Evaluation;
+use crate::kernels::types::SelectScratch;
 use crate::operands::types::NullKeyPolicy;
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
@@ -2118,10 +2119,12 @@ where
                 let mark = self.run.buffers.scratch.temporaries.len().into();
                 let slot = OnceCell::new();
                 let rows = self.pull_ready(owner, 0.into(), &slot)?.rows();
-                self.run.output =
-                    O::Base::from((self.owner.output_policy(), &mut *self.run.buffers))
-                        .finish_base(slot, rows, mark)?
-                        .0;
+                self.run.output = <O::Base as BaseOutput<_>>::Writer::from((
+                    self.owner.output_policy(),
+                    &mut *self.run.buffers,
+                ))
+                .finish_base(slot, rows, mark)?
+                .0;
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {

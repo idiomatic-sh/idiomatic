@@ -22,6 +22,8 @@ use crate::operator_catalog::collections::operators::antijoin::types::AntijoinCo
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::RowsOutput;
+use crate::operator_catalog::concepts::output_binding::interface::UnionOutput;
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndices;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
@@ -323,7 +325,8 @@ where
                 &mut run.buffers.scratch,
             ))
             .writer(run.node, rows.len().into())?;
-            O::Rows::from((worker.output_policy(), &mut out)).write_rows(rows);
+            <O::Rows as RowsOutput<_>>::Writer::from((worker.output_policy(), &mut out))
+                .write_rows(rows);
             out.finish()
         };
         run.output = run.buffers.store.publish_output(Some(result));
@@ -489,12 +492,16 @@ impl<I, B, W, O: OutputBindingServicePort, D, S: Tables, P, R> OrderedUnionServi
         let Some(prepared) = state.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
-        let result = O::Union::from((worker.output_policy(), &mut run.buffers.store, sources))
-            .union(
-                prepared,
-                UnionColumns::Authored { width, columns },
-                &mut state.numbers,
-            )?;
+        let result = <O::Union as UnionOutput<_>>::Writer::from((
+            worker.output_policy(),
+            &mut run.buffers.store,
+            sources,
+        ))
+        .union(
+            prepared,
+            UnionColumns::Authored { width, columns },
+            &mut state.numbers,
+        )?;
         run.output = run.buffers.store.publish_output(Some(result));
         Ok(())
     }

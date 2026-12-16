@@ -7,6 +7,9 @@ use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::types::Evaluation;
 use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::collections::operators::base::types::BaseWriter;
+use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
+use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::concepts::output_binding::interface_test as outputs;
 use crate::operator_catalog::errors::OperatorFault;
@@ -62,7 +65,12 @@ fn binding_retries_on_the_same_frame() {
             },
             builder::paired_columns(Off),
             crate::run::concepts::writers::factory::new(Off),
-            crate::operator_catalog::concepts::output_binding::factory::new(writes.clone()),
+            crate::operator_catalog::concepts::output_binding::factory::new::<
+                _,
+                BaseWriter,
+                RowsWriter,
+                UnionWriter,
+            >(writes.clone()),
         ),
         &mut frame,
         &step,
@@ -155,7 +163,12 @@ fn binding_and_publication_use_their_own_observers() {
             },
             builder::paired_columns(Off),
             crate::run::concepts::writers::factory::new(Off),
-            crate::operator_catalog::concepts::output_binding::factory::new(ScanRecorder {
+            crate::operator_catalog::concepts::output_binding::factory::new::<
+                _,
+                BaseWriter,
+                RowsWriter,
+                UnionWriter,
+            >(ScanRecorder {
                 scope: "publication",
                 events: Recorder::default(),
             }),

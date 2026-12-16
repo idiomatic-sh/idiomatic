@@ -201,7 +201,7 @@ counts = {}
 [[points]]
 operation = "select"
 point = "operators.policy.selection"
-calls = 3
+calls = 2
 counts = {}
 
 [[points]]

@@ -12,7 +12,10 @@ use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::types::Evaluation;
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::{OutputColumn, Side};
+use crate::operator_catalog::collections::operators::base::types::BaseWriter;
+use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
+use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::concepts::output_binding::{
     interface::OutputBindingServicePort, interface_test as outputs,
@@ -744,7 +747,12 @@ fn published_base_and_failed_read_use_the_chosen_output_worker() {
         },
         crate::builder::paired_columns(Off),
         crate::run::concepts::writers::factory::new(Off),
-        crate::operator_catalog::concepts::output_binding::factory::new(ScanRecorder {
+        crate::operator_catalog::concepts::output_binding::factory::new::<
+            _,
+            BaseWriter,
+            RowsWriter,
+            UnionWriter,
+        >(ScanRecorder {
             scope: "outputs",
             events: writes.clone(),
         }),

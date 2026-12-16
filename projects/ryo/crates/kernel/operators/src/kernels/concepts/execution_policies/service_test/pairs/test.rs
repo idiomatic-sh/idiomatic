@@ -6,9 +6,12 @@ use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindin
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::OutputColumn;
+use crate::operator_catalog::collections::operators::base::types::BaseWriter;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
+use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
+use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
@@ -84,7 +87,12 @@ fn traversal_and_membership_use_their_own_selected_readers() {
                 inner: crate::run::concepts::writers::factory::new(Off),
                 calls: Arc::clone(&outputs),
             },
-            crate::operator_catalog::concepts::output_binding::factory::new(ScanRecorder {
+            crate::operator_catalog::concepts::output_binding::factory::new::<
+                _,
+                BaseWriter,
+                RowsWriter,
+                UnionWriter,
+            >(ScanRecorder {
                 scope: "sets",
                 events: loans.clone(),
             }),
@@ -164,7 +172,12 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
         Off,
         direct.clone(),
         crate::run::concepts::writers::factory::new(Off),
-        crate::operator_catalog::concepts::output_binding::factory::new(Off),
+        crate::operator_catalog::concepts::output_binding::factory::new::<
+            _,
+            BaseWriter,
+            RowsWriter,
+            UnionWriter,
+        >(Off),
     );
     let NodeTable::Materialized(rows) = run(OperatorName::AsOf, direct.clone(), normal).unwrap()
     else {
@@ -188,7 +201,12 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
             },
             rejected,
             crate::run::concepts::writers::factory::new(Off),
-            crate::operator_catalog::concepts::output_binding::factory::new(ScanRecorder {
+            crate::operator_catalog::concepts::output_binding::factory::new::<
+                _,
+                BaseWriter,
+                RowsWriter,
+                UnionWriter,
+            >(ScanRecorder {
                 scope: "sets",
                 events: loans.clone(),
             }),

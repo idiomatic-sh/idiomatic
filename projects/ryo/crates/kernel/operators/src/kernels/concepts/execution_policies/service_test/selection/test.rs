@@ -18,8 +18,8 @@ use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePor
 use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::concepts::{axis, band, select_uniqueness, selection_access, selection_scan};
-use crate::kernels::schema::SelectScratch;
 use crate::kernels::service::KernelsService;
+use crate::kernels::types::SelectScratch;
 use crate::kernels::types::SelectionPolicies;
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
@@ -480,7 +480,7 @@ fn cursor_and_compiler_observe_their_own_worker_recorders() {
 }
 
 #[test]
-fn general_cursor_reuses_the_policy_and_pair_dispatch_selects_its_own_band() {
+fn general_and_pair_dispatch_reuse_the_policy_selected_for_the_scan() {
     let calls = Cell::default();
     let groups = crate::run::concepts::row_groups::factory::new(Off);
     let general = scan_rows(
@@ -500,5 +500,5 @@ fn general_cursor_reuses_the_policy_and_pair_dispatch_selects_its_own_band() {
     )
     .unwrap();
     assert_eq!(paired, general);
-    assert_eq!(calls.get(), 2);
+    assert_eq!(calls.get(), 1);
 }

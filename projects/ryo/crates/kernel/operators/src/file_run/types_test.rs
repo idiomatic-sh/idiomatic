@@ -37,13 +37,26 @@ fn worker_and_driver_recorders_stay_separate() -> Result<(), OperatorFault> {
         driver,
         crate::frame_owner::factory::new(Store::<false>::default(), outer.clone()),
     );
+    // A failed file session must release the frame without replacing either recorder.
+    assert_eq!(
+        super::factory::new(&mut worker, &mut work.input, &mut work.context)
+            .run(&work.plan, u32::MAX.into()),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(outer, Calls("operators.worker.run", 1));
+    assert_eq!(nested, Calls("operators.run", 1));
+    assert_eq!(nested, Calls("operators.kernel.project", 0));
+    assert_eq!(outer, Calls("operators.run", 0));
+    assert_eq!(nested, Calls("operators.worker.run", 0));
+    assert_eq!(u64::from(worker.counts().step_runs), 0);
+
     super::factory::new(&mut worker, &mut work.input, &mut work.context)
         .run(&work.plan, work.node)?;
-    assert_eq!(outer, Calls("operators.worker.run", 1));
+    assert_eq!(outer, Calls("operators.worker.run", 2));
     assert_eq!(outer, Calls("operators.run", 0));
     assert_eq!(outer, Calls("operators.kernel.project", 0));
     assert_eq!(nested, Calls("operators.worker.run", 0));
-    assert_eq!(nested, Calls("operators.run", 1));
+    assert_eq!(nested, Calls("operators.run", 2));
     assert_eq!(nested, Calls("operators.kernel.project", 1));
     assert_eq!(u64::from(worker.counts().step_runs), 1);
     Ok(())

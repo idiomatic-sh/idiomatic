@@ -104,12 +104,12 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
         S: 'a,
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
-    /// Borrow the observer and the selected demand together, keeping the frame private.
-    type File<'a, P, R>: From<(&'a mut Self, &'a mut P, &'a mut R)>
-        + Into<FileLoan<'a, Self::Kit, Self::Demand<'a, P, R>>>
-        + 'a
+    /// Bind the frame and recorder before the file factory supplies its two open ports.
+    /// The constructor holds the exclusive worker borrow until the demand is dropped.
+    fn file<'a, P, R>(
+        &'a mut self,
+    ) -> impl FnOnce(&'a mut P, &'a mut R) -> FileLoan<'a, Self::Kit, Self::Demand<'a, P, R>> + 'a
     where
-        Self: 'a,
         S: 'a,
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;

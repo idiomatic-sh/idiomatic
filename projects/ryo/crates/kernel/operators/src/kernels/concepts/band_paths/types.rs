@@ -2,9 +2,10 @@
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::band::schema::{
-    BandBound, BandDomain, BandShape, BandSide, PairContext, PairPhase,
+    BandBound, BandDomain, BandShape, BandSide, PairPhase,
 };
 use crate::kernels::concepts::flat_eval::schema::FlatCheck;
+use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::schema::{KeyPriority, PairDirection};
 use rustc_hash::FxHashMap;
@@ -511,6 +512,30 @@ impl<'a, R, W> From<(&'a R, &'a mut W)> for BandAttempt<'a, R, W> {
         Self {
             read: parts.0,
             write: parts.1,
+        }
+    }
+}
+
+/// Execution context passed into two-source band and pushdown join executors.
+#[derive(Clone, Copy, Debug)]
+pub struct PairContext<'a, C> {
+    /// Pre-opened column cursors for both input sources (`columns[0]`, `columns[1]`).
+    pub(crate) columns: &'a [Vec<C>],
+    /// Logical column already bucket-filtered by `select_bucket` for each source, if any.
+    pub(crate) bucketed: [Option<ColumnNumber>; 2],
+    /// Single-file vs cross-file execution phase.
+    pub(crate) phase: PairPhase,
+    /// Piece-routing reach for each side's primary join key column (`EveryPiece` when non-population).
+    pub(crate) reaches: [KeyReach; 2],
+}
+
+impl<'a, C> From<(&'a [Vec<C>], SelectSpec<'_>)> for PairContext<'a, C> {
+    fn from(parts: (&'a [Vec<C>], SelectSpec<'_>)) -> Self {
+        Self {
+            columns: parts.0,
+            bucketed: parts.1.bucketed,
+            phase: parts.1.phase,
+            reaches: parts.1.reaches,
         }
     }
 }

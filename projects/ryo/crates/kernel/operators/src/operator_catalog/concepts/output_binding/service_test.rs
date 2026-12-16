@@ -1,10 +1,17 @@
 //! A writer binding must retain the observer supplied by the caller.
 use super::interface::OutputBindingServicePort;
-use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort as _;
+use super::interface::RowsOutput;
+use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort;
 use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::collections::operators::base::types::BaseWriter;
+use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
+use crate::operator_catalog::collections::operators::union::types::UnionWriter;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::run::service_test::{Calls, ScanRecorder};
 use crate::test_tables::TestWriter;
+use instrumentation::Instruments as _;
 use instrumentation::recording::Recorder;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
@@ -16,10 +23,12 @@ const ROWS: &str = "ryo_operators::operator_catalog::collections::operators::row
 #[test]
 fn output_uses_the_supplied_observer() {
     let kit = Recorder::default();
-    check(&super::factory::new(ScanRecorder {
-        scope: "writer",
-        events: kit.clone(),
-    }));
+    check(
+        &super::factory::new::<_, BaseWriter, RowsWriter, UnionWriter>(ScanRecorder {
+            scope: "writer",
+            events: kit.clone(),
+        }),
+    );
     assert_eq!(kit, Calls(POLICY, 3));
     assert_eq!(kit, Calls(ROWS, 1));
 }
@@ -50,6 +59,68 @@ where
         kind: CellKind::Symbol,
     }]);
     let mut out = TestWriter::new(&shape);
-    W::Rows::from((service.output_policy(), &mut out)).write_rows(&[Box::new([19_u32.into()])]);
+    <W::Rows as RowsOutput<_>>::Writer::from((service.output_policy(), &mut out))
+        .write_rows(&[Box::new([19_u32.into()])]);
     assert_eq!(out.finish().rows_as_words(), [[19]]);
+}
+
+/// Reverse the encounter order of a one-column literal fixture.
+#[derive(Clone)]
+struct Reversed;
+
+struct ReverseRows<'a, W>(&'a ScanRecorder, &'a mut W);
+
+impl RowsOutput<ScanRecorder> for Reversed {
+    type Writer<'a, W>
+        = ReverseRows<'a, W>
+    where
+        W: RowWriteServicePort + 'a;
+}
+
+impl<'a, W> From<(&'a ScanRecorder, &'a mut W)> for ReverseRows<'a, W> {
+    fn from((kit, writer): (&'a ScanRecorder, &'a mut W)) -> Self {
+        Self(kit, writer)
+    }
+}
+
+impl<W: RowWriteServicePort> RowsKernelServicePort for ReverseRows<'_, W> {
+    fn write_rows(self, rows: &[Box<[TextId]>]) {
+        let _span = self.0.span("reverse.rows".into());
+        for row in rows.iter().rev() {
+            let [id] = row.as_ref() else {
+                panic!("one symbol per row")
+            };
+            self.1.row(&[u64::from(u32::from(*id)).into()]);
+        }
+    }
+}
+
+#[test]
+fn only_the_selected_literal_writer_receives_each_loan() {
+    let events = Recorder::default();
+    let worker = super::factory::new::<_, BaseWriter, Reversed, UnionWriter>(ScanRecorder {
+        scope: "replacement",
+        events: events.clone(),
+    });
+    check_replacement(&worker);
+    assert_eq!(events, Calls("reverse.rows", 2));
+    assert_eq!(events, Calls(POLICY, 2));
+    assert_eq!(events, Calls(ROWS, 0));
+}
+
+fn check_replacement<B>(worker: &B)
+where
+    B: OutputBindingServicePort,
+{
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "symbol".to_owned().into(),
+        kind: CellKind::Symbol,
+    }]);
+    let mut out = TestWriter::new(&shape);
+    for pair in [[13_u32, 17], [19, 23]] {
+        let literals = pair.map(|id| Box::<[TextId]>::from([id.into()]));
+        <B::Rows as RowsOutput<_>>::Writer::from((worker.output_policy(), &mut out))
+            .write_rows(&literals);
+    }
+    assert_eq!(out.finish().rows_as_words(), [[17], [13], [23], [19]]);
 }

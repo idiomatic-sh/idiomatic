@@ -10,6 +10,7 @@ use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::UnionOutput;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::types::BoundNode;
@@ -203,7 +204,7 @@ impl<
                                 reader: self.buffers.store.read(&right),
                             },
                         ];
-                        O::Union::from((
+                        <O::Union as UnionOutput<_>>::Writer::from((
                             self.owner.output_policy(),
                             &mut self.buffers.store,
                             sources.as_slice(),

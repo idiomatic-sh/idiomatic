@@ -9,10 +9,11 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PreparedNode;
-use crate::prepare::types::PreparedProgram;
+use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
@@ -106,6 +107,29 @@ impl<
     X: KernelsServicePort<Store, Selection = K::Selection>,
 > KernelsServicePort<Store> for KernelPrepareService<K, X, I>
 {
+    fn prepare_for_run(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        kind_words: &[CellWord],
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedStep, OperatorFault> {
+        self.kit.measure_result(
+            concat!(module_path!(), stringify!(::prepare_for_run)).into(),
+            || {
+                let bound = <&BoundNode>::try_from((program, NodeAddress::from(node)))
+                    .map_err(|_missing| OperatorFault::NotRun)?;
+                if OperatorName::from(&bound.call) == self.name {
+                    self.replacement
+                        .prepare_for_run(program, node, kind_words, symbols)
+                } else {
+                    self.primary
+                        .prepare_for_run(program, node, kind_words, symbols)
+                }
+            },
+        )
+    }
+
     type Active<'a, D, P, R>
         = KernelPrepareService<&'a K, &'a X, &'a I, DispatchFrame<'a, D, Store, P, R>>
     where
