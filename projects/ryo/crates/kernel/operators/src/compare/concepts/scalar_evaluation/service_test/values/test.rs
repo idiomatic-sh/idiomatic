@@ -98,6 +98,7 @@ fn check(
     assert_eq!(service.order_cells(low, high), Some(Ordering::Less));
     assert_eq!(service.compare_cells(less, &one, &seven, low, high), yes);
     assert_eq!(service.compare_cells(less, &seven, &one, high, low), no);
+    check_null_comparisons(service);
     assert_eq!(service.evaluate_member_set(low, low.0, &set, inside), yes);
     assert_eq!(service.evaluate_member_set(high, low.0, &set, inside), no);
     let key = DynamicPatternKey {
@@ -169,4 +170,25 @@ fn check_lowercase(
         vec![Scalar::Value(uppercase.0, uppercase.1)],
     );
     assert_eq!(service.evaluate_file(&lower, file.1), Ok(expected));
+}
+
+fn check_null_comparisons(service: &mut impl ScalarValuesServicePort) {
+    let yes = ScalarCell(CellKind::Flag, 1_u64.into());
+    let no = ScalarCell(CellKind::Flag, 0_u64.into());
+    let low = ScalarCell(CellKind::Number, 1_u64.into());
+    let column = Scalar::Column(0.into(), 0.into(), CellKind::Number);
+    let absent = ScalarCell(CellKind::Number, u64::MAX.into());
+    let null = Scalar::Value(absent.0, absent.1);
+    assert_eq!(
+        service.compare_cells(Comparator::Equal, &column, &column, absent, absent),
+        no
+    );
+    assert_eq!(
+        service.compare_cells(Comparator::NotEqual, &column, &column, absent, absent),
+        yes
+    );
+    assert_eq!(
+        service.compare_cells(Comparator::NotEqual, &column, &null, low, absent),
+        no
+    );
 }

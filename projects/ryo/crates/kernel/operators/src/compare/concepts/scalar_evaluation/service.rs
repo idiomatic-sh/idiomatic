@@ -1,5 +1,6 @@
 //! Evaluate worker cells with a borrowed file dictionary and the selected scalar dispatch.
 use super::interface::{RowConstructorServicePort, ScalarEvaluationServicePort};
+use super::schema::EvaluationScope;
 use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
@@ -192,30 +193,24 @@ impl<
         file: CellWord,
         file_domain: FileDomain,
     ) -> FileDecision<'a> {
-        match predicate {
-            Scalar::And(left, right) => match self.file_rejection(left, file, file_domain) {
+        if let Scalar::And(left, right) = predicate {
+            return match self.file_rejection(left, file, file_domain) {
                 FileDecision::Proceed => self.file_rejection(right, file, file_domain),
                 rejected @ FileDecision::Rejected(_) => rejected,
-            },
-            Scalar::Value(..) => FileDecision::Proceed,
-            term if row_column(term, file_domain).is_none() => {
-                let value = self.evaluate_file(term, file);
-                match value {
-                    Ok(value) if PredicateOutcome::from(value) == PredicateOutcome::Fails => {
-                        FileDecision::Rejected(term)
-                    }
-                    _ => FileDecision::Proceed,
-                }
-            }
-            Scalar::Column(..)
-            | Scalar::Compare(..)
-            | Scalar::Or(..)
-            | Scalar::Not(..)
-            | Scalar::Member(..)
-            | Scalar::MemberSet(..)
-            | Scalar::Test(..)
-            | Scalar::RejectedPattern(..)
-            | Scalar::Call(..) => FileDecision::Proceed,
+            };
+        }
+        if matches!(predicate, Scalar::Value(..))
+            || EvaluationScope::from((predicate, file_domain)) == EvaluationScope::Row
+        {
+            return FileDecision::Proceed;
+        }
+        if self
+            .evaluate_file(predicate, file)
+            .is_ok_and(|value| PredicateOutcome::from(value) == PredicateOutcome::Fails)
+        {
+            FileDecision::Rejected(predicate)
+        } else {
+            FileDecision::Proceed
         }
     }
 }
@@ -286,31 +281,19 @@ impl<
         left_value: ScalarCell,
         right_value: ScalarCell,
     ) -> ScalarCell {
-        let result = if matches!(
-            (left_term, right_term),
-            (Scalar::Column(..), Scalar::Column(..))
-        ) && left_value.0 == right_value.0
-            && matches!(op, Comparator::Equal | Comparator::NotEqual)
-        {
-            (left_value.1 == right_value.1 && u64::from(left_value.1) != u64::MAX)
-                == (op == Comparator::Equal)
-        } else if left_value.0 == right_value.0
-            && matches!(op, Comparator::Equal | Comparator::NotEqual)
-            && matches!(
-                left_value.0,
-                CellKind::Symbol
-                    | CellKind::Number
-                    | CellKind::Node
-                    | CellKind::Span
-                    | CellKind::Flag
-            )
-        {
-            if u64::from(left_value.1) == u64::MAX || u64::from(right_value.1) == u64::MAX {
-                false
-            } else {
-                (left_value.1 == right_value.1) == (op == Comparator::Equal)
+        if left_value.0 == right_value.0 && matches!(op, Comparator::Equal | Comparator::NotEqual) {
+            let equal = left_value.1 == right_value.1;
+            let present =
+                u64::from(left_value.1) != u64::MAX && u64::from(right_value.1) != u64::MAX;
+            // Column inequality inverts the complete equality test, including absence.
+            if let (Scalar::Column(..), Scalar::Column(..)) = (left_term, right_term) {
+                return ScalarCell::from((present && equal) == (op == Comparator::Equal));
             }
-        } else {
+            if left_value.0 != CellKind::File {
+                return ScalarCell::from(present && (equal == (op == Comparator::Equal)));
+            }
+        }
+        ScalarCell::from(
             self.order_cells(left_value, right_value)
                 .is_some_and(|order| match op {
                     Comparator::Equal => order.is_eq(),
@@ -319,9 +302,8 @@ impl<
                     Comparator::LessOrEqual => order.is_le(),
                     Comparator::Greater => order.is_gt(),
                     Comparator::GreaterOrEqual => order.is_ge(),
-                })
-        };
-        ScalarCell::from(result)
+                }),
+        )
     }
     fn evaluate_member_set(
         &mut self,
@@ -389,7 +371,7 @@ impl<
                 if let Some(prev) = pages.last_file
                     && prev.file == value.1
                 {
-                    return ScalarCell::from(prev.outcome == PredicateOutcome::Holds);
+                    return ScalarCell::from(prev.outcome);
                 }
                 let was_clean = pages.local.slots.is_empty() && pages.last_file.is_none();
                 let outcome = self.binder.evaluate_bound(test, self.words.path(value.1));
@@ -404,7 +386,7 @@ impl<
                 {
                     pages.evaluations.0 += 1;
                 }
-                return ScalarCell::from(outcome == PredicateOutcome::Holds);
+                return ScalarCell::from(outcome);
             }
         }
         ScalarCell::from(self.matched(value.0, value.1, test))
@@ -449,7 +431,7 @@ impl<
             if let Some(prev) = cached.last_file
                 && prev.file == left.1
             {
-                return Some(ScalarCell::from(prev.outcome == PredicateOutcome::Holds));
+                return Some(ScalarCell::from(prev.outcome));
             }
             let was_clean = cached.last_file.is_none();
             let outcome = self
@@ -462,7 +444,7 @@ impl<
             if scope == DynamicPatternScope::Base && was_clean {
                 answers.dirty_dynamic_base.push(key);
             }
-            return Some(ScalarCell::from(outcome == PredicateOutcome::Holds));
+            return Some(ScalarCell::from(outcome));
         }
         Some(ScalarCell::from(self.matched(
             left.0,
@@ -509,12 +491,9 @@ impl<
             }
             (CellKind::Symbol, CellKind::File | CellKind::Number | CellKind::Flag)
             | (CellKind::File | CellKind::Number | CellKind::Flag, CellKind::Symbol)
-            | (CellKind::File, CellKind::File) => self
-                .spelling(left)
-                .0
-                .into_owned()
-                .as_slice()
-                .cmp(self.spelling(right).0.as_ref()),
+            | (CellKind::File, CellKind::File) => {
+                self.spelling(left).0.cmp(&self.spelling(right).0)
+            }
             _ => left.1.cmp(&right.1),
         })
     }
@@ -529,25 +508,21 @@ fn store_verdict(
     if slab.slots.len() <= page {
         slab.slots.resize(page + 1, PageSlot(0));
     }
-    let slot = slab.slots.get(page).copied().unwrap_or_default().0;
-    if slot == 0 {
-        let mut seen = PageBits::default();
-        if let Some(slot_word) = seen.0.get_mut(word) {
-            slot_word.0 = bit;
-        }
+    let Some(slot) = slab.slots.get_mut(page) else {
+        return;
+    };
+    if slot.0 == 0 {
+        let Ok(encoded) = u32::try_from(slab.tested.len() + 1) else {
+            return;
+        };
         slab.tested.push(TestedPage {
-            seen,
+            seen: PageBits::default(),
             default: answer,
             exceptions: None,
         });
-        if let Ok(encoded) = u32::try_from(slab.tested.len())
-            && let Some(dest) = slab.slots.get_mut(page)
-        {
-            *dest = PageSlot(encoded);
-        }
-        return;
+        *slot = PageSlot(encoded);
     }
-    let slot_idx = usize::try_from(slot).unwrap_or(1).saturating_sub(1);
+    let slot_idx = usize::try_from(slot.0).unwrap_or(1).saturating_sub(1);
     let Some(entry) = slab.tested.get_mut(slot_idx) else {
         return;
     };
@@ -572,27 +547,6 @@ fn store_verdict(
     }
     if let Some(slot_word) = entry.seen.0.get_mut(word) {
         slot_word.0 |= bit;
-    }
-}
-
-/// Return the first column that needs an actual row instead of the open file's path.
-fn row_column(term: &Scalar, file_domain: FileDomain) -> Option<ColumnNumber> {
-    match term {
-        Scalar::Column(_, column, kind) => (file_domain != FileDomain::SingleFileClean
-            || *kind != CellKind::File)
-            .then_some(*column),
-        Scalar::Value(..) => None,
-        Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
-            row_column(left, file_domain).or_else(|| row_column(right, file_domain))
-        }
-        Scalar::Not(inner) | Scalar::Test(_, inner, _) | Scalar::MemberSet(inner, ..) => {
-            row_column(inner, file_domain)
-        }
-        Scalar::Member(inner, items, _) => row_column(inner, file_domain)
-            .or_else(|| items.iter().find_map(|item| row_column(item, file_domain))),
-        Scalar::Call(_, items) | Scalar::RejectedPattern(_, _, items) => {
-            items.iter().find_map(|item| row_column(item, file_domain))
-        }
     }
 }
 
@@ -793,33 +747,23 @@ fn store_dynamic_pattern(
     {
         answers.dynamic_compilations.0 += 1;
     }
-    match scope {
-        DynamicPatternScope::Base => {
-            if answers.dynamic_base.len() >= DYNAMIC_PATTERN_CACHE_CAP {
-                answers.dynamic_base.clear();
-                answers.dirty_dynamic_base.clear();
-            }
-            let _prev = answers.dynamic_base.insert(
-                key,
-                CachedDynamicPattern {
-                    compiled,
-                    last_file: None,
-                },
-            );
-        }
-        DynamicPatternScope::Local => {
-            if answers.dynamic_local.len() >= DYNAMIC_PATTERN_CACHE_CAP {
-                answers.dynamic_local.clear();
-            }
-            let _prev = answers.dynamic_local.insert(
-                key,
-                CachedDynamicPattern {
-                    compiled,
-                    last_file: None,
-                },
-            );
+    let cache = match scope {
+        DynamicPatternScope::Base => &mut answers.dynamic_base,
+        DynamicPatternScope::Local => &mut answers.dynamic_local,
+    };
+    if cache.len() >= DYNAMIC_PATTERN_CACHE_CAP {
+        cache.clear();
+        if scope == DynamicPatternScope::Base {
+            answers.dirty_dynamic_base.clear();
         }
     }
+    let _previous = cache.insert(
+        key,
+        CachedDynamicPattern {
+            compiled,
+            last_file: None,
+        },
+    );
 }
 
 /// Ensure the worker's cached base verdicts belong to `dictionary`'s immutable frozen base.

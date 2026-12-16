@@ -157,9 +157,26 @@ fn check(
     let table = input.reader();
     let sources = [vec![table.column(0.into())]];
     let column = Scalar::Column(0.into(), 0.into(), CellKind::Number);
+    let row_test = Scalar::Compare(
+        Comparator::Less,
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Number)),
+        Box::new(seven),
+    );
+    assert_eq!(
+        service.file_rejection(&row_test, high.1, FileDomain::SingleFileClean),
+        FileDecision::Proceed
+    );
     let mut rows = service.row_evaluator()(&sources, &mut bank);
     assert_eq!(rows(&column, &[1.into()]), Ok(high));
     assert_eq!(rows(&column, &[]), Err(OperatorFault::MissingInput));
+    assert_eq!(
+        rows(&row_test, &[0.into()]),
+        Ok(ScalarCell(CellKind::Flag, 1_u64.into()))
+    );
+    assert_eq!(
+        rows(&row_test, &[1.into()]),
+        Ok(ScalarCell(CellKind::Flag, 0_u64.into()))
+    );
     assert_eq!(rows(&column, &[0.into()]), Ok(low));
 }
 
