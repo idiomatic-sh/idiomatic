@@ -4,6 +4,7 @@ use super::schema::EdgeVisit;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operator_catalog::concepts::columns::service_test::{self as pairs, ScanRecorder};
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::test_tables::{TestTable, TestWriter};
@@ -93,7 +94,7 @@ fn visit_width_preserves_root_and_edge_fields_despite_short_or_long_kind_lists()
         edge: 4.into(),
         sequence: 3.into(),
     };
-    let short = visit.projection(&[CellKind::File, CellKind::Node]);
+    let short = ProjectedRow::from((&visit, [CellKind::File, CellKind::Node].as_slice()));
     assert_eq!(short.kinds.len(), short.values.len());
     assert_eq!(
         short.kinds.collect::<Vec<_>>(),
@@ -110,7 +111,8 @@ fn visit_width_preserves_root_and_edge_fields_despite_short_or_long_kind_lists()
         short.values.map(u64::from).collect::<Vec<_>>(),
         [7, 9, 9, 8, 4, 3]
     );
-    let long = visit.projection(&[CellKind::Node; 7]);
+    let long = ProjectedRow::from((&visit, [CellKind::Node; 7].as_slice()));
+    assert_eq!(long.kinds.len(), long.values.len());
     assert_eq!(long.kinds.collect::<Vec<_>>(), [CellKind::Node; 6]);
     assert_eq!(
         long.values.map(u64::from).collect::<Vec<_>>(),
