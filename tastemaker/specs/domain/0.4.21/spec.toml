@@ -165,13 +165,13 @@ then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "engine/src
 
 [[scenarios]]
 id = "leftover-wiring-guidance"
-scenario = "Marked instructions are rejected in constructors, services and their owner modules."
+scenario = "Each instruction is reported once by the built-in check, including comments with no space or a tab."
 given.files.'engine/src/factory.rs' = '''
-// tastemaker-delete: Forward the caller's dependencies unchanged to the entry factory::new.
+//tastemaker-delete: Forward the caller's dependencies unchanged to the entry factory::new.
 pub fn new(limit: usize) -> impl RowLookupServicePort { crate::row_lookup::factory::new(limit) }
 '''
 given.files.'engine/src/row_lookup.rs' = '''
-// tastemaker-delete: Keep the entry internal. Expose the factory for a separately injected sibling.
+//	tastemaker-delete: Keep the entry internal. Expose the factory for a separately injected sibling.
 pub mod interface; pub(crate) mod factory; mod service;
 '''
 given.files.'engine/src/row_lookup/factory.rs' = '''
@@ -188,13 +188,13 @@ given.files.'engine/src/row_lookup/concepts/tint.rs' = '''
 pub mod interface; pub mod factory; mod service;
 '''
 given.files.'engine/src/row_lookup/concepts/tint/service.rs' = 'pub(super) struct TintService(Shade);'
-then.only = ["idiomatic.arch/unfilled-scaffold"]
+then.only = ["tastemaker#delete", "idiomatic.arch/unfilled-scaffold"]
 then.findings = [
-  { rule = "idiomatic.arch/unfilled-scaffold", path = "engine/src/factory.rs", line = 1 },
-  { rule = "idiomatic.arch/unfilled-scaffold", path = "engine/src/row_lookup.rs", line = 1 },
-  { rule = "idiomatic.arch/unfilled-scaffold", path = "engine/src/row_lookup/factory.rs", line = 1 },
-  { rule = "idiomatic.arch/unfilled-scaffold", path = "engine/src/row_lookup/service.rs", line = 1 },
-  { rule = "idiomatic.arch/unfilled-scaffold", path = "engine/src/row_lookup/concepts/tint.rs", line = 1 },
+  { rule = "tastemaker#delete", path = "engine/src/factory.rs", line = 1 },
+  { rule = "tastemaker#delete", path = "engine/src/row_lookup.rs", line = 1 },
+  { rule = "tastemaker#delete", path = "engine/src/row_lookup/factory.rs", line = 1 },
+  { rule = "tastemaker#delete", path = "engine/src/row_lookup/service.rs", line = 1 },
+  { rule = "tastemaker#delete", path = "engine/src/row_lookup/concepts/tint.rs", line = 1 },
 ]
 
 [[scenarios]]

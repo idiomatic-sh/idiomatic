@@ -55,6 +55,10 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**Published TM 0.1.9 · [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126).** The [publish job](https://github.com/idiomatic-sh/idiomatic/actions/runs/49854462683/job/153660187533) succeeded for all three crates and the [eight binaries](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.9). The parent run remains red because a macOS check was cancelled. The macOS release tests passed. Verified SHA256SUMS and installed the published Linux ARM64 binary. Updated all nine pins. Local validation passed for 328 root, 358 Tastemaker, 358 Asymptote and 402 Ryo asset versions. A fresh domain scaffold yielded exactly 11 built-in deletion errors on both cold and warm checks, then zero after removing the instructions. All 41 independent unfinished-code errors remained. This validates asset behavior. The Ryo workspace still needs migration.
+
+[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) reached 442 focused findings from 464 on the prior assets at [c029ca820](https://github.com/idiomatic-sh/idiomatic/commit/c029ca820), with all 3,820 replay checks passing. Compare future counts using the same assets on both snapshots.
+
 **Comment directives · [TM #1127](https://github.com/idiomatic-sh/idiomatic/pull/1127) and [assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126).** New suppressions use `tastemaker-ignore[package/rule]: reason`. Scaffold instructions use `tastemaker-delete: instruction`. TM 0.1.8 still uses the shared Rust asset for these instructions. The candidate binary checks parsed comments directly. In an isolated rollout with the overlapping rule removed, the generated domain had 11 instruction locations and 41 unfinished slots. Removing those instructions cleared only the 11 locations. All 328 root and 402 Ryo asset versions validated. Keep the repository pin until the published binary and the matching asset changes are available.
 
 **[TM assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · removable scaffold guidance** · 2026-12-16

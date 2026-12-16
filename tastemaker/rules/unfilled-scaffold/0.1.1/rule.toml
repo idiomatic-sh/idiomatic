@@ -1,5 +1,5 @@
-description = "Report unfilled Rust scaffold slots and temporary guidance left in source."
-why = "Scaffold comments beginning with // tastemaker-delete: guide the first edit and must be deleted. A template names the missing input in a literal starting with TM: so Rust rejects the unfinished scaffold and Tastemaker can point to each slot, even inside a macro argument. The check reads the spelling of compile_error! and the literal, without resolving aliases, expanding macros or evaluating cfg. The owning design must separately require the declaration and its contract if the marker is deleted."
+description = "Report unfilled Rust scaffold slots and instructions from legacy scaffolds."
+why = "Tastemaker handles the current deletion directive. This rule keeps older Rust instructions visible during migration. A template names the missing input in a literal starting with TM: so Rust rejects the unfinished scaffold and Tastemaker can point to each slot, even inside a macro argument. The check reads the spelling of compile_error! and the literal, without resolving aliases, expanding macros or evaluating cfg. The owning design must separately require the declaration and its contract if the marker is deleted."
 
 query = '''
 let markers = select id, file, span, text from "syntax-tree" where kind = "string" and matches(text, "^(r#*)?\x22TM:");
@@ -19,7 +19,7 @@ let paths = select p.id as id from owners as o join "syntax-tree" as p on o.id =
 let callees = union(left=names, right=paths);
 let slots = select c.args as id from calls as c join callees as n on c.name = n.id;
 let blanks = select a.file as file, a.span as span, a.text as text from arguments as a join slots as s on a.id = s.id;
-let guidance = select file, span, text from "syntax-tree" where kind = "comment" and matches(text, "^//[ \t]*(tastemaker-delete:|TM: remove before review\.)");
+let guidance = select file, span, text from "syntax-tree" where kind = "comment" and matches(text, "^//[ \t]*TM: remove before review\.");
 let found = union(left=blanks, right=guidance);
 emit found subject file key(span);
 '''
@@ -97,22 +97,6 @@ fn run() {
 then.findings = [
   { path = "src/lib.rs", line = 2 },
   { path = "src/lib.rs", line = 2 },
-]
-
-[[scenarios]]
-id = "temporary-guidance"
-scenario = "Each marked instruction left in completed Rust has its own finding."
-given.files."src/service.rs" = '''
-// tastemaker-delete: Retain the selected reader.
-impl Reader {
-    fn read(&self) {
-        // tastemaker-delete: Pass only runtime data.
-    }
-}
-'''
-then.findings = [
-  { path = "src/service.rs", line = 1 },
-  { path = "src/service.rs", line = 4 },
 ]
 
 [[scenarios]]
