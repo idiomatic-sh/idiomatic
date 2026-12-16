@@ -1,6 +1,6 @@
 //! Merge ordered keys, rejecting duplicates before yielding the first pair.
-use super::constants::MergeOutcome;
 use super::interface::OrderedMatchKeysServicePort;
+use super::schema::MergeOutcome;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, OrderedMatchRows,
 };
@@ -17,6 +17,18 @@ struct MeasuredMatches<'a, I, Rows, Span> {
     rows: Rows,
     /// Taken on first exhaustion or closed on early drop.
     span: Option<Span>,
+}
+
+impl<'a, I: Instruments, Rows, Span> MeasuredMatches<'a, I, Rows, Span> {
+    /// Start forwarding the sequence without consuming or closing its span.
+    pub(super) const fn new(kit: &'a I, point: PointName, rows: Rows, span: Span) -> Self {
+        Self {
+            kit,
+            point,
+            rows,
+            span: Some(span),
+        }
+    }
 }
 
 impl<I: Instruments, Rows: Iterator<Item = OrderedMatchRows>, Span> Iterator
@@ -83,11 +95,6 @@ impl<I: Instruments> OrderedMatchKeysServicePort for OrderedMatchKeysService<I> 
                     right: matched.point.row,
                 })
         });
-        Ok(MeasuredMatches {
-            kit: &self.kit,
-            point,
-            rows: matches,
-            span: Some(span),
-        })
+        Ok(MeasuredMatches::new(&self.kit, point, matches, span))
     }
 }

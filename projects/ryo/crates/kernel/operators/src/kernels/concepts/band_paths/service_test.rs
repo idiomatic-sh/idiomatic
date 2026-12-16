@@ -244,7 +244,7 @@ fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluati
         probe: &ProbeMark::Unmarked,
     };
     let evaluations = Cell::new(0_usize);
-    let published_count = Cell::new(0);
+    let mut discarded = Vec::new();
     let mut attempts = Vec::new();
     let mut published = Vec::new();
     {
@@ -269,19 +269,20 @@ fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluati
                 let rows = pair.map(u32::from);
                 attempts.push(rows);
                 if attempts.len() == 2 {
+                    // Mirror the worker writer, which releases the partial table on error.
+                    discarded = std::mem::take(&mut published);
                     return Err(OperatorFault::NotRun);
                 }
                 published.push(rows);
-                published_count.set(published.len());
                 Ok(())
             },
         );
         assert_eq!(paths.pushed(request), Err(OperatorFault::NotRun));
-        assert_eq!(published_count.get(), 1);
         assert_eq!(evaluations.get(), 1);
         assert_eq!(paths.pushed(request), Ok(BandHandled::Handled));
         assert_eq!(evaluations.get(), 2);
     }
     assert_eq!(attempts, [[0, 1], [1, 0], [0, 1], [1, 0], [2, 1]]);
-    assert_eq!(published, [[0, 1], [0, 1], [1, 0], [2, 1]]);
+    assert_eq!(discarded, [[0, 1]]);
+    assert_eq!(published, [[0, 1], [1, 0], [2, 1]]);
 }

@@ -47,7 +47,19 @@ type Groups<'a, Cursor> = FxHashMap<Key<'a, Cursor>, Vec<OrderedRow>>;
 /// Ordered row with a semantic comparison over the worker’s dictionary.
 type CompositeKey<'a, Cursor> = OrderedKey<SemanticKey<'a, Cursor>>;
 
-impl<'scan, R: TableColumns> OrderedSource<'_, 'scan, R> {
+impl<'a, 'scan, R: TableColumns> OrderedSource<'a, 'scan, R> {
+    /// Keep the columns already opened for projection when reading grouping keys.
+    pub(super) const fn new(
+        rows: &'scan R,
+        input: &'a Input<'a>,
+        opened: &'a mut OpenedColumns<R::Cursor<'scan>>,
+    ) -> Self {
+        Self {
+            rows,
+            input,
+            opened,
+        }
+    }
     /// Validate the order column before reading the first point.
     fn points(self) -> Result<impl Iterator<Item = OrderedRow> + use<'scan, R>, OperatorFault> {
         let position =
@@ -309,6 +321,12 @@ struct PairProjection<'w, W, C> {
     picks: Vec<ProjectedColumn<C>>,
 }
 
+impl<'w, W: RowWriteServicePort, C> PairProjection<'w, W, C> {
+    /// Bind projection order and its writer before the merger yields rows.
+    pub(super) const fn new(writer: &'w mut W, picks: Vec<ProjectedColumn<C>>) -> Self {
+        Self { writer, picks }
+    }
+}
 impl<W: RowWriteServicePort, C: ColumnReadServicePort> Extend<OrderedMatchRows>
     for PairProjection<'_, W, C>
 {
@@ -372,20 +390,9 @@ where
         )?;
 
         let active = self.session.active_pair();
-        let lhs = OrderedSource {
-            rows: active.left,
-            input: left,
-            opened: &mut left_opened,
-        };
-        let rhs = OrderedSource {
-            rows: active.right,
-            input: right,
-            opened: &mut right_opened,
-        };
-        let mut projection = PairProjection {
-            writer: active.writer,
-            picks,
-        };
+        let lhs = OrderedSource::new(active.left, left, &mut left_opened);
+        let rhs = OrderedSource::new(active.right, right, &mut right_opened);
+        let mut projection = PairProjection::new(active.writer, picks);
         match pairing {
             Pairing::Consume(dictionary) => self.owner.operation_observer().measure_result(
                 concat!(module_path!(), stringify!(::consume_inputs)).into(),

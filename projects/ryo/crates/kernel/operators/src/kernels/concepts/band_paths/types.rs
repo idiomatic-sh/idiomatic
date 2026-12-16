@@ -507,7 +507,10 @@ pub(super) struct BandAttempt<'a, R, W> {
     pub(super) write: &'a mut W,
 }
 impl<'a, R, W> From<(&'a R, &'a mut W)> for BandAttempt<'a, R, W> {
-    fn from((read, write): (&'a R, &'a mut W)) -> Self {
-        Self { read, write }
+    fn from(parts: (&'a R, &'a mut W)) -> Self {
+        Self {
+            read: parts.0,
+            write: parts.1,
+        }
     }
 }

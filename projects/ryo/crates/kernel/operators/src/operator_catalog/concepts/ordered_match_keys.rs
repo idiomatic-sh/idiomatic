@@ -1,5 +1,4 @@
 //! Borrowed equality and semantic keys for ordered-match partitions.
-mod constants;
 pub mod factory;
 pub mod interface;
 pub(crate) mod schema;

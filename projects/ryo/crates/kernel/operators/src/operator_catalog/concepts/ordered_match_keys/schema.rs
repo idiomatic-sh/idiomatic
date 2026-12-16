@@ -2,6 +2,7 @@
 use crate::operator_catalog::collections::operators::ordered_match::types::{KeyHash, SignedWord};
 use crate::operator_catalog::concepts::columns::schema::LowOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
+use instrumentation::{self as timing, OutcomeName};
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextCount};
 use ryo_table::{
@@ -218,3 +219,19 @@ impl<Cursor: ColumnRead> PartialEq for SemanticKey<'_, Cursor> {
 }
 
 impl<Cursor: ColumnRead> Eq for SemanticKey<'_, Cursor> {}
+
+/// Only exhaustion or a rejected merge has a terminal outcome.
+pub(super) enum MergeOutcome {
+    /// Duplicate ordering rejected before yielding any pairs.
+    Failed,
+    /// The caller exhausted every projected pair.
+    Succeeded,
+}
+impl From<MergeOutcome> for OutcomeName {
+    fn from(value: MergeOutcome) -> Self {
+        match value {
+            MergeOutcome::Failed => const { timing::outcome_literal(b"Failed") },
+            MergeOutcome::Succeeded => const { timing::outcome_literal(b"Succeeded") },
+        }
+    }
+}
