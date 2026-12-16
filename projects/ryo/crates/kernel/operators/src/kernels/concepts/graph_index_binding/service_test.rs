@@ -30,6 +30,7 @@ use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellKind::{File, Flag, Node, Number, Span, Symbol};
 use ryo_table::table::types::{CellWord, ColumnName, RowCount};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
@@ -87,7 +88,7 @@ impl<'r, T: TableColumnsServicePort> GraphIndexServicePort for SelectedIndex<'_,
             state,
             destination: source.column(2.into()),
             keys: Vec::new().into(),
-            endpoints: [CellKind::Node; 2],
+            endpoints: [Node; 2],
         })
     }
 }
@@ -232,7 +233,7 @@ fn successful_custom_index_ignores_previous_adjacency_and_cached_rows() {
     let driver = drivers.reader();
     let mut store = Store::<false>::default();
     let out = store.write(&shape, 2.into());
-    let terms = [0_u32, 1].map(|col| Scalar::Column(1.into(), col.into(), CellKind::Number));
+    let terms = [0_u32, 1].map(|col| Scalar::Column(1.into(), col.into(), Number));
     let rows = projection::new(
         &Off,
         &driver,
@@ -364,11 +365,11 @@ where
 
 #[test]
 fn emits_partition_values_in_declared_order_before_the_endpoints() {
-    let endpoints = [CellKind::Number; 2];
+    let endpoints = [Number; 2];
     let mut writer = TestWriter::new(&test_dispatch::numeric_shape(4));
     writer.emit_partitioned(
         [31.into(), 17.into()].into_iter(),
-        &[CellKind::Number; 2],
+        &[Number; 2],
         endpoints,
         5.into(),
         11.into(),
@@ -419,7 +420,6 @@ impl RowWriteServicePort for ProjectedEdge {
 
 #[test]
 fn partition_width_controls_kind_fallback_and_truncation() {
-    use CellKind::{File, Flag, Node, Number, Span, Symbol};
     for (supplied, expected) in [
         (&[File][..], [File, Symbol, Node, Symbol]),
         (&[File, Number, Flag][..], [File, Number, Flag, Symbol]),

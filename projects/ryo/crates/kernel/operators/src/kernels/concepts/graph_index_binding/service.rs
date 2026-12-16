@@ -714,7 +714,7 @@ impl<W: RowWriteServicePort> GraphOutputServicePort for W {
         } else {
             // Supplied kinds can extend into the endpoints. Only the origin
             // position uses the first endpoint kind when no kind was supplied.
-            let kind_at = |i: usize| {
+            let kind_at = |i| {
                 kinds.get(i).copied().unwrap_or(if i == width {
                     endpoints[0]
                 } else {

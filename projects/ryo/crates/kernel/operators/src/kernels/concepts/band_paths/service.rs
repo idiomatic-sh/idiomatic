@@ -1214,7 +1214,9 @@ where
             .ctx
             .columns
             .get(usize::from(side_ordinal(partner_side)))?;
-        let offset = usize::try_from(u32::from(partner_col)).ok()?;
+        let Ok(offset) = usize::try_from(u32::from(partner_col)) else {
+            return None;
+        };
         let partner_key = source.get(offset)?;
         (phase == PairPhase::CrossFile
             || matches!(partner_key.direct_slice(), DirectSlice::Contiguous(_)))
