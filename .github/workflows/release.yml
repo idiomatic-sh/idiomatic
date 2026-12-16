@@ -126,10 +126,12 @@ jobs:
         with:
           cache-bin: false
           cache-workspace-crates: true
-          shared-key: ${{ matrix.runner }}-${{ matrix.group }}-${{ inputs.product }}
-          save-if: true
+          # Read the matching main or nightly build. Tag-scoped uploads cannot warm the next release.
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}
+          add-job-id-key: false
+          save-if: false
           workspaces: projects/${{ inputs.product }} -> ../../target
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin
@@ -140,7 +142,11 @@ jobs:
         run: uv run --script tools/install.py --profile full --no-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: asymptote check --format github --root ${{ matrix.root || format('projects/{0}', inputs.product) }} --groups ${{ matrix.group }}
+      - run: asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}
+        env:
+          ROOT: ${{ matrix.root || format('projects/{0}', inputs.product) }}
+          GROUP: ${{ matrix.group }}
+          TOOL: ${{ matrix.tool }}
   build:
     needs: check
     if: ${{ !cancelled() && !failure() && github.event_name == 'workflow_dispatch' }}

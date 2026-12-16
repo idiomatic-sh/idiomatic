@@ -72,7 +72,8 @@ jobs:
         with:
           cache-bin: false
           cache-workspace-crates: true
-          shared-key: nightly-${{ runner.os }}-${{ runner.arch }}-${{ matrix.label }}
+          # The cross-platform test jobs seed release checks. Keep specialized jobs isolated.
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-${{ contains(format(',{0},', matrix.group), ',release-tests,') && matrix.product || format('nightly-{0}', matrix.label) }}
           add-job-id-key: false
           save-if: true
           cache-on-failure: true
