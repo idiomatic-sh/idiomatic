@@ -43,6 +43,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -204,7 +205,7 @@ pub(crate) enum WorkerEntry {
     /// Observe one named service call.
     Point(&'static str),
     /// Count consecutive calls to a named leaf inside the worker.
-    Batch(&'static str, u64),
+    Batch(&'static str, NonZeroU64),
 }
 
 /// Typed selection of one kernel call preserved by the historical worker capture.
@@ -270,7 +271,7 @@ impl<
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, (file, bind)) = kit;
         let expected_calls = match T::ENTRY {
-            WorkerEntry::Batch(_, calls) => calls,
+            WorkerEntry::Batch(_, calls) => calls.get(),
             WorkerEntry::Item | WorkerEntry::Point(_) => 1,
         };
         if capture.operation_count(T::OPERATION)? != expected_calls {
@@ -527,7 +528,7 @@ impl WorkerCase for WorklistFrontierReplay {
     const KIND: OperatorName = OperatorName::Worklist;
     const ENTRY: WorkerEntry = WorkerEntry::Batch(
         "ryo_operators::operator_catalog::concepts::worklist_traversal::service::start",
-        6,
+        NonZeroU64::new(6).expect("the captured worklist has six roots"),
     );
 }
 
