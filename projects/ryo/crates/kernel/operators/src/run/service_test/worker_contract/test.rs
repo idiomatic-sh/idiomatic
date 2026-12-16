@@ -1,6 +1,7 @@
 //! Compare the ordinary worker with an independent, always-proceeding stop policy.
 #![cfg(test)]
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort;
@@ -17,10 +18,9 @@ use crate::{
     operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::AntijoinArguments, operator_catalog::types::AsOfArguments,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
-    operator_catalog::types::OperatorName, operator_catalog::types::UnionArguments,
-    prepare::types::Gate, prepare::types::PlanInput, run::types::FileBuffers,
-    run::types::NodeTable, test_operations, test_worker,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::UnionArguments, prepare::types::Gate, prepare::types::PlanInput,
+    run::types::FileBuffers, run::types::NodeTable, test_operations, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -46,7 +46,7 @@ fn published(table: NodeTable<TestTable>) -> Result<Vec<Vec<u64>>, OperatorFault
 
 #[test]
 fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let mut checked = HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);
@@ -85,7 +85,7 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
 /// Each required input is empty in turn while every other physical input remains populated.
 #[test]
 fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let mut seen = HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);

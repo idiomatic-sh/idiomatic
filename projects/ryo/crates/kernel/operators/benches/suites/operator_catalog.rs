@@ -7,17 +7,18 @@ use instrumentation::Off;
 use ops::compare::types::Comparator::{Equal, Greater};
 use ops::prepare::types::PlanInput::Node;
 use ryo_operators as ops;
+use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::{
     compare::types::Comparator, compare::types::PlanConstant, compare::types::PlanExpression,
     compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
     operands::types::RowCondition, operands::types::SelectedColumns,
-    operator_catalog::collections::operators::interface::OperatorBindings as _,
-    operator_catalog::collections::operators::interface::OperatorSelection as _,
+    operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort,
+    operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort as _,
     operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorItems, operator_catalog::types::ProjectArguments,
-    operator_catalog::types::SelectArguments, operator_catalog::types::UnionArguments,
-    prepare::types::PlanInput, prepare::types::TreeForm, run::types::TextCarriage,
+    operator_catalog::types::ProjectArguments, operator_catalog::types::SelectArguments,
+    operator_catalog::types::UnionArguments, prepare::types::PlanInput, prepare::types::TreeForm,
+    run::types::TextCarriage,
 };
 use ryo_operators::{
     compare::types::PlanNumber,
@@ -38,18 +39,21 @@ use ryo_tree::tree_read::interface::TreeReadServicePort;
 pub(crate) fn catalog_new(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         fixtures::repeat(size, || {
-            ops::operator_catalog::factory::new(OperatorItems, std::hint::black_box(Off))
+            ops::operator_catalog::factory::new(
+                operator_bindings::factory::new(Off),
+                std::hint::black_box(Off),
+            )
         });
     });
 }
 /// Read the catalog’s operator roster.
 pub(crate) fn catalog_operators(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     bencher.bench_local(|| fixtures::repeat(size, || catalog.operators()));
 }
 /// Read the authored spelling of each operator.
 pub(crate) fn catalog_word(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let words = catalog.operators();
     bencher.bench_local(|| {
         for (word, _) in words.iter().copied().cycle().zip(0..size) {
@@ -59,7 +63,7 @@ pub(crate) fn catalog_word(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Look up operators by their authored spellings.
 pub(crate) fn catalog_find(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let words = catalog
         .operators()
         .iter()
@@ -73,7 +77,7 @@ pub(crate) fn catalog_find(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Resolve typed calls to operator names.
 pub(crate) fn catalog_name(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let calls = test_operations::calls();
     bencher.bench_local(|| {
         for (call, _) in calls.iter().cycle().zip(0..size) {
@@ -83,7 +87,7 @@ pub(crate) fn catalog_name(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Read input ordinals in authored order.
 pub(crate) fn catalog_inputs(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let calls = test_operations::calls();
     bencher.bench_local(|| {
         for (call, _) in calls.iter().cycle().zip(0..size) {
@@ -95,7 +99,7 @@ pub(crate) fn catalog_inputs(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Derive output fields for the full typed roster.
 pub(crate) fn catalog_shape(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let schema = test_operations::schema();
     let calls = test_operations::calls();
     let joined = calls
@@ -157,6 +161,41 @@ impl<C: OperatorCatalogServicePort + 'static> ReplayCase<RecordingKit, C> for Ca
     }
     fn run((catalog, call, shapes): &mut Self::Prepared) -> Self::Output<'_> {
         catalog.shape(call, &shapes.iter().collect::<Vec<_>>())
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        fixtures::verify_shape(expected, actual, checks);
+    }
+}
+
+/// Replay schema binding directly, independently of catalog orchestration.
+pub(crate) struct BindingsReplay;
+impl<C: OperatorBindingsServicePort + 'static> ReplayCase<RecordingKit, C> for BindingsReplay {
+    const OPERATION: OperationId = OperationId::new("bindings-project-shape");
+    type Prepared = (C, OperatorCall, Vec<Shape>);
+    type Expected = Oracle;
+    type Output<'a>
+        = Result<Shape, OperatorFault>
+    where
+        Self::Prepared: 'a;
+    fn prepare(
+        capture: &Capture,
+        kit: C,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let data = fixtures::invocation(
+            capture,
+            true,
+            <Self as ReplayCase<RecordingKit, C>>::OPERATION,
+        )?;
+        Ok(Preparation {
+            prepared: (kit, data.call, data.shapes),
+            expected: data.oracle,
+        })
+    }
+    fn run((bindings, call, shapes): &mut Self::Prepared) -> Self::Output<'_> {
+        bindings.shape_of(call, &shapes.iter().collect::<Vec<_>>())
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

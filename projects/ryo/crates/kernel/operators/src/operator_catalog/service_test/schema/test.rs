@@ -1,12 +1,12 @@
 //! Verify the archived authoring catalog and its actual prepared and evaluated column layouts.
 #![cfg(test)]
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::prepare::types::PreparedNode;
 use crate::{
     cases, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
-    operator_catalog::types::OperatorItems, operator_catalog::types::OperatorLookup,
-    operator_catalog::types::OperatorName, prepare::types::PlanInput, run::types::NodeTable,
-    test_operations, test_worker,
+    operator_catalog::types::OperatorLookup, operator_catalog::types::OperatorName,
+    prepare::types::PlanInput, run::types::NodeTable, test_operations, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -57,7 +57,7 @@ const AUTHORING: &[&str] = &[
 
 #[test]
 fn authoring_catalog() {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let observed: Vec<_> = catalog
         .operators()
         .iter()
@@ -83,7 +83,7 @@ fn authoring_catalog() {
 }
 
 fn executable_shapes(size: u32) -> usize {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let shape = test_operations::schema();
     let mut distinct = BTreeSet::new();
     for call in test_operations::calls() {

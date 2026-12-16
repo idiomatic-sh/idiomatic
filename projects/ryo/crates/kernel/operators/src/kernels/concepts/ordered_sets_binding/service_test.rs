@@ -9,8 +9,8 @@ use crate::kernels::types::Evaluation;
 use crate::kernels::types::PreparedStep;
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
-use crate::operator_catalog::types::OperatorItems;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
@@ -541,7 +541,7 @@ fn check_publication<'scope, 'frame>(
 
 /// Bind a real binary operation that returns the same text column as the row recipe.
 fn text_binding(name: OperatorName, output: &Shape) -> PreparedProgram {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let mut call = test_operations::calls()
         .into_iter()
         .find(|call| catalog.name(call) == name)

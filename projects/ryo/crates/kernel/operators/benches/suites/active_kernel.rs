@@ -41,7 +41,6 @@ use op::operator_catalog::collections::operators::union::types::UnionSource;
 use op::operator_catalog::errors::OperatorFault;
 use op::operator_catalog::types::AntijoinArguments;
 use op::operator_catalog::types::AsOfArguments;
-use op::operator_catalog::types::OperatorItems;
 use op::operator_catalog::types::OrderedMatchArguments;
 use op::plan_inputs::interface::PlanInputsServicePort;
 use op::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
@@ -60,6 +59,7 @@ use op::steps::types::PlanNodeId;
 use op::steps::types::{RelationInput, SourceOrdinal};
 use rustc_hash::FxHashSet;
 use ryo_operators as op;
+use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_replay::ComponentKit;
 use ryo_replay::RecordingKit;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -126,7 +126,7 @@ fn kernels(
         ),
     );
     builder::configured_kernels(
-        OperatorItems,
+        operator_bindings::factory::new(services.clone()),
         Trace {
             inner: op::compare::concepts::binding::factory::new(services.clone(), words),
             kit: kit.clone(),

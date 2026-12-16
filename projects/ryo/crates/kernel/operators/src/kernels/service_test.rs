@@ -33,9 +33,9 @@ use crate::kernels::types::SelectionPolicies;
 use crate::kernels::types::{Evaluation, KernelOutcome};
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
-use crate::operator_catalog::types::OperatorItems;
 use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::operator_catalog::types::UnionArguments;
@@ -92,7 +92,10 @@ where
     Words: InternServicePort,
 {
     KernelsService::new(
-        &crate::operator_catalog::factory::new(OperatorItems, kit.clone()),
+        &crate::operator_catalog::factory::new(
+            operator_bindings::factory::new(kit.clone()),
+            kit.clone(),
+        ),
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &kit), kit.clone()),
         crate::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),

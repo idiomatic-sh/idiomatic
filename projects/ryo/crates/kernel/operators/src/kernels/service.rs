@@ -49,18 +49,17 @@ use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServ
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::types::Evaluation;
 use crate::kernels::types::{PreparedStep, SelectionPolicies};
-use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
+use crate::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::OperatorItems;
 use crate::operator_catalog::types::{OperatorCall, OperatorName, SelectedRecipe};
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
-use operators::interface::{OperatorBindings, OperatorSelection};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextBytes;
@@ -77,7 +76,7 @@ pub(super) struct KernelsService<
     Select,
     Uniqueness,
     Policies,
-    Ops = OperatorItems,
+    Ops,
     Fns = FunctionItems,
 > {
     /// Services retained for every kernel invocation.
@@ -107,7 +106,7 @@ where
 {
     /// Retain the selected bindings for preparation and execution in the same worker.
     pub(super) fn new(
-        catalog: &impl OperatorSelection<Items = Ops>,
+        catalog: &impl OperatorSelectionServicePort<Items = Ops>,
         compare: C,
         binder: Binder,
         instruments: I,
@@ -136,7 +135,7 @@ impl<
     C,
     I,
     Binder: BindingServicePort,
-    Ops: OperatorBindings<OperatorCall>,
+    Ops: OperatorBindingsServicePort,
     Fns,
 > OperatorShapeServicePort<OperatorCall>
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
@@ -153,7 +152,7 @@ impl<
     C,
     I,
     Binder: BindingServicePort,
-    Ops: OperatorBindings<OperatorCall>,
+    Ops: OperatorBindingsServicePort,
     Fns,
 > RecipeServicePort<OperatorCall>
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
@@ -220,7 +219,7 @@ impl<
     C: CompareServicePort + EvaluationBindingServicePort + Clone + Send + Sync,
     I: Instruments,
     Binder: BindingServicePort,
-    Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
+    Ops: OperatorBindingsServicePort + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 > KernelsServicePort<Store>
     for KernelsService<

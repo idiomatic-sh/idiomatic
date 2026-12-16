@@ -15,9 +15,8 @@ use ops::kernels::concepts::select_uniqueness::interface::SelectUniquenessServic
 use ops::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use ops::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use ops::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
-use ops::operator_catalog::collections::operators::interface::{
-    OperatorBindings, OperatorSelection,
-};
+use ops::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
+use ops::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
 use ops::operator_catalog::interface::OperatorCatalogServicePort;
 use ops::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use ops::prepare::concepts::{demands, graph_binding, stop_meta, subgraph};
@@ -45,9 +44,9 @@ use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort
 use ryo_operators::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::kernels::types::SelectionPolicies;
+use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::types::OperatorCall;
-use ryo_operators::operator_catalog::types::OperatorItems;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
@@ -99,8 +98,9 @@ use std::sync::Arc;
 /// Bind the built-in vocabulary to the recorder selected by the test or replay.
 pub(crate) fn operator_catalog(
     kit: impl Instruments,
-) -> impl OperatorCatalogServicePort + OperatorSelection<Items = OperatorItems> {
-    ops::operator_catalog::factory::new(OperatorItems, kit)
+) -> impl OperatorCatalogServicePort
++ OperatorSelectionServicePort<Items: OperatorBindingsServicePort + Clone + Send + Sync> {
+    ops::operator_catalog::factory::new(operator_bindings::factory::new(kit.clone()), kit)
 }
 
 /// Use one matcher for ordered groups and paired readers in this worker.
@@ -218,7 +218,7 @@ where
     Words: InternServicePort,
 {
     configured_kernels(
-        OperatorItems,
+        operator_bindings::factory::new(kit.clone()),
         ops::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
         ops::kernels::concepts::select::factory::new(kit.clone()),
@@ -237,7 +237,7 @@ pub(crate) fn configured_kernels<Ops>(
     policies: impl ExecutionPoliciesServicePort,
 ) -> impl KernelsServicePort<Store, Selection = FunctionItems>
 where
-    Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
+    Ops: OperatorBindingsServicePort + Clone + Send + Sync,
 {
     ryo_operators::kernels::factory::new(
         &ops::operator_catalog::factory::new(items, kit.clone()),

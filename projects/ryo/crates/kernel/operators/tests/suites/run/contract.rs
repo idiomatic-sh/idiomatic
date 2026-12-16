@@ -32,6 +32,7 @@ use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
 use ryo_operators::kernels::types::SelectionPolicies;
+use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PreparedNode;
@@ -45,11 +46,10 @@ use ryo_operators::{
     operands::types::SelectSource, operands::types::SelectedColumns, operands::types::StepInputs,
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::EdgeArguments, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorItems, operator_catalog::types::OperatorName,
-    operator_catalog::types::RenderSyntaxArguments, operator_catalog::types::RowsArguments,
-    operator_catalog::types::SelectArguments, prepare::types::LogicalNode,
-    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
-    run::types::NodeTable,
+    operator_catalog::types::OperatorName, operator_catalog::types::RenderSyntaxArguments,
+    operator_catalog::types::RowsArguments, operator_catalog::types::SelectArguments,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, run::types::NodeTable,
 };
 use ryo_replay::{Capture, OperationId, RecordingKit};
 use ryo_symbols::intern::interface::InternServicePort;
@@ -135,7 +135,10 @@ fn observe(kit: &impl Instruments) {
         "the seed reaches both descendants"
     );
     let probed = select(ProbeMark::Probed(1.into()));
-    let catalog = ops::operator_catalog::factory::new(OperatorItems, kit.clone());
+    let catalog = ops::operator_catalog::factory::new(
+        operator_bindings::factory::new(kit.clone()),
+        kit.clone(),
+    );
     assert_eq!(
         catalog.shape(&probed, &[&roots, &edges]).unwrap(),
         operator_catalog::node_columns(&["root", "parent", "child"]),
@@ -449,8 +452,10 @@ fn scalar_writer_must_run_inside_its_select_on_the_same_thread() {
 fn kernel_rejects_a_selected_recipe_for_another_operator() {
     let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
     let prepare = |substitute| {
-        let catalog =
-            ops::operator_catalog::factory::new(ReplacementOperators(Some(substitute)), Off);
+        let catalog = ops::operator_catalog::factory::new(
+            ReplacementOperators(Some(substitute), operator_bindings::factory::new(Off)),
+            Off,
+        );
         let compare =
             ryo_operators::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off);
         let kernel_words = ryo_symbols::factory::new(Off);
@@ -505,7 +510,10 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         }
         .into(),
     );
-    let catalog = ops::operator_catalog::factory::new(ReplacementOperators(None), Off);
+    let catalog = ops::operator_catalog::factory::new(
+        ReplacementOperators(None, operator_bindings::factory::new(Off)),
+        Off,
+    );
     assert_eq!(catalog.inputs(&call), StepInputs(vec![7.into()]));
     assert_eq!(
         catalog.shape(&call, &[]),
@@ -837,7 +845,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
         ryo_operators::compare::factory::new(builder::evaluation(items.clone(), &Off), Off);
     let kernel_words = ryo_symbols::factory::new(Off);
     let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
-        &ops::operator_catalog::factory::new(OperatorItems, Off),
+        &ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
         compare,
         ryo_operators::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,

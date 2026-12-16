@@ -5,13 +5,14 @@ Ryo uses this catalog of relational operators to resolve query names, check outp
 ## Usage example
 
 ```rust
+use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::operands::types::StepInputs;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_operators::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorName, UnionArguments};
 use ryo_operators::steps::types::StepNumber;
-use ryo_operators::operator_catalog::types::OperatorItems;
 
-let catalog = ryo_operators::operator_catalog::factory::new(OperatorItems, instrumentation::Off);
+let bindings = operator_bindings::factory::new(instrumentation::Off);
+let catalog = ryo_operators::operator_catalog::factory::new(bindings, instrumentation::Off);
 assert!(matches!(
     catalog.find("join".into()),
     OperatorLookup::Named(OperatorName::Join)

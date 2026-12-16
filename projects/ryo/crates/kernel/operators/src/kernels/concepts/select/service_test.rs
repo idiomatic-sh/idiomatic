@@ -2,6 +2,7 @@
 use super::interface::SelectServicePort;
 use super::types::{AccessPath, Admission, CandidateSource};
 use crate::compare::types::Comparator;
+use crate::compare::types::FunctionItems;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
@@ -14,6 +15,7 @@ use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Multiplicity};
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::types::SelectArguments;
 use crate::{
     compare::types::ExpressionColumn, compare::types::PlanExpression, compare::types::SourceAlias,
@@ -21,7 +23,6 @@ use crate::{
     operator_catalog::types::OperatorName, prepare::types::PlanInput, prepare::types::TreeForm,
     prepare::types::TreeInput, run::types::NodeTable, test_operations, test_worker,
 };
-use crate::{compare::types::FunctionItems, operator_catalog::types::OperatorItems};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::Relation;
@@ -204,7 +205,7 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     let kernel_words = ryo_symbols::factory::new(Off);
     let candidate_kit = Recorder::default();
     let planner = KernelsService::new(
-        &crate::operator_catalog::factory::new(OperatorItems, Off),
+        &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
         crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,

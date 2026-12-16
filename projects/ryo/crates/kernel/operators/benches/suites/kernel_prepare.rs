@@ -4,6 +4,7 @@ use divan::Bencher;
 use ops::compare::types::{Comparator, Scalar};
 use ops::operator_catalog::collections::operators::select::types::Candidates as CandidatePlan;
 use ops::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
+use ryo_operators::operator_catalog::concepts::operator_bindings;
 use std::hint;
 
 use ryo_operators::operator_catalog::types::ExtendArguments;
@@ -46,8 +47,7 @@ use crate::fixtures::Oracle;
 use instrumentation::{Instruments as _, Off};
 use ops::compare::types::PlanExpression;
 use ops::operands::types::StepInputs;
-use ops::operator_catalog::collections::operators::interface::OperatorBindings;
-use ops::operator_catalog::types::OperatorItems;
+use ops::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
 use ops::operator_catalog::types::{SelectArguments, SelectedRecipe};
 use ops::prepare::concepts::demands::interface::DemandsServicePort;
 use ops::prepare::concepts::graph_binding::interface::GraphBindingServicePort;
@@ -123,7 +123,7 @@ impl<K: KernelPrepareServicePort + 'static> ReplayCase<RecordingKit, K> for Repl
 /// Inner services use `Off` to avoid recording the same dispatch twice.
 #[derive(Clone)]
 struct Stage<T>(T, RecordingKit);
-impl OperatorBindings<OperatorCall> for Stage<OperatorItems> {
+impl<B: OperatorBindingsServicePort> OperatorBindingsServicePort for Stage<B> {
     fn sources(&self, call: &OperatorCall) -> StepInputs {
         self.0.sources(call)
     }
@@ -152,7 +152,7 @@ pub(crate) fn observed_plan(
     let (kit, words) = fixtures::bind_words(kit);
     let dictionary = words.layer(&FrozenDictionary::default());
     let kernels = builder::configured_kernels(
-        Stage(OperatorItems, kit.clone()),
+        Stage(operator_bindings::factory::new(kit.clone()), kit.clone()),
         ops::compare::concepts::binding::factory::new(Off, words.clone()),
         Off,
         ops::kernels::concepts::select::factory::new(Off),

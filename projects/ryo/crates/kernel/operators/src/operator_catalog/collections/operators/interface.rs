@@ -137,29 +137,3 @@ macro_rules! item {
         }
     };
 }
-
-/// Supply the bindings chosen for schema lookup to the kernel using that catalog.
-pub trait OperatorSelection {
-    /// The catalog's configured collection.
-    type Items;
-    /// Borrow the selected operators without performing an observed lookup.
-    fn selected_operators(&self) -> &Self::Items;
-}
-
-/// Closed collection shared by catalog lookup, logical binding and kernel preparation.
-/// Clones supplied to a catalog and kernel must preserve configured behavior. Authored
-/// operator names and observation identities remain those of the query vocabulary.
-pub trait OperatorBindings<Call> {
-    /// Resolve the producers in authored order.
-    fn sources(&self, call: &Call) -> StepInputs;
-    /// Derive the result shape without entering a second observation window.
-    ///
-    /// # Errors
-    /// Rejects incompatible source schemas or operator arguments.
-    fn shape_of(&self, call: &Call, inputs: &[&Shape]) -> Result<Shape, OperatorFault>;
-    /// Bind a non-select operation to the prepared input schema.
-    ///
-    /// # Errors
-    /// Returns the selected operator’s preparation fault.
-    fn bind_item(&self, call: &Call, inputs: &[&Shape]) -> Result<SelectedRecipe, OperatorFault>;
-}

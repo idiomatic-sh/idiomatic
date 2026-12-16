@@ -13,13 +13,11 @@ use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use crate::kernels::concepts::traversal_binding::interface::OrderedLoanServicePort;
 use crate::kernels::concepts::traversal_binding::types::OrderedLoanService;
-use crate::operator_catalog::collections::operators::interface::{
-    OperatorBindings, OperatorSelection,
-};
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
+use crate::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
+use crate::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
-use crate::operator_catalog::types::OperatorCall;
 use instrumentation::Instruments;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
@@ -39,7 +37,7 @@ pub fn new<S, C, I, Binder, Select, Uniqueness, Ops, Fns, Catalog, Policies, Pla
 where
     S: WorkerTablesServicePort,
     Policies: ExecutionPoliciesServicePort,
-    Catalog: OperatorSelection<Items = Ops>,
+    Catalog: OperatorSelectionServicePort<Items = Ops>,
     Planner: SelectExecutionServicePort,
     Select: SelectServicePort,
     Uniqueness: SelectUniquenessServicePort,
@@ -51,7 +49,7 @@ where
         + ScalarBindingsServicePort<Selection = Fns>,
     I: Instruments,
     Binder: BindingServicePort,
-    Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
+    Ops: OperatorBindingsServicePort + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 {
     KernelsService::new(

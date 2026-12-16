@@ -3,6 +3,7 @@ use divan::Divan;
 use instrumentation::{Instruments, Off};
 use ordered_study::Study;
 use ryo_operators::compare::types::FunctionItems;
+use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::run::concepts::{row_groups, writers};
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
@@ -27,7 +28,7 @@ use suites::kernels::{
     IsolatedReplay, OpenCandidates, Pair, Projection, PushedPair, ResolveInput, SelectReplay,
     SelectionPair, SelectionScan, SortedBand,
 };
-use suites::operator_catalog::CatalogReplay;
+use suites::operator_catalog::{BindingsReplay, CatalogReplay};
 use suites::prefix::{HitReplay, PrefixMatchReplay, PrefixReplay, PrefixTarget, StagesReplay};
 use suites::prepare::{
     BandPolicies, BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions,
@@ -166,6 +167,11 @@ fn replay() -> Result<(), ReplayError> {
         ryo_operators::compare::factory::new(builder::evaluation(FunctionItems, &kit), kit)
     })?;
     suite.run_corpus_matrix_with::<CatalogReplay, _>(&run_dir, builder::operator_catalog)?;
+    suite.run_corpus_matrix_with::<BindingsReplay, _>(&run_dir, |kit| {
+        operator_bindings::factory::new(kit.at_point(
+            "ryo_operators::operator_catalog::concepts::operator_bindings::service::shape_of",
+        ))
+    })?;
     suite.run_corpus_matrix_with::<ReplacementReplay, _>(&run_dir, |kit| {
         let router_kit = kit.clone();
         let (kit, words) = fixtures::bind_words(kit);

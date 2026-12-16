@@ -42,6 +42,7 @@ project = "src/file_run/service.rs"
 "item.project" = "src/operator_catalog/collections/operators/project/item.rs"
 "item.union" = "src/operator_catalog/collections/operators/union/item.rs"
 catalog-project-shape = "src/operator_catalog/service.rs"
+bindings-project-shape = "src/operator_catalog/concepts/operator_bindings/service.rs"
 prepare-union = "src/prepare/service.rs"
 stop-policy-project = "src/stops/service.rs"
 stop-bind-project = "src/stops/concepts/decision/service.rs"
@@ -72,6 +73,7 @@ stop-project = "src/stops/concepts/decision/service.rs"
 "item.project" = 1
 "item.union" = 1
 catalog-project-shape = 1
+bindings-project-shape = 1
 prepare-union = 1
 stop-policy-project = 1
 stop-bind-project = 1
@@ -146,6 +148,12 @@ operation = "union"
 point = "operators.kernel.union"
 calls = 1
 counts = { rows_in = 72, rows_out = 72 }
+
+[[points]]
+operation = "bindings-project-shape"
+point = "ryo_operators::operator_catalog::concepts::operator_bindings::service::shape_of"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "catalog-project-shape"
@@ -500,6 +508,7 @@ outcomes = { Ready = 2 }
 "item.project" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "item.union" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "catalog-project-shape" = ["ordered-output-names"]
+"bindings-project-shape" = ["ordered-output-names"]
 "prepare-union" = ["ordered-output-names"]
 "stop-policy-project" = ["selected-policy-admits-original"]
 "stop-bind-project" = ["bound-frame-seeded-empty-stops"]

@@ -11,6 +11,7 @@ use crate::compare::concepts::evaluation_binding::interface::{
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::kernels::types::SelectionPolicies;
+use crate::operator_catalog::concepts::operator_bindings;
 
 use super::constants::{DYNAMIC_PATTERN_CACHE_CAP, SOFT_CAP_DYNAMIC_LOCAL};
 use super::schema::MembershipHit;
@@ -43,7 +44,7 @@ use crate::{
     compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort,
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::types::Function, compare::types::FunctionItems,
-    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorItems,
+    operator_catalog::errors::OperatorFault,
 };
 use PredicateOutcome::{Fails, Holds};
 use instrumentation::Off;
@@ -548,7 +549,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
     let kernel_words = ryo_symbols::factory::new(Off);
     let prepare = crate::builder::planner(
         crate::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
-            &crate::operator_catalog::factory::new(OperatorItems, Off),
+            &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
             counting,
             crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
             Off,

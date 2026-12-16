@@ -8,14 +8,14 @@ use crate::kernels::concepts::seeded_projection::interface::SeededProjectionServ
 use crate::kernels::concepts::select::schema::{SeedCandidate, SeededTarget};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::kernels::types::SelectionPolicies;
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::concepts::select_execution::schema::{SeedJoin, SeedProjection};
 use crate::run::service_test::graphs::test;
 use crate::test_tables::{PORTS, PortCall, Store};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
-    run::types::NodeTable, test_worker,
+    operator_catalog::types::OperatorCall, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
@@ -76,7 +76,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     let shapes = node.source_shapes.iter().collect::<Vec<_>>();
     let kernel_words = ryo_symbols::factory::new(Off);
     let kernels = crate::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
-        &crate::operator_catalog::factory::new(OperatorItems, Off),
+        &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
         crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,

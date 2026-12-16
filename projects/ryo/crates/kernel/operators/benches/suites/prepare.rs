@@ -9,6 +9,7 @@ use ops::snapshot::types::StopDepsSnapshot::{None, One};
 use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernels::types::SelectionPolicies;
+use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::prepare::types::PreparedOverview;
@@ -17,11 +18,11 @@ use ryo_operators::prepare::types::{LogicalCapacity, LogicalProgram, SubjectScop
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
-    operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
-    prepare::interface::PrepareServicePort, prepare::types::Demand, prepare::types::LogicalNode,
-    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::PreparedProgram,
-    prepare::types::StepScope, run::types::NodeTable, snapshot::interface::SnapshotServicePort,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::ProjectArguments, prepare::interface::PrepareServicePort,
+    prepare::types::Demand, prepare::types::LogicalNode, prepare::types::PlanInput,
+    prepare::types::PlanInputList, prepare::types::PreparedProgram, prepare::types::StepScope,
+    run::types::NodeTable, snapshot::interface::SnapshotServicePort,
     snapshot::types::PartitionSubgraphSnapshot, snapshot::types::PreparedSnapshot,
     steps::types::PlanNodeId,
 };
@@ -71,7 +72,7 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
             ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
-                &ops::operator_catalog::factory::new(OperatorItems, Off),
+                &ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
                 hint::black_box(compare.clone()),
                 ryo_operators::compare::concepts::binding::factory::new(Off, dictionaries.clone()),
                 Off,

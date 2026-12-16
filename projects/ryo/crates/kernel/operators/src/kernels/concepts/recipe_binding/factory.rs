@@ -12,8 +12,8 @@ use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServ
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use crate::kernels::service::KernelsService;
 use crate::kernels::types::PreparedStep;
-use crate::operator_catalog::collections::operators::interface::OperatorBindings;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::PreparedProgram;
@@ -46,7 +46,7 @@ impl<
     Uniqueness: SelectUniquenessServicePort,
     C: CompareServicePort + Clone + Send + Sync,
     I: Instruments,
-    Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
+    Ops: OperatorBindingsServicePort + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
     Binder: BindingServicePort,
 > KernelPrepareServicePort for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>

@@ -7,6 +7,10 @@ pub(crate) mod line_fit;
 /// Recorder ownership for measured operations.
 pub mod observation;
 pub(crate) mod occurrence_sink;
+/// Built-in operator behavior and the contract for replacement collections.
+pub mod operator_bindings;
+/// Share a selected collection across catalog and worker calls.
+pub mod operator_selection;
 pub(crate) mod ordered_dfs_execution;
 pub(crate) mod ordered_dfs_kernel;
 pub mod ordered_match_groups;

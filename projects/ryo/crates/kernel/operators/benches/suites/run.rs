@@ -39,9 +39,9 @@ use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
-    operator_catalog::types::OperatorName, prepare::types::PlanInput, prepare::types::TreeForm,
-    prepare::types::TreeInput, run::types::NativeExtent, run::types::NodeTable,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
+    run::types::NativeExtent, run::types::NodeTable,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
@@ -303,7 +303,7 @@ impl<
                 "historical worker answer must contain complete, nonempty rows",
             ));
         }
-        let catalog = op::operator_catalog::factory::new(OperatorItems, Off);
+        let catalog = builder::operator_catalog(Off);
         let call = crate::test_operations::calls()
             .into_iter()
             .find(|call| catalog.name(call) == T::KIND)

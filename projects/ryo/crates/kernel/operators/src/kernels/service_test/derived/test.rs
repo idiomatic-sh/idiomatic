@@ -1,6 +1,7 @@
 //! Derived requests now bind to a typed kernel and borrow the worker's equality postings.
 #![cfg(test)]
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PreparedNode;
@@ -12,11 +13,10 @@ use crate::{
     cases, kernels::types::KernelRun, operator_catalog::errors::NoColumnNamedFault,
     operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
-    operator_catalog::types::OperatorName, operator_catalog::types::OrderArguments,
-    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
-    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
-    run::types::NodeTable, test_dispatch, test_streams, test_worker,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::OrderArguments, prepare::interface::PrepareServicePort as _,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, run::types::NodeTable, test_dispatch, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -66,7 +66,7 @@ fn prepared_and_refused_metadata() {
     )
     .prepare(&program, &[], &mut dictionary)
     .unwrap();
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     cases::check(
         PREPARATION,
         "the_kind_names_the_request_variant",
