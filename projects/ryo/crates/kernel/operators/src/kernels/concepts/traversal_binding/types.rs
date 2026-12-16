@@ -10,8 +10,11 @@ pub(crate) struct OrderedLoanService<'a, C> {
     pub(crate) walk: &'a mut Walk,
 }
 impl<'a, C> From<(C, &'a mut Walk)> for OrderedLoanService<'a, C> {
-    fn from((columns, walk): (C, &'a mut Walk)) -> Self {
-        Self { columns, walk }
+    fn from(parts: (C, &'a mut Walk)) -> Self {
+        Self {
+            columns: parts.0,
+            walk: parts.1,
+        }
     }
 }
 
@@ -26,11 +29,11 @@ pub struct QueueLoan<'a, C, K> {
     pub queue: &'a mut WorkQueue,
 }
 impl<'a, C, K> From<(C, &'a K, &'a mut WorkQueue)> for QueueLoan<'a, C, K> {
-    fn from((columns, lattice, queue): (C, &'a K, &'a mut WorkQueue)) -> Self {
+    fn from(parts: (C, &'a K, &'a mut WorkQueue)) -> Self {
         Self {
-            columns,
-            lattice,
-            queue,
+            columns: parts.0,
+            lattice: parts.1,
+            queue: parts.2,
         }
     }
 }

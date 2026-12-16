@@ -1,5 +1,5 @@
 //! A kernel invocation publishes through the result slot of the same borrowed worker.
-use super::types::{KernelOutcome, KernelRun};
+use super::types::KernelRun;
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::TestFrame;
@@ -47,14 +47,4 @@ fn kernel_run_roundtrip_preserves_driver_and_selected_result() {
     assert_eq!(std::ptr::from_ref(returned).cast::<()>(), original);
     assert!(matches!(outcome.output, NodeTable::Empty));
     assert_eq!(u64::from(outcome.rows_in), 2);
-}
-
-#[test]
-fn an_empty_publication_and_a_missing_result_have_distinct_statuses() {
-    let empty = KernelOutcome::<u8>::from((3_u64.into(), NodeTable::Empty));
-    let missing = KernelOutcome::<u8>::from((4_u64.into(), NodeTable::Absent));
-    assert_eq!(empty.as_ref(), &Ok(()));
-    assert_eq!(missing.as_ref(), &Err(OperatorFault::NotRun));
-    assert_eq!(u64::from(empty.rows_in), 3);
-    assert_eq!(u64::from(missing.rows_in), 4);
 }

@@ -1,5 +1,6 @@
-//! Direct proof of worker graph reuse on disjoint tables.
+//! Kernel publication and worker graph reuse on disjoint tables.
 use super::schema::{Destinations, Endpoints, GraphScratch};
+use super::types::KernelOutcome;
 use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::GraphPublishServicePort as _;
@@ -11,6 +12,8 @@ use crate::kernels::concepts::storage::schema::GraphFault;
 use crate::kernels::schema::Destinations as KernelsDestinations;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::run::types::{NodeTable, TableHandle};
 use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};
 use rustc_hash::FxHasher;
 use ryo_table::table::schema::Shape;
@@ -22,6 +25,40 @@ use std::sync::Arc;
 
 #[cfg(test)]
 mod adjacency;
+
+#[test]
+fn an_empty_publication_and_a_missing_result_have_distinct_statuses() {
+    let empty = KernelOutcome::<u8>::from((3_u64.into(), NodeTable::Empty));
+    let missing = KernelOutcome::<u8>::from((4_u64.into(), NodeTable::Absent));
+    assert_eq!(empty.as_ref(), &Ok(()));
+    assert_eq!(missing.as_ref(), &Err(OperatorFault::NotRun));
+    assert!(matches!(empty.output, NodeTable::Empty));
+    assert!(matches!(missing.output, NodeTable::Absent));
+    assert_eq!(u64::from(empty.rows_in), 3);
+    assert_eq!(u64::from(missing.rows_in), 4);
+}
+
+#[test]
+fn a_materialized_result_transfers_owned_storage_and_retains_accounting() {
+    let table = vec![3_u8, 5];
+    let original = table.as_ptr();
+    let outcome = KernelOutcome::from((7_u64.into(), NodeTable::Materialized(table)));
+    assert_eq!(outcome.as_ref(), &Ok(()));
+    assert_eq!(u64::from(outcome.rows_in), 7);
+    let NodeTable::Materialized(TableHandle::Owned(rows)) = outcome.output else {
+        panic!("a replacement kernel must transfer its table to the worker");
+    };
+    assert_eq!(rows, [3, 5]);
+    assert_eq!(rows.as_ptr(), original);
+}
+
+#[test]
+fn a_refusal_preserves_the_fault_without_publishing_or_counting_rows() {
+    let outcome = KernelOutcome::<u8>::from(OperatorFault::Interrupted);
+    assert_eq!(outcome.as_ref(), &Err(OperatorFault::Interrupted));
+    assert_eq!(u64::from(outcome.rows_in), 0);
+    assert!(matches!(outcome.output, NodeTable::Absent));
+}
 
 #[test]
 fn repeated_worker_discards_prior_memberships() {

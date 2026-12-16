@@ -1,25 +1,57 @@
-//! Data contracts for file-local graph storage reused by closure, follow, and cycles.
+//! Kernel publication, execution state and reusable file-local graph storage.
 use crate::compare::types::AnswerBank;
 use crate::kernels::concepts::execute::schema::KernelProgress;
 use crate::kernels::concepts::partitions::schema::Partitions;
 use crate::kernels::concepts::storage::schema::{Components, NodeSlot, PartitionedVertex, Vertex};
-use crate::kernels::types::Evaluation;
+use crate::kernels::types::{Evaluation, KernelOutcome};
 use crate::operands::types::NullKeyPolicy;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::row_groups::schema::DistinctRows;
+use crate::run::types::{NodeTable, TableHandle};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use instrumentation::CountAmount;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, ColumnName, RowCount, RowNumber};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::ops::Range;
+
 impl<D, S: Tables, P, R> Debug for Evaluation<'_, D, S, P, R> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(Evaluation))
             .field(stringify!(node), &self.node)
             .finish_non_exhaustive()
+    }
+}
+
+/// Transfer a replacement kernel's table to the driver. An absent result cannot be published.
+impl<T> From<(CountAmount, NodeTable<T>)> for KernelOutcome<T> {
+    fn from((rows_in, result): (CountAmount, NodeTable<T>)) -> Self {
+        let (answer, output) = match result {
+            NodeTable::Absent => (Err(OperatorFault::NotRun), NodeTable::Absent),
+            NodeTable::Empty => (Ok(()), NodeTable::Empty),
+            NodeTable::Materialized(table) => {
+                (Ok(()), NodeTable::Materialized(TableHandle::Owned(table)))
+            }
+        };
+        Self {
+            answer,
+            rows_in,
+            output,
+        }
+    }
+}
+
+impl<T> From<OperatorFault> for KernelOutcome<T> {
+    fn from(fault: OperatorFault) -> Self {
+        Self {
+            answer: Err(fault),
+            rows_in: 0_u64.into(),
+            output: NodeTable::Absent,
+        }
     }
 }
 
