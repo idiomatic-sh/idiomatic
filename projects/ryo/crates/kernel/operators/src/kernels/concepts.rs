@@ -81,6 +81,7 @@ pub(crate) mod span_bounds_kernel;
 pub(crate) mod storage;
 pub(crate) mod subtree_class_kernel;
 pub(crate) mod traversal;
+pub(crate) mod traversal_binding;
 pub(crate) mod unary;
 /// Configure the implementation of single-source operations.
 pub mod unary_binding;

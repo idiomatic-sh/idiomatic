@@ -4,14 +4,14 @@ use crate::cases;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::partitions::schema::PartitionProbe;
 use crate::kernels::concepts::storage::schema::{GraphFault, PartitionedVertex, Vertex};
-use crate::kernels::concepts::traversal::service::{self as traversal, SeededWalk};
+use crate::kernels::concepts::traversal::service::SeededWalk;
 
-use crate::kernels::schema::{Destinations, Endpoints, GraphScratch, Search};
+use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::test_tables::TestTable;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowNumber;
-use ryo_table::table::types::{CellKind, CellWord, ColumnName, RowHit, ShapeColumn};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
 
 const ORIGINAL: &str = "crates/ryo/crates/derived/src/domain/closure_adjacency/service_test.rs";
 
@@ -315,51 +315,5 @@ fn domain_physical_plan_types_walk_scratch_value_test_succeeds() {
         "a_new_walk_scratch_holds_nothing",
         &true,
         &empty,
-    );
-}
-
-/// Charge exactly the original 1,000 three-entity resets after retaining room for 100,000.
-#[test]
-fn domain_physical_plan_types_visited_set_value_test_succeeds() {
-    const ORIGINAL_SET: &str =
-        "crates/ryo/crates/operators/src/domain/physical_plan/types/visited_set/value_test.rs";
-    let mut search = Search::default();
-    let word = |n: u64| Vertex(n.into());
-    let _first = traversal::meet(&mut search, word(7));
-    cases::check(
-        ORIGINAL_SET,
-        "an_entity_met_again_in_one_walk_is_in_the_set",
-        &RowHit::Hit,
-        &traversal::meet(&mut search, word(7)),
-    );
-    let _small = traversal::reset_search(&mut search);
-    for n in 0..100_000 {
-        let _new_vertex = traversal::meet(&mut search, word(n));
-    }
-    let capacity = search.visited.capacity();
-    let _huge = traversal::reset_search(&mut search);
-    cases::check(
-        ORIGINAL_SET,
-        "an_entity_met_before_a_reset_is_out_after_it",
-        &RowHit::Miss,
-        &traversal::meet(&mut search, word(0)),
-    );
-    let _single = traversal::reset_search(&mut search);
-    let mut processed = 0;
-    for walk in 0..1_000 {
-        for n in walk * 3..(walk + 1) * 3 {
-            assert_eq!(
-                traversal::meet(&mut search, word(n)),
-                RowHit::Miss,
-                "old memberships must be gone"
-            );
-        }
-        processed += usize::from(traversal::reset_search(&mut search));
-    }
-    cases::check(
-        ORIGINAL_SET,
-        "small_walks_after_a_huge_walk_reset_at_the_cost_of_what_they_met",
-        &(3_000, capacity),
-        &(processed, search.visited.capacity()),
     );
 }

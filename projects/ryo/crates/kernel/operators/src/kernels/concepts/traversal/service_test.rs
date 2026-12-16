@@ -1,10 +1,13 @@
 //! Verify graph traversal kernels execute on worker buffers.
 use super::interface::TraversalServicePort;
+use super::service as traversal;
+use crate::cases;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::storage::schema::{Components, DirectedEdge, Vertex};
 use crate::kernels::schema::Endpoints;
+use crate::kernels::schema::Search;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
@@ -17,6 +20,7 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_table::table::types::RowHit;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::cell::OnceCell;
 use std::ops::Index;
@@ -94,12 +98,25 @@ fn borrowed_edges_preserve_direction_and_publish_only_cyclic_vertices() {
     assert_eq!(reused.finish().rows_as_words(), Vec::<Vec<u64>>::new());
 }
 
-fn check(
-    service: impl TraversalServicePort,
-    node: &BoundNode,
-    expected: &Result<(), OperatorFault>,
-) {
-    assert_eq!(&service.traverse(node), expected);
+/// What the caller supplied for this one-shot traversal.
+#[derive(Clone, Copy)]
+enum Binding {
+    /// All physical readers are available.
+    Complete,
+    /// A required physical reader is absent.
+    MissingReader,
+    /// The node belongs to another operation.
+    Unrelated,
+}
+
+fn check(service: impl TraversalServicePort, node: &BoundNode, binding: Binding) {
+    match binding {
+        Binding::Complete => assert_eq!(service.traverse(node), Ok(())),
+        Binding::MissingReader => {
+            assert_eq!(service.traverse(node), Err(OperatorFault::MissingInput));
+        }
+        Binding::Unrelated => assert_eq!(service.traverse(node), Err(OperatorFault::WrongBinding)),
+    }
 }
 
 #[test]
@@ -148,17 +165,17 @@ fn publishes_from_the_bound_physical_readers() {
             check(
                 super::factory::new(&mut kernels.execution(&mut frame), None, [None, None, None]),
                 node,
-                &Err(OperatorFault::MissingInput),
+                Binding::MissingReader,
             );
             assert!(matches!(frame.output, NodeTable::Absent));
         }
         check(
             super::factory::new(&mut kernels.execution(&mut frame), Some(&primary), extras),
             node,
-            &if kind == OperatorName::AsOf {
-                Err(OperatorFault::WrongBinding)
+            if kind == OperatorName::AsOf {
+                Binding::Unrelated
             } else {
-                Ok(())
+                Binding::Complete
             },
         );
         if kind == OperatorName::AsOf {
@@ -175,4 +192,50 @@ fn publishes_from_the_bound_physical_readers() {
             .collect::<Vec<_>>();
         assert_eq!(actual, expected, "{kind:?}");
     }
+}
+
+/// Charge exactly the original 1,000 three-entity resets after retaining room for 100,000.
+#[test]
+fn domain_physical_plan_types_visited_set_value_test_succeeds() {
+    const ORIGINAL_SET: &str =
+        "crates/ryo/crates/operators/src/domain/physical_plan/types/visited_set/value_test.rs";
+    let mut search = Search::default();
+    let word = |n: u64| Vertex(n.into());
+    let _first = traversal::meet(&mut search, word(7));
+    cases::check(
+        ORIGINAL_SET,
+        "an_entity_met_again_in_one_walk_is_in_the_set",
+        &RowHit::Hit,
+        &traversal::meet(&mut search, word(7)),
+    );
+    let _small = traversal::reset_search(&mut search);
+    for n in 0..100_000 {
+        let _new_vertex = traversal::meet(&mut search, word(n));
+    }
+    let capacity = search.visited.capacity();
+    let _huge = traversal::reset_search(&mut search);
+    cases::check(
+        ORIGINAL_SET,
+        "an_entity_met_before_a_reset_is_out_after_it",
+        &RowHit::Miss,
+        &traversal::meet(&mut search, word(0)),
+    );
+    let _single = traversal::reset_search(&mut search);
+    let mut processed = 0;
+    for walk in 0..1_000 {
+        for n in walk * 3..(walk + 1) * 3 {
+            assert_eq!(
+                traversal::meet(&mut search, word(n)),
+                RowHit::Miss,
+                "old memberships must be gone"
+            );
+        }
+        processed += usize::from(traversal::reset_search(&mut search));
+    }
+    cases::check(
+        ORIGINAL_SET,
+        "small_walks_after_a_huge_walk_reset_at_the_cost_of_what_they_met",
+        &(3_000, capacity),
+        &(processed, search.visited.capacity()),
+    );
 }

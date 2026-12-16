@@ -4,7 +4,6 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::partitions::schema::{PartitionProbe, PartitionRow};
 use crate::kernels::concepts::storage::schema::{
@@ -12,10 +11,10 @@ use crate::kernels::concepts::storage::schema::{
     VisitMark,
 };
 use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort as _;
+use crate::kernels::concepts::traversal_binding::interface::TraversalBindingServicePort;
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -62,7 +61,7 @@ pub(super) struct TraversalService<'a, 'p, 'r, 'frame, I, T, D, S: Tables + 'p +
 impl<'a, 'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'p + 'r, P, R>
     TraversalService<'a, 'p, 'r, 'frame, I, T, D, S, P, R>
 where
-    T: PairedBindingServicePort,
+    T: TraversalBindingServicePort,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
@@ -86,7 +85,7 @@ where
 impl<'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'frame + 'p + 'r, P, R> TraversalServicePort
     for TraversalService<'_, 'p, 'r, 'frame, I, T, D, S, P, R>
 where
-    T: PairedBindingServicePort,
+    T: TraversalBindingServicePort,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
@@ -105,7 +104,7 @@ where
 impl<'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'frame + 'p + 'r, P, R>
     TraversalService<'_, 'p, 'r, 'frame, I, T, D, S, P, R>
 where
-    T: PairedBindingServicePort,
+    T: TraversalBindingServicePort,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
@@ -168,15 +167,18 @@ where
                         run.node,
                         roots.rows(),
                     )?;
-                    crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(
-                        T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out)),
-                        &mut run.buffers.scratch.ordered_walk,
-                    )
-                    .run_ordered_dfs(
-                        arguments,
-                        shapes.first().ok_or(OperatorFault::MissingInput)?,
-                        shapes.get(1).ok_or(OperatorFault::MissingInput)?,
-                    )?;
+                    worker
+                        .ordered(
+                            roots,
+                            edges,
+                            &mut out,
+                            &mut run.buffers.scratch.ordered_walk,
+                        )
+                        .run_ordered_dfs(
+                            arguments,
+                            shapes.first().ok_or(OperatorFault::MissingInput)?,
+                            shapes.get(1).ok_or(OperatorFault::MissingInput)?,
+                        )?;
                     out.finish()
                 };
                 run.output = run.buffers.store.publish_output(Some(result));
@@ -207,24 +209,10 @@ where
                 run.buffers
                     .store
                     .writer(&mut run.buffers.scratch, run.node, roots.rows())?;
-            let columns = T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
             let queue = &mut run.buffers.scratch.worklist;
-            let order = crate::operator_catalog::concepts::worklist_lattice::factory::new(
-                columns.recorder(),
-                lattice,
-                &mut queue.lattice,
-            );
-            let frontier = crate::operator_catalog::concepts::worklist_traversal::factory::new(
-                columns.recorder(),
-                &mut queue.traversal,
-            );
-            crate::kernels::concepts::worklist_kernel::factory::new(
-                crate::operator_catalog::concepts::worklist_columns::factory::new(columns),
-                order,
-                frontier,
-                &mut queue.walk,
-            )
-            .run_worklist(arguments, shapes, positions)?;
+            worker
+                .work_queue(roots, edges, &mut out, lattice, queue)
+                .run_worklist(arguments, shapes, positions)?;
             out.finish()
         };
         run.output = run.buffers.store.publish_output(Some(result));
@@ -315,7 +303,7 @@ fn mark_components(graph: &mut Components) -> Result<(), GraphFault> {
 }
 
 /// Mark an endpoint once per walk and retain its identity for a proportional reset.
-pub(crate) fn meet(search: &mut Search, vertex: Vertex) -> RowHit {
+pub(super) fn meet(search: &mut Search, vertex: Vertex) -> RowHit {
     if search.visited.insert(vertex) {
         search.touched.push(vertex);
         RowHit::Miss
@@ -326,7 +314,7 @@ pub(crate) fn meet(search: &mut Search, vertex: Vertex) -> RowHit {
 
 /// Reset dense sets in bulk and sparse sets by their actual touched slots.
 /// The return value counts the slots processed by the selected branch.
-pub(crate) fn reset_search(search: &mut Search) -> Count {
+pub(super) fn reset_search(search: &mut Search) -> Count {
     let touched = search.touched.len();
     let capacity = search.visited.capacity();
     let work = if touched.saturating_mul(8) >= capacity {
