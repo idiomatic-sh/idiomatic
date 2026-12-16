@@ -60,10 +60,10 @@ impl<
     }
     type Unary = Unary;
     fn single_source(&self) -> &Unary {
-        self.instruments
-            .measure_leaf(concat!(module_path!(), stringify!(::single_source)).into(), || {
-                &self.single_source
-            })
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::single_source)).into(),
+            || &self.single_source,
+        )
     }
     type Paired = Paired;
     fn paired_columns(&self) -> &Paired {
