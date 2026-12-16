@@ -10,7 +10,7 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::StopDeps;
 use crate::prepare::types::{PlanInput, PreparedProgram};
-use crate::prepare::types_test::edit_graph;
+use crate::prepare::types_test as prepared;
 use crate::run::interface::RunServicePort;
 use crate::run::service_test::Calls;
 use crate::run::types::FileBuffers;
@@ -116,7 +116,7 @@ fn check_unknown(upstream: bool) {
     let mut work = crate::test_operations::workload(OperatorName::Base, 1, Off).unwrap();
     let missing = PlanNodeId::from(u32::MAX);
     let node = if upstream {
-        edit_graph(&mut work.plan).nodes[NodeAddress::from(work.node).0].stop_deps =
+        prepared::edit_graph(&mut work.plan).nodes[NodeAddress::from(work.node).0].stop_deps =
             StopDeps::One(missing);
         work.node
     } else {

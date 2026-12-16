@@ -11,7 +11,7 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PreparedProgram;
-use crate::prepare::types_test::edit_graph;
+use crate::prepare::types_test as prepared;
 use crate::run::interface::RunServicePort;
 use crate::run::service_test::Calls;
 use crate::run::types::FileBuffers;
@@ -198,7 +198,7 @@ pub(crate) fn matcher() -> Result<
         let _root = writer.finished();
     }
 
-    let prefix = &mut edit_graph(&mut work.plan).prefix;
+    let prefix = &mut prepared::edit_graph(&mut work.plan).prefix;
     prefix.node_to_matcher = Box::from([Some(PrefixMatcherId(0)), None]);
     prefix.node_to_binding = Box::from([
         Some(PrefixNodeBinding {

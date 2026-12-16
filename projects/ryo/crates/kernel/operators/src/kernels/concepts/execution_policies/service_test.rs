@@ -25,7 +25,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
-use crate::prepare::types_test::edit_graph;
+use crate::prepare::types_test as prepared;
 use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -818,7 +818,7 @@ where
     assert_eq!(service.native().observer(), &Calls(probe, 0));
     assert_eq!(service.writers().observer(), &Calls(finish, 0));
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
-    edit_graph(&mut work.plan).nodes[NodeAddress::from(work.node).0].producers[0] =
+    prepared::edit_graph(&mut work.plan).nodes[NodeAddress::from(work.node).0].producers[0] =
         Producer::Supplied(0.into());
     let TestFrame { driver, buffers } = work.worker.split_frame();
     let mut run = Evaluation {

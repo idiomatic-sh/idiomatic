@@ -10,7 +10,7 @@ use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::prepare::types::{BoundNode, StepScope};
-use crate::prepare::types_test::edit_graph;
+use crate::prepare::types_test as prepared;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::TestFrame;
@@ -208,7 +208,7 @@ fn standard_execution_checks_requests_and_publishes_projection() {
 
 fn fixture(name: OperatorName) -> BoundNode {
     let mut work = test_operations::workload(name, 3, Off).unwrap();
-    edit_graph(&mut work.plan)
+    prepared::edit_graph(&mut work.plan)
         .nodes
         .remove(NodeAddress::from(work.node).0)
 }

@@ -5,7 +5,7 @@ use crate::prepare::constants::{STOP_FLAG_BASE_FACT, STOP_FLAG_FILE, STOP_FLAG_K
 use crate::prepare::schema::StopMask;
 use crate::prepare::types::{PlanInput, StopDeps};
 use crate::prepare::types::{PreparedProgram, StopFlags};
-use crate::prepare::types_test::edit_graph;
+use crate::prepare::types_test as prepared;
 use crate::run::service_test::Calls;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -70,8 +70,8 @@ fn check(service: &impl StopMetaServicePort) {
     .unwrap()
     .plan;
     assert_eq!(graph.as_ref().nodes[0].stop_flags, STOP_FLAG_BASE_FACT);
-    edit_graph(&mut graph).nodes[0].stop_flags = STOP_FLAG_FILE;
-    edit_graph(&mut graph).nodes[0].stop_deps = StopDeps::One(1.into());
+    prepared::edit_graph(&mut graph).nodes[0].stop_flags = STOP_FLAG_FILE;
+    prepared::edit_graph(&mut graph).nodes[0].stop_deps = StopDeps::One(1.into());
     let expected = BaseMetadata(STOP_FLAG_BASE_FACT);
     assert_ne!(graph, expected);
     service.populate_stop_metadata(&mut graph);

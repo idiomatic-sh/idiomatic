@@ -15,7 +15,7 @@ use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, StepScope, TreeForm, TreeInput,
 };
-use crate::prepare::types_test::edit_graph;
+use crate::prepare::types_test as prepared;
 use crate::run::interface::RunServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::test_tables::{Store, TestTable};
@@ -88,7 +88,7 @@ fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_w
         Scalar::Column(0.into(), ColumnNumber::from(1_u32), CellKind::Node),
         Scalar::Column(1.into(), ColumnNumber::from(1_u32), CellKind::Symbol),
     ];
-    if let Some(bound) = edit_graph(&mut work.plan).nodes.get_mut(0) {
+    if let Some(bound) = prepared::edit_graph(&mut work.plan).nodes.get_mut(0) {
         bound.profile.multiplicity_blind = MultiplicityBlindness::Blind;
         bound.producers = vec![
             crate::prepare::types::Producer::Node(0.into()),

@@ -14,7 +14,7 @@ use crate::prepare::concepts::prefix::types::{
     PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::prepare::types::PreparedProgram;
-use crate::prepare::types_test::edit_graph;
+use crate::prepare::types_test as prepared;
 use crate::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
     prefix_union, row_groups,
@@ -149,7 +149,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         ..Default::default()
     });
     assert!(matches!(attempt(&mut work), Ok(None)));
-    let prefix = &mut edit_graph(&mut work.plan).prefix;
+    let prefix = &mut prepared::edit_graph(&mut work.plan).prefix;
     prefix.node_to_binding = Box::from([Some(PrefixNodeBinding {
         matcher: PrefixMatcherId(0),
         output: Box::from([PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)]),
@@ -157,7 +157,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         mode: PrefixMaterializeMode::Direct,
     })]);
     assert!(matches!(attempt(&mut work), Ok(None)));
-    edit_graph(&mut work.plan).prefix.matchers = Box::from([PrefixMatcher {
+    prepared::edit_graph(&mut work.plan).prefix.matchers = Box::from([PrefixMatcher {
         relation: 0.into(),
         edges_relation: None,
         plan: MatcherPlan::SingleNode {
@@ -222,7 +222,7 @@ fn check(service: &(impl PrefixServicePort + ObservationServicePort<Kit = Record
     assert_eq!(service.operation_observer(), &Calls(activate, 0));
     let empty = PreparedProgram::default();
     let mut active = PreparedProgram::default();
-    edit_graph(&mut active).prefix.matchers = Box::from([PrefixMatcher {
+    prepared::edit_graph(&mut active).prefix.matchers = Box::from([PrefixMatcher {
         relation: 0.into(),
         edges_relation: None,
         plan: MatcherPlan::SingleNode {
@@ -233,7 +233,7 @@ fn check(service: &(impl PrefixServicePort + ObservationServicePort<Kit = Record
             needs_span: Presence::Absent,
         },
     }]);
-    edit_graph(&mut active).prefix.node_to_matcher =
+    prepared::edit_graph(&mut active).prefix.node_to_matcher =
         Box::from([Some(PrefixMatcherId(0)), None, Some(PrefixMatcherId(0))]);
     assert_eq!(service.has_matchers(&empty), Presence::Absent);
     assert_eq!(service.has_matchers(&active), Presence::Present);

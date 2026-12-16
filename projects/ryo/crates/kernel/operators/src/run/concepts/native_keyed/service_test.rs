@@ -3,7 +3,7 @@ use super::interface::NativeKeyedServicePort;
 use super::schema::BucketedScan;
 use crate::compare::types::Scalar;
 use crate::kernels::types::Evaluation;
-use crate::prepare::types_test::edit_graph;
+use crate::prepare::types_test as prepared;
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::service_test::Recording;
@@ -159,7 +159,9 @@ where
     );
     assert_eq!(u64::from(run.rows_in), 1);
     let mut damaged = bucket_worker().plan;
-    edit_graph(&mut damaged).nodes[0].source_shapes.clear();
+    prepared::edit_graph(&mut damaged).nodes[0]
+        .source_shapes
+        .clear();
     run.program = &damaged;
     assert_eq!(
         N::Probe::from((native_keyed, &mut run))

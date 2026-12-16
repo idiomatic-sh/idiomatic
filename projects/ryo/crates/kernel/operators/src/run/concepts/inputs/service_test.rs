@@ -6,7 +6,7 @@ use crate::kernels::types::Evaluation;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::Demand;
 use crate::prepare::types::Producer;
-use crate::prepare::types_test::edit_graph;
+use crate::prepare::types_test as prepared;
 use crate::relation_fill::interface::RelationFillServicePort as _;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
 use crate::run::concepts::inputs::schema::RelationSource;
@@ -90,7 +90,7 @@ where
 {
     assert_eq!(service.observer(), &Recording(Snapshot::default()));
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
-    edit_graph(&mut work.plan)
+    prepared::edit_graph(&mut work.plan)
         .nodes
         .last_mut()
         .unwrap()

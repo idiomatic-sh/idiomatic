@@ -5,7 +5,7 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::types::{EmissionMode, PlanInput, PreparedProgram, StepScope};
-use crate::prepare::types_test::edit_graph;
+use crate::prepare::types_test as prepared;
 use crate::run::service_test::Calls;
 use crate::run::types::{FileBuffers, NodeTable};
 use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
@@ -41,7 +41,7 @@ fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault
         vec![table],
         Off,
     )?;
-    edit_graph(&mut work.plan).emission = EmissionMode::Declared;
+    prepared::edit_graph(&mut work.plan).emission = EmissionMode::Declared;
     work.input.fail_next_fill = true;
     let kit = Recorder::default();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
