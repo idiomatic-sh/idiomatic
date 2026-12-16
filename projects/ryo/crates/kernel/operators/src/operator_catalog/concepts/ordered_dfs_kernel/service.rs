@@ -6,7 +6,6 @@ use crate::kernels::concepts::partitions::schema::{PartitionPrefix, PartitionRow
 use crate::operator_catalog::collections::operators::ordered_dfs::types::{
     EdgeRange, EdgeRun, VertexHash, Walk,
 };
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
@@ -264,21 +263,19 @@ where
                     edge_shape,
                 )?;
                 let mut root_opened = OpenedColumns::default();
-                let bound_roots =
-                    column_access::new(roots).bind_columns(&mut root_opened, &walk.root_columns);
+                let bound_roots = roots.bind_columns(&mut root_opened, &walk.root_columns);
                 let Some((root, root_partitions)) = bound_roots.as_ref().split_last() else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
                 let edge_outputs = edge_fields(arguments, edge_shape)?;
                 let mut edge_opened = OpenedColumns::default();
-                let [source, destination, edge] = edge_outputs
-                    .map(|number| column_access::new(edges).open_column(&mut edge_opened, number));
-                let order = column_access::new(edges).open_column(
+                let [source, destination, edge] =
+                    edge_outputs.map(|number| edges.open_column(&mut edge_opened, number));
+                let order = edges.open_column(
                     &mut edge_opened,
                     ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.order))?,
                 );
-                let bound_edges =
-                    column_access::new(edges).bind_columns(&mut edge_opened, &walk.edge_columns);
+                let bound_edges = edges.bind_columns(&mut edge_opened, &walk.edge_columns);
                 let partitions = bound_edges.as_ref();
                 walk.output_kinds.clear();
                 walk.output_kinds.extend(

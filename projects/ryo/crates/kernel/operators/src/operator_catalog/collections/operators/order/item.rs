@@ -6,7 +6,6 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as
 use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::{OrderKind, SortDirection, StepInputs};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices, ExtendedFields,
@@ -177,7 +176,7 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let projection = DeclaredFieldIndices(shape, &arguments.keys);
-                let keys = column_access::new(source).cursors(&Vec::try_from(projection)?);
+                let keys = source.cursors(&Vec::try_from(projection)?);
                 let position_field = DeclaredFieldIndex(shape, &arguments.position);
                 let position = source.column(ColumnNumber::try_from(position_field)?);
                 let mut comparisons = Vec::with_capacity(arguments.by.len());
@@ -258,8 +257,8 @@ where
                         );
                     }
                 }
-                let access = column_access::new(source);
-                RowWriteServicePort::append(io.writer, access.batches(), source.rows());
+
+                RowWriteServicePort::append(io.writer, source.batches(), source.rows());
                 let ranks = rankings.iter().map(|row| row.rank.get()).collect();
                 io.writer.column(ranks);
                 let steps = rankings.into_iter().map(|row| row.step.get()).collect();

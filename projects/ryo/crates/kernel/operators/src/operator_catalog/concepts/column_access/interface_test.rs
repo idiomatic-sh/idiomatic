@@ -1,4 +1,4 @@
-//! The `column_access` service's behavior through its contract.
+//! Verify cursor reuse, column order and projection on the supplied reader.
 
 use super::interface::ColumnAccessServicePort;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
@@ -24,7 +24,7 @@ fn opens_and_projects_the_selected_reader() {
     let shape = crate::test_dispatch::numeric_shape(2);
     let table = TestTable::from_rows(&shape, &[&[13, 5], &[7, 11]]);
     let mut output = TestWriter::new(&crate::test_dispatch::numeric_shape(3));
-    check(&super::factory::new(&table.reader()), &mut output);
+    check(&table.reader(), &mut output);
     assert_eq!(output.finish().rows_as_words(), [[1, 2, 3], [11, 42, 47]]);
 }
 fn check(reader: &impl ColumnAccessServicePort, output: &mut impl RowWriteServicePort) {
@@ -169,7 +169,7 @@ fn selected_reader_controls_cell_order_and_opens_only_consumed_columns() {
         source: table.reader(),
         opened: Cell::default(),
     };
-    let access = super::factory::new(&reader);
+    let access = &reader;
     let mut columns = access.batches();
     assert_eq!(reader.opened.get(), 0);
     assert_eq!(

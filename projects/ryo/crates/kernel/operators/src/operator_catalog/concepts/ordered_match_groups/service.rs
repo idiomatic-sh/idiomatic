@@ -7,7 +7,6 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Matches, NumericKey, OrderedKey, OrderedMatchRows, OrderedRow, Pairing, Part,
     SignedWord,
 };
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as Paired;
 use crate::operator_catalog::concepts::columns::schema::{
@@ -68,7 +67,7 @@ impl<'a, 'scan, R: TableColumns> OrderedSource<'a, 'scan, R> {
         if self.rows.kind(position) != CellKind::Number {
             return Err(OperatorFault::ShapeMismatch);
         }
-        let order = column_access::new(self.rows).open_column(&mut self.opened, position);
+        let order = self.rows.open_column(&mut self.opened, position);
         Ok(
             RowNumbers::try_from(self.rows.rows())?.map(move |row| OrderedRow {
                 order: SignedWord(u64::from(order.at(row)).cast_signed()),
@@ -82,8 +81,7 @@ impl<'a, 'scan, R: TableColumns> OrderedSource<'a, 'scan, R> {
         mut self,
         columns: [ColumnNumber; 2],
     ) -> Result<Vec<OrderedKey<NumericKey>>, OperatorFault> {
-        let [first, second] = columns
-            .map(|column| column_access::new(self.rows).open_column(&mut self.opened, column));
+        let [first, second] = columns.map(|column| self.rows.open_column(&mut self.opened, column));
         let biased = |word| u128::from(u64::from(word) ^ i64::MIN.cast_unsigned());
         let mut ordered = Vec::with_capacity(usize::from(self.rows.rows()));
         for point in self.points()? {
@@ -104,7 +102,7 @@ impl<'a, 'scan, R: TableColumns> OrderedSource<'a, 'scan, R> {
         side: Side,
         groups: &mut FxHashMap<CellWord, Matches>,
     ) -> Result<(), OperatorFault> {
-        let words = column_access::new(self.rows).open_column(&mut self.opened, column);
+        let words = self.rows.open_column(&mut self.opened, column);
         for point in self.points()? {
             let word = words.at(point.row);
             if u64::from(word) >= u64::from(ceiling) {
@@ -126,7 +124,7 @@ impl<'a, 'scan, R: TableColumns> OrderedSource<'a, 'scan, R> {
         kind: CellKind,
         dictionary: &Dictionary,
     ) -> Result<Vec<OrderedKey<Part<'_>>>, OperatorFault> {
-        let cursor = column_access::new(self.rows).open_column(&mut self.opened, column);
+        let cursor = self.rows.open_column(&mut self.opened, column);
         let mut ordered = Vec::with_capacity(usize::from(self.rows.rows()));
         for point in self.points()? {
             let word = cursor.at(point.row);
@@ -429,10 +427,8 @@ where
                             projection.extend(self.merger.merge_keys(&left_points, &right_points)?);
                         }
                         _ => {
-                            let left_keys = column_access::new(lhs.rows)
-                                .bind_columns(&mut lhs.opened, &left_ids);
-                            let right_keys = column_access::new(rhs.rows)
-                                .bind_columns(&mut rhs.opened, &right_ids);
+                            let left_keys = lhs.rows.bind_columns(&mut lhs.opened, &left_ids);
+                            let right_keys = rhs.rows.bind_columns(&mut rhs.opened, &right_ids);
                             let left_points =
                                 lhs.composite_keys(left_keys.as_ref(), dictionary, &kinds)?;
                             let right_points =
@@ -445,12 +441,10 @@ where
             )?,
             Pairing::Nearest(bound) => {
                 let left_ids = Vec::try_from(DeclaredFieldIndices(left.shape, left.keys))?;
-                let left_keys =
-                    column_access::new(lhs.rows).bind_columns(&mut lhs.opened, &left_ids);
+                let left_keys = lhs.rows.bind_columns(&mut lhs.opened, &left_ids);
                 let left_groups = lhs.groups(&left_ids, left_keys.as_ref(), FileScope::All)?;
                 let right_ids = Vec::try_from(DeclaredFieldIndices(right.shape, right.keys))?;
-                let right_keys =
-                    column_access::new(rhs.rows).bind_columns(&mut rhs.opened, &right_ids);
+                let right_keys = rhs.rows.bind_columns(&mut rhs.opened, &right_ids);
                 let mut right_groups = rhs.groups(&right_ids, right_keys.as_ref(), excluded)?;
                 // As-of retains the original evaluator's group visit order and input row order within a group.
                 let matched = left_groups.into_iter().filter_map(|(key, left_rows)| {

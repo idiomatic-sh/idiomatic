@@ -3,7 +3,6 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, SelectedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
@@ -72,12 +71,9 @@ impl<Owner: ObservationServicePort + GroupWorkerServicePort> ProjectKernelServic
             || {
                 let rows = self
                     .row_groups()
-                    .bind_columns(&column_access::new(source).cursors(selected))
+                    .bind_columns(&source.cursors(selected))
                     .first_rows(seen, RowNumbers::try_from(source.rows())?, kept);
-                writer.gather(
-                    column_access::new(source).gathered(rows, selected),
-                    rows.len().into(),
-                );
+                writer.gather(source.gathered(rows, selected), rows.len().into());
                 Ok(())
             },
         )

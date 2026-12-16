@@ -2,7 +2,6 @@
 use super::interface::WritersServicePort;
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
@@ -196,11 +195,8 @@ fn materialized_outputs_open_empty_tables_only_on_success() {
                 check_rows(&mut writer, &shape);
             } else {
                 let empty = TestTable::from_rows(&shape, &[]);
-                writer.append(column_access::new(&empty.reader()).batches(), empty.rows());
-                writer.gather(
-                    column_access::new(&empty.reader()).gathered(&[], &[0.into()]),
-                    0_usize.into(),
-                );
+                writer.append(empty.reader().batches(), empty.rows());
+                writer.gather(empty.reader().gathered(&[], &[0.into()]), 0_usize.into());
             }
             let _prior = PORTS.replace(Some(Vec::new()));
             let result = writer.finish_lazy_table(outcome.clone());
@@ -226,13 +222,10 @@ fn check_rows(writer: &mut impl RowWriteServicePort, shape: &Shape) {
     let source = TestTable::from_rows(shape, &[&[3], &[1]]);
     writer.row(&[9.into()]);
     writer.gather(
-        column_access::new(&source.reader()).gathered(&[1.into()], &[0.into()]),
+        source.reader().gathered(&[1.into()], &[0.into()]),
         1_usize.into(),
     );
-    writer.append(
-        column_access::new(&source.reader()).batches(),
-        source.rows(),
-    );
+    writer.append(source.reader().batches(), source.rows());
 }
 
 #[test]
@@ -327,7 +320,7 @@ where
     );
     let mut gathered = W::Writer::from((service, &mut store, &shape, room));
     gathered.gather(
-        column_access::new(&reader).gathered(&[1.into(), 0.into()], &[1.into(), 0.into()]),
+        reader.gathered(&[1.into(), 0.into()], &[1.into(), 0.into()]),
         2_usize.into(),
     );
     assert_eq!(
@@ -337,7 +330,7 @@ where
         Ok(vec![vec![11, 7], vec![5, 3]])
     );
     let mut appended = W::Writer::from((service, &mut store, &shape, room));
-    appended.append(column_access::new(&reader).batches(), reader.rows());
+    appended.append(reader.batches(), reader.rows());
     assert_eq!(
         appended
             .finish_lazy(Ok(()))
@@ -377,7 +370,7 @@ fn empty_append_retains_the_schema_for_physical_publication() {
     let shape = test_dispatch::numeric_shape(2);
     let empty = TestTable::from_rows(&shape, &[]);
     let mut rows = output(&writers, &mut store, &shape, empty.rows());
-    rows.append(column_access::new(&empty.reader()).batches(), empty.rows());
+    rows.append(empty.reader().batches(), empty.rows());
     assert!(matches!(rows.finish_lazy(Ok(())), Ok(WrittenTable::Empty)));
     let batch = output(&writers, &mut store, &shape, empty.rows());
     let physical = batch.finish_lazy_table(Ok(())).unwrap();

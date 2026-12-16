@@ -4,7 +4,6 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::{CaptureSeparator, StepInputs};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, ExtendedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
@@ -214,8 +213,8 @@ where
                     ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.path))?;
                 let file = source.kind(path_column) == CellKind::File;
                 let path = source.column(path_column);
-                let access = column_access::new(source);
-                let output_columns = access.all_columns()?;
+
+                let output_columns = source.all_columns()?;
                 let mut cache = FxHashMap::<CellWord, CapturedGroups>::default();
                 let mut recent = VecDeque::with_capacity(2);
                 let mut slots = Vec::new();
@@ -271,12 +270,12 @@ where
                     if let Some(captured) = cache.get(&key) {
                         if captures.is_empty() {
                             for _ in 0..usize::from(captured.matches) {
-                                io.writer.project_row(access.selected(&output_columns, at));
+                                io.writer.project_row(source.selected(&output_columns, at));
                             }
                         } else {
                             for capture in captured.ids.chunks_exact(captures.len()) {
                                 io.writer.project_row(
-                                    access.with_fields(
+                                    source.with_fields(
                                         &output_columns,
                                         at,
                                         ProjectedRow {

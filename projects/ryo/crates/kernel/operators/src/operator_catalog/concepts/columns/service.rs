@@ -2,7 +2,6 @@
 
 use super::interface::{ColumnsServicePort, PairIo};
 use super::schema::RowNumbers;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -100,9 +99,9 @@ where
             writer,
             ..
         } = self.active_pair();
-        let right_columns = column_access::new(right).cursors(order);
-        let access = column_access::new(left);
-        let left_columns = access.all_columns()?;
+        let right_columns = right.cursors(order);
+
+        let left_columns = left.all_columns()?;
         let stored = groups.bind_columns(&right_columns);
         let projected = groups.bind_columns(&left_columns);
         let mut members = DistinctRows::default();
@@ -118,10 +117,7 @@ where
                         == expected
                         && projected.first(&mut emitted, row) == Occurrence::First
                     {
-                        RowWriteServicePort::project_row(
-                            writer,
-                            access.selected(&left_columns, row),
-                        );
+                        RowWriteServicePort::project_row(writer, left.selected(&left_columns, row));
                     }
                 }
                 Ok(())

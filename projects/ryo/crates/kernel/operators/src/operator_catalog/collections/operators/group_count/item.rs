@@ -3,7 +3,6 @@ use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelSer
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{CountedRows, FileDomain, StepInputs};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices, SelectedFields,
@@ -60,7 +59,7 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let columns = Vec::try_from(DeclaredFieldIndices(shape, &arguments.keys))?;
-                let keys = column_access::new(source).cursors(&columns);
+                let keys = source.cursors(&columns);
                 let shape_cols = shape.as_ref();
                 let non_file_columns: Vec<ColumnNumber> =
                     if file_domain == FileDomain::SingleFileClean && columns.len() >= 2 {
@@ -80,7 +79,7 @@ where
                     if non_file_columns.is_empty() || non_file_columns.len() == columns.len() {
                         keys.clone()
                     } else {
-                        column_access::new(source).cursors(&non_file_columns)
+                        source.cursors(&non_file_columns)
                     };
                 let distinct = match &arguments.distinct {
                     CountedRows::Every => None,
@@ -113,7 +112,7 @@ where
                     value: count,
                 } in groups
                 {
-                    writer.project_row(column_access::new(source).with_count(
+                    writer.project_row(source.with_count(
                         first,
                         &columns,
                         &keys,

@@ -4,7 +4,6 @@ use super::interface::RowGroupsServicePort as _;
 use super::schema::{DistinctRows, Occurrence};
 use crate::compare::service_test::comparators::fixtures::PureComparison;
 use crate::compare::types::Scalar;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::test_tables::TestTable;
@@ -162,7 +161,7 @@ fn word_keys() -> Result<(), OperatorFault> {
         &standard.finish(),
         &groups.bind_columns(&[flag]).row_hash(0.into()).0,
     );
-    let all = column_access::new(&view).all_columns()?;
+    let all = view.all_columns()?;
     crate::cases::check(
         KEYS,
         "a_whole_row_hashes_as_all_of_its_columns",

@@ -2,7 +2,6 @@
 use super::interface::WritersServicePort;
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
@@ -246,7 +245,7 @@ impl<S: Tables> WriterStoreServicePort for S {
         let mut writer = self.temporary_writer(state, WriterSlot::Source, shape, room)?;
         RowWriteServicePort::gather(
             &mut writer,
-            column_access::new(read).gathered(&state.numbers, &columns),
+            read.gathered(&state.numbers, &columns),
             state.numbers.len().into(),
         );
         Ok(writer.finish())
@@ -279,7 +278,7 @@ impl<S: Tables> WriterStoreServicePort for S {
         let mut writer = self.temporary_writer(state, WriterSlot::Source, shape, room)?;
         RowWriteServicePort::gather(
             &mut writer,
-            column_access::new(read).gathered(&state.numbers, &columns),
+            read.gathered(&state.numbers, &columns),
             state.numbers.len().into(),
         );
         Ok(writer.finish())

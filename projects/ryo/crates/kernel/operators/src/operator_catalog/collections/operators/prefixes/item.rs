@@ -4,7 +4,6 @@ use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::prefixes_kernel::interface::PrefixesKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, ExtendedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, LowOrdinal, RowNumbers};
@@ -60,8 +59,7 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let access = column_access::new(input);
-                let output_columns = access.all_columns()?;
+                let output_columns = input.all_columns()?;
                 let text_column = input.column(ColumnNumber::try_from(DeclaredFieldIndex(
                     shape,
                     &arguments.text,
@@ -91,7 +89,7 @@ where
                         let word_id =
                             u64::from(u32::from(owner.literals().intern(symbols, prefix.into())))
                                 .into();
-                        writer.project_row(access.with_field(
+                        writer.project_row(input.with_field(
                             &output_columns,
                             at,
                             CellKind::Symbol,

@@ -6,7 +6,6 @@ use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as
 use crate::kernels::concepts::partitions::schema::PartitionProbe;
 use crate::kernels::concepts::partitions::schema::Partitions;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{
@@ -202,7 +201,7 @@ fn domain_adjacency_types_compact_graph_value_test_succeeds() {
     let table = TestTable::from_rows(&shape, &[&[1, 2], &[2, 3]]);
     let reader = table.reader();
     let mut opened = OpenedColumns::default();
-    let keys = column_access::new(&reader).bind_columns(&mut opened, &[]);
+    let keys = reader.bind_columns(&mut opened, &[]);
     let partition =
         Option::<RowNumber>::from(PartitionProbe(&Partitions::default(), keys.as_ref(), &[]))
             .map(u32::from);

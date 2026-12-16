@@ -3,7 +3,6 @@ use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices,
@@ -109,9 +108,9 @@ where
                 if arguments.literals.len() != arguments.texts.len().saturating_add(1) {
                     return Err(OperatorFault::ShapeMismatch);
                 }
-                let access = column_access::new(input);
-                let output_columns = access.all_columns()?;
-                let texts = access.cursors(&Vec::try_from(DeclaredFieldIndices(
+
+                let output_columns = input.all_columns()?;
+                let texts = input.cursors(&Vec::try_from(DeclaredFieldIndices(
                     shape,
                     &arguments.texts,
                 ))?);
@@ -165,7 +164,7 @@ where
                         LineWidth(tab),
                     )? == LineFit::Within
                     {
-                        writer.project_row(access.selected(&output_columns, at));
+                        writer.project_row(input.selected(&output_columns, at));
                     }
                 }
                 Ok(())

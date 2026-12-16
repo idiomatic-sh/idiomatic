@@ -1,6 +1,5 @@
 //! Project through a real prepared worker including a repeated column and first bad name.
 use crate::cases::Recipe;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::test_tables::{TestTable, TestWriter};
@@ -225,7 +224,7 @@ fn storage_gather_retains_the_multiplicity_of_the_former_bag_projection() {
         let mut writer = TestWriter::new(&test_dispatch::numeric_shape(columns.len()));
         RowWriteServicePort::gather(
             &mut writer,
-            column_access::new(&table.reader()).gathered(&rows, &columns),
+            table.reader().gathered(&rows, &columns),
             rows.len().into(),
         );
         crate::cases::check(ROWSETS, label, &expected, &writer.finish().rows_as_words());

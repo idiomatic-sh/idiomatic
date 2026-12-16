@@ -3,7 +3,6 @@ use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::span_between_kernel::interface::SpanBetweenKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, ExtendedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
@@ -77,7 +76,7 @@ pub(super) fn write(
     source_len: Count,
     writer: &mut impl TableWriteServicePort,
 ) -> Result<(), OperatorFault> {
-    column_access::new(input).require_spans(operands)?;
+    input.require_spans(operands)?;
     let [start, end] = operands.map(|column| input.column(column));
     let absent = (u64::from(u32::from(ByteSpan::NO_SPAN.start)) << u32::BITS)
         | u64::from(u32::from(ByteSpan::NO_SPAN.end));

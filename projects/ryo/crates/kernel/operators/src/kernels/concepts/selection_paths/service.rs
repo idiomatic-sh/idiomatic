@@ -22,8 +22,7 @@ use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort as _;
 use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort as _;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
-use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
@@ -225,7 +224,7 @@ where
             (&mut *self.resources, &mut *self.writer, &mut self.scratch);
         let columns = inputs
             .iter()
-            .map(|input| column_access::new(input).all_columns())
+            .map(ColumnAccessServicePort::all_columns)
             .collect::<Result<Vec<_>, _>>()?;
         let width = select.values.len();
         let mut projections = None;
@@ -342,7 +341,7 @@ where
                     (&mut *self.resources, &mut *self.writer, &mut self.scratch);
                 let columns = inputs
                     .iter()
-                    .map(|input| column_access::new(input).all_columns())
+                    .map(ColumnAccessServicePort::all_columns)
                     .collect::<Result<Vec<_>, _>>()?;
                 let width = select.values.len();
                 let mut projections = None;
@@ -411,7 +410,7 @@ where
 
         let columns = inputs
             .iter()
-            .map(|input| column_access::new(input).all_columns())
+            .map(ColumnAccessServicePort::all_columns)
             .collect::<Result<Vec<_>, _>>()?;
         let unique = self.unique_columns_for_select(select, spec.phase)?;
         let (resources, writer, scratch) =

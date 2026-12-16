@@ -2,7 +2,6 @@
 use super::interface::WorklistColumnsServicePort;
 use super::schema::WorklistColumns;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
@@ -48,35 +47,33 @@ impl<'scan, I: Instruments, C: ColumnsServicePort<'scan, 0>> WorklistColumnsServ
                 let edges = pair.right;
                 let (mut root_opened, mut edge_opened) =
                     (OpenedColumns::default(), OpenedColumns::default());
-                let root_fields =
-                    column_access::new(roots).bind_columns(&mut root_opened, root_keys);
-                let edge_fields =
-                    column_access::new(edges).bind_columns(&mut edge_opened, edge_keys);
+                let root_fields = roots.bind_columns(&mut root_opened, root_keys);
+                let edge_fields = edges.bind_columns(&mut edge_opened, edge_keys);
                 let root_column =
                     ColumnNumber::try_from(DeclaredFieldIndex(root_shape, &arguments.root))?;
                 let state_column =
                     ColumnNumber::try_from(DeclaredFieldIndex(root_shape, &arguments.state))?;
-                let [entity, initial] = [root_column, state_column]
-                    .map(|col| column_access::new(roots).open_column(&mut root_opened, col));
+                let [entity, initial] =
+                    [root_column, state_column].map(|col| roots.open_column(&mut root_opened, col));
                 let output_kinds = [root_column, state_column].map(|column| roots.kind(column));
 
-                let source = column_access::new(edges).open_column(
+                let source = edges.open_column(
                     &mut edge_opened,
                     ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.source))?,
                 );
-                let target = column_access::new(edges).open_column(
+                let target = edges.open_column(
                     &mut edge_opened,
                     ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.destination))?,
                 );
-                let before = column_access::new(edges).open_column(
+                let before = edges.open_column(
                     &mut edge_opened,
                     ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.before))?,
                 );
-                let after = column_access::new(edges).open_column(
+                let after = edges.open_column(
                     &mut edge_opened,
                     ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.after))?,
                 );
-                let rank = column_access::new(edges).open_column(
+                let rank = edges.open_column(
                     &mut edge_opened,
                     ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.order))?,
                 );

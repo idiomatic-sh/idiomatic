@@ -1,7 +1,6 @@
 //! Observe the actual worker's early exits and request/file frame boundaries.
 use crate::compare::types::FunctionItems;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::types::OperatorName;
@@ -434,11 +433,7 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let mut prefix = buffers
         .store
         .write_prefix(&two, reader.width(), reader.rows());
-    RowWriteServicePort::append(
-        &mut prefix,
-        column_access::new(&reader).batches(),
-        reader.rows(),
-    );
+    RowWriteServicePort::append(&mut prefix, reader.batches(), reader.rows());
     TableWrite::column(&mut prefix, vec![11.into(), 13.into()]);
     let extended = TableWrite::finish(prefix);
     assert_eq!(extended.rows_as_words(), [vec![31, 11], vec![47, 13]]);

@@ -1,6 +1,5 @@
 //! Verify deduplicated column opening, span validation, and row projection helpers.
 use crate::kernels::concepts::columns::schema::OpenedColumns;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
@@ -40,10 +39,10 @@ fn opens_columns_once_and_projects_selected_row() {
     );
 
     let mut opened = OpenedColumns::default();
-    let first = column_access::new(&reader).open_column(&mut opened, 1.into());
-    let second = column_access::new(&reader).open_column(&mut opened, 1.into());
+    let first = reader.open_column(&mut opened, 1.into());
+    let second = reader.open_column(&mut opened, 1.into());
     assert_eq!(first.at(0.into()), second.at(0.into()));
-    let bound = column_access::new(&reader).bind_columns(&mut opened, &[1.into(), 0.into()]);
+    let bound = reader.bind_columns(&mut opened, &[1.into(), 0.into()]);
     assert_eq!(bound.as_ref().len(), 2);
 
     let mut store = Store::<false>::default();
@@ -53,10 +52,7 @@ fn opens_columns_once_and_projects_selected_row() {
     }]);
     let prepared = store.prepare(&out_shape);
     let mut writer = store.write(&prepared, 1.into());
-    RowWriteServicePort::project_row(
-        &mut writer,
-        column_access::new(&reader).selected(&[first], 1.into()),
-    );
+    RowWriteServicePort::project_row(&mut writer, reader.selected(&[first], 1.into()));
     assert_eq!(
         ryo_table::table_write::interface::TableWriteServicePort::finish(writer).rows_as_words(),
         vec![vec![12]]
@@ -68,7 +64,7 @@ fn projected_empty_prefix_preserves_each_row_and_appends_only_requested_fields()
     let empty = Shape::from(Vec::new());
     let source = TestTable::from_rows(&empty, &[&[], &[]]);
     let reader = source.reader();
-    let access = column_access::new(&reader);
+    let access = &reader;
     let columns = access.all_columns().unwrap();
     let mut sink = TestWriter::new(&empty);
     for row in [0, 1] {
@@ -95,16 +91,13 @@ fn checked_span_operands_reject_bad_addresses_before_rejecting_incompatible_kind
     ]);
     let source = TestTable::from_rows(&shape, &[&[77, 88]]);
     let reader = source.reader();
+    assert_eq!(reader.require_spans([1.into()]), Ok(()));
     assert_eq!(
-        column_access::new(&reader).require_spans([1.into()]),
-        Ok(())
-    );
-    assert_eq!(
-        column_access::new(&reader).require_spans([0.into()]),
+        reader.require_spans([0.into()]),
         Err(OperatorFault::ShapeMismatch)
     );
     assert_eq!(
-        column_access::new(&reader).require_spans([0.into(), 3.into(), 2.into()]),
+        reader.require_spans([0.into(), 3.into(), 2.into()]),
         Err(OperatorFault::NoSuchColumn { index: 3.into() })
     );
 }
@@ -117,7 +110,7 @@ fn repeated_wide_bindings_preserve_declared_order_beyond_the_inline_capacity() {
     let mut opened = OpenedColumns::default();
     let columns = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 1].map(Into::into);
     for _ in 0_usize..2 {
-        let bound = column_access::new(&reader).bind_columns(&mut opened, &columns);
+        let bound = reader.bind_columns(&mut opened, &columns);
         assert_eq!(
             bound
                 .as_ref()

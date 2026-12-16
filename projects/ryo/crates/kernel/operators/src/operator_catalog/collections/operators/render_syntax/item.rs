@@ -3,7 +3,6 @@ use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, ExtendedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, LowOrdinal, RowNumbers};
@@ -61,8 +60,7 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let access = column_access::new(input);
-                let output_columns = access.all_columns()?;
+                let output_columns = input.all_columns()?;
                 let nodes = input.column(ColumnNumber::try_from(DeclaredFieldIndex(
                     shape,
                     &arguments.node,
@@ -86,7 +84,7 @@ where
                         RenderOutcome::Rendered(id) => {
                             RowWriteServicePort::project_row(
                                 writer,
-                                access.with_field(
+                                input.with_field(
                                     &output_columns,
                                     at,
                                     CellKind::Symbol,

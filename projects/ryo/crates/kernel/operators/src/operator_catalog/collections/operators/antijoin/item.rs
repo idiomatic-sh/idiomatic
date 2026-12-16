@@ -7,7 +7,6 @@ use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServiceP
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operands::types::{FileDomain, StepInputs};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndices;
@@ -264,12 +263,11 @@ where
                     return Ok(());
                 }
                 if usize::from(right.rows()) == 0 {
-                    let access = column_access::new(left);
-                    let output_columns = access.all_columns()?;
+                    let output_columns = left.all_columns()?;
                     for number in RowNumbers::try_from(left.rows())? {
                         RowWriteServicePort::project_row(
                             io.writer,
-                            access.selected(&output_columns, number),
+                            left.selected(&output_columns, number),
                         );
                     }
                     return Ok(());
@@ -300,7 +298,7 @@ where
                     .unzip();
                 match (ordered_left.as_slice(), ordered_right.as_slice()) {
                     // Even when every key was elided the source width must still be addressable.
-                    ([], []) => column_access::new(left).all_columns().map(drop),
+                    ([], []) => left.all_columns().map(drop),
                     ([left_col], [right_col]) => self.probe_single(*left_col, *right_col, policy),
                     _ => self.probe_multiple(&ordered_left, &ordered_right, policy),
                 }
@@ -316,8 +314,8 @@ where
     ) -> Result<(), OperatorFault> {
         let io = self.active_pair();
         let (left, right, writer) = (io.left, io.right, io.writer);
-        let access = column_access::new(left);
-        let output_columns = access.all_columns()?;
+
+        let output_columns = left.all_columns()?;
         let output_columns = output_columns.as_slice();
         let left_col = left.column(left_ord);
         let (left_len, right_len) = (usize::from(left.rows()), usize::from(right.rows()));
@@ -337,7 +335,7 @@ where
                             {
                                 RowWriteServicePort::project_row(
                                     writer,
-                                    access.selected(output_columns, number),
+                                    left.selected(output_columns, number),
                                 );
                             }
                         }
@@ -353,7 +351,7 @@ where
             if let Some(slice) = contiguous {
                 for number in RowNumbers::try_from(left.rows())? {
                     if !slice.contains(&left_col.at(number)) {
-                        writer.project_row(access.selected(output_columns, number));
+                        writer.project_row(left.selected(output_columns, number));
                     }
                 }
                 return Ok(());
@@ -385,13 +383,13 @@ where
                 .take(pending)
                 .filter(|&number| keys.get(&left_col.at(number)) == Some(&KeyMatch::Unmatched))
             {
-                writer.project_row(access.selected(output_columns, number));
+                writer.project_row(left.selected(output_columns, number));
             }
             return Ok(());
         }
         for number in RowNumbers::try_from(left.rows())? {
             if right.find(right_ord, left_col.at(number)).next().is_none() {
-                writer.project_row(access.selected(output_columns, number));
+                writer.project_row(left.selected(output_columns, number));
             }
         }
         Ok(())
@@ -408,13 +406,13 @@ where
         const EXTRA_PROBES_LIMIT: usize = 1_024;
         let io = self.active_pair();
         let (left, right, writer) = (io.left, io.right, io.writer);
-        let access = column_access::new(left);
-        let output_columns = access.all_columns()?;
+
+        let output_columns = left.all_columns()?;
         let output_columns = output_columns.as_slice();
-        let lhs = access.cursors(ordered_left);
+        let lhs = left.cursors(ordered_left);
         let lhs = lhs.as_slice();
         let (left_len, right_len) = (usize::from(left.rows()), usize::from(right.rows()));
-        let rhs = column_access::new(right).cursors(ordered_right);
+        let rhs = right.cursors(ordered_right);
         if (right_len <= SMALL_SCAN_RIGHT_LIMIT
             || left_len.saturating_mul(right_len) <= SMALL_SCAN_PRODUCT_LIMIT)
             && (policy.phase == PairPhase::CrossFile
@@ -426,7 +424,7 @@ where
                 let matched = RowNumbers::try_from(right.rows())?
                     .any(|row| AntijoinKey(lhs, number) == AntijoinKey(&rhs, row));
                 if !matched {
-                    writer.project_row(access.selected(output_columns, number));
+                    writer.project_row(left.selected(output_columns, number));
                 }
             }
             return Ok(());
@@ -473,7 +471,7 @@ where
                     break;
                 }
                 if !hit {
-                    writer.project_row(access.selected(output_columns, number));
+                    writer.project_row(left.selected(output_columns, number));
                 }
                 checked += 1;
                 extra_probes = extra_probes.saturating_add(bucket_visits.saturating_sub(1));
@@ -495,11 +493,11 @@ where
         let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(left_len);
         if right_len <= left_len.saturating_sub(start_idx) {
             for number in unmatched_against_right(left_keys, right_keys, start_idx) {
-                writer.project_row(access.selected(output_columns, number));
+                writer.project_row(left.selected(output_columns, number));
             }
         } else {
             for number in unmatched_left_groups(left_keys, right_keys, start_row)? {
-                writer.project_row(access.selected(output_columns, number));
+                writer.project_row(left.selected(output_columns, number));
             }
         }
         Ok(())

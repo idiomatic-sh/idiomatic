@@ -16,7 +16,6 @@ use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKerne
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
 use crate::kernels::types::Evaluation;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
@@ -544,9 +543,9 @@ impl<T: TableColumns> GraphIndexServicePort for T {
         }
         let mut opened = OpenedColumns::default();
         let origin = graph_ordinal(shape, endpoints.start)?;
-        let from = column_access::new(self).open_column(&mut opened, origin);
+        let from = self.open_column(&mut opened, origin);
         let destination = graph_ordinal(shape, endpoints.end)?;
-        let to = column_access::new(self).open_column(&mut opened, destination);
+        let to = self.open_column(&mut opened, destination);
         scratch.partition_kinds.clear();
         scratch.partition_kinds.extend(
             edges
@@ -555,7 +554,7 @@ impl<T: TableColumns> GraphIndexServicePort for T {
                 .map(|&column| self.kind(column)),
         );
         let columns = GraphColumns {
-            keys: column_access::new(self).bind_columns(&mut opened, &edges.partition_columns),
+            keys: self.bind_columns(&mut opened, &edges.partition_columns),
             endpoints: [self.kind(origin), self.kind(destination)],
             destination: to,
         };

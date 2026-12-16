@@ -5,7 +5,6 @@ use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::rank_kernel::interface::RankKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{
     DeclaredFieldIndex, ExtendedFields, NamedField,
@@ -64,8 +63,7 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let access = column_access::new(input);
-                let output_columns = access.all_columns()?;
+                let output_columns = input.all_columns()?;
                 let id = ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.column))?;
                 let column = input.column(id);
                 let kind = input.kind(id);
@@ -87,7 +85,7 @@ where
                         }
                     };
                     if let Some(&rank) = ranks.0.get(<&[u8]>::from(bytes)) {
-                        writer.project_row(access.with_field(
+                        writer.project_row(input.with_field(
                             &output_columns,
                             at,
                             CellKind::Number,

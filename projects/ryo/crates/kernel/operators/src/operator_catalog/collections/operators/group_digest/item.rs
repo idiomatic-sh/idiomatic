@@ -4,7 +4,6 @@ use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelS
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices, NamedField, SelectedFields,
@@ -80,7 +79,7 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let columns = Vec::try_from(DeclaredFieldIndices(shape, &arguments.keys))?;
-                let keys = column_access::new(source).cursors(&columns);
+                let keys = source.cursors(&columns);
                 let at = ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.distinct))?;
                 let distinct = source.column(at);
                 let kind = source.kind(at);
@@ -126,7 +125,7 @@ where
                         digest.write_u64(value.0);
                     }
 
-                    writer.project_row(column_access::new(source).with_count(
+                    writer.project_row(source.with_count(
                         first,
                         &columns,
                         &keys,

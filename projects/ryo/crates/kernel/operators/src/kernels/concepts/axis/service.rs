@@ -11,7 +11,6 @@ use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{Direction, ExistsMark, ProbeMark, RowCondition};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::BorrowedIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
@@ -634,8 +633,8 @@ where
             writer: (),
         };
         let src = input.column(ColumnNumber::try_from(BorrowedIndex(shape, AXIS_ID))?);
-        let access = column_access::new(input);
-        let output_columns = access.all_columns()?;
+
+        let output_columns = input.all_columns()?;
         let mut seen = VisitedNodes::default();
         let mut stack = Vec::new();
         let mut queue = VecDeque::new();
@@ -643,7 +642,7 @@ where
             let start = NodeId::from(u64::from(src.at(row_number)));
             let mut emit = |candidate: NodeId| {
                 let node = CellWord::from(u64::from(candidate));
-                let row = access.with_field(&output_columns, row_number, CellKind::Node, node);
+                let row = input.with_field(&output_columns, row_number, CellKind::Node, node);
                 RowWriteServicePort::project_row(self.writer, row);
             };
             visited_clear(&mut seen);

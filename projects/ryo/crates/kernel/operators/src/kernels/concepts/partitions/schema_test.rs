@@ -3,7 +3,6 @@ use super::schema::{GraphColumns, Partitions};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::partitions::schema::{PartitionProbe, PartitionRow};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use ryo_table::table::schema::Shape;
@@ -27,9 +26,9 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
     let table = TestTable::from_rows(&shape, &[&[10, 1], &[20, 2], &[10, 3]]);
     let reader = table.reader();
     let mut opened = OpenedColumns::default();
-    let keys = column_access::new(&reader).bind_columns(&mut opened, &[0.into()]);
+    let keys = reader.bind_columns(&mut opened, &[0.into()]);
     let mut partitions = Partitions::default();
-    let empty = column_access::new(&reader).bind_columns(&mut opened, &[]);
+    let empty = reader.bind_columns(&mut opened, &[]);
     assert_eq!(
         PartitionRow(&mut partitions, empty.as_ref(), 2.into()).first(),
         0.into()

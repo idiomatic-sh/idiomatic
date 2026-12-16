@@ -5,7 +5,6 @@ use crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKer
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::OptionalColumn::{Unwritten, Written};
 use crate::operands::types::{OptionalColumn, StepInputs};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
@@ -96,8 +95,8 @@ where
                     ),
                     Unwritten => None,
                 };
-                let access = column_access::new(source);
-                let output_columns = access.all_columns()?;
+
+                let output_columns = source.all_columns()?;
                 let mut generated = Vec::new();
                 append_outputs(arguments, |_, kind| generated.push(kind))?;
                 let mut row = vec![CellWord::default(); generated.len()];
@@ -148,7 +147,7 @@ where
                         },
                         io.resources,
                         |matched| {
-                            io.writer.project_row(access.with_fields(
+                            io.writer.project_row(source.with_fields(
                                 &output_columns,
                                 at,
                                 ProjectedRow {

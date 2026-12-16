@@ -3,7 +3,6 @@ use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelService
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{FileDomain, SortDirection, StepInputs};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices,
@@ -86,7 +85,7 @@ where
         } else {
             non_file.as_slice()
         };
-        let keys = column_access::new(source).cursors(hash_ords);
+        let keys = source.cursors(hash_ords);
         let columns = (0..usize::from(source.width()))
             .map(|n| {
                 u32::try_from(n)
@@ -118,10 +117,7 @@ where
                 selected.push(number);
             }
         }
-        writer.gather(
-            column_access::new(source).gathered(&selected, &columns),
-            selected.len().into(),
-        );
+        writer.gather(source.gathered(&selected, &columns), selected.len().into());
         Ok(())
     }
 }
