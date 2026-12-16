@@ -3,7 +3,7 @@ use super::interface::{GraphReadBindingServicePort, GraphReaderServicePort};
 use super::types::{GraphBuffers, GraphInput, GraphKeys, GraphRequest};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+
 use instrumentation::Instruments;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -23,42 +23,38 @@ impl<I: Instruments> GraphReadBindingService<I> {
         Self { kit }
     }
 }
-impl<I: Instruments> ObservationServicePort for GraphReadBindingService<I> {
+impl<I: Instruments> GraphReadBindingServicePort for GraphReadBindingService<I> {
     type Kit = I;
-    fn operation_observer(&self) -> &I {
+    fn observer(&self) -> &I {
         &self.kit
     }
-}
-
-impl<I: Instruments> GraphReadBindingServicePort for GraphReadBindingService<I> {
     type Reader<'a, 'r: 'a, T: TableColumnsServicePort + 'r>
-        = GraphReaderService<'a, 'r, I, T>
+        = GraphReaderService<'a, 'r, Self, T>
     where
         Self: 'a;
 }
 
 /// A single borrow of the source and key buffers.
-pub(super) struct GraphReaderService<'a, 'r, I, T> {
+pub(super) struct GraphReaderService<'a, 'r, G: GraphReadBindingServicePort, T> {
     /// Recorder selected with the graph binding.
-    kit: &'a I,
+    kit: &'a G::Kit,
     /// Active input table.
     source: &'r T,
     /// Caller-provided partition storage.
     buffers: GraphBuffers<'a>,
 }
 
-impl<'a, 'r, I: Instruments, T: TableColumnsServicePort>
-    From<(&'a GraphReadBindingService<I>, &'r T, GraphBuffers<'a>)>
-    for GraphReaderService<'a, 'r, I, T>
+impl<'a, 'r, G: GraphReadBindingServicePort, T: TableColumnsServicePort>
+    From<(&'a G, &'r T, GraphBuffers<'a>)> for GraphReaderService<'a, 'r, G, T>
 {
-    fn from(
-        (binding, source, buffers): (&'a GraphReadBindingService<I>, &'r T, GraphBuffers<'a>),
-    ) -> Self {
-        Self::new(binding.operation_observer(), source, buffers)
+    fn from((binding, source, buffers): (&'a G, &'r T, GraphBuffers<'a>)) -> Self {
+        Self::new(binding.observer(), source, buffers)
     }
 }
 
-impl<'a, 'r, I: Instruments, T: TableColumnsServicePort> GraphReaderService<'a, 'r, I, T> {
+impl<'a, 'r, I: Instruments, G: GraphReadBindingServicePort<Kit = I>, T: TableColumnsServicePort>
+    GraphReaderService<'a, 'r, G, T>
+{
     /// Bind the physical source and reusable key storage for one scan.
     pub(super) const fn new(kit: &'a I, source: &'r T, buffers: GraphBuffers<'a>) -> Self {
         Self {
@@ -80,7 +76,7 @@ fn ordinal(shape: &Shape, name: &ColumnName) -> Result<ColumnNumber, TableError>
 }
 
 impl<'r, I: Instruments, T: TableColumnsServicePort> GraphReaderServicePort
-    for GraphReaderService<'_, 'r, I, T>
+    for GraphReaderService<'_, 'r, GraphReadBindingService<I>, T>
 {
     type Cursor = T::Cursor<'r>;
     fn read(self, request: GraphRequest<'_>) -> Result<GraphInput<Self::Cursor>, TableError> {

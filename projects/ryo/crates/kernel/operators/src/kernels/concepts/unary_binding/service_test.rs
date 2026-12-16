@@ -322,6 +322,7 @@ fn independent_graph_observer_owns_the_read_and_index_spans() {
     assert!(!graph.contains_key(item));
     for point in [
         "operators.kernel.closure.adjacency",
+        "ryo_operators::kernels::concepts::graph_index_binding::service::write_graph",
         "ryo_operators::kernels::concepts::graph_read_binding::service::read",
     ] {
         assert_eq!(graph[point].calls, 1);
@@ -332,14 +333,11 @@ fn independent_graph_observer_owns_the_read_and_index_spans() {
 #[derive(Clone)]
 struct RefuseGraph(Arc<AtomicUsize>);
 
-impl ObservationServicePort for RefuseGraph {
+impl GraphReadBindingServicePort for RefuseGraph {
     type Kit = Off;
-    fn operation_observer(&self) -> &Off {
+    fn observer(&self) -> &Off {
         &Off
     }
-}
-
-impl GraphReadBindingServicePort for RefuseGraph {
     type Reader<'a, 'r: 'a, T: TableColumnsServicePort + 'r> = RefusingReader<'a, T::Cursor<'r>>;
 }
 

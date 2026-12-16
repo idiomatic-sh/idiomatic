@@ -16,6 +16,7 @@ roles = ["expected"]
 sha256 = "590c18bf5e277c5f5927849a864a87679b192ea45129b6417699f274c458af22"
 
 [components]
+"kernel.graph-publish" = "src/kernels/concepts/graph_index_binding/service.rs"
 "kernel.seeded-reset" = "src/kernels/concepts/graph_index_binding/service.rs"
 "kernel.graph-index" = "src/kernels/concepts/graph_index_binding/service.rs"
 "kernel.graph-read" = "src/kernels/concepts/graph_read_binding/service.rs"
@@ -26,6 +27,7 @@ sha256 = "590c18bf5e277c5f5927849a864a87679b192ea45129b6417699f274c458af22"
 "kernel.seeded-reset" = "ryo_operators::kernels::concepts::graph_index_binding::service::reset_search"
 
 [operations]
+"kernel.graph-publish" = 1
 "kernel.seeded-reset" = 6
 "kernel.graph-index" = 1
 "kernel.graph-read" = 1
@@ -65,7 +67,14 @@ calls = 6
 # counts of a separate set populated from the historical destination streams.
 counts = { slot_count_mismatches = 0 }
 
+[[points]]
+operation = "kernel.graph-publish"
+point = "ryo_operators::kernels::concepts::graph_index_binding::service::write_graph"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"kernel.graph-publish" = ["ordered-graph-pairs"]
 "kernel.seeded-reset" = ["ordered-table-and-dictionary"]
 "kernel.graph-index" = ["ordered-table-and-dictionary"]
 "kernel.graph-read" = ["ordered-table-and-dictionary"]

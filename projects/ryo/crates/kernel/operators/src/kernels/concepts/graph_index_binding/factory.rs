@@ -7,5 +7,5 @@ use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingSer
 pub fn new(
     reader: impl GraphReadBindingServicePort + Clone + Send + Sync,
 ) -> impl GraphIndexBindingServicePort<State = ()> + Clone + Send + Sync {
-    GraphIndexBindingService::new(reader)
+    GraphIndexBindingService::new(reader.observer().clone(), reader)
 }

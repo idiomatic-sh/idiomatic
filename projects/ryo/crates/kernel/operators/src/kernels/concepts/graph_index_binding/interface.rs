@@ -3,6 +3,7 @@ use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::storage::schema::{DirectedEdge, GraphFault};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellWord, ColumnName};
@@ -10,6 +11,10 @@ use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 /// Select reader loans once for the worker, independently of the current physical table.
 pub trait GraphIndexBindingServicePort {
+    /// Recorder bound to graph indexing and traversal.
+    type Kit: Instruments;
+    /// Borrow the graph worker's recorder for each loan.
+    fn observer(&self) -> &Self::Kit;
     /// Per-build state shared by full publication and seeded projection.
     type State;
     /// The returned cursors can live beyond the exclusive index loan.

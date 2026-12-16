@@ -2,7 +2,7 @@
 use crate::builder::Work;
 use crate::fixtures::{CapturedTable, Invocation, Oracle};
 use crate::fixtures::{PartitionGraph, Services};
-use crate::tables::{Store, TestTable};
+use crate::tables::{Store, TestTable, TestWriter};
 use crate::{builder, fixtures};
 use divan::Bencher;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
@@ -18,7 +18,15 @@ use rustc_hash::FxHashSet;
 use ryo_operators as op;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::kernels::concepts::graph_index_binding::factory as indexes;
+use ryo_operators::kernels::concepts::graph_index_binding::interface::{
+    ComponentEdgesServicePort as _, GraphIndexBindingServicePort, GraphIndexServicePort as _,
+    GraphPublishServicePort as _,
+};
+use ryo_operators::kernels::concepts::graph_read_binding::factory as readers;
 use ryo_operators::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort as _;
+use ryo_operators::kernels::concepts::storage::schema::{DirectedEdge, GraphFault};
+use ryo_operators::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use ryo_operators::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
@@ -781,8 +789,175 @@ impl WorkerCase for WorklistFrontierReplay {
     }
 }
 
+/// Both operations use the archived single edge table.
+#[derive(serde::Deserialize)]
+struct EdgeInput {
+    /// Exactly one table from the registered operator.
+    tables: [CapturedTable; 1],
+}
+
+/// The complete ordered closure recorded by the historical worker.
+#[derive(serde::Deserialize)]
+struct ClosureAnswer {
+    /// Original parent and child values in discovery order.
+    rows: Vec<[u64; 2]>,
+}
+
+/// The selected service and immutable physical source restored per sample.
+struct Graph<G> {
+    /// Worker with the selected component recorder.
+    worker: G,
+    /// Original physical input columns.
+    source: TestTable,
+    /// Layout used to resolve both endpoint names.
+    shape: Shape,
+}
+
+/// One verified stream of ordered edge pairs.
+enum GraphStream {
+    /// Cycle detection consumes each input edge in source order.
+    Input(Vec<DirectedEdge>),
+    /// The writer receives distinct reachable pairs in discovery order.
+    Closure(TestTable),
+}
+
+/// Replay the physical read for cycles or the full publication for closure.
+struct GraphReplay<const CYCLES: bool>;
+impl<G: GraphIndexBindingServicePort + 'static, const CYCLES: bool> ReplayCase<RecordingKit, G>
+    for GraphReplay<CYCLES>
+{
+    const OPERATION: OperationId = if CYCLES {
+        OperationId::new("kernel.cycle-read")
+    } else {
+        OperationId::new("kernel.graph-publish")
+    };
+    type Prepared = Graph<G>;
+    type Expected = Vec<[u64; 2]>;
+    type Output<'a>
+        = Result<GraphStream, GraphFault>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: G,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let EdgeInput { tables: [input] } =
+            serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
+        let (shape, source) = input.to_table()?;
+        let expected = if CYCLES {
+            // Read the independently captured columns without opening a production cursor.
+            let column = |name: &str| {
+                input
+                    .names
+                    .iter()
+                    .position(|field| field == name)
+                    .and_then(|position| input.columns.get(position))
+                    .ok_or_else(|| fixtures::err("captured endpoint is missing"))
+            };
+            column("parent")?
+                .iter()
+                .zip(column("child")?)
+                .map(|(&parent, &child)| [parent, child])
+                .collect()
+        } else {
+            let answer: ClosureAnswer =
+                serde_json::from_slice(capture.file("expected.capture")?).map_err(fixtures::err)?;
+            answer.rows
+        };
+        if expected.is_empty() {
+            return Err(fixtures::err("graph capture must contain edges"));
+        }
+        Ok(Preparation {
+            prepared: Graph {
+                worker: kit,
+                source,
+                shape,
+            },
+            expected,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let reader = state.source.reader();
+        let endpoints = Endpoints {
+            start: &"parent".to_owned().into(),
+            end: &"child".to_owned().into(),
+        };
+        if CYCLES {
+            let edges = G::Edges::from((&state.worker, &reader))
+                .component_edges(endpoints, &state.shape)?;
+            return Ok(GraphStream::Input(edges.collect()));
+        }
+        let mut scratch = GraphScratch::default();
+        let columns = G::Index::from((&state.worker, &reader, &mut scratch)).index_graph(
+            endpoints,
+            &[],
+            &state.shape,
+            Destinations::Reachable,
+        )?;
+        let shape = Shape::from(
+            ["parent", "child"]
+                .map(|name| ShapeColumn {
+                    name: name.to_owned().into(),
+                    kind: CellKind::Node,
+                })
+                .to_vec(),
+        );
+        let mut writer = TestWriter::new(&shape);
+        G::Publish::from((&state.worker, &columns, &mut scratch, &mut writer))
+            .write_graph(Destinations::Reachable)?;
+        Ok(GraphStream::Closure(TableWrite::finish(writer)))
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let correct = match actual {
+            Ok(GraphStream::Input(edges)) => {
+                edges
+                    .into_iter()
+                    .eq(expected.iter().map(|&[parent, child]| {
+                        DirectedEdge::from((CellWord::from(parent), CellWord::from(child)))
+                    }))
+            }
+            Ok(GraphStream::Closure(table)) => table.rows_as_words() == *expected,
+            Err(_fault) => false,
+        };
+        checks.check(
+            "ordered-graph-pairs",
+            if correct {
+                Ok(())
+            } else {
+                Err(fixtures::err(
+                    "graph output differs from the captured pairs",
+                ))
+            },
+        );
+    }
+}
+
+/// Measure the physical edge stream and publication separately from worker dispatch.
+fn graph_loan_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    suite.run_with::<GraphReplay<true>, _>(
+        &Capture::manifest(&directory.join("cycles")),
+        |kit| {
+            indexes::new(readers::new(kit.at_point(
+                "ryo_operators::kernels::concepts::graph_read_binding::service::read",
+            )))
+        },
+    )?;
+    suite.run_with::<GraphReplay<false>, _>(&Capture::manifest(&directory.join("closure")), |kit| {
+        indexes::new(readers::new(kit.at_point(
+            "ryo_operators::kernels::concepts::graph_index_binding::service::write_graph",
+        )))
+    })
+}
+
 /// Replay graph traversal and syntax tree operations on their captured inputs.
 fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    graph_loan_replays(suite, directory)?;
     suite.run_with::<HistoricalWorkerReplay<WorklistFrontierReplay>, _>(
         &Capture::manifest(&directory.join("worklist")),
         |kit| {

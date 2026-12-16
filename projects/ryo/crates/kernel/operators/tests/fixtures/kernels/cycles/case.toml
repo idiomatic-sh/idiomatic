@@ -16,10 +16,12 @@ roles = ["expected"]
 sha256 = "4b45c26c90f79287943f93375f7ea33ecc8566330917737fb07f91b5ff607421"
 
 [components]
+"kernel.cycle-read" = "src/kernels/concepts/graph_read_binding/service.rs"
 "kernel.component-edges" = "src/kernels/concepts/graph_index_binding/service.rs"
 "item.cycles" = "src/operator_catalog/collections/operators/cycles/item.rs"
 
 [operations]
+"kernel.cycle-read" = 1
 "kernel.component-edges" = 1
 "item.cycles" = 1
 
@@ -35,6 +37,13 @@ point = "ryo_operators::kernels::concepts::graph_index_binding::service::compone
 calls = 1
 counts = {}
 
+[[points]]
+operation = "kernel.cycle-read"
+point = "ryo_operators::kernels::concepts::graph_read_binding::service::read"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"kernel.cycle-read" = ["ordered-graph-pairs"]
 "kernel.component-edges" = ["ordered-table-and-dictionary"]
 "item.cycles" = ["ordered-table-and-dictionary"]

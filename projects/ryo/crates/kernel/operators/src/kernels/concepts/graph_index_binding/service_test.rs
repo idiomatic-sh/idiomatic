@@ -21,7 +21,9 @@ use crate::test_dispatch;
 use crate::test_operations;
 use crate::test_tables::TestTable;
 use crate::test_tables::{Store, TestWriter};
+use instrumentation::Instruments as _;
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
@@ -39,6 +41,10 @@ use std::sync::{
 struct Alternate(Arc<AtomicUsize>, Option<CellWord>);
 
 impl GraphIndexBindingServicePort for Alternate {
+    type Kit = Off;
+    fn observer(&self) -> &Off {
+        &Off
+    }
     type State = CellWord;
     type Index<'a, 'r: 'a, T: TableColumnsServicePort + 'r> = SelectedIndex<'a, 'r, T>;
     type Edges<'a, T: TableColumnsServicePort + 'a> = Cycle<'a>;
@@ -279,9 +285,34 @@ fn selected_index_and_edge_loans_control_native_dispatch() {
 
 #[test]
 fn index_and_walk_share_open_columns_but_cycles_keep_input_order() {
+    let recorder = Recorder::default();
     check(&super::factory::new(
-        crate::kernels::concepts::graph_read_binding::factory::new(Off),
+        crate::kernels::concepts::graph_read_binding::factory::new(recorder.clone()),
     ));
+    let snapshot = recorder.snapshot().unwrap();
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["graph.index.observer"].calls, 1);
+    for (name, calls) in [
+        ("operators.kernel.closure.adjacency", 1),
+        (
+            "ryo_operators::kernels::concepts::graph_read_binding::service::read",
+            2,
+        ),
+        (
+            "ryo_operators::kernels::concepts::graph_index_binding::service::reset_search",
+            1,
+        ),
+        (
+            "ryo_operators::kernels::concepts::graph_index_binding::service::write_graph",
+            1,
+        ),
+        (
+            "ryo_operators::kernels::concepts::graph_index_binding::service::component_edges",
+            1,
+        ),
+    ] {
+        assert_eq!(points[name].calls, calls, "{name}");
+    }
 }
 
 fn check<W>(worker: &W)
@@ -307,6 +338,11 @@ where
     .reachable_from(&[], 1_u64.into())
     .unwrap();
     assert_eq!(values, [3, 7]);
+    let mut output = TestWriter::new(&shape);
+    W::Publish::from((worker, &columns, &mut scratch, &mut output))
+        .write_graph(Destinations::Reachable)
+        .unwrap();
+    assert_eq!(output.finish().rows_as_words(), [[3, 7], [1, 3], [1, 7]]);
     assert_eq!(
         W::Edges::from((worker, &table))
             .component_edges(endpoints, &shape)
@@ -315,4 +351,7 @@ where
         [(3_u64, 7_u64), (1, 3), (3, 7)]
             .map(|(from, to)| DirectedEdge::from((CellWord::from(from), CellWord::from(to))))
     );
+    worker
+        .observer()
+        .measure("graph.index.observer".into(), || ());
 }

@@ -12,7 +12,8 @@ use crate::kernels::concepts::storage::schema::GraphFault;
 use crate::kernels::schema::Endpoints;
 use crate::test_dispatch;
 use crate::test_tables::TestCursor;
-use instrumentation::Off;
+use instrumentation::Instruments as _;
+use instrumentation::recording::Recorder;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::ColumnNumber;
@@ -54,7 +55,15 @@ impl TableColumnsServicePort for CheckedSource {
 
 #[test]
 fn cycles_refuse_missing_or_incompatible_endpoints_before_opening_either_cursor() {
-    check(&factory::new(Off));
+    let kit = Recorder::default();
+    check(&factory::new(kit.clone()));
+    let snapshot = kit.snapshot().unwrap();
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["graph.read.observer"].calls, 1);
+    assert_eq!(
+        points["ryo_operators::kernels::concepts::graph_read_binding::service::read"].calls,
+        2
+    );
 }
 
 fn check<G>(selected: &G)
@@ -87,6 +96,9 @@ where
         assert_eq!(result.err(), Some(expected));
         assert_eq!(source.opens.get(), 0);
     }
+    selected
+        .observer()
+        .measure("graph.read.observer".into(), || ());
 }
 
 #[cfg(target_pointer_width = "64")]
