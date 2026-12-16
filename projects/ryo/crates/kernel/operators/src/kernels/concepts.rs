@@ -11,7 +11,6 @@ pub mod band_binding;
 /// Available algorithms over one pair of readers.
 pub mod band_paths;
 pub(crate) mod base_kernel;
-pub(crate) mod binding;
 pub(crate) mod capture_kernel;
 pub(crate) mod closure_kernel;
 pub mod columns;
@@ -57,6 +56,7 @@ pub(crate) mod project_kernel;
 pub mod projection_writer;
 pub(crate) mod rank_kernel;
 pub(crate) mod recipe;
+pub(crate) mod recipe_binding;
 pub(crate) mod render_syntax_kernel;
 pub(crate) mod replace_kernel;
 pub(crate) mod restricted;

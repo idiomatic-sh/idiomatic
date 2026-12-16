@@ -2,6 +2,7 @@
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
 use crate::compare::types::{LiteralText, MadeText};
 use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::kernels::concepts::recipe_binding::schema::ByteMatcher;
 use crate::kernels::concepts::replace_kernel::interface::ReplaceKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
@@ -161,7 +162,7 @@ item!(
     |arguments: &ReplaceArguments, _| {
         Ok(
             crate::kernels::concepts::recipe::types::BoundOperation::Pattern(
-                crate::kernels::concepts::binding::service::compile(&arguments.pattern),
+                ByteMatcher::try_from(&arguments.pattern).map(Regex::from),
             ),
         )
     }

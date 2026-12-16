@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the source-matches operator.
 use super::types::MatchField;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::recipe_binding::schema::ByteMatcher;
 use crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::OptionalColumn::{Unwritten, Written};
@@ -312,7 +313,7 @@ item!(
     |arguments: &SourceMatchesArguments, _| {
         Ok(
             crate::kernels::concepts::recipe::types::BoundOperation::Pattern(
-                crate::kernels::concepts::binding::service::compile(&arguments.pattern),
+                ByteMatcher::try_from(&arguments.pattern).map(Regex::from),
             ),
         )
     }
