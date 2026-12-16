@@ -23,6 +23,9 @@ use ryo_operators::prepare::interface::PrepareServicePort;
 use ryo_operators::prepare::types::{
     LogicalNode, LogicalProgram, PlanInput, PlanInputList, StepScope,
 };
+use ryo_operators::run::concepts::file_run::{
+    factory as file_run, interface::FileRunServicePort as _,
+};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::{NativeExtent, NodeTable};
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
@@ -887,7 +890,7 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
         Off,
     );
     fixtures::checked(
-        wrapped.run(&work.plan, work.node, &mut work.input, &mut work.context),
+        file_run::new(&mut wrapped, &mut work.input, &mut work.context).run(&work.plan, work.node),
         "wrapped kernel executes",
     );
     wrapped.ended();

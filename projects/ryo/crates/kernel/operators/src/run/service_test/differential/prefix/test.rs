@@ -36,6 +36,7 @@ use crate::relation_fill::interface::RelationFillServicePort;
 use crate::render_rows::interface::RenderRowsServicePort;
 use crate::render_rows::types::RenderOutcome;
 use crate::render_rows::types::RenderRequest;
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::{
     ColoringFingerprint, FactRows, FieldWords, FrameColoring, FrameSlot, HeldRows, NativeExtent,
@@ -653,9 +654,9 @@ fn assert_prefix_parity(
             }
         },
     );
-    let out_on = buf_on
-        .run(run.program, run.root, &mut in_on, &mut res_on)
-        .map(|()| extract_decoded_rows(buf_on.table(run.root), shape, &res_on.symbols));
+    let out_on = file_run::new(&mut buf_on, &mut in_on, &mut res_on).run(run.program, run.root);
+    let out_on =
+        out_on.map(|()| extract_decoded_rows(buf_on.table(run.root), shape, &res_on.symbols));
 
     let mut buf_off = crate::run::factory::new(
         crate::run_driver::factory::new(
@@ -685,9 +686,9 @@ fn assert_prefix_parity(
         extent: run.extent,
         filled: filled_vec,
     };
-    let out_off = buf_off
-        .run(run.program, run.root, &mut in_off, &mut res_off)
-        .map(|()| extract_decoded_rows(buf_off.table(run.root), shape, &res_off.symbols));
+    let out_off = file_run::new(&mut buf_off, &mut in_off, &mut res_off).run(run.program, run.root);
+    let out_off =
+        out_off.map(|()| extract_decoded_rows(buf_off.table(run.root), shape, &res_off.symbols));
 
     assert_eq!(
         out_on, out_off,
@@ -1462,8 +1463,8 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         0
     );
 
-    buffers
-        .run(&program, first_node, &mut inputs, &mut res)
+    file_run::new(&mut buffers, &mut inputs, &mut res)
+        .run(&program, first_node)
         .expect("run first_node");
     let NodeTable::Materialized(tbl_first) = buffers.table(first_node) else {
         panic!("expected 5000 hits for first_node");
@@ -1471,8 +1472,8 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     assert_eq!(tbl_first.rows_as_words().len(), 5_000_usize);
     buffers.release_frame_nodes(&[first_node]);
 
-    buffers
-        .run(&program, second_node, &mut inputs, &mut res)
+    file_run::new(&mut buffers, &mut inputs, &mut res)
+        .run(&program, second_node)
         .expect("run second_node");
     let NodeTable::Materialized(tbl_second) = buffers.table(second_node) else {
         panic!("expected 1 hit for second_node");

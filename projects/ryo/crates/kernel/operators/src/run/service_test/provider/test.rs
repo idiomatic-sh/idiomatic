@@ -1,5 +1,6 @@
 //! Original two-provider delivery order observed through the running file worker.
 #![cfg(test)]
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::interface::RunServicePort as _;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::TestTable;
@@ -73,14 +74,13 @@ fn observe(
         external: Cell::default(),
         supply,
     };
-    let outcome = work
-        .worker
-        .run(&work.plan, work.node, &mut observed, &mut work.context)
-        .map(|()| match work.worker.table(work.node) {
-            NodeTable::Materialized(table) => table.rows_as_words(),
-            NodeTable::Empty => Vec::new(),
-            NodeTable::Absent => panic!("requested output was never made"),
-        });
+    let outcome = file_run::new(&mut work.worker, &mut observed, &mut work.context)
+        .run(&work.plan, work.node);
+    let outcome = outcome.map(|()| match work.worker.table(work.node) {
+        NodeTable::Materialized(table) => table.rows_as_words(),
+        NodeTable::Empty => Vec::new(),
+        NodeTable::Absent => panic!("requested output was never made"),
+    });
     assert_eq!(
         observed.external.get(),
         0,
@@ -193,29 +193,27 @@ fn fill_survives_lending_and_width_errors() -> Result<(), OperatorFault> {
         external: Cell::default(),
     };
     assert_eq!(
-        work.worker
-            .run(&work.plan, work.node, &mut observed, &mut work.context)
+        file_run::new(&mut work.worker, &mut observed, &mut work.context)
+            .run(&work.plan, work.node)
             .unwrap_err(),
         OperatorFault::NotRun
     );
     observed.supply = Supply::All;
     assert_eq!(
-        work.worker
-            .run(&work.plan, work.node, &mut observed, &mut work.context)
+        file_run::new(&mut work.worker, &mut observed, &mut work.context)
+            .run(&work.plan, work.node)
             .unwrap_err(),
         OperatorFault::ShapeMismatch
     );
     observed.input.tables = vec![valid];
-    work.worker
-        .run(&work.plan, work.node, &mut observed, &mut work.context)?;
+    file_run::new(&mut work.worker, &mut observed, &mut work.context).run(&work.plan, work.node)?;
     let NodeTable::Materialized(answer) = work.worker.table(work.node) else {
         panic!("the same fill must still supply the repaired table");
     };
     assert_eq!(answer.rows_as_words(), [[0]]);
     assert_eq!(observed.fills, [0]);
     work.worker.ended();
-    work.worker
-        .run(&work.plan, work.node, &mut observed, &mut work.context)?;
+    file_run::new(&mut work.worker, &mut observed, &mut work.context).run(&work.plan, work.node)?;
     assert_eq!(observed.fills, [0, 0]);
     Ok(())
 }
@@ -251,8 +249,7 @@ fn provider_writes_through_the_scoped_port_and_recomputes_empty_fills() -> Resul
         },
         external: Cell::default(),
     };
-    work.worker
-        .run(&work.plan, work.node, &mut observed, &mut work.context)?;
+    file_run::new(&mut work.worker, &mut observed, &mut work.context).run(&work.plan, work.node)?;
     let NodeTable::Materialized(answer) = work.worker.table(work.node) else {
         panic!("the worker must read the provider's newly written table");
     };
@@ -263,8 +260,7 @@ fn provider_writes_through_the_scoped_port_and_recomputes_empty_fills() -> Resul
         shape,
         words: Vec::new(),
     };
-    work.worker
-        .run(&work.plan, work.node, &mut observed, &mut work.context)?;
+    file_run::new(&mut work.worker, &mut observed, &mut work.context).run(&work.plan, work.node)?;
     assert_eq!(observed.fills, [0, 0]);
     assert_eq!(work.worker.frame().scratch.empty_fills_mask.0 & 1, 1);
     assert_eq!(

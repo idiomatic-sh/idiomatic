@@ -1,6 +1,6 @@
 //! Run the archived graph operations over their actual input rows and field kinds.
 #![cfg(test)]
-use crate::run::interface::RunServicePort as _;
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::service_test::graphs::test;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::TestTable;
@@ -304,15 +304,13 @@ fn closure_join_drives_before_asking_for_edges() -> Result<(), OperatorFault> {
             supply: Supply::Refuse(0.into()),
             external: Cell::default(),
         };
-        let ask = run
-            .worker
-            .run(&run.plan, run.node, &mut provider, &mut run.context);
+        let ask = file_run::new(&mut run.worker, &mut provider, &mut run.context)
+            .run(&run.plan, run.node);
         assert_eq!(ask, Err(OperatorFault::NotRun), "protected={protect}");
         assert_eq!(provider.fills, [0], "did not ask for malformed edges");
         provider.input.tables[0] = TestTable::from_rows(&test::shape(), &[]);
         provider.supply = Supply::All;
-        run.worker
-            .run(&run.plan, run.node, &mut provider, &mut run.context)?;
+        file_run::new(&mut run.worker, &mut provider, &mut run.context).run(&run.plan, run.node)?;
         assert!(matches!(run.worker.table(run.node), NodeTable::Empty));
         assert_eq!(provider.fills, [0], "empty driver touched edges");
     }

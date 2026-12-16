@@ -1,21 +1,18 @@
 //! Kernel invocation without access to the worker's internal frame.
 use super::types::PrefixPassInput;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::PreparedProgram;
+use crate::run::concepts::file_run::interface::FileRunServicePort;
 #[cfg(test)]
 use crate::run::types::FileBuffers;
-use crate::run::types::{NativeExtent, NodeTable};
+use crate::run::types::NativeExtent;
 #[cfg(test)]
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::{PlanNodeId, RelationInput};
-use crate::stops::types::StopAnswer;
 use crate::worker_frame::interface::WorkerFrameServicePort;
-use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-use ryo_tree::tree_read::types::Presence;
 
 /// Evaluate a prepared graph with worker-local buffers.
 ///
@@ -83,31 +80,15 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
     type Prefix: PrefixServicePort;
     /// Borrow the configured syntax worker.
     fn prefix(&self) -> &Self::Prefix;
-    /// Make the requested node with the worker’s current inputs, or return its fault.
-    ///
-    /// # Errors
-    /// Returns the evaluation fault when a provider or the requested kernel cannot supply its rows.
-    fn run(
-        &mut self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        inputs: &mut impl PlanInputsServicePort<S>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Result<(), OperatorFault>;
-    /// Evaluate the as-of selection while excluding the caller’s named keys.
-    /// The filtered table remains visible to downstream nodes in the current frame.
-    /// Use a restricted frame when the same worker also needs the unfiltered answer.
-    ///
-    /// # Errors
-    /// Returns the evaluation fault when the scoped as-of input or kernel fails.
-    fn as_of_excluding(
-        &mut self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        excluded_files: &[CellWord],
-        inputs: &mut impl PlanInputsServicePort<S>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Result<(), OperatorFault>;
+    /// A simultaneous loan of the worker, input source and file resources.
+    type File<'a, P, R>: FileRunServicePort<Table = S::Table>
+        + From<(&'a mut Self, &'a mut P, &'a mut R)>
+        + 'a
+    where
+        Self: 'a,
+        S: 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
     /// Advance `active_epoch` and reset `active_list` in O(1) before collecting surviving rule roots.
     fn begin_active_selection(&mut self);
     /// Activate all `Gate`-reachable frontier syntax prefix matchers for `root` (cached per worker).
@@ -128,39 +109,6 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
         input: &PrefixPassInput<'_>,
         resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
     );
-
-    /// O(1) stop check returning `Presence::Present` iff `node` is proved empty by `PrefixScratch`.
-    /// For deferred `Pending*` tree patterns with tiny anchors (`<= LAZY_STOP_ANCHOR_LIMIT`), evaluates
-    /// lazily on demand and caches the result so dead rules short-circuit inside the stop policy.
-    fn is_known_empty(
-        &mut self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        inputs: &impl PlanInputsServicePort<S>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Presence;
-    /// Lazily materialize `node` from `PrefixScratch` on first demand inside `evaluate_demanded!`.
-    ///
-    /// # Errors
-    /// Returns the projection fault if a selected hit cannot be represented.
-    fn try_materialize(
-        &mut self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        inputs: &impl PlanInputsServicePort<S>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>;
-    /// Consult this worker's early-stop policy before pulling producers.
-    fn stopped<P, R>(
-        &mut self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        inputs: &mut P,
-        resources: &mut R,
-    ) -> StopAnswer
-    where
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort;
 
     /// Inspect the active frame from unit tests within this crate.
     #[cfg(test)]

@@ -36,6 +36,7 @@ use crate::relation_fill::interface::RelationFillServicePort;
 use crate::render_rows::interface::RenderRowsServicePort;
 use crate::render_rows::types::RenderOutcome;
 use crate::render_rows::types::RenderRequest;
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::{
     FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
@@ -566,9 +567,9 @@ fn assert_multihop_parity_with_instruments(
             _ => NativeExtent::Filled,
         },
     );
-    let out_on = buf_on
-        .run(run.program, run.root, &mut in_on, &mut res_on)
-        .map(|()| extract_canonical_rows(buf_on.table(run.root), shape, &res_on.symbols));
+    let out_on = file_run::new(&mut buf_on, &mut in_on, &mut res_on).run(run.program, run.root);
+    let out_on =
+        out_on.map(|()| extract_canonical_rows(buf_on.table(run.root), shape, &res_on.symbols));
 
     let mut res_off = MultiResources {
         dictionaries: ryo_symbols::factory::new(Off),
@@ -599,9 +600,9 @@ fn assert_multihop_parity_with_instruments(
         Store::<false>::default(),
         Off,
     );
-    let out_off = buf_off
-        .run(run.program, run.root, &mut in_off, &mut res_off)
-        .map(|()| extract_canonical_rows(buf_off.table(run.root), shape, &res_off.symbols));
+    let out_off = file_run::new(&mut buf_off, &mut in_off, &mut res_off).run(run.program, run.root);
+    let out_off =
+        out_off.map(|()| extract_canonical_rows(buf_off.table(run.root), shape, &res_off.symbols));
 
     assert_eq!(
         out_on, out_off,

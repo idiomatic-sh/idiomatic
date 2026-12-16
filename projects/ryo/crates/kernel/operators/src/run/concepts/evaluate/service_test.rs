@@ -12,6 +12,7 @@ use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::{FileBuffers, KnownStop, NativeExtent, Publication, StopEpoch};
@@ -55,8 +56,8 @@ fn evaluates_demanded_node_and_records_step_counts() {
     frame
         .store
         .release_temporaries(&mut frame.scratch, 0.into());
-    work.worker
-        .run(&work.plan, work.node, &mut work.input, &mut work.context)
+    file_run::new(&mut work.worker, &mut work.input, &mut work.context)
+        .run(&work.plan, work.node)
         .expect("evaluation succeeds");
     let output = work.worker.table(work.node);
     assert!(matches!(output, NodeTable::Materialized(_)));
@@ -152,8 +153,8 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         extent: NativeExtent::Filled,
     };
 
-    buffers
-        .run(&plan, n2, &mut inputs, &mut context)
+    file_run::new(&mut buffers, &mut inputs, &mut context)
+        .run(&plan, n2)
         .expect("chain runs");
     // Final output n2 is retained; single-consumer intermediates n0 and n1 were released!
     assert!(matches!(buffers.rows(n2), NodeRows::Materialized(_)));
@@ -163,8 +164,8 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
 
     // Protecting n0 keeps n0 materialized while still releasing unprotected n1!
     buffers.protect(&[n0]);
-    buffers
-        .run(&plan, n2, &mut inputs, &mut context)
+    file_run::new(&mut buffers, &mut inputs, &mut context)
+        .run(&plan, n2)
         .expect("protected chain runs");
     assert!(matches!(buffers.rows(n2), NodeRows::Materialized(_)));
     assert!(matches!(buffers.rows(n0), NodeRows::Materialized(_)));
@@ -274,8 +275,8 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     };
 
     // Tiny tables (<= 128 cells) stay materialized until request_ended so caller reuse memos can inspect them.
-    buffers
-        .run(&plan, n2, &mut inputs, &mut context)
+    file_run::new(&mut buffers, &mut inputs, &mut context)
+        .run(&plan, n2)
         .expect("small cross-file chain runs");
     assert!(matches!(buffers.rows(n2), NodeRows::Materialized(_)));
     assert!(matches!(buffers.rows(n1), NodeRows::Materialized(_)));
@@ -284,8 +285,8 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
 
     // Larger (> 128 cells) unprotected single-consumer intermediates are released promptly; root n2 stays live!
     inputs.tables = vec![large_table];
-    buffers
-        .run(&plan, n2, &mut inputs, &mut context)
+    file_run::new(&mut buffers, &mut inputs, &mut context)
+        .run(&plan, n2)
         .expect("large cross-file chain runs");
     assert!(matches!(buffers.rows(n2), NodeRows::Materialized(_)));
     assert!(matches!(buffers.rows(n1), NodeRows::Absent));
@@ -294,8 +295,8 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
 
     // Protected (explicitly pinned via protect): n0 stays live while unprotected n1 is released!
     buffers.protect(&[n0]);
-    buffers
-        .run(&plan, n2, &mut inputs, &mut context)
+    file_run::new(&mut buffers, &mut inputs, &mut context)
+        .run(&plan, n2)
         .expect("protected cross-file chain runs");
     assert!(matches!(buffers.rows(n2), NodeRows::Materialized(_)));
     assert!(matches!(buffers.rows(n0), NodeRows::Materialized(_)));
@@ -304,8 +305,8 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
 
     // In per-file phase, CrossFile constants must NOT be released (shared across files!).
     inputs.closed = false;
-    buffers
-        .run(&plan, n2, &mut inputs, &mut context)
+    file_run::new(&mut buffers, &mut inputs, &mut context)
+        .run(&plan, n2)
         .expect("per-file phase runs");
     assert!(matches!(buffers.rows(n2), NodeRows::Materialized(_)));
     assert!(matches!(buffers.rows(n1), NodeRows::Materialized(_)));

@@ -14,6 +14,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::steps::types::SourceOrdinal;
@@ -29,7 +30,6 @@ use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
 use crate::run::concepts::writers::interface::WritersServicePort;
-use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
 use crate::test_tables::{Store, TestTable};
 use crate::{builder, test_operations};
@@ -274,7 +274,8 @@ fn run_configured(
         Store::<false>::default(),
         Off,
     );
-    let answer = driver.run(&work.plan, work.node, &mut work.input, &mut work.context);
+    let answer =
+        file_run::new(&mut driver, &mut work.input, &mut work.context).run(&work.plan, work.node);
     let result = answer.map(|()| driver.table(work.node));
     driver.ended();
     result

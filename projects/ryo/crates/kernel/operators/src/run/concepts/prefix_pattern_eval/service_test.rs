@@ -16,6 +16,7 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix::types::{PrefixDedup, UnionBranch};
 use crate::prepare::types::PlanInput;
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::prefix_union::interface::{
@@ -310,8 +311,8 @@ fn speculative_anchor_fault_keeps_the_node_pending_and_preserves_prior_hits() {
     let prior = file.hit_positions.clone();
     // Only Present proves emptiness and lets the stop policy prune this node.
     assert_eq!(
-        work.worker
-            .is_known_empty(&work.plan, work.node, &work.input, &mut work.context),
+        file_run::new(&mut work.worker, &mut work.input, &mut work.context)
+            .is_known_empty(&work.plan, work.node),
         Presence::Absent
     );
     let after = work.worker.frame_mut().scratch.prefix_mut();

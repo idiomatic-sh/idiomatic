@@ -1,6 +1,6 @@
 //! Replay the cross-operator population through the public prepare and worker ports.
 #![cfg(test)]
-use crate::run::interface::RunServicePort as _;
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::test_observed::{Observed, Supply};
 use crate::test_streams::number;
 use crate::{
@@ -277,12 +277,8 @@ fn each_kind_reads_only_declared_populations() {
                 | PlanInput::Tree(_) => panic!("historical program has only nodes and relations"),
             }
         }
-        let _node_result = work.worker.run(
-            &work.plan,
-            u32::try_from(index).unwrap().into(),
-            &mut observed,
-            &mut work.context,
-        );
+        let _node_result = file_run::new(&mut work.worker, &mut observed, &mut work.context)
+            .run(&work.plan, u32::try_from(index).unwrap().into());
         for read in observed
             .reads
             .borrow_mut()

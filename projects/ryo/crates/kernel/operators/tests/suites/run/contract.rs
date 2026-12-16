@@ -29,6 +29,9 @@ use ryo_operators::operator_catalog::types::SelectedRecipe;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PreparedNode;
+use ryo_operators::run::concepts::file_run::{
+    factory as file_run, interface::FileRunServicePort as _,
+};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
@@ -784,20 +787,20 @@ fn selected_writer_and_predicate_drive_row_execution() {
 fn selected_writer_and_predicate_drive_stop_evaluation() {
     let mut control = scalar_work(literal("aZ"), lower("z"), FunctionItems);
     assert_eq!(
-        control.worker.stopped(
-            &control.plan,
-            control.node,
+        file_run::new(
+            &mut control.worker,
             &mut control.input,
             &mut control.context
-        ),
+        )
+        .stopped(&control.plan, control.node),
         ops::stops::types::StopAnswer::Empty
     );
     let items = replacement();
     let mut work = scalar_work(literal("aZ"), lower("z"), items.clone());
     let before = items.selections.load(Ordering::Relaxed);
     assert_eq!(
-        work.worker
-            .stopped(&work.plan, work.node, &mut work.input, &mut work.context),
+        file_run::new(&mut work.worker, &mut work.input, &mut work.context)
+            .stopped(&work.plan, work.node),
         ops::stops::types::StopAnswer::Proceed
     );
     assert!(items.selections.load(Ordering::Relaxed) > before);
@@ -908,8 +911,8 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
     let requests = Arc::clone(&items.1);
     let before = requests.load(Ordering::Relaxed);
     assert_eq!(
-        file.worker
-            .stopped(&file.plan, file.node, &mut file.input, &mut file.context),
+        file_run::new(&mut file.worker, &mut file.input, &mut file.context)
+            .stopped(&file.plan, file.node),
         ops::stops::types::StopAnswer::Proceed
     );
     assert!(
@@ -1028,19 +1031,19 @@ fn selected_evaluator_reaches_file_matching_stops_and_row_scans() {
     assert_eq!(table.rows_as_words().len(), 1);
     let mut file = evaluated_predicate(Function::StartsWith, literal("aZ"), lower("z"), native);
     assert_eq!(
-        file.worker
-            .stopped(&file.plan, file.node, &mut file.input, &mut file.context),
+        file_run::new(&mut file.worker, &mut file.input, &mut file.context)
+            .stopped(&file.plan, file.node),
         ops::stops::types::StopAnswer::Empty
     );
     let mut accepted =
         evaluated_predicate(Function::StartsWith, literal("aZ"), lower("z"), replacement);
     assert_eq!(
-        accepted.worker.stopped(
-            &accepted.plan,
-            accepted.node,
+        file_run::new(
+            &mut accepted.worker,
             &mut accepted.input,
             &mut accepted.context
-        ),
+        )
+        .stopped(&accepted.plan, accepted.node),
         ops::stops::types::StopAnswer::Proceed
     );
 }
@@ -1077,21 +1080,21 @@ fn worker_selection_changes_dynamic_prefix_to_glob_for_rows_and_files() {
     let mut glob_file =
         evaluated_predicate(Function::StartsWith, literal("aZ"), lower("a*"), mapped);
     assert_eq!(
-        ordinary_file.worker.stopped(
-            &ordinary_file.plan,
-            ordinary_file.node,
+        file_run::new(
+            &mut ordinary_file.worker,
             &mut ordinary_file.input,
             &mut ordinary_file.context
-        ),
+        )
+        .stopped(&ordinary_file.plan, ordinary_file.node),
         ops::stops::types::StopAnswer::Empty
     );
     assert_eq!(
-        glob_file.worker.stopped(
-            &glob_file.plan,
-            glob_file.node,
+        file_run::new(
+            &mut glob_file.worker,
             &mut glob_file.input,
             &mut glob_file.context
-        ),
+        )
+        .stopped(&glob_file.plan, glob_file.node),
         ops::stops::types::StopAnswer::Proceed
     );
 }

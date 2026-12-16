@@ -42,6 +42,7 @@ use crate::prepare::types::PlanInputList;
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{FaultRisk, InputNumber, InputSet, LogicalNode, RowFailure};
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
@@ -275,12 +276,12 @@ fn swapped_kernel_answers_its_operator() {
         Off,
     );
     assert_eq!(
-        driver.run(&plan, independent[0], &mut work.input, &mut work.context),
+        file_run::new(&mut driver, &mut work.input, &mut work.context).run(&plan, independent[0]),
         Err(OperatorFault::WrongBinding)
     );
     assert!(matches!(driver.table(independent[0]), NodeTable::Absent));
-    driver
-        .run(&plan, independent[1], &mut work.input, &mut work.context)
+    file_run::new(&mut driver, &mut work.input, &mut work.context)
+        .run(&plan, independent[1])
         .unwrap();
     let NodeTable::Materialized(result) = driver.table(independent[1]) else {
         panic!("ordinary union lost")
@@ -316,7 +317,8 @@ fn refused_kernel_returns_only_its_owned_output_to_the_pool() {
             Off,
         );
         assert_eq!(
-            driver.run(&work.plan, work.node, &mut work.input, &mut work.context),
+            file_run::new(&mut driver, &mut work.input, &mut work.context)
+                .run(&work.plan, work.node),
             Err(OperatorFault::WrongBinding)
         );
         assert!(matches!(driver.table(work.node), NodeTable::Absent));
@@ -358,8 +360,8 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
         Store::<false>::default(),
         Off,
     );
-    driver
-        .run(&work.plan, work.node, &mut work.input, &mut work.context)
+    file_run::new(&mut driver, &mut work.input, &mut work.context)
+        .run(&work.plan, work.node)
         .unwrap();
     let NodeTable::Materialized(result) = driver.table(work.node) else {
         panic!("replacement publication missing")

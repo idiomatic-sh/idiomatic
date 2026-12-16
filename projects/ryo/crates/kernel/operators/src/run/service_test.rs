@@ -4,6 +4,7 @@ use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::interface::RunServicePort;
 use crate::run::types::Publication;
 use crate::run::types::{
@@ -767,44 +768,32 @@ fn executes_only_the_requested_operation_in_the_requested_frame() {
 fn check_run(service: &mut impl RunServicePort<Store>) {
     let mut project = test_operations::workload(OperatorName::Project, 2, Off).unwrap();
     assert_eq!(
-        service.as_of_excluding(
+        file_run::new(service, &mut project.input, &mut project.context).as_of_excluding(
             &project.plan,
             project.node,
-            &[],
-            &mut project.input,
-            &mut project.context
+            &[]
         ),
         Err(OperatorFault::WrongOperation)
     );
     assert_eq!(
-        service.run(
-            &project.plan,
-            u32::MAX.into(),
-            &mut project.input,
-            &mut project.context
-        ),
+        file_run::new(service, &mut project.input, &mut project.context)
+            .run(&project.plan, u32::MAX.into()),
         Err(OperatorFault::NotRun)
     );
     assert_eq!(u64::from(service.counts().step_runs), 0);
     assert_eq!(
-        service.run(
-            &project.plan,
-            project.node,
-            &mut project.input,
-            &mut project.context
-        ),
+        file_run::new(service, &mut project.input, &mut project.context)
+            .run(&project.plan, project.node),
         Ok(())
     );
     assert_eq!(u64::from(service.counts().step_runs), 1);
     service.request_ended();
     let mut ordered = test_operations::workload(OperatorName::AsOf, 3, Off).unwrap();
     assert_eq!(
-        service.as_of_excluding(
+        file_run::new(service, &mut ordered.input, &mut ordered.context).as_of_excluding(
             &ordered.plan,
             ordered.node,
-            &[1.into()],
-            &mut ordered.input,
-            &mut ordered.context
+            &[1.into()]
         ),
         Ok(())
     );

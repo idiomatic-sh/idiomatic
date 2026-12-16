@@ -1,4 +1,5 @@
 //! Evaluate demanded producers in dependency order.
+use super::concepts::demand::interface::DemandServicePort;
 use super::interface::RunDriverServicePort;
 use crate::active_kernel;
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
@@ -163,7 +164,7 @@ where
     }
 }
 
-/// Evaluate one demanded node inside `RunServicePort::run` or `RunServicePort::as_of_excluding`.
+/// Evaluate one demanded node inside `FileRunServicePort::run` or `FileRunServicePort::as_of_excluding`.
 macro_rules! evaluate_demanded {
     ($self:expr, $program:expr, $node:expr, $buffers:expr, $inputs:expr, $resources:expr, $excluded:expr) => {{
         let excluded: Option<&[CellWord]> = $excluded;
@@ -239,7 +240,8 @@ macro_rules! evaluate_demanded {
                         filled?
                     }
                 } else {
-                    $self.run($program, producer, $buffers, $inputs, $resources)?;
+                    DemandService::from(($self, &mut *$buffers, &mut *$inputs, &mut *$resources))
+                        .run($program, producer)?;
                     match $buffers.table(producer) {
                         NodeTable::Empty => {
                             $self.evaluator.install(
@@ -356,25 +358,65 @@ where
     fn prefix(&self) -> &Self::Prefix {
         self.stops.prefix()
     }
-    fn run(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        buffers: &mut FileBuffers<Store>,
-        inputs: &mut impl PlanInputsServicePort<Store>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Result<(), OperatorFault> {
-        evaluate_demanded!(self, program, node, buffers, inputs, resources, None)
-    }
+    type Demand<'a, P, R>
+        = DemandService<'a, Self, Store, P, R>
+    where
+        Self: 'a,
+        Store: 'a,
+        P: PlanInputsServicePort<Store> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
 
+/// The active driver holds the exclusive worker frame for a complete demand chain.
+pub(super) struct DemandService<'a, D, S: Tables, P, R> {
+    /// Policies shared by recursive requests.
+    driver: &'a D,
+    /// Output slots and reusable kernel scratch.
+    buffers: &'a mut FileBuffers<S>,
+    /// Relations for the current file.
+    inputs: &'a mut P,
+    /// Symbols and other file resources.
+    resources: &'a mut R,
+}
+impl<'a, D, S: Tables, P, R> From<(&'a D, &'a mut FileBuffers<S>, &'a mut P, &'a mut R)>
+    for DemandService<'a, D, S, P, R>
+{
+    fn from(
+        (driver, buffers, inputs, resources): (&'a D, &'a mut FileBuffers<S>, &'a mut P, &'a mut R),
+    ) -> Self {
+        Self {
+            driver,
+            buffers,
+            inputs,
+            resources,
+        }
+    }
+}
+impl<Store, K, T, E, I, P, R> DemandServicePort
+    for DemandService<'_, RunDriverService<K, T, E, I>, Store, P, R>
+where
+    Store: Tables,
+    K: KernelsServicePort<Store>,
+    T: StopsServicePort<Store>,
+    E: EvaluateServicePort + Sync,
+    I: Instruments,
+    P: PlanInputsServicePort<Store>,
+    R: FileResourcesServicePort,
+{
+    fn run(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Result<(), OperatorFault> {
+        let (driver, buffers, inputs, resources) = (
+            self.driver,
+            &mut *self.buffers,
+            &mut *self.inputs,
+            &mut *self.resources,
+        );
+        evaluate_demanded!(driver, program, node, buffers, inputs, resources, None)
+    }
     fn as_of_excluding(
-        &self,
+        &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
         excluded_files: &[CellWord],
-        buffers: &mut FileBuffers<Store>,
-        inputs: &mut impl PlanInputsServicePort<Store>,
-        resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault> {
         if !matches!(
             evaluate::bound_node(program, node)
@@ -384,8 +426,14 @@ where
         ) {
             return Err(OperatorFault::WrongOperation);
         }
+        let (driver, buffers, inputs, resources) = (
+            self.driver,
+            &mut *self.buffers,
+            &mut *self.inputs,
+            &mut *self.resources,
+        );
         evaluate_demanded!(
-            self,
+            driver,
             program,
             node,
             buffers,
@@ -394,17 +442,10 @@ where
             Some(excluded_files)
         )
     }
-
-    fn stopped(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        buffers: &mut FileBuffers<Store>,
-        inputs: &mut impl PlanInputsServicePort<Store>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> StopAnswer {
-        self.stops
-            .for_file(buffers, inputs, resources)
+    fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
+        self.driver
+            .stops
+            .for_file(self.buffers, self.inputs, self.resources)
             .stopped(program, node)
     }
 }

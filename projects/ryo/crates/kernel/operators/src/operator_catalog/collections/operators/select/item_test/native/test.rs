@@ -2,6 +2,7 @@
 #![cfg(test)]
 
 use crate::prepare::types::PreparedNode;
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::interface::RunServicePort;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 
@@ -123,8 +124,8 @@ fn span_join_succeeds() -> Result<(), OperatorFault> {
             external: Cell::default(),
             supply: Supply::All,
         };
-        work.worker
-            .run(&work.plan, work.node, &mut input, &mut work.context)?;
+        file_run::new(&mut work.worker, &mut input, &mut work.context)
+            .run(&work.plan, work.node)?;
         let NodeTable::Materialized(rows) = work.worker.table(work.node) else {
             return Err(OperatorFault::NotRun);
         };

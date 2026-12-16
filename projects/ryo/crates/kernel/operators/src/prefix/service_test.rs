@@ -9,8 +9,9 @@ use crate::prepare::concepts::prefix::types::{
     PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::prepare::types::PreparedProgram;
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::interface::RunServicePort;
-use crate::test_tables::Store;
+use crate::test_tables::{Store, TestTable};
 use crate::test_worker::Work;
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
@@ -19,9 +20,10 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::types::Position;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
@@ -46,6 +48,18 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
     assert!(scratch.hit_positions.capacity() <= SOFT_CAP_PREFIX_HITS);
     service::clear_request(scratch);
     assert_eq!(scratch.root_matchers.len(), 0_usize);
+}
+
+fn attempt<Tree, Words, D>(
+    state: &mut Work<Tree, Words, D>,
+) -> Result<NodeTable<TestTable>, OperatorFault>
+where
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
+    D: RunServicePort<Store>,
+{
+    file_run::new(&mut state.worker, &mut state.input, &mut state.context)
+        .try_materialize(&state.plan, state.node)
 }
 
 #[test]
@@ -82,16 +96,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         hit_end: PrefixHitOffset(1),
         ..Default::default()
     });
-    let attempt = |state: &mut Work<_, _, _>| {
-        RunServicePort::try_materialize(
-            &mut state.worker,
-            &state.plan,
-            state.node,
-            &state.input,
-            &mut state.context,
-        )
-    };
-    assert!(matches!(attempt(&mut work), Ok(None)));
+    assert!(matches!(attempt(&mut work), Ok(NodeTable::Absent)));
     let prefix = &mut work.plan.0.prefix;
     prefix.node_to_binding = Box::from([Some(PrefixNodeBinding {
         matcher: PrefixMatcherId(0),
@@ -99,7 +104,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         dedup: PrefixDedup::None,
         mode: PrefixMaterializeMode::Direct,
     })]);
-    assert!(matches!(attempt(&mut work), Ok(None)));
+    assert!(matches!(attempt(&mut work), Ok(NodeTable::Absent)));
     work.plan.0.prefix.matchers = Box::from([PrefixMatcher {
         relation: 0.into(),
         edges_relation: None,
@@ -114,9 +119,9 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
     // This binding and epoch are live. Suspension alone must prevent dispatch
     // and leave the same matcher usable once the enclosing scan resumes.
     work.worker.frame_mut().scratch.prefix_mut().suspended_depth = PrefixSuspendDepth(1);
-    assert!(matches!(attempt(&mut work), Ok(None)));
+    assert!(matches!(attempt(&mut work), Ok(NodeTable::Absent)));
     work.worker.frame_mut().scratch.prefix_mut().suspended_depth = PrefixSuspendDepth(0);
-    assert!(matches!(attempt(&mut work), Ok(Some(NodeTable::Empty))));
+    assert!(matches!(attempt(&mut work), Ok(NodeTable::Empty)));
     work.worker.frame_mut().scratch.prefix_mut().states[0].status = MatcherEvalStatus::HitsOwn;
     assert!(matches!(
         attempt(&mut work),

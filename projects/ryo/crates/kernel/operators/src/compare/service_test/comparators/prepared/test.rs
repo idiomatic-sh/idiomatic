@@ -25,6 +25,7 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::ReplaceArguments;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::PlanInput;
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
@@ -293,8 +294,8 @@ fn concurrent_literal_users_initialize_one_slot() {
         let handles = std::iter::repeat_with(|| {
             scope.spawn(|| {
                 let mut work = test::prepared_select(&["αα", "z"], "α+", Function::Matches, false);
-                work.worker
-                    .run(&plan, work.node, &mut work.input, &mut work.context)
+                file_run::new(&mut work.worker, &mut work.input, &mut work.context)
+                    .run(&plan, work.node)
                     .expect("worker reads the published pattern");
                 let NodeTable::Materialized(data) = work.worker.table(work.node) else {
                     panic!("one actual match")

@@ -4,6 +4,7 @@ use crate::prepare::concepts::prefix::types::{Lowering, PrefixFingerprint, Synta
 use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
 use crate::prepare::types::BoundGraph;
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::CellWord;
 
@@ -149,8 +150,8 @@ fn graph_specific_shared_recipes() {
                 recorder.clone(),
             );
             for _file in 0_i32..2_i32 {
-                worker
-                    .run(&work.plan, work.node, &mut work.input, &mut work.context)
+                file_run::new(&mut worker, &mut work.input, &mut work.context)
+                    .run(&work.plan, work.node)
                     .unwrap();
                 let NodeTable::Materialized(result) = worker.table(work.node) else {
                     panic!("missing projection")

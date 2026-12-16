@@ -20,6 +20,9 @@ use crate::test_worker::{Inputs, Work};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::run::concepts::file_run::{
+    factory as file_run, interface::FileRunServicePort as _,
+};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -219,7 +222,7 @@ pub(crate) fn execute_with_driver_cursors(
     let mut input = Inputs::<_, true>::from(work.input);
     let mut context = work.context;
     let _old = PORTS.replace(Some(Vec::new()));
-    let result = buffers.run(&work.plan, work.node, &mut input, &mut context);
+    let result = file_run::new(&mut buffers, &mut input, &mut context).run(&work.plan, work.node);
     let calls = PORTS.take().expect("started physical reader trace");
     result?;
     assert!(

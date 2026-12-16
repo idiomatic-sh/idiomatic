@@ -3,6 +3,7 @@ use super::interface::InputsServicePort as _;
 use super::service::lent_relation;
 use crate::kernels::types::Evaluation;
 use crate::prepare::types::Producer;
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::RunPhase;
@@ -43,8 +44,8 @@ fn reads_lent_relation_inputs_for_union() {
         Store::<false>::default(),
         Off,
     );
-    driver
-        .run(&work.plan, work.node, &mut work.input, &mut work.context)
+    file_run::new(&mut driver, &mut work.input, &mut work.context)
+        .run(&work.plan, work.node)
         .expect("union executes");
     let output = driver.table(work.node);
     assert!(matches!(output, NodeTable::Materialized(_)));

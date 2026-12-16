@@ -1,4 +1,5 @@
 //! Lifetime and access of a worker's table handles.
+use super::concepts::file_run::interface::FileRunServicePort;
 use super::interface::RunServicePort;
 use super::schema::FrameLoan;
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
@@ -26,6 +27,7 @@ use crate::run::types::{
     EmptyRelationMask as RunEmptyRelationMask, FileBuffers, FrameColoring, NodeRows, NodeTable,
     OverflowEpoch as RunOverflowEpoch, RunCounts, TableHandle,
 };
+use crate::run_driver::concepts::demand::interface::DemandServicePort as _;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
@@ -471,50 +473,13 @@ where
     fn prefix(&self) -> &Self::Prefix {
         self.driver.prefix()
     }
-    fn run(
-        &mut self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        inputs: &mut impl PlanInputsServicePort<S>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Result<(), OperatorFault> {
-        let start = self.instruments.enter(OperatorsPoint::WorkerRun.into());
-        let (driver, frame) = (&self.driver, &mut self.frame);
-        let answer = driver.run(program, node, frame, inputs, resources);
-        self.instruments.leave(start, &[]);
-        answer
-    }
-    fn as_of_excluding(
-        &mut self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        excluded_files: &[CellWord],
-        inputs: &mut impl PlanInputsServicePort<S>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Result<(), OperatorFault> {
-        self.driver.as_of_excluding(
-            program,
-            node,
-            excluded_files,
-            &mut self.frame,
-            inputs,
-            resources,
-        )
-    }
-    fn stopped<P, R>(
-        &mut self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        inputs: &mut P,
-        resources: &mut R,
-    ) -> StopAnswer
+    type File<'a, P, R>
+        = FileRunService<'a, D, S, I, P, R>
     where
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        self.driver
-            .stopped(program, node, &mut self.frame, inputs, resources)
-    }
+        Self: 'a,
+        S: 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
     fn begin_active_selection(&mut self) {
         self.driver
             .prefix()
@@ -552,32 +517,6 @@ where
             resolve_extent,
             &mut self.frame.scratch,
         );
-    }
-    fn is_known_empty(
-        &mut self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        inputs: &impl PlanInputsServicePort<S>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Presence {
-        self.driver.prefix().is_known_empty(
-            program,
-            node,
-            &mut self.frame.scratch,
-            inputs,
-            resources,
-        )
-    }
-    fn try_materialize(
-        &mut self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        inputs: &impl PlanInputsServicePort<S>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault> {
-        self.driver
-            .prefix()
-            .try_materialize(program, node, &mut self.frame, inputs, resources)
     }
     #[cfg(test)]
     fn frame(&self) -> &FileBuffers<S> {
@@ -665,4 +604,100 @@ fn shrink_graph_scratch(graph: &mut GraphScratch) {
     shrink_vec(&mut comp.walk, graph_cap);
     shrink_vec(&mut comp.pending, graph_cap);
     shrink_vec(&mut comp.members, graph_cap);
+}
+
+/// An exclusive loan of a reusable worker and the ports of the current file.
+pub(super) struct FileRunService<'a, D, S: Tables, I, P, R> {
+    /// Configured worker, including its recorder and producer policy.
+    worker: &'a mut RunService<D, S, I>,
+    /// Input relations available for this evaluation.
+    inputs: &'a mut P,
+    /// File-local symbol and rendering providers.
+    resources: &'a mut R,
+}
+impl<'a, D, S: Tables, I, P, R> From<(&'a mut RunService<D, S, I>, &'a mut P, &'a mut R)>
+    for FileRunService<'a, D, S, I, P, R>
+{
+    fn from(
+        (worker, inputs, resources): (&'a mut RunService<D, S, I>, &'a mut P, &'a mut R),
+    ) -> Self {
+        Self {
+            worker,
+            inputs,
+            resources,
+        }
+    }
+}
+impl<D, S: Tables, I: Instruments, P, R> FileRunServicePort for FileRunService<'_, D, S, I, P, R>
+where
+    D: RunDriverServicePort<S>,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
+    type Table = S::Table;
+    fn run(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Result<(), OperatorFault> {
+        let start = self
+            .worker
+            .instruments
+            .enter(OperatorsPoint::WorkerRun.into());
+        let answer = D::Demand::from((
+            &self.worker.driver,
+            &mut self.worker.frame,
+            &mut *self.inputs,
+            &mut *self.resources,
+        ))
+        .run(program, node);
+        self.worker.instruments.leave(start, &[]);
+        answer
+    }
+    fn as_of_excluding(
+        &mut self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        excluded_files: &[CellWord],
+    ) -> Result<(), OperatorFault> {
+        D::Demand::from((
+            &self.worker.driver,
+            &mut self.worker.frame,
+            &mut *self.inputs,
+            &mut *self.resources,
+        ))
+        .as_of_excluding(program, node, excluded_files)
+    }
+    fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
+        D::Demand::from((
+            &self.worker.driver,
+            &mut self.worker.frame,
+            &mut *self.inputs,
+            &mut *self.resources,
+        ))
+        .stopped(program, node)
+    }
+    fn is_known_empty(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence {
+        self.worker.driver.prefix().is_known_empty(
+            program,
+            node,
+            &mut self.worker.frame.scratch,
+            self.inputs,
+            self.resources,
+        )
+    }
+    fn try_materialize(
+        &mut self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+    ) -> Result<NodeTable<S::Table>, OperatorFault> {
+        Ok(self
+            .worker
+            .driver
+            .prefix()
+            .try_materialize(
+                program,
+                node,
+                &mut self.worker.frame,
+                self.inputs,
+                self.resources,
+            )?
+            .unwrap_or(NodeTable::Absent))
+    }
 }

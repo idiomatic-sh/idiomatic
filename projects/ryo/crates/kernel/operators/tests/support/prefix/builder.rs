@@ -7,6 +7,9 @@ use ryo_operators as ops;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::run::concepts::file_run::{
+    factory as file_run, interface::FileRunServicePort as _,
+};
 use ryo_operators::run::interface::RunServicePort as _;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
@@ -164,7 +167,7 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
         Store::<false>::default(),
         Off,
     );
-    let inputs = Inputs::<_, false> {
+    let mut inputs = Inputs::<_, false> {
         tables: Vec::new(),
         hosted: Vec::new(),
         closed: false,
@@ -192,7 +195,7 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
         );
         (
             worker.prefix().compiled_matcher_count(&plan),
-            worker.is_known_empty(&plan, node, &inputs, &mut context),
+            file_run::new(&mut worker, &mut inputs, &mut context).is_known_empty(&plan, node),
         )
     }
 }

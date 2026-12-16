@@ -3,6 +3,7 @@ use super::factory;
 use super::interface::RunDriverServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::run::interface::RunServicePort as _;
+use crate::run_driver::concepts::demand::{factory as demand, interface::DemandServicePort as _};
 use crate::test_tables::Store;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{compare::types::FunctionItems, run::types::FileBuffers};
@@ -31,13 +32,7 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
     );
     assert_eq!(driver.prefix().has_matchers(&work.plan), Presence::Absent);
     let frame = &mut FileBuffers::from(Store::<false>::default());
-    driver.run(
-        &work.plan,
-        work.node,
-        frame,
-        &mut work.input,
-        &mut work.context,
-    )?;
+    demand::new(&driver, frame, &mut work.input, &mut work.context).run(&work.plan, work.node)?;
     let NodeTable::Materialized(original) = frame.table(work.node) else {
         panic!("projected rows were not published")
     };
@@ -45,34 +40,23 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
     let counts = frame.counts();
     let temporary_count = frame.scratch.temporaries.len();
     assert_eq!(
-        driver.stopped(
-            &work.plan,
-            work.node,
-            frame,
-            &mut work.input,
-            &mut work.context
-        ),
+        demand::new(&driver, frame, &mut work.input, &mut work.context)
+            .stopped(&work.plan, work.node),
         StopAnswer::Proceed
     );
     assert_eq!(
-        driver.as_of_excluding(
+        demand::new(&driver, frame, &mut work.input, &mut work.context).as_of_excluding(
             &work.plan,
             u32::MAX.into(),
-            &[],
-            frame,
-            &mut work.input,
-            &mut work.context
+            &[]
         ),
         Err(OperatorFault::NotRun)
     );
     assert_eq!(
-        driver.as_of_excluding(
+        demand::new(&driver, frame, &mut work.input, &mut work.context).as_of_excluding(
             &work.plan,
             work.node,
-            &[],
-            frame,
-            &mut work.input,
-            &mut work.context
+            &[]
         ),
         Err(OperatorFault::WrongOperation)
     );
@@ -86,13 +70,7 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
     frame.ended();
     frame.request_ended();
     assert!(matches!(frame.table(work.node), NodeTable::Absent));
-    driver.run(
-        &work.plan,
-        work.node,
-        frame,
-        &mut work.input,
-        &mut work.context,
-    )?;
+    demand::new(&driver, frame, &mut work.input, &mut work.context).run(&work.plan, work.node)?;
     let NodeTable::Materialized(output) = frame.table(work.node) else {
         panic!("projected rows were not published")
     };

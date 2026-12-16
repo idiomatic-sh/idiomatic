@@ -10,6 +10,9 @@ use op::operator_catalog::interface::OperatorCatalogServicePort as _;
 use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
+use ryo_operators::run::concepts::file_run::{
+    factory as file_run, interface::FileRunServicePort as _,
+};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::{FrameColoring, FrameSlot, SlotColoring};
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
@@ -90,12 +93,10 @@ pub(crate) fn run_as_of_excluding(bencher: Bencher<'_, '_>, size: u32) {
     );
     bencher.bench_local(|| {
         fixtures::checked(
-            work.worker.as_of_excluding(
+            file_run::new(&mut work.worker, &mut work.input, &mut work.context).as_of_excluding(
                 &work.plan,
                 work.node,
                 &[1.into()],
-                &mut work.input,
-                &mut work.context,
             ),
             "excluded-file as-of",
         );

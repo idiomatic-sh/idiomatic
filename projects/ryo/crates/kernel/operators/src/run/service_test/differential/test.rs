@@ -20,7 +20,7 @@ use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, ProbeReachability, StepScope,
 };
-use crate::run::interface::RunServicePort as _;
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};
@@ -1324,16 +1324,16 @@ fn run_real_plan(
 
     if let Some(warm) = warmup_tables {
         let mut warm_inputs = make_file_inputs(tree, warm, &empty_vocab);
-        worker
-            .run(&plan, last_id, &mut warm_inputs, &mut context)
+        file_run::new(&mut worker, &mut warm_inputs, &mut context)
+            .run(&plan, last_id)
             .expect("warmup file round succeeds");
         worker.ended();
         tree = warm_inputs.tree;
     }
 
     let mut target_inputs = make_file_inputs(tree, base_tables, &empty_vocab);
-    worker
-        .run(&plan, last_id, &mut target_inputs, &mut context)
+    file_run::new(&mut worker, &mut target_inputs, &mut context)
+        .run(&plan, last_id)
         .expect("target file round succeeds");
     let result = worker.table(last_id);
     let out_shape = PreparedNode::from((&plan, last_id)).shape.clone();

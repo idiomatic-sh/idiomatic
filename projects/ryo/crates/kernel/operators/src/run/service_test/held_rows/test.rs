@@ -14,7 +14,7 @@ use crate::prepare::types::InputNumber;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PreparedNode;
 use crate::relation_fill::interface::RelationFillServicePort;
-use crate::run::interface::RunServicePort as _;
+use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::types::FactRows;
 use crate::run::types::FieldWords;
 use crate::run::types::HeldRows;
@@ -136,9 +136,8 @@ fn hosted_rows() {
         calls: Cell::new(0),
     };
     for _ in 0..2_u8 {
-        worker
-            .worker
-            .run(&worker.plan, 1.into(), &mut source, &mut worker.context)
+        file_run::new(&mut worker.worker, &mut source, &mut worker.context)
+            .run(&worker.plan, 1.into())
             .unwrap();
     }
     let NodeTable::Materialized(rows) = worker.worker.table(1.into()) else {
@@ -173,9 +172,8 @@ fn frontier(held: HeldRows<TestTable>, shape: &Shape) -> Result<Vec<Vec<u64>>, O
         frontier: held,
         calls: Cell::new(0),
     };
-    worker
-        .worker
-        .run(&worker.plan, 0.into(), &mut host, &mut worker.context)?;
+    file_run::new(&mut worker.worker, &mut host, &mut worker.context)
+        .run(&worker.plan, 0.into())?;
     match worker.worker.table(0.into()) {
         NodeTable::Materialized(rows) => Ok(rows.rows_as_words()),
         NodeTable::Empty => Ok(Vec::new()),
@@ -332,9 +330,8 @@ fn scans_only_the_requested_source() -> Result<(), OperatorFault> {
             external: Cell::default(),
             supply: Supply::All,
         };
-        worker
-            .worker
-            .run(&worker.plan, worker.node, &mut trace, &mut worker.context)?;
+        file_run::new(&mut worker.worker, &mut trace, &mut worker.context)
+            .run(&worker.plan, worker.node)?;
         let NodeTable::Materialized(table) = worker.worker.table(worker.node) else {
             panic!("source rows expected")
         };
@@ -386,9 +383,8 @@ fn verify_seeded(
             external: Cell::default(),
             supply: Supply::Refuse(0.into()),
         };
-        worker
-            .worker
-            .run(&worker.plan, worker.node, &mut trace, &mut worker.context)?;
+        file_run::new(&mut worker.worker, &mut trace, &mut worker.context)
+            .run(&worker.plan, worker.node)?;
         let NodeTable::Materialized(table) = worker.worker.table(worker.node) else {
             panic!("cached source expected")
         };

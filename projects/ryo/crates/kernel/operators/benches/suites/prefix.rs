@@ -11,6 +11,9 @@ use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::run::concepts::file_run::{
+    factory as file_run, interface::FileRunServicePort as _,
+};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     operator_catalog::errors::OperatorFault, prepare::interface::PrepareServicePort as _,
@@ -334,9 +337,8 @@ impl<
                 },
                 |_| NativeExtent::Own,
             );
-            if work
-                .worker
-                .is_known_empty(&work.plan, work.node, &work.input, &mut work.context)
+            if file_run::new(&mut work.worker, &mut work.input, &mut work.context)
+                .is_known_empty(&work.plan, work.node)
                 == Presence::Present
             {
                 return Err(fixtures::err("three matching aliases reported as empty"));
@@ -350,10 +352,12 @@ impl<
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state
-            .worker
-            .try_materialize(&state.plan, state.node, &state.input, &mut state.context)?
-            .ok_or(OperatorFault::NotRun)
+        match file_run::new(&mut state.worker, &mut state.input, &mut state.context)
+            .try_materialize(&state.plan, state.node)?
+        {
+            NodeTable::Absent => Err(OperatorFault::NotRun),
+            output @ (NodeTable::Empty | NodeTable::Materialized(_)) => Ok(output),
+        }
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

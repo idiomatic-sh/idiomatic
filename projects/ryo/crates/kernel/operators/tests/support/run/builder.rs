@@ -52,6 +52,9 @@ use ryo_operators::relation_fill::interface::RelationFillServicePort;
 use ryo_operators::render_rows::interface::RenderRowsServicePort;
 use ryo_operators::render_rows::types::RenderOutcome;
 use ryo_operators::render_rows::types::RenderRequest;
+use ryo_operators::run::concepts::file_run::{
+    factory as file_run, interface::FileRunServicePort as _,
+};
 use ryo_operators::run::types::AdmittedSubjects;
 use ryo_operators::run::types::FactRows;
 use ryo_operators::run::types::FieldWords;
@@ -689,8 +692,7 @@ where
     D: RunServicePort<Store>,
     Words: InternServicePort,
 {
-    work.worker
-        .run(&work.plan, node, &mut work.input, &mut work.context)?;
+    file_run::new(&mut work.worker, &mut work.input, &mut work.context).run(&work.plan, node)?;
     Ok(work.worker.table(node))
 }
 

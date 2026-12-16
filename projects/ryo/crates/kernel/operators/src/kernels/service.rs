@@ -58,6 +58,7 @@ use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::Publication;
+use crate::run_driver::concepts::demand::interface::DemandServicePort as _;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::NodeAddress;
 use instrumentation::MeasurementCount;
@@ -2719,13 +2720,14 @@ where
                     match self.step_kernel(node, step, &mut state) {
                         Ok(KernelProgress::Done) => return Ok(()),
                         Ok(KernelProgress::NeedNode(producer)) => {
-                            if let Err(fault) = self.run.driver.run(
-                                self.run.program,
-                                producer,
-                                self.run.buffers,
-                                self.run.inputs,
-                                self.run.resources,
-                            ) {
+                            let result = D::Demand::from((
+                                self.run.driver,
+                                &mut *self.run.buffers,
+                                &mut *self.run.inputs,
+                                &mut *self.run.resources,
+                            ))
+                            .run(self.run.program, producer);
+                            if let Err(fault) = result {
                                 self.abort_kernel(state);
                                 return Err(fault);
                             }
