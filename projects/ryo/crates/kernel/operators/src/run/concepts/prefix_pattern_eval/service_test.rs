@@ -8,6 +8,7 @@ use crate::file_resources::types::OpenFileBytes;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
+use crate::prefix::interface::PrefixStorageServicePort as _;
 use crate::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };

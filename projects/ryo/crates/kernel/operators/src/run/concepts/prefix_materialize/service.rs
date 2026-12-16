@@ -7,6 +7,7 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::interface::PrefixStorageServicePort as _;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
 use crate::prepare::concepts::prefix::types::{

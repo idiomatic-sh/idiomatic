@@ -8,6 +8,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
+use crate::prefix::interface::PrefixStorageServicePort as _;
 use crate::prefix_file::{factory as prefix_file, interface::PrefixFileServicePort as _};
 use crate::prepare::concepts::stop_meta::service as stop_meta;
 use crate::prepare::constants::{

@@ -4,7 +4,7 @@ pub(crate) mod constants;
 pub mod factory;
 /// Fused syntax pass and its worker binding.
 pub mod interface;
-pub(crate) mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

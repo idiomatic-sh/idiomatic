@@ -1,10 +1,10 @@
 //! Unit proofs for `run::concepts::prefix::service` lifecycle and shrinking.
 #![cfg(test)]
 use super::interface::{PrefixSelectionServicePort as _, PrefixServicePort};
-use super::service;
 use super::types::{MatcherEvalStatus, MatcherFileState, PrefixHitOffset, PrefixSuspendDepth};
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
+use crate::prefix::interface::PrefixStorageServicePort as _;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
     PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
@@ -50,11 +50,13 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
     scratch
         .hit_positions
         .resize(SOFT_CAP_PREFIX_HITS * 2, Position::from(0));
-    service::end_file_and_shrink(scratch);
-    assert_eq!(scratch.hit_positions.len(), 0_usize);
-    assert!(scratch.hit_positions.capacity() <= SOFT_CAP_PREFIX_HITS);
-    service::clear_request(scratch);
-    assert_eq!(scratch.root_matchers.len(), 0_usize);
+    buffers.scratch.end_prefix_file();
+    let after_file = buffers.scratch.prefix_ref().expect("initialized matcher");
+    assert_eq!(after_file.hit_positions.len(), 0_usize);
+    assert!(after_file.hit_positions.capacity() <= SOFT_CAP_PREFIX_HITS);
+    buffers.scratch.clear_prefix_request();
+    let after_request = buffers.scratch.prefix_ref().expect("initialized matcher");
+    assert_eq!(after_request.root_matchers.len(), 0_usize);
 }
 
 fn attempt<Tree, Words, D>(
@@ -143,4 +145,13 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
     for name in ["Empty", "Fallback", "Failed"] {
         assert_eq!(point.outcomes[name], 1);
     }
+}
+
+#[test]
+fn unused_workers_do_not_allocate_prefix_storage_at_file_or_request_boundaries() {
+    let mut buffers = FileBuffers::from(Store::<false>::default());
+    buffers.scratch.clear_prefix_file();
+    buffers.scratch.end_prefix_file();
+    buffers.scratch.clear_prefix_request();
+    assert!(buffers.scratch.prefix_ref().is_none());
 }

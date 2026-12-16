@@ -12,6 +12,7 @@ use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
+use crate::prefix::interface::PrefixStorageServicePort as _;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::service::absent_slot_entry;
@@ -197,9 +198,7 @@ where
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         inputs::clear_known(&mut state.known, &mut state.known_epoch);
-        if let Some(prefix) = state.prefix.as_deref_mut() {
-            crate::prefix::service::clear_file(prefix);
-        }
+        state.clear_prefix_file();
         let target_len = match &coloring {
             FrameColoring::Identity => 0_usize,
             FrameColoring::Colored(table) => usize::from(table.slot_count),
@@ -232,9 +231,7 @@ where
         shrink_worklist(&mut state.worklist, graph_cap);
         shrink_ordered_dfs(&mut state.ordered_walk, graph_cap);
         inputs::clear_known(&mut state.known, &mut state.known_epoch);
-        if let Some(prefix) = state.prefix.as_deref_mut() {
-            crate::prefix::service::end_file_and_shrink(prefix);
-        }
+        state.end_prefix_file();
         crate::compare::service::clear_local(&mut state.answers);
         state.counts = RunCounts {
             nodes_made: 0.into(),
@@ -251,9 +248,7 @@ where
         state.empty_fills_mask = RunEmptyRelationMask(0);
         state.empty_fills_overflow = RunOverflowEpoch(0);
         inputs::clear_known(&mut state.known, &mut state.known_epoch);
-        if let Some(prefix) = state.prefix.as_deref_mut() {
-            crate::prefix::service::clear_file(prefix);
-        }
+        state.clear_prefix_file();
     }
     fn request_ended(&mut self) {
         let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
@@ -262,9 +257,7 @@ where
         state.protected.clear();
         state.prepared.clear();
         state.steps.clear();
-        if let Some(prefix) = state.prefix.as_deref_mut() {
-            crate::prefix::service::clear_request(prefix);
-        }
+        state.clear_prefix_request();
         crate::compare::service::clear_local(&mut state.answers);
     }
     fn protect(&mut self, nodes: &[PlanNodeId]) {

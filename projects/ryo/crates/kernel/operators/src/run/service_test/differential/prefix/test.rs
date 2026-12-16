@@ -22,6 +22,7 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::interface::PrefixSelectionServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
+use crate::prefix::interface::PrefixStorageServicePort as _;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
