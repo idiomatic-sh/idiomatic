@@ -23,15 +23,17 @@ impl<'a, S: Tables + 'a, I: Instruments, L: FnOnce(&PreparedStep) -> KernelOutco
 {
     fn kernel(self, step: &PreparedStep) -> KernelOutcome<S::Table> {
         let point = concat!(module_path!(), stringify!(::kernel)).into();
-        self.kit.measure(point, || {
+        // A fallible span leaves the lending component boundary to the selected item.
+        let measured = self.kit.measure_result(point, || {
             let result = (self.loan)(step);
-            let status = if result.as_ref().is_ok() {
-                stringify!(Succeeded)
+            if result.as_ref().is_ok() {
+                Ok(result)
             } else {
-                stringify!(Failed)
-            };
-            self.kit.outcome(point, status.into());
-            result
-        })
+                Err(result)
+            }
+        });
+        match measured {
+            Ok(result) | Err(result) => result,
+        }
     }
 }
