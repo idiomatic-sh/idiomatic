@@ -55,6 +55,11 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[TM contract and replay rules #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · adjacent method coverage** · 2026-12-16
+
+- The Operators branch still uses replay rule 0.1.1. A focused check with 0.1.2 cleared the three reports on test-only frame accessors. Added a ledger example proving a neighboring production method and a method guarded by a production feature still need replay coverage. A disposable change that exempted every attribute containing test failed the new scenario. The replay harness and production visibility are unchanged.
+- Opus reviewed the scenario. The covered method is exercised by the benchmark. The targeted TM run revalidated six rule and spec versions from scratch. Asymptote spelling passed locally at all four roots after renaming the conversion query variable flagged by [CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49798516238). That revision passed the Asymptote and Tastemaker jobs. Ryo still failed workspace checks, including the missing Row associated type in the language interface.
+
 **[TM assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · factory-selected contract checks** · 2026-12-16
 
 - The new positive case failed before this change. Opus review led to two further failing cases proving that a constructor name alone was insufficient. All 18 new scenarios now pass, including nested bounds, unrelated constructors and discarded factory products. Validation passed for all 328 shared and 402 Ryo asset versions, including reused proofs. Both Asymptote repository groups passed.
