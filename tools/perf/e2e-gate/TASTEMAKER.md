@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 1 | 14 |
-| [Asset bugs](#asset-bugs) | 127 | 22 |
+| [Asset bugs](#asset-bugs) | 128 | 22 |
 | [Asset updates](#asset-updates) | 4 | 10 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -41,6 +41,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **Public service implementations in interface modules** · On [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126), the [behavior rule](../../../tastemaker/rules/behavior-implementation-name/0.1.0/rule.toml) now flags public top-level declarations in interface.rs that implement an executable role. Tests cover direct, alias and sibling paths, imported owners, item roles and passive records. A focused scan exposed three Operators leaks. This check does not cover nested declarations, reexports or macro expansion.
 - [x] **Pattern paths masqueraded as test results** · On [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126), the [service contract rule](../../../tastemaker/rules/service-contract-test/0.1.19/rule.toml) follows names actually bound by Rust patterns. Enum variants and record labels no longer contaminate independent expectations. Payloads, aliases, nested bindings and unexpanded pattern macros still cannot supply an answer. Both valid examples failed before the fix. The 12 new scenarios pass locally. Remote results are tracked separately.
 - [ ] **Private helpers within replay paths** · A measured service can delegate to an inherent method before calling a collection item. TM traces only trait methods. Preserve ambiguity checks, test indirect calls and require runtime attribution even when static coverage succeeds.
 - [x] **Benchmark routes through collection items** · The shared replay rule now follows canonical collection items and requires public contracts implemented there to have a benchmark path. Three TM cases cover reachable, disconnected, unit-only and missing calls. The Operators scan exposed seven unproved routes. Each needs a real replay or verification of the intervening calls.
