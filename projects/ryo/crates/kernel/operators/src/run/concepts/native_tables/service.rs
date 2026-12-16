@@ -150,15 +150,7 @@ where
         self.instruments.measure_result(
             concat!(module_path!(), stringify!(::materialize)).into(),
             || {
-                let tree = self.inputs.tree();
-                let limit = match extent {
-                    NativeExtent::Own => {
-                        usize::try_from(u32::from(FileSummary::from(tree).own_end))
-                            .map_err(|_cause| OperatorFault::ShapeMismatch)?
-                    }
-                    NativeExtent::Whole => usize::from(FileSummary::from(tree).elements),
-                    NativeExtent::Filled => return Err(OperatorFault::WrongOperation),
-                };
+                let limit = self.visible_limit(extent)?;
                 self.write(
                     projection,
                     file,
@@ -249,15 +241,16 @@ where
     fn project(
         self,
         projection: NativeProjection<'_>,
+        extent: NativeExtent,
         file: CellWord,
         positions: &[Position],
     ) -> Result<Self::Table, OperatorFault> {
-        let elements = usize::from(FileSummary::from(self.inputs.tree()).elements);
+        let limit = self.visible_limit(extent)?;
         self.write(
             projection,
             file,
             positions.iter().copied().map(|at| {
-                if usize::try_from(u32::from(at)).is_ok_and(|idx| idx < elements) {
+                if usize::try_from(u32::from(at)).is_ok_and(|idx| idx < limit) {
                     Ok(at)
                 } else {
                     Err(OperatorFault::ShapeMismatch)
@@ -272,6 +265,17 @@ where
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
+    /// The same exclusive bound applies to sequential and indexed reads.
+    fn visible_limit(&self, extent: NativeExtent) -> Result<usize, OperatorFault> {
+        let summary = FileSummary::from(self.inputs.tree());
+        match extent {
+            NativeExtent::Own => usize::try_from(u32::from(summary.own_end))
+                .map_err(|_overflow| OperatorFault::ShapeMismatch),
+            NativeExtent::Whole => Ok(usize::from(summary.elements)),
+            NativeExtent::Filled => Err(OperatorFault::WrongOperation),
+        }
+    }
+
     /// Collect matching slices directly from the original tree.
     fn bucket_slices(
         &self,

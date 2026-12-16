@@ -28,13 +28,16 @@ pub trait NativeRowsServicePort {
         self,
         scan: BucketScan<'_>,
     ) -> Result<BucketMaterialize<Self::Table>, OperatorFault>;
-    /// Project selected tree positions in the supplied order.
+    /// Project selected positions in the supplied order within the source's visible extent.
+    /// An own-file read excludes the first embedded element and all later positions.
     ///
     /// # Errors
-    /// Returns a projection fault for invalid positions, columns or missing data.
+    /// Returns a shape mismatch for a position beyond the requested extent and rejects
+    /// filled inputs. Invalid columns and unavailable native data propagate projection faults.
     fn project(
         self,
         projection: NativeProjection<'_>,
+        extent: NativeExtent,
         file: CellWord,
         positions: &[Position],
     ) -> Result<Self::Table, OperatorFault>;

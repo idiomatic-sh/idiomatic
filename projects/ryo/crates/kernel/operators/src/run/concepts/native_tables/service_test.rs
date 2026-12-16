@@ -214,12 +214,22 @@ fn indexed_reads_preserve_position_order_and_release_invalid_projections() {
     };
     let rows = tables
         .bind(work.worker.frame_mut(), &work.input, &mut work.context)
-        .project(projection, 0.into(), &[1.into(), 0.into(), 1.into()])
+        .project(
+            projection,
+            NativeExtent::Whole,
+            0.into(),
+            &[1.into(), 0.into(), 1.into()],
+        )
         .unwrap();
     assert_eq!(rows.rows_as_words(), [[17, 1], [17, 0], [17, 1]]);
     let invalid = tables
         .bind(work.worker.frame_mut(), &work.input, &mut work.context)
-        .project(projection, 0.into(), &[0.into(), 2.into()]);
+        .project(
+            projection,
+            NativeExtent::Whole,
+            0.into(),
+            &[0.into(), 2.into()],
+        );
     assert_eq!(invalid.err(), Some(OperatorFault::ShapeMismatch));
     assert_eq!(work.worker.frame().scratch.temporaries.len(), 1);
 
@@ -252,5 +262,67 @@ fn indexed_reads_preserve_position_order_and_release_invalid_projections() {
     };
     assert_eq!(bucket.column, 0.into());
     assert_eq!(bucket.table.rows_as_words(), [[17, 0], [17, 1]]);
+    assert_eq!(work.worker.frame().scratch.temporaries.len(), 2);
+}
+
+#[test]
+fn indexed_projection_respects_the_host_boundary_before_embedded_rows() {
+    let tables = super::factory::new(Off);
+    let mut work = test_operations::workload(OperatorName::Base, 1, Off).unwrap();
+    let writer = work.input.tree.writer(3.into());
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.token(0.into(), 0.into(), 0.into(), 1.into());
+    writer.leave_node(1.into());
+    let _embedded = writer.embed(
+        1.into(),
+        EmbeddedText {
+            text: "a".into(),
+            mapping: EmbeddedMapping::WholeHost,
+        },
+    );
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.leave_node(1.into());
+    let _root = writer.finished();
+
+    let shape = crate::test_dispatch::numeric_shape(1);
+    let projection = NativeProjection {
+        writer: WriterSlot::Source,
+        shape: &shape,
+        form: TreeForm::Elements,
+        columns: &[],
+    };
+    work.input.extent = NativeExtent::Own;
+    let beyond_host = tables
+        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
+        .project(
+            projection,
+            work.input.extent,
+            0.into(),
+            &[1.into(), 2.into()],
+        );
+    assert_eq!(beyond_host.err(), Some(OperatorFault::ShapeMismatch));
+    assert_eq!(work.worker.frame().scratch.temporaries.len(), 0);
+
+    let host = tables
+        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
+        .project(projection, work.input.extent, 0.into(), &[1.into()])
+        .unwrap();
+    assert_eq!(host.rows_as_words(), [[1]]);
+    work.input.extent = NativeExtent::Whole;
+    let whole = tables
+        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
+        .project(
+            projection,
+            work.input.extent,
+            0.into(),
+            &[2.into(), 1.into()],
+        )
+        .unwrap();
+    assert_eq!(whole.rows_as_words(), [[2], [1]]);
+    work.input.extent = NativeExtent::Filled;
+    let filled = tables
+        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
+        .project(projection, work.input.extent, 0.into(), &[]);
+    assert_eq!(filled.err(), Some(OperatorFault::WrongOperation));
     assert_eq!(work.worker.frame().scratch.temporaries.len(), 2);
 }

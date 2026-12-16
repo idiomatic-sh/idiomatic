@@ -542,7 +542,8 @@ where
         {
             return Err(OperatorFault::Unbound);
         }
-        let limit = match frame.inputs.native_extent(relation) {
+        let extent = frame.inputs.native_extent(relation);
+        let limit = match extent {
             NativeExtent::Own => usize::try_from(u32::from(FileSummary::from(tree).own_end))
                 .map(Count::from)
                 .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
@@ -564,7 +565,7 @@ where
         let result = self
             .tables
             .bind(run.buffers, run.inputs, run.resources)
-            .project(projection, file, &matched)?;
+            .project(projection, extent, file, &matched)?;
         let reader =
             crate::run::concepts::inputs::service::read_held(&run.buffers.store, slot, result)?;
         crate::run::concepts::inputs::service::count_input(&mut run.rows_in, reader.rows());

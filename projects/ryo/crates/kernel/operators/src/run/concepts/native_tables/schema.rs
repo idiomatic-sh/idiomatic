@@ -42,7 +42,7 @@ pub struct BucketScan<'a> {
     pub source_ordinal: SourceOrdinal,
     /// Bound select condition to inspect for kind/field literal constraints.
     pub condition: &'a Scalar,
-    /// Optional upper bound on total bucket rows when an upstream `Base` is already materialized.
+    /// Row budget derived from the upstream cached table, if present.
     pub max_bucket_rows: BucketBudget,
 }
 
