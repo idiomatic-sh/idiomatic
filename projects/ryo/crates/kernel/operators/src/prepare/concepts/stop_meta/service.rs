@@ -77,7 +77,7 @@ pub(super) struct StopMetaService<I> {
     /// Records planning operations for this worker.
     instruments: I,
 }
-impl<I> StopMetaService<I> {
+impl<I: Instruments> StopMetaService<I> {
     /// Install the selected planning dependencies.
     pub(super) fn new(instruments: I) -> Self {
         Self { instruments }

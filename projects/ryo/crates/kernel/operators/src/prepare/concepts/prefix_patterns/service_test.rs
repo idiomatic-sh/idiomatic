@@ -15,6 +15,8 @@ use crate::prepare::concepts::prefix::types::PrefixDedup;
 use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixPhysicalCol, PrefixReg};
 use crate::prepare::concepts::prefix_fields;
 use crate::prepare::concepts::prefix_predicates;
+use crate::prepare::types::{BoundNode, PreparedProgram};
+use crate::steps::types::PlanNodeId;
 use crate::{
     operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,
     prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
@@ -108,61 +110,28 @@ fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
     assert_eq!(point.outcomes["Resolved"], 1);
 }
 
-fn check_pair_inputs(owner: &impl PrefixPatternsServicePort) {
-    let union = OperatorCall::Union(UnionArguments {
-        left: 0.into(),
-        right: 1.into(),
-        extra: Vec::new(),
-    });
-    let restore = |inputs| {
-        crate::test_worker::restore(
-            crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
-            &union,
-            inputs,
-            &[edges_shape(), edges_shape()],
-            Vec::new(),
-            Off,
-        )
-        .unwrap()
-    };
-    let missing_right = restore([tree(0), PlanInput::Relation(1.into())]);
-    let missing_left = restore([PlanInput::Relation(0.into()), tree(1)]);
-    let pair = restore([tree(0), tree(1)]);
+fn check(owner: &impl PrefixPatternsServicePort) {
+    let missing_right = pair_plan([tree(0), PlanInput::Relation(1.into())]);
+    let missing_left = pair_plan([PlanInput::Relation(0.into()), tree(1)]);
+    let pair = pair_plan([tree(0), tree(1)]);
     let expected = [0_u32, 1].map(|slot| ResolvedInputChain {
-        chain: Option::<ChainState>::from(TreeProjection::Edges(slot.into(), &[], &edges_shape()))
-            .unwrap(),
+        chain: edge_chain(slot),
         is_direct: Presence::Present,
     });
     assert_eq!(
-        owner.resolve_pair_inputs(
-            missing_right.plan.as_ref(),
-            Index::index(missing_right.plan.as_ref(), missing_right.node),
-            Chains(&[])
-        ),
+        owner.resolve_pair_inputs(missing_right.0.as_ref(), root(&missing_right), Chains(&[])),
         Lowering::Declined
     );
     assert_eq!(
-        owner.resolve_pair_inputs(
-            missing_left.plan.as_ref(),
-            Index::index(missing_left.plan.as_ref(), missing_left.node),
-            Chains(&[])
-        ),
+        owner.resolve_pair_inputs(missing_left.0.as_ref(), root(&missing_left), Chains(&[])),
         Lowering::Declined
     );
     assert_eq!(
-        owner.resolve_pair_inputs(
-            pair.plan.as_ref(),
-            Index::index(pair.plan.as_ref(), pair.node),
-            Chains(&[])
-        ),
+        owner.resolve_pair_inputs(pair.0.as_ref(), root(&pair), Chains(&[])),
         Lowering::Compiled(expected)
     );
-}
-fn check(owner: &impl PrefixPatternsServicePort) {
-    check_pair_inputs(owner);
-    let chain =
-        Option::<ChainState>::from(TreeProjection::Edges(0.into(), &[], &edges_shape())).unwrap();
+
+    let chain = edge_chain(0);
     let columns = PrefixColMap::Single(&chain.output_cols);
     let mut compiler = PrefixCompiler::default();
     let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
@@ -260,4 +229,31 @@ fn select(source: usize) -> Selection {
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
         multiplicity: Multiplicity::All,
     }
+}
+
+fn pair_plan(inputs: [PlanInput<'static>; 2]) -> (PreparedProgram, PlanNodeId) {
+    let union = OperatorCall::Union(UnionArguments {
+        left: 0.into(),
+        right: 1.into(),
+        extra: Vec::new(),
+    });
+    let work = crate::test_worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &union,
+        inputs,
+        &[edges_shape(), edges_shape()],
+        Vec::new(),
+        Off,
+    )
+    .unwrap();
+    (work.plan, work.node)
+}
+
+fn root(plan: &(PreparedProgram, PlanNodeId)) -> &BoundNode {
+    Index::index(plan.0.as_ref(), plan.1)
+}
+
+fn edge_chain(slot: u32) -> ChainState {
+    Option::<ChainState>::from(TreeProjection::Edges(slot.into(), &[], &edges_shape())).unwrap()
 }

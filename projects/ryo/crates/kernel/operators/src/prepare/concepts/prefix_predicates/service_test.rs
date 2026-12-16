@@ -9,7 +9,7 @@ use crate::prepare::concepts::prefix::types::ConditionNeeds;
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, PrefixAtom, PrefixCondition, PrefixOutCol, PrefixPatternBytes,
-    PrefixPhysicalCol, PrefixReg,
+    PrefixPhysicalCol, PrefixPredicateId, PrefixReg,
 };
 use crate::run::concepts::prefix_match::types::ByteTest;
 use instrumentation::Off;
@@ -113,30 +113,39 @@ fn bind_kinds_refuses_empty_dispatch_and_false_residuals() {
 fn check(owner: &impl PrefixPredicatesServicePort) {
     let mut compiler = PrefixCompiler::default();
     let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let lower = |word: u64, state: &mut PrefixCompiler| {
+    let flag = |word: u64| Scalar::Value(CellKind::Flag, word.into());
+    assert_eq!(
         owner.compile_register(
-            &Scalar::Value(CellKind::Flag, word.into()),
+            &flag(1),
             PrefixReg(0),
             PrefixColMap::Single(&[]),
             &dictionary,
-            state,
-            Presence::Absent,
-        )
-    };
-    assert_eq!(
-        lower(1, &mut compiler),
+            &mut compiler,
+            Presence::Absent
+        ),
         Lowering::Compiled(CompiledExpr::True)
     );
-    assert_eq!(lower(2, &mut compiler), Lowering::Declined);
-    let regex = Regex::new("token").unwrap();
-    let Lowering::Compiled(id) = owner.intern_span_regex(&mut compiler, &regex) else {
-        panic!("valid span regex")
-    };
     assert_eq!(
-        owner.intern_span_regex(&mut compiler, &regex),
-        Lowering::Compiled(id)
+        owner.compile_register(
+            &flag(2),
+            PrefixReg(0),
+            PrefixColMap::Single(&[]),
+            &dictionary,
+            &mut compiler,
+            Presence::Absent
+        ),
+        Lowering::Declined
     );
+    let regex = Regex::new("token").unwrap();
+    let other = Regex::new("word").unwrap();
+    let first = Lowering::Compiled(PrefixPredicateId(0));
+    let second = Lowering::Compiled(PrefixPredicateId(1));
+    assert_eq!(owner.intern_span_regex(&mut compiler, &regex), first);
+    assert_eq!(owner.intern_span_regex(&mut compiler, &regex), first);
     assert_eq!(compiler.predicates.len(), 1);
+    assert_eq!(owner.intern_span_regex(&mut compiler, &other), second);
+    assert_eq!(owner.intern_span_regex(&mut compiler, &regex), first);
+    assert_eq!(compiler.predicates.len(), 2);
 
     let kind = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(7)));
     let kinds = [LiteralWord(7)];

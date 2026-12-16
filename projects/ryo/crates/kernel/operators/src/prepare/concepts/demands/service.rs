@@ -45,7 +45,7 @@ pub(super) struct DemandsService<I, W> {
     /// Interns literal words in the plan dictionary.
     dictionaries: W,
 }
-impl<I, W> DemandsService<I, W> {
+impl<I: Instruments, W> DemandsService<I, W> {
     /// Install the selected planning dependencies.
     pub(super) fn new(dictionaries: W, instruments: I) -> Self {
         Self {

@@ -494,7 +494,7 @@ pub(super) struct SubgraphService<I> {
     /// Records planning operations for this worker.
     instruments: I,
 }
-impl<I> SubgraphService<I> {
+impl<I: Instruments> SubgraphService<I> {
     /// Install the selected planning dependencies.
     pub(super) fn new(instruments: I) -> Self {
         Self { instruments }

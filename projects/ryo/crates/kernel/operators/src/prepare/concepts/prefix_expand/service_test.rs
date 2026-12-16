@@ -1,21 +1,30 @@
 //! Unit tests for Wave C3d prefix expansion helpers (`Extend`, `GroupCount`, `Union`).
 use super::interface::PrefixExpandServicePort;
 use crate::compare::types::LiteralWord;
+use crate::compare::types::{LiteralText, PlanConstant, PlanNumber};
+use crate::operands::types::ExtendedValue;
+use crate::operator_catalog::types::{ExtendArguments, OperatorCall, ProjectArguments};
 use crate::prepare::concepts::prefix::schema::ChainState;
 use crate::prepare::concepts::prefix::schema::TreeProjection;
+use crate::prepare::concepts::prefix::schema::{Chains, StepResult, Unions};
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, PrefixCompiler};
+use crate::prepare::concepts::prefix::types::PrefixTextId;
 use crate::prepare::concepts::prefix::types::{
     Lowering, MatcherPlan, PrefixAtom, PrefixDedup, PrefixMatcherId, PrefixMaterializeMode,
     PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::prepare::concepts::{prefix_anchors, prefix_fields, prefix_predicates};
+use crate::prepare::types::{PlanInput, PreparedProgram};
+use crate::steps::types::PlanNodeId;
+use crate::steps::types::StepNumber;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
-
-mod constants;
-mod project;
+use ryo_table::table::types::{CellWord, ColumnName};
+use std::ops::Index;
 
 #[test]
 fn register_union_matcher_declines_an_empty_union_without_visiting_branches() {
@@ -47,7 +56,7 @@ fn register_union_matcher_declines_an_empty_union_without_visiting_branches() {
 }
 
 #[test]
-fn register_distinct_kind_filters() {
+fn projection_constants_and_distinct_kind_filters_share_the_compiler() {
     let kit = Off;
     let words = ryo_symbols::factory::new(kit);
 
@@ -104,8 +113,67 @@ fn check(service: &impl PrefixExpandServicePort) {
         service.register_union_matcher(&branches, &mut compiler),
         union_binding
     );
+    let (plan, node) = projection(shape);
+    let bound = Index::index(plan.as_ref(), node);
+    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let chains = [Some(unconstrained.clone())];
+    assert_eq!(
+        service.compile_unary_step(
+            bound,
+            0.into(),
+            Chains(&chains),
+            Unions::default(),
+            &dictionary,
+            &mut compiler
+        ),
+        Lowering::Compiled(StepResult::Single(Box::new(unconstrained)))
+    );
+    assert_eq!(
+        service.compile_unary_step(
+            bound,
+            0.into(),
+            Chains::default(),
+            Unions::default(),
+            &dictionary,
+            &mut compiler
+        ),
+        Lowering::Declined
+    );
+
+    let (args, invalid) = constants();
+    assert_eq!(
+        service.compile_extend_values(&args, &dictionary, &mut compiler),
+        Lowering::Compiled(vec![
+            PrefixOutCol::Const(CellKind::Number, CellWord::from(7_u64)),
+            PrefixOutCol::Const(CellKind::Flag, CellWord::from(1_u64)),
+            PrefixOutCol::ConstText(PrefixTextId(0)),
+        ])
+    );
+    assert_eq!(
+        Option::<Vec<PrefixOutCol>>::from(service.compile_extend_values(
+            &args,
+            &dictionary,
+            &mut compiler
+        ))
+        .expect("repeated constants")[2],
+        PrefixOutCol::ConstText(PrefixTextId(0))
+    );
+
+    assert_eq!(
+        service.compile_extend_values(&invalid, &dictionary, &mut compiler),
+        Lowering::Declined
+    );
+
+    verify_union(service, &branches, &mut compiler);
+}
+
+fn verify_union(
+    service: &impl PrefixExpandServicePort,
+    branches: &[ChainState],
+    compiler: &mut PrefixCompiler,
+) {
     let repeated =
-        Option::<PrefixNodeBinding>::from(service.register_union_matcher(&branches, &mut compiler))
+        Option::<PrefixNodeBinding>::from(service.register_union_matcher(branches, compiler))
             .expect("repeat reuses the registered union");
     assert_eq!(repeated.matcher, PrefixMatcherId(2));
     assert_eq!(repeated.dedup, PrefixDedup::Distinct);
@@ -122,4 +190,57 @@ fn check(service: &impl PrefixExpandServicePort) {
         );
         assert_eq!(branch.dedup, PrefixDedup::None);
     }
+}
+
+fn projection(shape: Shape) -> (PreparedProgram, PlanNodeId) {
+    let work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[
+            (
+                &OperatorCall::Base(0.into()),
+                &[PlanInput::Relation(0.into())],
+            ),
+            (
+                &OperatorCall::Project(ProjectArguments {
+                    from: 0.into(),
+                    columns: vec!["id".to_owned().into()],
+                }),
+                &[PlanInput::Node(0.into())],
+            ),
+        ],
+        &[shape],
+        Vec::new(),
+        Off,
+    )
+    .unwrap();
+    (work.plan, work.node)
+}
+
+fn constants() -> (ExtendArguments, ExtendArguments) {
+    let args = ExtendArguments {
+        from: StepNumber::from(0_usize),
+        values: vec![
+            ExtendedValue {
+                name: ColumnName::from("n".to_owned()),
+                value: PlanConstant::Number(PlanNumber::Whole(7_i64.into())),
+            },
+            ExtendedValue {
+                name: ColumnName::from("f".to_owned()),
+                value: PlanConstant::Text(LiteralText::from("true".to_owned())),
+            },
+            ExtendedValue {
+                name: ColumnName::from("s".to_owned()),
+                value: PlanConstant::Text(LiteralText::from("hello".to_owned())),
+            },
+        ],
+    };
+    let invalid = ExtendArguments {
+        from: StepNumber::from(0_usize),
+        values: vec![ExtendedValue {
+            name: ColumnName::from("bad".to_owned()),
+            value: PlanConstant::Absent,
+        }],
+    };
+    (args, invalid)
 }

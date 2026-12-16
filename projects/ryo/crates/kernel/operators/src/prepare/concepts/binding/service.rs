@@ -346,7 +346,7 @@ pub(super) struct BindingService<I, C> {
     /// Resolves the file scope of catalog relations.
     catalog: C,
 }
-impl<I, C> BindingService<I, C> {
+impl<I: Instruments, C> BindingService<I, C> {
     /// Install the selected planning dependencies.
     pub(super) fn new(catalog: C, instruments: I) -> Self {
         Self {
