@@ -15,6 +15,7 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::schema::BorrowedIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AxisArguments, OperatorCall as Call};
@@ -642,9 +643,7 @@ where
             let start = NodeId::from(u64::from(src.at(row_number)));
             let mut emit = |candidate: NodeId| {
                 let node = CellWord::from(u64::from(candidate));
-                let row = output_columns
-                    .selected(row_number)
-                    .with_field(CellKind::Node, node);
+                let row = ProjectedRow::from((&output_columns, row_number, CellKind::Node, node));
                 RowWriteServicePort::project_row(self.writer, row);
             };
             visited_clear(&mut seen);

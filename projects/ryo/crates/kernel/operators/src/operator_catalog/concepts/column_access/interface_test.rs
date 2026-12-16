@@ -64,17 +64,20 @@ fn check(reader: &impl ColumnAccessServicePort, output: &mut impl RowWriteServic
     check_words(counted, &[5, 31, 2]);
     let all = reader.all_columns().unwrap();
     assert_eq!(all.as_ref().len(), 2);
-    check_words(all.selected(1.into()), &[7, 11]);
+    check_words(ProjectedRow::from((&all, 1.into())), &[7, 11]);
     check_words(
-        all.selected(0.into())
-            .with_field(CellKind::Number, 17.into()),
+        ProjectedRow::from((&all, 0.into(), CellKind::Number, 17.into())),
         &[13, 5, 17],
     );
     check_words(
-        all.selected(1.into()).with_fields(ProjectedRow {
-            kinds: [CellKind::Number; 2].into_iter(),
-            values: [19.into(), 23.into()].into_iter(),
-        }),
+        ProjectedRow::from((
+            &all,
+            1.into(),
+            ProjectedRow {
+                kinds: [CellKind::Number; 2].into_iter(),
+                values: [19.into(), 23.into()].into_iter(),
+            },
+        )),
         &[7, 11, 19, 23],
     );
     output.project_row(ProjectedRow {
@@ -179,8 +182,8 @@ fn selected_reader_controls_cell_order_and_opens_only_consumed_columns() {
     let mut output = TestWriter::new(&shape);
     let opened = reader.all_columns().unwrap();
     assert_eq!(reader.opened.get(), 4);
-    output.project_row(opened.selected(1.into()));
-    output.project_row(opened.selected(0.into()));
+    output.project_row(ProjectedRow::from((&opened, 1.into())));
+    output.project_row(ProjectedRow::from((&opened, 0.into())));
     assert_eq!(output.finish().rows_as_words(), [[11, 7], [5, 13]]);
     assert_eq!(reader.opened.get(), 4);
 }

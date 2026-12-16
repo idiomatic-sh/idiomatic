@@ -270,18 +270,21 @@ where
                     if let Some(captured) = cache.get(&key) {
                         if captures.is_empty() {
                             for _ in 0..usize::from(captured.matches) {
-                                io.writer.project_row(output_columns.selected(at));
+                                io.writer
+                                    .project_row(ProjectedRow::from((&output_columns, at)));
                             }
                         } else {
                             for capture in captured.ids.chunks_exact(captures.len()) {
-                                io.writer.project_row(
-                                    output_columns.selected(at).with_fields(ProjectedRow {
+                                io.writer.project_row(ProjectedRow::from((
+                                    &output_columns,
+                                    at,
+                                    ProjectedRow {
                                         kinds: capture.iter().map(|_| CellKind::Symbol),
                                         values: capture
                                             .iter()
                                             .map(|id| u64::from(u32::from(*id)).into()),
-                                    }),
-                                );
+                                    },
+                                )));
                             }
                         }
                     }

@@ -1,6 +1,7 @@
 //! The structure of the domain data and operations on that structure.
 
 use ryo_table::table::types::{CellKind, CellWord};
+use std::iter::Chain;
 
 /// Independent streams keep schema inspection separate from lazy cell reads.
 #[derive(Debug)]
@@ -11,46 +12,48 @@ pub struct ProjectedRow<K, V> {
     pub values: V,
 }
 
-impl<K: ExactSizeIterator<Item = CellKind>, V: ExactSizeIterator<Item = CellWord>>
-    ProjectedRow<K, V>
-{
-    /// Append a single computed field, without materializing the prefix.
-    pub(crate) fn with_field(
-        self,
-        field: CellKind,
-        word: CellWord,
-    ) -> ProjectedRow<
-        impl ExactSizeIterator<Item = CellKind>,
-        impl ExactSizeIterator<Item = CellWord>,
-    > {
-        self.with_fields(ProjectedRow {
-            kinds: std::iter::once(field),
-            values: std::iter::once(word),
-        })
+/// A chain whose total field count was checked to fit in usize before construction.
+pub(crate) struct JoinedFields<A, B>(Chain<A, B>);
+impl<A: ExactSizeIterator, B: ExactSizeIterator<Item = A::Item>> Iterator for JoinedFields<A, B> {
+    type Item = A::Item;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next()
     }
-    /// Concatenate the schema and cell streams in lockstep.
-    pub(crate) fn with_fields(
-        self,
-        suffix: ProjectedRow<
-            impl ExactSizeIterator<Item = CellKind>,
-            impl ExactSizeIterator<Item = CellWord>,
-        >,
-    ) -> ProjectedRow<
-        impl ExactSizeIterator<Item = CellKind>,
-        impl ExactSizeIterator<Item = CellWord>,
-    > {
-        debug_assert_eq!(
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+impl<A: ExactSizeIterator, B: ExactSizeIterator<Item = A::Item>> ExactSizeIterator
+    for JoinedFields<A, B>
+{
+}
+
+impl<K, V, S, T> From<(ProjectedRow<K, V>, ProjectedRow<S, T>)>
+    for ProjectedRow<JoinedFields<K, S>, JoinedFields<V, T>>
+where
+    K: ExactSizeIterator<Item = CellKind>,
+    S: ExactSizeIterator<Item = CellKind>,
+    V: ExactSizeIterator<Item = CellWord>,
+    T: ExactSizeIterator<Item = CellWord>,
+{
+    fn from((prefix, suffix): (ProjectedRow<K, V>, ProjectedRow<S, T>)) -> Self {
+        assert_eq!(
+            prefix.kinds.len(),
+            prefix.values.len(),
+            "one kind per prefix field"
+        );
+        assert_eq!(
             suffix.kinds.len(),
             suffix.values.len(),
-            "one kind per projected field"
+            "one kind per suffix field"
         );
-        let width = self.values.len() + suffix.values.len();
-        let mut kinds = self.kinds.chain(suffix.kinds);
-        let mut values = self.values.chain(suffix.values);
-        ProjectedRow {
-            kinds: std::iter::repeat_n((), width)
-                .map(move |()| kinds.next().unwrap_or(CellKind::Number)),
-            values: std::iter::repeat_n((), width).map(move |()| values.next().unwrap_or_default()),
+        assert!(
+            prefix.kinds.len().checked_add(suffix.kinds.len()).is_some(),
+            "projected width must fit in usize"
+        );
+        Self {
+            kinds: JoinedFields(prefix.kinds.chain(suffix.kinds)),
+            values: JoinedFields(prefix.values.chain(suffix.values)),
         }
     }
 }

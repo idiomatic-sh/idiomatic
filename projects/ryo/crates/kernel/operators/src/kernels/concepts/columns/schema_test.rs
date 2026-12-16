@@ -4,6 +4,7 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_tables::{Store, TestTable, TestWriter};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -49,7 +50,7 @@ fn opens_columns_once_and_projects_selected_row() {
     let columns = reader.all_columns().unwrap();
     let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, 1.into());
-    RowWriteServicePort::project_row(&mut writer, columns.selected(1.into()));
+    RowWriteServicePort::project_row(&mut writer, ProjectedRow::from((&columns, 1.into())));
     assert_eq!(
         ryo_table::table_write::interface::TableWriteServicePort::finish(writer).rows_as_words(),
         vec![vec![7, 12]]
@@ -65,12 +66,10 @@ fn projected_empty_prefix_preserves_each_row_and_appends_only_requested_fields()
     let columns = access.all_columns().unwrap();
     let mut sink = TestWriter::new(&empty);
     for row in [0, 1] {
-        RowWriteServicePort::project_row(&mut sink, columns.selected(row.into()));
+        RowWriteServicePort::project_row(&mut sink, ProjectedRow::from((&columns, row.into())));
     }
     assert_eq!(usize::from(sink.finish().rows()), 2);
-    let expanded = columns
-        .selected(1.into())
-        .with_field(CellKind::Number, 41_u64.into());
+    let expanded = ProjectedRow::from((&columns, 1.into(), CellKind::Number, 41_u64.into()));
     assert_eq!(expanded.values.len(), 1);
     assert_eq!(expanded.kinds.collect::<Vec<_>>(), [CellKind::Number]);
     assert_eq!(expanded.values.map(u64::from).collect::<Vec<_>>(), [41]);

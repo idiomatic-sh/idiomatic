@@ -170,6 +170,7 @@ fn check(
 #[test]
 fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
     let kit = Recorder::default();
+    let pair_kit = Recorder::default();
     let owner = super::factory::new(
         kit.clone(),
         crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone()),
@@ -201,7 +202,11 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         let left = TestTable::from_rows(&shape, rows);
         let right = TestTable::from_rows(&right_shape, &[&[1, 3]]);
         let groups = crate::run::concepts::row_groups::factory::new(Off);
-        let binding = crate::operator_catalog::concepts::columns::factory::new(Off, &owner, groups);
+        let binding = crate::operator_catalog::concepts::columns::factory::new(
+            pair_kit.clone(),
+            &owner,
+            groups,
+        );
         let mut writer = TestWriter::new(&Shape::from(Vec::new()));
         let left_reader = left.reader();
         let right_reader = right.reader();
@@ -257,6 +262,12 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
     assert_eq!(point.calls, 4);
     assert_eq!(point.outcomes["Succeeded"], 1);
     assert_eq!(point.outcomes["Failed"], 3);
+    let pair = pair_kit.snapshot().expect("paired scan closed");
+    assert!(pair.threads.values().all(|thread| {
+        !thread.points.contains_key(
+        "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"
+    )
+    }));
 }
 
 fn check_pair(

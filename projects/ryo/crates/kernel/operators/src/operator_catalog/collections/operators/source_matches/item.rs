@@ -147,15 +147,16 @@ where
                         },
                         io.resources,
                         |matched| {
-                            io.writer
-                                .project_row(output_columns.selected(at).with_fields(
-                                    ProjectedRow {
-                                        kinds: generated.iter().copied(),
-                                        values: (0..generated.len()).map(|index| {
-                                            matched.get(index).copied().unwrap_or_default()
-                                        }),
-                                    },
-                                ));
+                            io.writer.project_row(ProjectedRow::from((
+                                &output_columns,
+                                at,
+                                ProjectedRow {
+                                    kinds: generated.iter().copied(),
+                                    values: (0..generated.len()).map(|index| {
+                                        matched.get(index).copied().unwrap_or_default()
+                                    }),
+                                },
+                            )));
                             Ok(())
                         },
                     )?;

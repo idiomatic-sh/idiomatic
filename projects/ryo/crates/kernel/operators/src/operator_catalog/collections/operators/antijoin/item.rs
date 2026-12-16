@@ -12,6 +12,7 @@ use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndices;
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use hashbrown::HashTable;
@@ -267,7 +268,7 @@ where
                     for number in RowNumbers::try_from(left.rows())? {
                         RowWriteServicePort::project_row(
                             io.writer,
-                            output_columns.selected(number),
+                            ProjectedRow::from((&output_columns, number)),
                         );
                     }
                     return Ok(());
@@ -334,7 +335,7 @@ where
                             {
                                 RowWriteServicePort::project_row(
                                     writer,
-                                    output_columns.selected(number),
+                                    ProjectedRow::from((&output_columns, number)),
                                 );
                             }
                         }
@@ -350,7 +351,7 @@ where
             if let Some(slice) = contiguous {
                 for number in RowNumbers::try_from(left.rows())? {
                     if !slice.contains(&left_col.at(number)) {
-                        writer.project_row(output_columns.selected(number));
+                        writer.project_row(ProjectedRow::from((&output_columns, number)));
                     }
                 }
                 return Ok(());
@@ -382,13 +383,13 @@ where
                 .take(pending)
                 .filter(|&number| keys.get(&left_col.at(number)) == Some(&KeyMatch::Unmatched))
             {
-                writer.project_row(output_columns.selected(number));
+                writer.project_row(ProjectedRow::from((&output_columns, number)));
             }
             return Ok(());
         }
         for number in RowNumbers::try_from(left.rows())? {
             if right.find(right_ord, left_col.at(number)).next().is_none() {
-                writer.project_row(output_columns.selected(number));
+                writer.project_row(ProjectedRow::from((&output_columns, number)));
             }
         }
         Ok(())
@@ -422,7 +423,7 @@ where
                 let matched = RowNumbers::try_from(right.rows())?
                     .any(|row| AntijoinKey(lhs, number) == AntijoinKey(&rhs, row));
                 if !matched {
-                    writer.project_row(output_columns.selected(number));
+                    writer.project_row(ProjectedRow::from((&output_columns, number)));
                 }
             }
             return Ok(());
@@ -469,7 +470,7 @@ where
                     break;
                 }
                 if !hit {
-                    writer.project_row(output_columns.selected(number));
+                    writer.project_row(ProjectedRow::from((&output_columns, number)));
                 }
                 checked += 1;
                 extra_probes = extra_probes.saturating_add(bucket_visits.saturating_sub(1));
@@ -491,11 +492,11 @@ where
         let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(left_len);
         if right_len <= left_len.saturating_sub(start_idx) {
             for number in unmatched_against_right(left_keys, right_keys, start_idx) {
-                writer.project_row(output_columns.selected(number));
+                writer.project_row(ProjectedRow::from((&output_columns, number)));
             }
         } else {
             for number in unmatched_left_groups(left_keys, right_keys, start_row)? {
-                writer.project_row(output_columns.selected(number));
+                writer.project_row(ProjectedRow::from((&output_columns, number)));
             }
         }
         Ok(())

@@ -7,6 +7,7 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -167,7 +168,10 @@ where
                     ) == expected
                         && projected.first(&mut emitted, row) == Occurrence::First
                     {
-                        RowWriteServicePort::project_row(writer, left_columns.selected(row));
+                        RowWriteServicePort::project_row(
+                            writer,
+                            ProjectedRow::from((&left_columns, row)),
+                        );
                     }
                 }
                 Ok(())

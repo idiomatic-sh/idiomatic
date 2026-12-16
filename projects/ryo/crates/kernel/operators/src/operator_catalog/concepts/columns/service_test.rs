@@ -253,6 +253,7 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
         Ok(())
     );
     assert_eq!(later.finish().rows_as_words(), [vec![8]]);
+    let matching_kit = Recorder::default();
     let mut earlier = TestWriter::new(&output);
     assert_eq!(
         open(
@@ -260,9 +261,9 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
                 kit.clone(),
                 Earlier(
                     crate::operator_catalog::concepts::ordered_match_groups::factory::new(
-                        kit.clone(),
+                        matching_kit.clone(),
                         crate::operator_catalog::concepts::ordered_match_keys::factory::new(
-                            kit.clone()
+                            matching_kit.clone()
                         )
                     )
                 ),
@@ -280,6 +281,15 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
     let snapshot = kit.snapshot().unwrap();
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::collections::operators::as_of::item::run"];
     assert_eq!(point.calls, 2);
+    let matching = matching_kit.snapshot().expect("the replacement completed");
+    assert!(
+        matching
+            .threads
+            .values()
+            .all(|thread| !thread.points.contains_key(
+                "ryo_operators::operator_catalog::collections::operators::as_of::item::run"
+            ))
+    );
 }
 
 #[test]
