@@ -16,6 +16,7 @@ fn count_once_and_consume_once() {
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::evaluation(&mut work, &slots);
     let probes = Probes(Recorder::default());
+    assert_eq!(probes.completed(), Some(0));
     let recorded_worker = |observed: &Probes| {
         service_test::worker(ryo_symbols::factory::new(Off), observed.0.clone())
     };
