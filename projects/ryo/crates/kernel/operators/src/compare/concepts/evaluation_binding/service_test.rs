@@ -1,6 +1,5 @@
 //! Check the selected binder and evaluator against independently known literal answers.
 use super::interface::EvaluationBindingServicePort;
-use super::service::EvaluationBindingService;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
@@ -23,7 +22,7 @@ use std::collections::BTreeMap;
 #[test]
 fn active_evaluation_binds_globs_and_uses_the_installed_recorder() {
     let kit = Recorder::default();
-    let worker = EvaluationBindingService::new(FunctionItems, crate::builder::globs(&kit), kit);
+    let worker = super::factory::new(FunctionItems, crate::builder::globs(&kit), kit);
     check(&worker);
 }
 fn check(

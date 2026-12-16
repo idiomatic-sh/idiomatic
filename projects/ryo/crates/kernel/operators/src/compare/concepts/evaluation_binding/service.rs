@@ -81,11 +81,14 @@ impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
         &'a self,
         words: &'a mut impl ScalarWordsServicePort,
     ) -> impl ScalarEvaluationServicePort + 'a {
-        crate::compare::concepts::scalar_evaluation::factory::new(
-            &self.instruments,
-            &self.items,
-            self,
-            words,
-        )
+        self.instruments
+            .measure_leaf(concat!(module_path!(), "::evaluation").into(), || {
+                crate::compare::concepts::scalar_evaluation::factory::new(
+                    &self.instruments,
+                    &self.items,
+                    self,
+                    words,
+                )
+            })
     }
 }

@@ -2,6 +2,7 @@
 use super::interface::DecisionServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
+use crate::compare::schema::FileDecision;
 use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -169,10 +170,14 @@ impl<
             }))
             || (stop_meta::has_stop_flag(flags, STOP_FLAG_FILE) == Presence::Present
                 && select.is_some_and(|test| {
-                    self.owner
-                        .evaluation(self.resources)
-                        .file_rejection(test, file, bound.profile.file_domain)
-                        .is_some()
+                    matches!(
+                        self.owner.evaluation(self.resources).file_rejection(
+                            test,
+                            file,
+                            bound.profile.file_domain
+                        ),
+                        FileDecision::Rejected(_)
+                    )
                 }))
             || self.needs_known(program, bound, file) == StopAnswer::Empty
             || (stop_meta::has_stop_flag(flags, fact_mask) == Presence::Present && {

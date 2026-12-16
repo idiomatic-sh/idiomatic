@@ -2,16 +2,21 @@
 use crate::builder::{Context, Work};
 use crate::fixtures::Services;
 use crate::projection::ProjectionKit;
-use crate::tables::{Store, TestTable};
+use crate::tables::{Store, TestCursor, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
 use glob_matching::interface::GlobMatchingServicePort as _;
 use glob_pattern::interface::GlobPatternServicePort;
 use glob_pattern::types::{GlobText, TextGlobProgram};
 use instrumentation::Off;
+use op::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use op::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
+use op::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use op::compare::concepts::{glob_matching, glob_pattern};
+use op::compare::schema::FileDecision;
+use op::compare::types::{AnswerBank, AnswerScope, Scalar};
 use op::match_binding::interface::MatchBindingServicePort;
+use op::operands::types::FileDomain;
 use op::scalar_match::interface::ScalarMatchServicePort as _;
 use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
@@ -524,6 +529,13 @@ macro_rules! scalar_cases {
                 );
                 (op::compare::factory::new(builder::evaluation(FunctionItems, &observer), observer), words)
             })?;
+            suite.run_with::<EvaluationReplay,_>(&Capture::manifest(&root.join("affix")), |kit| {
+                let (kit, words) = fixtures::bind_words(kit);
+                let observer = kit.at_batch_point(
+                    "ryo_operators::compare::concepts::evaluation_binding::service::evaluation",
+                );
+                (op::compare::factory::new(builder::evaluation(FunctionItems, &observer), observer), words)
+            })?;
             suite.run_with::<PredicateReplay<InterpretedGlob>, _>(Capture::manifest(&root.join("glob_any")), |kit| predicate::<InterpretedGlob>(&kit))?;
             suite.run_with::<PredicateReplay<GlobCompiler>, _>(Capture::manifest(&root.join("glob_compiled")), |kit| predicate::<GlobCompiler>(&kit))?;
             $(scalar_case!(suite,$case,$variant,Capture::manifest(&root.join(stringify!($directory))))?;)+
@@ -603,5 +615,78 @@ impl<W: InternServicePort, C: CompareServicePort + MatchBindingServicePort + 'st
         Self::Prepared: 'a,
     {
         <CompareReplay as ReplayCase<RecordingKit, C>>::verify(expected, Ok(actual), checks);
+    }
+}
+
+/// Resolve the historical predicate as a row, file expression and rejection gate.
+struct EvaluationReplay;
+impl<W: InternServicePort, C: CompareServicePort + EvaluationBindingServicePort + 'static>
+    ReplayCase<RecordingKit, (C, W)> for EvaluationReplay
+{
+    const OPERATION: OperationId = OperationId::new("compare.evaluate-cell");
+    type Prepared = (C, Context<W>, Vec<(String, Scalar)>);
+    type Expected = Vec<NamedVerdict>;
+    type Output<'a>
+        = Result<Vec<(String, bool)>, OperatorFault>
+    where
+        Self::Prepared: 'a;
+    fn prepare(
+        capture: &Capture,
+        (service, dictionaries): (C, W),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (rows, expected) = prefix_inputs(
+            capture,
+            <Self as ReplayCase<RecordingKit, (C, W)>>::OPERATION,
+        )?;
+        let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
+        let mut cells = Vec::with_capacity(rows.len());
+        for [name, left, right] in rows {
+            let id = dictionaries.intern(&mut dictionary, left.as_bytes().into());
+            let bound = service
+                .bind(Function::StartsWith, right.as_bytes().into())
+                .map_err(fixtures::err)?;
+            let subject = Scalar::Value(CellKind::Symbol, u64::from(u32::from(id)).into());
+            cells.push((
+                name,
+                Scalar::Test(bound, Box::new(subject), AnswerScope::Shared),
+            ));
+        }
+        let context = Context {
+            dictionaries,
+            dictionary,
+            rendered: BTreeMap::new(),
+            bytes: Vec::new(),
+        };
+        Ok(Preparation {
+            prepared: (service, context, cells),
+            expected,
+        })
+    }
+    fn run((service, context, cells): &mut Self::Prepared) -> Self::Output<'_> {
+        let columns: &[Vec<TestCursor<'_>>] = &[];
+        let mut answers = AnswerBank::default();
+        cells
+            .iter()
+            .map(|(name, term)| {
+                let mut evaluator = service.evaluation(context);
+                let file = 1_u64.into();
+                let value = evaluator.evaluate_row(term, columns, &[], &mut answers)?;
+                let holds = PredicateOutcome::from(value) == PredicateOutcome::Holds;
+                let accepted = matches!(
+                    evaluator.file_rejection(term, file, FileDomain::General),
+                    FileDecision::Proceed
+                );
+                if evaluator.evaluate_file(term, file)? != value || holds != accepted {
+                    return Err(OperatorFault::WrongBinding);
+                }
+                Ok((name.clone(), holds))
+            })
+            .collect()
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        <CompareReplay as ReplayCase<RecordingKit, C>>::verify(expected, actual, checks);
     }
 }

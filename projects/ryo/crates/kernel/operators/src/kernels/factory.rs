@@ -3,6 +3,7 @@ use super::concepts::execution_policies::interface::ExecutionPoliciesServicePort
 use super::interface::KernelsServicePort;
 use super::service::KernelsService;
 use crate::compare::concepts::binding::interface::BindingServicePort;
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
@@ -33,7 +34,12 @@ where
     Catalog: OperatorSelection<Items = Ops>,
     Select: SelectServicePort,
     Uniqueness: SelectUniquenessServicePort,
-    C: CompareServicePort + Clone + Send + Sync + ScalarBindingsServicePort<Selection = Fns>,
+    C: CompareServicePort
+        + EvaluationBindingServicePort
+        + Clone
+        + Send
+        + Sync
+        + ScalarBindingsServicePort<Selection = Fns>,
     I: Instruments,
     Binder: BindingServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,

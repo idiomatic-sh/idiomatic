@@ -285,7 +285,7 @@ impl<
     Store: Tables,
     Select: SelectServicePort,
     Uniqueness: SelectUniquenessServicePort,
-    C: CompareServicePort + Clone + Send + Sync,
+    C: CompareServicePort + EvaluationBindingServicePort + Clone + Send + Sync,
     I: Instruments,
     Binder: BindingServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,

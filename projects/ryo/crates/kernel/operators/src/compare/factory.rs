@@ -17,6 +17,7 @@ pub fn new<I, Fns>(
     + Clone,
     instruments: I,
 ) -> impl CompareServicePort
++ EvaluationBindingServicePort
 + ScalarBindingsServicePort<Selection = Fns>
 + GlobCompilerServicePort
 + MatchBindingServicePort

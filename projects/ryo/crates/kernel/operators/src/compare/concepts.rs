@@ -2,7 +2,7 @@ pub mod binding;
 pub mod binding_words;
 /// Bind a caller-selected evaluator to an active file.
 pub mod evaluation_binding;
-pub(crate) mod expression_binding;
+pub mod expression_binding;
 pub mod glob_compiler;
 pub mod glob_matching;
 /// Pattern data for prepared comparisons.

@@ -1,4 +1,5 @@
 //! Evaluate a prepared row or file without selecting new collaborators.
+use crate::compare::schema::FileDecision;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{AnswerBank, Scalar};
 use crate::operands::types::FileDomain;
@@ -33,5 +34,5 @@ pub trait ScalarEvaluationServicePort: ScalarMatchServicePort {
         predicate: &'a Scalar,
         file: CellWord,
         file_domain: FileDomain,
-    ) -> Option<&'a Scalar>;
+    ) -> FileDecision<'a>;
 }

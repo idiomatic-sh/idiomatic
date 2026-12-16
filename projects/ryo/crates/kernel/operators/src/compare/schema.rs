@@ -148,3 +148,12 @@ impl From<ScalarCell> for Option<TextId> {
 
 /// Copy a resolved expression or selection for a worker with its own answer slots.
 pub(crate) struct WorkerFork<'a, T>(pub &'a T);
+
+/// Outcome of inspecting file-constant conjuncts before reading a row.
+#[derive(Debug)]
+pub enum FileDecision<'a> {
+    /// No file-constant term ruled out the file.
+    Proceed,
+    /// The first rejecting term, in authored order.
+    Rejected(&'a crate::compare::types::Scalar),
+}

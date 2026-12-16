@@ -4,6 +4,7 @@ use crate::active_kernel::interface::{ActiveKernelFactory, ActiveKernelServicePo
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::types::FunctionItems;
@@ -59,7 +60,12 @@ pub(crate) fn worker<I, Words>(
     dictionaries: Words,
     kit: I,
 ) -> KernelsService<
-    impl CompareServicePort + ScalarBindingsServicePort<Selection = FunctionItems> + Clone + Send + Sync,
+    impl CompareServicePort
+    + EvaluationBindingServicePort
+    + ScalarBindingsServicePort<Selection = FunctionItems>
+    + Clone
+    + Send
+    + Sync,
     I,
     impl BindingServicePort<Words = Words>,
     impl SelectServicePort,

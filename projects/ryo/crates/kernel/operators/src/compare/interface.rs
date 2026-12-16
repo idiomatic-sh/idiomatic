@@ -1,10 +1,9 @@
 //! Literal predicate binding for plans that examine many words.
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::types::{BoundComparison, Function, LiteralText, PredicateOutcome};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::lookup::types::TextBytes;
 /// Compile the constant operand once for repeated tests.
-pub trait CompareServicePort: EvaluationBindingServicePort {
+pub trait CompareServicePort {
     /// Bind one literal as the right operand, refusing text makers.
     ///
     /// A caller selects a scalar function. Equality and ordering are typed expression operations.

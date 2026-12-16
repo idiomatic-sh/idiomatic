@@ -11,6 +11,7 @@ use ops::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
 use ops::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use ops::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use ops::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+use ops::compare::schema::FileDecision;
 use ops::compare::schema::ScalarCell;
 use ops::compare::types::{AnswerBank, BoundComparison, PredicateOutcome, Scalar};
 use ops::match_binding::interface::MatchBindingServicePort as _;
@@ -943,8 +944,8 @@ impl<E: ScalarEvaluationServicePort> ScalarEvaluationServicePort for AcceptPredi
         _: &'a Scalar,
         _: CellWord,
         _: FileDomain,
-    ) -> Option<&'a Scalar> {
-        None
+    ) -> FileDecision<'a> {
+        FileDecision::Proceed
     }
 }
 
@@ -999,6 +1000,57 @@ fn selected_evaluator_reaches_file_matching_stops_and_row_scans() {
             accepted.node,
             &mut accepted.input,
             &mut accepted.context
+        ),
+        ops::stops::types::StopAnswer::Proceed
+    );
+}
+
+#[derive(Clone)]
+struct PrefixAsGlob;
+impl ScalarSelectionServicePort for PrefixAsGlob {
+    fn select(&self, function: Function) -> Function {
+        if function == Function::StartsWith {
+            Function::GlobAny
+        } else {
+            function
+        }
+    }
+}
+
+#[test]
+fn worker_selection_changes_dynamic_prefix_to_glob_for_rows_and_files() {
+    let native = builder::evaluation(FunctionItems, &Off);
+    let mapped = builder::evaluation(PrefixAsGlob, &Off);
+    let mut ordinary =
+        evaluated_predicate(Function::StartsWith, column(), lower("a*"), native.clone());
+    let mut glob = evaluated_predicate(Function::StartsWith, column(), lower("a*"), mapped.clone());
+    assert!(matches!(
+        builder::execute(&mut ordinary).unwrap(),
+        NodeTable::Empty
+    ));
+    let NodeTable::Materialized(table) = builder::execute(&mut glob).unwrap() else {
+        panic!("a* matches aZ as a glob")
+    };
+    assert_eq!(table.rows_as_words().len(), 1);
+    let mut ordinary_file =
+        evaluated_predicate(Function::StartsWith, literal("aZ"), lower("a*"), native);
+    let mut glob_file =
+        evaluated_predicate(Function::StartsWith, literal("aZ"), lower("a*"), mapped);
+    assert_eq!(
+        ordinary_file.worker.stopped(
+            &ordinary_file.plan,
+            ordinary_file.node,
+            &mut ordinary_file.input,
+            &mut ordinary_file.context
+        ),
+        ops::stops::types::StopAnswer::Empty
+    );
+    assert_eq!(
+        glob_file.worker.stopped(
+            &glob_file.plan,
+            glob_file.node,
+            &mut glob_file.input,
+            &mut glob_file.context
         ),
         ops::stops::types::StopAnswer::Proceed
     );

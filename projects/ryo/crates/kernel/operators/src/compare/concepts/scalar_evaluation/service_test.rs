@@ -2,7 +2,9 @@
 use super::interface::ScalarEvaluationServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
+use crate::compare::schema::FileDecision;
 use crate::compare::schema::{
     DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell, WordSpelling,
 };
@@ -12,6 +14,7 @@ use crate::compare::types::{
 };
 use crate::match_binding::interface::MatchBindingServicePort as _;
 use crate::operands::types::FileDomain;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault::WrongBinding;
 use crate::scalar_match::interface::ScalarMatchServicePort as _;
 use crate::test_tables::TestCursor;
@@ -65,7 +68,7 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
     let scalar = ScalarCell(CellKind::Symbol, u64::from(u32::from(symbol)).into());
     {
         let items = FunctionItems;
-        let mut evaluator = super::factory::new(&Off, &items, &service, &mut words);
+        let mut evaluator = super::factory::values(&Off, &items, &service, &mut words);
         let low = ScalarCell(CellKind::Number, 1_u64.into());
         let high = ScalarCell(CellKind::Number, 7_u64.into());
         assert_eq!(evaluator.order_cells(high, low), Some(Ordering::Greater));
@@ -89,8 +92,14 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
         );
     }
     let set = [1_u64].into_iter().map(LiteralWord).collect::<SymbolSet>();
+    let kit = Recorder::default();
     check(
-        &mut super::factory::new(&Off, &FunctionItems, &service, &mut words),
+        &mut super::factory::new(&kit, &FunctionItems, &service, &mut words),
+        &kit,
+        &compiled,
+    );
+    check_values(
+        &mut super::factory::values(&Off, &FunctionItems, &service, &mut words),
         &compiled,
         symbol,
         &set,
@@ -107,26 +116,67 @@ fn check_file_rejection(
     let passing = Scalar::Compare(Comparator::Less, value(low), value(high));
     let denied = Scalar::Compare(Comparator::Less, value(high), value(low));
     let domain = FileDomain::General;
-    assert!(service.file_rejection(&passing, file.1, domain).is_none());
+    assert!(matches!(
+        service.file_rejection(&passing, file.1, domain),
+        FileDecision::Proceed
+    ));
     let right = Box::new(denied);
     let expected = std::ptr::from_ref(right.as_ref());
     let filter = Scalar::And(Box::new(passing), right);
-    let failed = service
-        .file_rejection(&filter, file.1, domain)
-        .expect("second conjunct rejects the file");
+    let FileDecision::Rejected(failed) = service.file_rejection(&filter, file.1, domain) else {
+        panic!("second conjunct rejects the file")
+    };
     assert!(std::ptr::eq(failed, expected));
 
     let reject = || Box::new(Scalar::Compare(Comparator::Less, value(high), value(low)));
     let left = reject();
     let expected_left = std::ptr::from_ref(left.as_ref());
     let both = Scalar::And(left, reject());
-    let first = service
-        .file_rejection(&both, file.1, domain)
-        .expect("both conjuncts reject the file");
+    let FileDecision::Rejected(first) = service.file_rejection(&both, file.1, domain) else {
+        panic!("both conjuncts reject the file")
+    };
     assert!(std::ptr::eq(first, expected_left));
 }
 
 fn check(
+    service: &mut (
+             impl ScalarEvaluationServicePort
+             + ScalarBindingsServicePort<Selection = FunctionItems>
+             + ObservationServicePort<Kit = Recorder>
+         ),
+    kit: &Recorder,
+    predicate: &BoundComparison,
+) {
+    assert_eq!(
+        service.selected_functions().select(Function::StartsWith),
+        Function::StartsWith
+    );
+    assert!(std::ptr::eq(service.operation_observer(), kit));
+    let file = ScalarCell(CellKind::File, 1_u64.into());
+    let low = ScalarCell(CellKind::Number, 1_u64.into());
+    let high = ScalarCell(CellKind::Number, 7_u64.into());
+    assert_eq!(
+        service.matched(file.0, file.1, predicate),
+        PredicateOutcome::Holds
+    );
+    let one = Scalar::Value(low.0, low.1);
+    let seven = Scalar::Value(high.0, high.1);
+    let bad = Scalar::Call(Function::StartsWith, vec![]);
+    assert_eq!(service.evaluate_file(&one, file.1), Ok(low));
+    assert_eq!(service.evaluate_file(&bad, file.1), Err(WrongBinding));
+    check_file_rejection(service, file, low, high);
+    let mut bank = AnswerBank::default();
+    let columns: &[Vec<TestCursor<'_>>] = &[];
+    assert_eq!(
+        service.evaluate_row(&seven, columns, &[], &mut bank),
+        Ok(high)
+    );
+    assert_eq!(
+        service.evaluate_row(&bad, columns, &[], &mut bank),
+        Err(WrongBinding)
+    );
+}
+fn check_values(
     service: &mut impl ScalarValuesServicePort,
     predicate: &BoundComparison,
     symbol: TextId,
@@ -151,33 +201,16 @@ fn check(
         service.make_text(Function::StartsWith, &[pattern]),
         Err(WrongBinding)
     );
-    assert_eq!(
-        service.matched(file.0, file.1, predicate),
-        PredicateOutcome::Holds
-    );
     assert_eq!(service.test_scalar(predicate, file, shared, None), yes);
     assert_eq!(service.test_scalar(predicate, low, shared, None), no);
     assert_eq!(service.order_cells(low, high), Some(Ordering::Less));
     let one = Scalar::Value(low.0, low.1);
     let seven = Scalar::Value(high.0, high.1);
-    let bad = Scalar::Call(Function::StartsWith, vec![]);
-    assert_eq!(service.evaluate_file(&one, file.1), Ok(low));
-    assert_eq!(service.evaluate_file(&bad, file.1), Err(WrongBinding));
     assert_eq!(service.compare_cells(less, &one, &seven, low, high), yes);
     assert_eq!(service.compare_cells(less, &seven, &one, high, low), no);
     assert_eq!(service.evaluate_member_set(low, low.0, set, inside), yes);
     assert_eq!(service.evaluate_member_set(high, low.0, set, inside), no);
-    check_file_rejection(service, file, low, high);
     let mut bank = AnswerBank::default();
-    let columns: &[Vec<TestCursor<'_>>] = &[];
-    assert_eq!(
-        service.evaluate_row(&seven, columns, &[], &mut bank),
-        Ok(high)
-    );
-    assert_eq!(
-        service.evaluate_row(&bad, columns, &[], &mut bank),
-        Err(WrongBinding)
-    );
     let key = DynamicPatternKey {
         function: Function::GlobAny,
         symbol,
@@ -262,16 +295,19 @@ fn file_gate_borrows_selection_and_recorder_from_the_active_worker() {
     let ordinary =
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
     let domain = FileDomain::SingleFileClean;
-    assert!(
+    assert!(matches!(
         ordinary
             .evaluation(&mut words)
+            .file_rejection(&predicate, 1_u64.into(), domain),
+        FileDecision::Proceed
+    ));
+    let FileDecision::Rejected(failed) =
+        worker
+            .evaluation(&mut words)
             .file_rejection(&predicate, 1_u64.into(), domain)
-            .is_none()
-    );
-    let failed = worker
-        .evaluation(&mut words)
-        .file_rejection(&predicate, 1_u64.into(), domain)
-        .unwrap();
+    else {
+        panic!("suffix rejects file")
+    };
     assert!(std::ptr::eq(failed, &raw const predicate));
     let snapshot = kit.snapshot().expect("binding scopes close");
     let points = &snapshot.threads[&std::thread::current().id()].points;

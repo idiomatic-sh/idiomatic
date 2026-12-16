@@ -9,6 +9,7 @@ use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::constants::DYNAMIC_PATTERN_CACHE_CAP;
 use crate::compare::constants::{FALSE, TRUE};
+use crate::compare::schema::FileDecision;
 use crate::compare::schema::MembershipHit;
 use crate::compare::schema::{
     DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell, WordSpelling,
@@ -281,19 +282,20 @@ impl<
         predicate: &'a Scalar,
         file: CellWord,
         file_domain: FileDomain,
-    ) -> Option<&'a Scalar> {
+    ) -> FileDecision<'a> {
         match predicate {
-            Scalar::And(left, right) => self
-                .file_rejection(left, file, file_domain)
-                .or_else(|| self.file_rejection(right, file, file_domain)),
-            Scalar::Value(..) => None,
+            Scalar::And(left, right) => match self.file_rejection(left, file, file_domain) {
+                FileDecision::Proceed => self.file_rejection(right, file, file_domain),
+                rejected @ FileDecision::Rejected(_) => rejected,
+            },
+            Scalar::Value(..) => FileDecision::Proceed,
             term if row_column(term, file_domain).is_none() => {
                 let value = self.evaluate_file(term, file);
                 match value {
                     Ok(value) if PredicateOutcome::from(value) == PredicateOutcome::Fails => {
-                        Some(term)
+                        FileDecision::Rejected(term)
                     }
-                    _ => None,
+                    _ => FileDecision::Proceed,
                 }
             }
             Scalar::Column(..)
@@ -304,7 +306,7 @@ impl<
             | Scalar::MemberSet(..)
             | Scalar::Test(..)
             | Scalar::RejectedPattern(..)
-            | Scalar::Call(..) => None,
+            | Scalar::Call(..) => FileDecision::Proceed,
         }
     }
 }
