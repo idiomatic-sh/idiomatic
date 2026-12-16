@@ -1,8 +1,8 @@
 //! Prepare each worker-local table shape deduplicated by canonical `Shape` and open its writer.
-use super::interface::WritersServicePort;
-use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
+use super::interface::{WriterSessionServicePort, WritersServicePort};
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
+use crate::operands::types::NullKeyPolicy;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
@@ -10,7 +10,8 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
 use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort;
-use crate::run::types::{PreparedShapeId, WorkerStorage, WriterSlot};
+use crate::run::types::FileBuffers;
+use crate::run::types::{NodeTable, PreparedShapeId, TableHandle, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -23,15 +24,20 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Retain the writer selection and recorder across kernel invocations.
 #[derive(Clone)]
-pub(super) struct WritersService<I> {
+pub(super) struct WritersService<I, Output = ()> {
     /// Recorder chosen for the worker.
     instruments: I,
+    /// A scoped destination only exists during a write.
+    output: Output,
 }
 
 impl<I: Instruments> WritersService<I> {
     /// Install the worker recorder.
     pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            instruments,
+            output: (),
+        }
     }
 }
 
@@ -40,28 +46,36 @@ impl<I: Instruments> WritersServicePort for WritersService<I> {
     fn observer(&self) -> &Self::Kit {
         &self.instruments
     }
+    type Session<'a, S>
+        = WritersService<&'a I, FrameLoan<&'a mut FileBuffers<S>>>
+    where
+        Self: 'a,
+        S: Tables + 'a;
     type Writer<'a, S>
-        = WorkerOutputService<'a, I, S>
+        = WritersService<&'a I, OpenOutput<'a, S>>
     where
         Self: 'a,
         S: Tables + 'a;
 }
 
-impl<'a, I: Instruments, S: Tables>
-    From<(&'a WritersService<I>, &'a mut S, &'a S::Prepared, RowCount)>
-    for WorkerOutputService<'a, I, S>
+impl<'a, W: WritersServicePort, S: Tables> From<(&'a W, &'a mut S, &'a S::Prepared, RowCount)>
+    for WritersService<&'a W::Kit, OpenOutput<'a, S>>
 {
-    fn from(
-        (policy, store, shape, room): (&'a WritersService<I>, &'a mut S, &'a S::Prepared, RowCount),
-    ) -> Self {
-        Self::new(policy.observer(), store, shape, room)
+    fn from((policy, store, shape, room): (&'a W, &'a mut S, &'a S::Prepared, RowCount)) -> Self {
+        Self {
+            instruments: policy.observer(),
+            output: OpenOutput {
+                store,
+                shape,
+                room,
+                inner: None,
+            },
+        }
     }
 }
 
-/// Output bound to one worker store and its recording scope.
-pub(super) struct WorkerOutputService<'a, I, S: Tables> {
-    /// Installed operation recorder.
-    instruments: &'a I,
+/// One borrowed destination. Physical allocation waits for the first write.
+pub(super) struct OpenOutput<'a, S: Tables> {
     /// Store owning this output and any partial result.
     store: &'a mut S,
     /// Prepared schema shared by outputs of the same shape.
@@ -72,25 +86,7 @@ pub(super) struct WorkerOutputService<'a, I, S: Tables> {
     inner: Option<S::Writer>,
 }
 
-impl<'a, I: Instruments, S: Tables> WorkerOutputService<'a, I, S> {
-    /// Borrow the active store while deferring physical allocation to the first write.
-    pub(super) const fn new(
-        instruments: &'a I,
-        store: &'a mut S,
-        shape: &'a S::Prepared,
-        room: RowCount,
-    ) -> Self {
-        Self {
-            instruments,
-            store,
-            shape,
-            room,
-            inner: None,
-        }
-    }
-}
-
-impl<I: Instruments, S: Tables> WorkerOutputServicePort for WorkerOutputService<'_, I, S> {
+impl<I: Instruments, S: Tables> WorkerOutputServicePort for WritersService<&I, OpenOutput<'_, S>> {
     type Table = S::Table;
     fn finish_lazy(
         self,
@@ -98,8 +94,9 @@ impl<I: Instruments, S: Tables> WorkerOutputServicePort for WorkerOutputService<
     ) -> Result<WrittenTable<Self::Table>, OperatorFault> {
         self.instruments.measure_result(
             concat!(module_path!(), stringify!(::finish_lazy)).into(),
-            || match self.inner {
+            || match self.output.inner {
                 Some(writer) => self
+                    .output
                     .store
                     .finish_output(writer, outcome)
                     .map(WrittenTable::Materialized),
@@ -111,14 +108,19 @@ impl<I: Instruments, S: Tables> WorkerOutputServicePort for WorkerOutputService<
         self,
         outcome: Result<(), OperatorFault>,
     ) -> Result<Self::Table, OperatorFault> {
-        match self.inner {
-            Some(writer) => self.store.finish_output(writer, outcome),
-            None => outcome.map(|()| self.store.write(self.shape, 0.into()).finish()),
+        match self.output.inner {
+            Some(writer) => self.output.store.finish_output(writer, outcome),
+            None => outcome.map(|()| {
+                self.output
+                    .store
+                    .write(self.output.shape, 0.into())
+                    .finish()
+            }),
         }
     }
 }
 
-impl<I: Instruments, S: Tables> RowWriteServicePort for WorkerOutputService<'_, I, S> {
+impl<I: Instruments, S: Tables> RowWriteServicePort for WritersService<&I, OpenOutput<'_, S>> {
     #[inline]
     fn row(&mut self, cells: &[CellWord]) {
         TableWriteServicePort::row(self.projection(), cells);
@@ -137,7 +139,7 @@ impl<I: Instruments, S: Tables> RowWriteServicePort for WorkerOutputService<'_, 
         columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
         rows: RowCount,
     ) {
-        if usize::from(rows) == 0 && self.inner.is_none() {
+        if usize::from(rows) == 0 && self.output.inner.is_none() {
             return;
         }
         RowWriteServicePort::append(self.projection(), columns, rows);
@@ -147,63 +149,71 @@ impl<I: Instruments, S: Tables> RowWriteServicePort for WorkerOutputService<'_, 
         columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
         rows: RowCount,
     ) {
-        if usize::from(rows) == 0 && self.inner.is_none() {
+        if usize::from(rows) == 0 && self.output.inner.is_none() {
             return;
         }
         RowWriteServicePort::gather(self.projection(), columns, rows);
     }
 }
 
-impl<I: Instruments, S: Tables> ProjectionWriterServicePort for WorkerOutputService<'_, I, S> {
+impl<I: Instruments, S: Tables> ProjectionWriterServicePort
+    for WritersService<&I, OpenOutput<'_, S>>
+{
     type Sink = S::Writer;
     #[inline]
     fn projection(&mut self) -> &mut Self::Sink {
-        self.inner
-            .get_or_insert_with(|| self.store.write(self.shape, self.room))
+        self.output
+            .inner
+            .get_or_insert_with(|| self.output.store.write(self.output.shape, self.output.room))
     }
 }
 
-impl<S: Tables> WriterStoreServicePort for S {
-    fn writer(
-        &mut self,
-        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
-        node: PlanNodeId,
-        room: RowCount,
-    ) -> Result<Self::Writer, OperatorFault> {
-        let shape = self.prepared_shape(state, node)?;
-        Ok(self.write(shape, room))
+impl<'a, W: WritersServicePort, S: Tables> From<(&'a W, FrameLoan<&'a mut FileBuffers<S>>)>
+    for WritersService<&'a W::Kit, FrameLoan<&'a mut FileBuffers<S>>>
+{
+    fn from((policy, output): (&'a W, FrameLoan<&'a mut FileBuffers<S>>)) -> Self {
+        Self {
+            instruments: policy.observer(),
+            output,
+        }
+    }
+}
+
+impl<I: Instruments, S: Tables> WriterSessionServicePort<S>
+    for WritersService<&I, FrameLoan<&mut FileBuffers<S>>>
+{
+    fn writer(self, node: PlanNodeId, room: RowCount) -> Result<S::Writer, OperatorFault> {
+        let slot = self.prepared_shape(node)?;
+        let frame = self.output.0;
+        let prepared = frame
+            .scratch
+            .prepared_shapes
+            .get(slot.0)
+            .ok_or(OperatorFault::NotRun)?;
+        Ok(frame.store.write(prepared, room))
     }
     fn temporary_writer(
         &mut self,
-        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
         slot: WriterSlot,
         shape: &Shape,
         room: RowCount,
-    ) -> Result<Self::Writer, OperatorFault> {
-        let shape_slot = self.ensure_output_slot(state, slot, shape);
-        let Some(prepared) = state.prepared_shapes.get(shape_slot.0) else {
+    ) -> Result<S::Writer, OperatorFault> {
+        let shape_slot = self.ensure_output_slot(slot, shape);
+        let Some(prepared) = self.output.0.scratch.prepared_shapes.get(shape_slot.0) else {
             return Err(OperatorFault::NotRun);
         };
-        Ok(self.write(prepared, room))
+        Ok(self.output.0.store.write(prepared, room))
     }
-    fn empty_source(
-        &mut self,
-        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
-        node: PlanNodeId,
-        shape: &Shape,
-    ) -> Result<Self::Table, OperatorFault> {
+    fn empty_source(&mut self, node: PlanNodeId, shape: &Shape) -> Result<S::Table, OperatorFault> {
         let table = self
-            .temporary_writer(state, WriterSlot::Output(node), shape, 0.into())?
+            .temporary_writer(WriterSlot::Output(node), shape, 0.into())?
             .finish();
-        state.temporaries.push(table.clone());
+        self.output.0.scratch.temporaries.push(table.clone());
         Ok(table)
     }
-    fn ensure_output_slot(
-        &mut self,
-        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
-        writer: WriterSlot,
-        shape: &Shape,
-    ) -> PreparedShapeId {
+    fn ensure_output_slot(&mut self, writer: WriterSlot, shape: &Shape) -> PreparedShapeId {
+        let frame = &mut *self.output.0;
+        let state = &mut frame.scratch;
         if let WriterSlot::Output(node) = writer
             && let Some(&slot) = state.prepared.get(&node)
         {
@@ -214,7 +224,7 @@ impl<S: Tables> WriterStoreServicePort for S {
             slot
         } else {
             let slot = PreparedShapeId(state.prepared_shapes.len());
-            state.prepared_shapes.push(self.prepare(shape));
+            state.prepared_shapes.push(frame.store.prepare(shape));
             let _old = state
                 .shape_index
                 .insert(columns.to_vec().into_boxed_slice(), slot);
@@ -227,13 +237,12 @@ impl<S: Tables> WriterStoreServicePort for S {
     }
     fn gather_keys(
         &mut self,
-        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
         shape: &Shape,
-        read: &Self::Reader<'_>,
+        read: &S::Reader<'_>,
         column: ColumnNumber,
-        keys: Self::DistinctKeys,
-    ) -> Result<Self::Table, OperatorFault> {
-        let numbers = &mut state.numbers;
+        keys: S::DistinctKeys,
+    ) -> Result<S::Table, OperatorFault> {
+        let numbers = &mut self.output.0.scratch.numbers;
         numbers.clear();
         for key in keys {
             numbers.extend(read.find(column, key));
@@ -243,24 +252,23 @@ impl<S: Tables> WriterStoreServicePort for S {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
         let room = numbers.len().into();
-        let mut writer = self.temporary_writer(state, WriterSlot::Source, shape, room)?;
+        let mut writer = self.temporary_writer(WriterSlot::Source, shape, room)?;
         RowWriteServicePort::gather(
             &mut writer,
-            column_access::new(read).gathered(&state.numbers, &columns),
-            state.numbers.len().into(),
+            read.gathered(&self.output.0.scratch.numbers, &columns),
+            self.output.0.scratch.numbers.len().into(),
         );
         Ok(writer.finish())
     }
     fn gather_keys_ordered(
         &mut self,
-        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
         shape: &Shape,
-        read: &Self::Reader<'_>,
+        read: &S::Reader<'_>,
         column: ColumnNumber,
-        keys: Self::DistinctKeys,
+        keys: S::DistinctKeys,
         policy: NullKeyPolicy,
-    ) -> Result<Self::Table, OperatorFault> {
-        let numbers = &mut state.numbers;
+    ) -> Result<S::Table, OperatorFault> {
+        let numbers = &mut self.output.0.scratch.numbers;
         numbers.clear();
         for key in keys {
             if policy == NullKeyPolicy::SkipNull && u64::from(key) == u64::MAX {
@@ -276,25 +284,41 @@ impl<S: Tables> WriterStoreServicePort for S {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
         let room = numbers.len().into();
-        let mut writer = self.temporary_writer(state, WriterSlot::Source, shape, room)?;
+        let mut writer = self.temporary_writer(WriterSlot::Source, shape, room)?;
         RowWriteServicePort::gather(
             &mut writer,
-            column_access::new(read).gathered(&state.numbers, &columns),
-            state.numbers.len().into(),
+            read.gathered(&self.output.0.scratch.numbers, &columns),
+            self.output.0.scratch.numbers.len().into(),
         );
         Ok(writer.finish())
     }
-    fn prepared_shape<'a>(
-        &self,
-        state: &'a WorkerStorage<Self::Table, Self::Prepared>,
-        node: PlanNodeId,
-    ) -> Result<&'a Self::Prepared, OperatorFault> {
-        let &slot = state.prepared.get(&node).ok_or(OperatorFault::NotRun)?;
+    fn prepared_shape(&self, node: PlanNodeId) -> Result<PreparedShapeId, OperatorFault> {
+        let state = &self.output.0.scratch;
         state
-            .prepared_shapes
-            .get(slot.0)
+            .prepared
+            .get(&node)
+            .copied()
+            .filter(|slot| slot.0 < state.prepared_shapes.len())
             .ok_or(OperatorFault::NotRun)
     }
+}
+
+impl<S: Tables> WriterStoreServicePort for S {
+    fn publish_output(
+        &mut self,
+        value: Option<Self::Table>,
+    ) -> NodeTable<TableHandle<Self::Table>> {
+        let Some(table) = value else {
+            return NodeTable::Empty;
+        };
+        if usize::from(self.read(&table).rows()) == 0 {
+            self.release(table);
+            NodeTable::Empty
+        } else {
+            NodeTable::Materialized(TableHandle::Owned(table))
+        }
+    }
+
     fn finish_output(
         &mut self,
         writer: Self::Writer,

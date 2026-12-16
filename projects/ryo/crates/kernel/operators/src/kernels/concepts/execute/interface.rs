@@ -1,7 +1,7 @@
 //! Methods that dispatch a prepared step to its physical kernels.
 use super::schema::PullRequest;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::axis::schema::AxisPlan;
-use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;
 use crate::operator_catalog::types::RenderSyntaxArguments;

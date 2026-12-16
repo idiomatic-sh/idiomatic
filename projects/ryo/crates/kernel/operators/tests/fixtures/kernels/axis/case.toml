@@ -76,7 +76,7 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "axis"
-point = "ryo_operators::kernels::service::kernel"
+point = "ryo_operators::kernels::concepts::kernel_execution::service::execute"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
@@ -122,6 +122,39 @@ point = "ryo_operators::run::service::install"
 calls = 1
 counts = {}
 outcomes = { FirstWrite = 1 }
+
+[[points]]
+operation = "axis"
+point = "operators.policy.hierarchy"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "axis"
+point = "operators.policy.writers"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "axis"
+point = "operators.policy.resolve_input"
+calls = 3
+counts = {}
+outcomes = { Ready = 3 }
+
+[[points]]
+operation = "axis"
+point = "operators.axis.extent"
+calls = 1
+counts = {}
+outcomes = { Filled = 1 }
+
+[[points]]
+operation = "axis"
+point = "operators.axis.walk"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
 
 [expected_outputs]
 "kernel.run-filled" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

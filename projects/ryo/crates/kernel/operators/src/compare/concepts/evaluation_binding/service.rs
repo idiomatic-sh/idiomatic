@@ -1,63 +1,63 @@
 //! Bind the native evaluator to the selected scalar functions and glob compiler.
-use super::interface::EvaluationBindingServicePort;
+use super::interface::{EvaluationBindingServicePort, EvaluatorConstructorServicePort};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
 use crate::compare::types::{BoundComparison, Function, PredicateOutcome};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextBytes;
 
 /// Own the native implementation's dependencies across file changes.
 #[derive(Clone, Debug)]
-pub(super) struct EvaluationBindingService<I, F, G> {
-    /// The selected function mapping.
-    items: F,
+pub(super) struct EvaluationBindingService<S, G, I> {
+    /// Selected evaluator, including its recorder and function mapping.
+    worker: S,
     /// Compiler for dynamic glob expressions.
     globs: G,
-    /// The same recorder used by the worker.
+    /// Attribute binding separately from the borrowed evaluator.
     instruments: I,
 }
-
-impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
-    EvaluationBindingService<I, F, G>
+impl<S: ScalarWorkerServicePort, G: GlobMatchingServicePort, I: Instruments>
+    EvaluationBindingService<S, G, I>
 {
     /// Configure one reusable native evaluator.
-    pub(super) const fn new(items: F, globs: G, instruments: I) -> Self {
+    pub(super) const fn new(worker: S, globs: G, instruments: I) -> Self {
         Self {
-            items,
+            worker,
             globs,
             instruments,
         }
     }
 }
-impl<I: Instruments, F, G> ObservationServicePort for EvaluationBindingService<I, F, G> {
+impl<S, G, I: Instruments> ObservationServicePort for EvaluationBindingService<S, G, I> {
     type Kit = I;
-    fn operation_observer(&self) -> &I {
+    fn operation_observer(&self) -> &Self::Kit {
         &self.instruments
     }
 }
-impl<I, F, G> ScalarBindingsServicePort for EvaluationBindingService<I, F, G> {
-    type Selection = F;
-    fn selected_functions(&self) -> &F {
-        &self.items
+impl<S: ScalarWorkerServicePort, G, I> ScalarBindingsServicePort
+    for EvaluationBindingService<S, G, I>
+{
+    type Selection = S::Selection;
+    fn selected_functions(&self) -> &Self::Selection {
+        self.worker.selected_functions()
     }
 }
-impl<I, F, G: GlobMatchingServicePort> GlobCompilerServicePort
-    for EvaluationBindingService<I, F, G>
+impl<S, G: GlobMatchingServicePort, I> GlobCompilerServicePort
+    for EvaluationBindingService<S, G, I>
 {
     fn glob_compiler(&self) -> &impl GlobMatchingServicePort {
         &self.globs
     }
 }
-impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
-    ExpressionBindingServicePort for EvaluationBindingService<I, F, G>
+impl<S: ScalarWorkerServicePort, G: GlobMatchingServicePort, I: Instruments>
+    ExpressionBindingServicePort for EvaluationBindingService<S, G, I>
 {
     fn bind_expression(
         &self,
@@ -74,23 +74,18 @@ impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
         PredicateOutcome::from((comparison, text))
     }
 }
-impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
-    EvaluationBindingServicePort for EvaluationBindingService<I, F, G>
+impl<S: ScalarWorkerServicePort, G: GlobMatchingServicePort, I: Instruments>
+    EvaluationBindingServicePort for EvaluationBindingService<S, G, I>
 {
-    fn evaluation<'a>(
-        &'a self,
-        words: &'a mut impl ScalarWordsServicePort,
-    ) -> impl ScalarEvaluationServicePort + 'a {
-        self.instruments.measure_leaf(
-            concat!(module_path!(), "::", stringify!(evaluation)).into(),
-            || {
-                crate::compare::concepts::scalar_evaluation::factory::new(
-                    &self.instruments,
-                    &self.items,
-                    self,
-                    words,
-                )
-            },
-        )
+    fn evaluation<'a, W>(&'a self) -> impl EvaluatorConstructorServicePort<'a, W>
+    where
+        W: ScalarWordsServicePort + 'a,
+    {
+        move |words| {
+            self.instruments.measure_leaf(
+                concat!(module_path!(), stringify!(::), stringify!(evaluation)).into(),
+                || S::Session::from((self.worker.scalar_policy(), words, self)),
+            )
+        }
     }
 }

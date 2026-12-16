@@ -18,6 +18,7 @@ use crate::{
     prepare::types::PlanInput, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
@@ -265,13 +266,12 @@ fn succeeds() -> Result<(), OperatorFault> {
             .collect();
         assert_eq!(actual, expected_reach);
         assert!(matches!(work.worker.table(0.into()), NodeTable::Absent));
+        let graph = &work.worker.frame().scratch.graph;
         crate::cases::check(
             ORIGINAL,
             label,
-            &[bound.len().into(), (10 * bound.len()).into()],
-            &crate::kernels::concepts::traversal::service::cached_reach(
-                &work.worker.frame().scratch.graph,
-            ),
+            &[bound.len(), 10 * bound.len()],
+            &[graph.runs.len(), graph.reached_rows.len()],
         );
     }
     Ok(())
@@ -396,5 +396,41 @@ fn empty_ordinary_join_skips_its_refusing_partner() -> Result<(), OperatorFault>
             assert_eq!(provider.fills, [0, 1]);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn seeded_select_opens_one_graph_index_on_the_selected_recorder() -> Result<(), OperatorFault> {
+    let schema = shape();
+    let kit = Recorder::default();
+    let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[
+            (&closure(false), &[PlanInput::Relation(1.into())]),
+            (
+                &join("parent", false),
+                &[PlanInput::Relation(0.into()), PlanInput::Node(0.into())],
+            ),
+        ],
+        &[schema.clone(), schema.clone()],
+        vec![
+            table(&schema, &[[1, 0, 0], [2, 0, 0]]),
+            table(&schema, &[[1, 2, 0], [2, 3, 0]]),
+        ],
+        kit.clone(),
+    )?;
+    assert_eq!(output(&mut work)?, [[1, 2], [1, 3], [2, 3]]);
+    assert_eq!(u64::from(work.worker.counts().step_runs), 1);
+    let snapshot = kit.snapshot().expect("seeded select closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["operators.kernel.closure.adjacency"].calls, 1);
+    assert_eq!(
+        points["ryo_operators::kernels::concepts::seeded_projection::service::project_seed"].calls,
+        1
+    );
+    assert!(
+        !points.contains_key("ryo_operators::kernels::concepts::traversal::service::index_graph")
+    );
     Ok(())
 }

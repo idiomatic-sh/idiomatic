@@ -24,7 +24,7 @@ use crate::prepare::concepts::prefix_semijoins::interface::PrefixSemijoinsServic
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::ColumnNumber;

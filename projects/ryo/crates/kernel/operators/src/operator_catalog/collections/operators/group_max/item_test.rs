@@ -41,10 +41,31 @@ fn maximum_keeps_all_signed_ties_in_input_order() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(GroupMax, super::factory::new),
+        operator_sample!(GroupMax, super::factory::new),
         OperatorName::GroupMax,
         &[0],
         crate::test_operations::schema(),
         Recipe::Read,
+    );
+}
+
+#[test]
+fn compatible_arguments_cannot_substitute_another_operator() {
+    let failure = std::panic::catch_unwind(|| {
+        crate::cases::check_operator(
+            &crate::cases::operator_calls(),
+            operator_sample!(GroupMax, super::factory::new),
+            OperatorName::GroupMin,
+            &[0],
+            crate::test_operations::schema(),
+            Recipe::Read,
+        );
+    })
+    .expect_err("GroupMax cannot witness GroupMin");
+    assert!(
+        failure
+            .downcast_ref::<String>()
+            .expect("identity mismatch")
+            .contains("concrete operator identity")
     );
 }

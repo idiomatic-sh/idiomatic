@@ -3,7 +3,7 @@ use crate::kernels::concepts::axis::interface::AxisServicePort;
 use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::schema::ExtendedFields;
+use crate::operator_catalog::concepts::paired_columns::schema::ExtendedFields;
 use crate::operator_catalog::constants::AXIS_RELATED;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;

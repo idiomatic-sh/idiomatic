@@ -1,5 +1,7 @@
 //! Group rows by projected keys, preserving encounter order.
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::kernels::concepts::unary_binding::interface::ProjectionBinding;
+use crate::kernels::concepts::unary_binding::interface::ProjectionOutput;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -7,6 +9,7 @@ use crate::run::concepts::row_groups::schema::AggregateCount;
 use crate::run::concepts::row_groups::schema::{
     Bucket, DistinctRows, DistinctSlot, Group, GroupHash, GroupIndex, Groups, Occurrence,
 };
+use crate::run::constants::SOFT_CAP_DISTINCT_SLOTS;
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHasher;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
@@ -14,25 +17,62 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellWord, DirectSlice, RowHit, RowNumber};
 use std::hash::Hasher as _;
 
-/// Grouping strategy selected before opening input rows.
-#[derive(Clone)]
-pub(super) struct RowGroupsService<I> {
-    /// Recorder shared with the enclosing worker.
-    instruments: I,
-}
-impl<I: Instruments> RowGroupsService<I> {
-    /// Retain the caller's observer.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl DistinctRows {
+    /// Start a new projection within the worker's retained table capacity without memsetting slots.
+    fn clear(&mut self) {
+        if self.len == 0 {
+            return;
+        }
+        self.len = 0;
+        if self.slots.len() > SOFT_CAP_DISTINCT_SLOTS {
+            *self = Self::default();
+            return;
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            for slot in &mut self.slots {
+                slot.epoch = 0;
+            }
+            self.epoch = 1;
+        }
     }
 }
-impl<I: Instruments> ObservationServicePort for RowGroupsService<I> {
+
+/// Grouping strategy selected before opening input rows.
+#[derive(Clone)]
+pub(super) struct RowGroupsService<I, B> {
+    /// Recorder shared with the enclosing worker.
+    instruments: I,
+    /// Projection policy on the worker, or borrowed columns on a key scan.
+    binding: B,
+}
+impl<I: Instruments, P: ProjectionOutput> RowGroupsService<I, P> {
+    /// Retain the caller's observer and projection choice.
+    pub(super) const fn new(instruments: I, projection: P) -> Self {
+        Self {
+            instruments,
+            binding: projection,
+        }
+    }
+}
+impl<I: Instruments, P: ProjectionOutput> ObservationServicePort for RowGroupsService<I, P> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
 }
-impl<I: Instruments> RowGroupsServicePort for RowGroupsService<I> {
+impl<I, P: ProjectionOutput> AsRef<P> for RowGroupsService<I, P> {
+    fn as_ref(&self) -> &P {
+        &self.binding
+    }
+}
+impl<I: Instruments, P: ProjectionOutput> ProjectionBinding for RowGroupsService<I, P> {
+    type Output = P;
+}
+impl<I: Instruments, P: ProjectionOutput> RowGroupsServicePort for RowGroupsService<I, P> {
+    fn reset_distinct(&self, keys: &mut DistinctRows) {
+        keys.clear();
+    }
     /// Borrow the accumulator for a previously resolved group.
     ///
     /// # Errors
@@ -142,12 +182,11 @@ impl<I: Instruments> RowGroupsServicePort for RowGroupsService<I> {
             _ => first_wide_fields(keys, fields, active, row),
         }
     }
-    fn bind_columns<'a, C>(&'a self, columns: &'a [C]) -> impl GroupKeysServicePort + 'a
+    type Keys<'a, C>
+        = RowGroupsService<&'a I, &'a [C]>
     where
-        C: ColumnRead,
-    {
-        GroupKeysService::from((self, columns))
-    }
+        Self: 'a,
+        C: ColumnRead + 'a;
 }
 
 /// Counts are number cells. The portable aggregate preserves the signed maximum
@@ -161,26 +200,20 @@ impl From<AggregateCount> for CellWord {
     }
 }
 
-/// Borrow one immutable projection for the complete grouping loop.
-pub(super) struct GroupKeysService<'a, I, C> {
-    /// Observer chosen at worker construction.
-    instruments: &'a I,
-    /// Key columns retained in physical projection order.
-    columns: &'a [C],
-}
-impl<'a, I, C> From<(&'a RowGroupsService<I>, &'a [C])> for GroupKeysService<'a, I, C>
+impl<'a, I, P, C> From<(&'a RowGroupsService<I, P>, &'a [C])> for RowGroupsService<&'a I, &'a [C]>
 where
     I: Instruments,
+    P: ProjectionOutput,
     C: ColumnRead,
 {
-    fn from((worker, columns): (&'a RowGroupsService<I>, &'a [C])) -> Self {
+    fn from((worker, columns): (&'a RowGroupsService<I, P>, &'a [C])) -> Self {
         Self {
-            instruments: worker.operation_observer(),
-            columns,
+            instruments: &worker.instruments,
+            binding: columns,
         }
     }
 }
-impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for GroupKeysService<'_, I, C> {
+impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I, &[C]> {
     /// Hash each column exactly once, then compare collisions against the original first rows.
     fn position<T>(&self, groups: &mut Groups<T>, row: RowNumber) -> GroupIndex
     where
@@ -199,7 +232,7 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for GroupKeysService<'_
     where
         T: Default,
     {
-        let columns = self.columns;
+        let columns = self.binding;
         let entries = &mut groups.entries;
         let entry = groups.buckets.entry(
             hash.0,
@@ -228,7 +261,7 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for GroupKeysService<'_
 
     /// Hash the selected source columns in projection order.
     fn row_hash(&self, row: RowNumber) -> GroupHash {
-        hash_cells(self.columns.iter().map(|column| column.at(row)))
+        hash_cells(self.binding.iter().map(|column| column.at(row)))
     }
 
     /// Test a projected key from another table against the original retained row for each hash.
@@ -237,7 +270,7 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for GroupKeysService<'_
         keys: &DistinctRows,
         probe: impl ExactSizeIterator<Item = CellWord> + Clone,
     ) -> RowHit {
-        let stored = self.columns;
+        let stored = self.binding;
         if stored.len() != probe.len() || keys.len == 0 || keys.slots.is_empty() {
             return RowHit::Miss;
         }
@@ -266,7 +299,7 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for GroupKeysService<'_
     /// keys; full cell comparison on hash match for multi-column keys).
     #[inline]
     fn first(&self, keys: &mut DistinctRows, row: RowNumber) -> Occurrence {
-        let columns = self.columns;
+        let columns = self.binding;
         match columns {
             [c0] => insert_single_bijective(keys, c0.at(row), row),
             [c0, c1] => {
@@ -368,7 +401,7 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for GroupKeysService<'_
 
         keys.clear();
         output.clear();
-        let columns = self.columns;
+        let columns = self.binding;
         match columns {
             [c0] => {
                 if let DirectSlice::Contiguous(s0) = c0.direct_slice() {

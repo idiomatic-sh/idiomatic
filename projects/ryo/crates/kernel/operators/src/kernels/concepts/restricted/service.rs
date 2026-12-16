@@ -1,20 +1,25 @@
 //! Execute the selected restricted union or antijoin.
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::execute::schema::AntiPhase;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::keyed::schema::{PendingAnti, RestrictedTarget};
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::restricted::interface::RestrictedServicePort;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
-
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::UnionOutput;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::types::BoundNode;
+use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writers::interface::WriterSessionServicePort as _;
+use crate::run::concepts::writers::interface::WritersServicePort;
 use crate::run::types::{FileBuffers, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
@@ -39,7 +44,7 @@ impl<
     'work,
     'input: 'work,
     I: Instruments,
-    O: PairedBindingServicePort + ObservationServicePort,
+    O: WorkerPoliciesServicePort + ObservationServicePort,
     S: Tables + 'input,
 > RestrictedService<'work, 'input, I, O, S>
 {
@@ -61,7 +66,7 @@ impl<
 impl<
     'input,
     I: Instruments,
-    O: PairedBindingServicePort + ObservationServicePort,
+    O: WorkerPoliciesServicePort + ObservationServicePort,
     S: Tables + 'input,
 > RestrictedServicePort<S> for RestrictedService<'_, 'input, I, O, S>
 {
@@ -88,15 +93,13 @@ impl<
         let [left_shape, _] = node.source_shapes.as_slice() else {
             return Err(OperatorFault::MissingInput);
         };
-        let left = self.buffers.store.gather_keys(
-            &mut self.buffers.scratch,
-            left_shape,
-            whole,
-            column,
-            keys,
-        )?;
+        let left = <O::Writers as WritersServicePort>::Session::from((
+            self.owner.policies().writers(),
+            FrameLoan(&mut *self.buffers),
+        ))
+        .gather_keys(left_shape, whole, column, keys)?;
         if usize::from(self.buffers.store.read(&left).rows()) == 0 {
-            self.buffers.store.count_run(&mut self.buffers.scratch, id);
+            self.count_run(id);
             return Ok(AntiPhase::Unwind {
                 current: Some(left),
             });
@@ -117,16 +120,12 @@ impl<
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::empty_table_of)).into(),
             || {
-                Ok(self
-                    .buffers
-                    .store
-                    .temporary_writer(
-                        &mut self.buffers.scratch,
-                        WriterSlot::Output(id),
-                        shape,
-                        0.into(),
-                    )?
-                    .finish())
+                Ok(<O::Writers as WritersServicePort>::Session::from((
+                    self.owner.policies().writers(),
+                    FrameLoan(&mut *self.buffers),
+                ))
+                .temporary_writer(WriterSlot::Output(id), shape, 0.into())?
+                .finish())
             },
         )
     }
@@ -143,9 +142,7 @@ impl<
         );
         self.buffers.store.release(frame.left);
         let table = next?;
-        self.buffers
-            .store
-            .count_run(&mut self.buffers.scratch, frame.id);
+        self.count_run(frame.id);
         Ok(table)
     }
     /// Complete a restricted union probe and transition into unwind.
@@ -175,27 +172,24 @@ impl<
         ) else {
             return Err(OperatorFault::ShapeMismatch);
         };
-        let left = self.buffers.store.gather_keys(
-            &mut self.buffers.scratch,
-            left_shape,
-            lhs,
-            column,
-            keys.clone(),
-        )?;
-        let result = match self.buffers.store.gather_keys(
-            &mut self.buffers.scratch,
-            right_shape,
-            rhs,
-            right_column,
-            keys,
-        ) {
+        let left = <O::Writers as WritersServicePort>::Session::from((
+            self.owner.policies().writers(),
+            FrameLoan(&mut *self.buffers),
+        ))
+        .gather_keys(left_shape, lhs, column, keys.clone())?;
+        let gathered = <O::Writers as WritersServicePort>::Session::from((
+            self.owner.policies().writers(),
+            FrameLoan(&mut *self.buffers),
+        ))
+        .gather_keys(right_shape, rhs, right_column, keys);
+        let result = match gathered {
             Ok(right) => {
+                let slot = <O::Writers as WritersServicePort>::Session::from((
+                    self.owner.policies().writers(),
+                    FrameLoan(&mut *self.buffers),
+                ))
+                .ensure_output_slot(WriterSlot::Output(id), &node.shape);
                 let state = &mut self.buffers.scratch;
-                let slot = self.buffers.store.ensure_output_slot(
-                    state,
-                    WriterSlot::Output(id),
-                    &node.shape,
-                );
                 let combined = state
                     .prepared_shapes
                     .get(slot.0)
@@ -211,10 +205,13 @@ impl<
                                 reader: self.buffers.store.read(&right),
                             },
                         ];
-                        self.owner.union(
+                        <O::Union as UnionOutput<_>>::Writer::from((
+                            self.owner.output_policy(),
                             &mut self.buffers.store,
+                            sources.as_slice(),
+                        ))
+                        .union(
                             prepared,
-                            &sources,
                             UnionColumns::Restricted(mapping),
                             &mut state.numbers,
                         )
@@ -226,7 +223,7 @@ impl<
         };
         self.buffers.store.release(left);
         let table = result?;
-        self.buffers.store.count_run(&mut self.buffers.scratch, id);
+        self.count_run(id);
         Ok(AntiPhase::Unwind {
             current: Some(table),
         })
@@ -253,23 +250,21 @@ impl<
             let left_read = self.buffers.store.read(left);
             let rows = left_read.rows();
             rows_in = u64::try_from(usize::from(rows)).unwrap_or(u64::MAX);
-            let mut writer = self.buffers.store.temporary_writer(
-                &mut self.buffers.scratch,
-                WriterSlot::Output(id),
-                &node.shape,
-                rows,
-            )?;
-            let outcome = self
-                .owner
-                .paired(&left_read, right, [], &mut writer)
-                .antijoin(
-                    args,
-                    AntijoinShapes {
-                        left: left_shape,
-                        right: right_shape,
-                    },
-                    domain.into(),
-                );
+            let mut writer = <O::Writers as WritersServicePort>::Session::from((
+                self.owner.policies().writers(),
+                FrameLoan(&mut *self.buffers),
+            ))
+            .temporary_writer(WriterSlot::Output(id), &node.shape, rows)?;
+            let outcome =
+                O::Pair::from((self.owner.pair_policy(), &left_read, right, [], &mut writer))
+                    .antijoin(
+                        args,
+                        AntijoinShapes {
+                            left: left_shape,
+                            right: right_shape,
+                        },
+                        domain.into(),
+                    );
             self.buffers.store.finish_output(writer, outcome)
         })();
         self.kit.outcome(
@@ -289,5 +284,12 @@ impl<
             }],
         );
         result
+    }
+}
+
+impl<I, O, S: Tables> FrameAccessServicePort for RestrictedService<'_, '_, I, O, S> {
+    type Store = S;
+    fn frame_state(&mut self) -> &mut FileBuffers<S> {
+        self.buffers
     }
 }

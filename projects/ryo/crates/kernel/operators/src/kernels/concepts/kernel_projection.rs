@@ -1,2 +1,2 @@
 //! Complete a projection with the current worker.
-pub(in crate::kernels) mod interface;
+pub(crate) mod interface;

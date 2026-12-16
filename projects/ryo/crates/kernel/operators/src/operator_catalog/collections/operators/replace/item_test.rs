@@ -158,7 +158,7 @@ fn replacement_distinguishes_a_reserved_empty_spelling_from_a_missing_identity()
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Replace, super::factory::new),
+        operator_sample!(Replace, super::factory::new),
         OperatorName::Replace,
         &[0],
         crate::cases::appended(&[("output", CellKind::Symbol)]),

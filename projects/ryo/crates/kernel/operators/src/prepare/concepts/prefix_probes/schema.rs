@@ -1,7 +1,9 @@
 //! Inputs to sibling checks and axis domain resolution.
 use crate::compare::types::LiteralWord;
 use crate::compare::types::Scalar;
+use crate::operands::types::Direction;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixColMap};
+use crate::prepare::concepts::prefix::types::AxisPatternDir;
 use crate::prepare::concepts::prefix::types::{NodeCheck, PrefixReg, ProbeStep};
 use crate::steps::types::RelationInput;
 use ryo_tree::tree_read::types::Presence;
@@ -54,3 +56,19 @@ pub(super) struct LinearProbeStep {
 /// Scalar conjuncts joining the two sides of a sibling probe.
 #[derive(Clone, Copy, Debug)]
 pub struct SiblingPredicates<'a>(pub(crate) &'a [&'a Scalar]);
+
+/// Map an operator [`Direction`] to a compiled [`AxisPatternDir`].
+impl From<Direction> for Option<AxisPatternDir> {
+    fn from(dir: Direction) -> Self {
+        match dir {
+            Direction::Parent => Some(AxisPatternDir::Parent),
+            Direction::Child => Some(AxisPatternDir::Child),
+            Direction::Ancestor => Some(AxisPatternDir::Ancestor),
+            Direction::NearestAncestor => Some(AxisPatternDir::NearestAncestor),
+            Direction::NextSibling => Some(AxisPatternDir::NextSibling),
+            Direction::PreviousSibling => Some(AxisPatternDir::PreviousSibling),
+            Direction::Descendant => Some(AxisPatternDir::Descendant),
+            Direction::Deep => None,
+        }
+    }
+}

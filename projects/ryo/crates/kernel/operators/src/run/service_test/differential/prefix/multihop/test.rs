@@ -4,7 +4,7 @@ use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant, PlanExpression,
     PlanNumber, RowComparison, SourceAlias,
 };
-use crate::compare::types::{Function, FunctionCall, FunctionItems};
+use crate::compare::types::{Function, FunctionCall};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::CapturePath;
 use crate::file_resources::types::OpenFileBytes;
@@ -22,7 +22,7 @@ use crate::operator_catalog::types::{
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixSelectionServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
-use crate::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
+use crate::prefix_pass::interface::PrefixPassServicePort as _;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::BoundObservationPlace;
@@ -40,11 +40,12 @@ use crate::render_rows::interface::RenderRowsServicePort;
 use crate::render_rows::types::RenderOutcome;
 use crate::render_rows::types::RenderRequest;
 use crate::run::interface::RunServicePort as _;
+use crate::run::service_test;
 use crate::run::types::{
-    FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
-    TextCarriage,
+    FactRows, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase, TextCarriage,
+    TraversalFieldWords,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
 use crate::test_tables::{Store, TestTable};
@@ -109,12 +110,8 @@ impl RenderRowsServicePort for NoopRender {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
-        mut each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault> {
-        for _ in requests {
-            each(RenderOutcome::NotApplicable)?;
-        }
-        Ok(())
+    ) -> impl Iterator<Item = Result<RenderOutcome, OperatorFault>> {
+        requests.map(|_| Ok(RenderOutcome::NotApplicable))
     }
 }
 
@@ -195,8 +192,8 @@ impl<T: TreeReadServicePort> PlanInputsServicePort<Store> for MultiInputs<'_, T>
     fn kind_words(&self) -> &[CellWord] {
         self.kind_words
     }
-    fn field_words(&self) -> FieldWords<'_> {
-        FieldWords::Fixed(self.field_words)
+    fn field_words(&self) -> TraversalFieldWords<'_> {
+        TraversalFieldWords::Fixed(self.field_words)
     }
     fn native_extent(&self, relation: RelationInput) -> NativeExtent {
         match u32::from(relation) {
@@ -521,20 +518,7 @@ fn assert_multihop_parity_with_instruments(
     instruments: impl Instruments,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(instruments.clone(), run.tree);
-    let mut buf_on = crate::run::factory::new(
-        crate::run_driver::factory::new(
-            builder::kernels(ryo_symbols::factory::new(Off), Off),
-            crate::stops::factory::new(
-                builder::evaluation(FunctionItems, &instruments),
-                prefix.clone(),
-                instruments.clone(),
-            ),
-            crate::run::concepts::evaluate::factory::new(instruments.clone()),
-            instruments.clone(),
-        ),
-        Store::<false>::default(),
-        instruments,
-    );
+    let mut buf_on = service_test::prefix_worker(prefix.clone(), instruments);
     let shape = PreparedNode::from((run.program, run.root)).shape;
 
     let mut res_on = MultiResources {
@@ -552,15 +536,13 @@ fn assert_multihop_parity_with_instruments(
         edge_extent: run.edge_extent,
         filled_edges: run.filled_edges.clone(),
     };
-    let mut selection = buf_on.selection();
-    selection.begin_active_selection();
-    selection.activate_root(run.program, run.root);
-    prefix_pass::new(selection, |rel| match u32::from(rel) {
+    let mut selection = buf_on.selection()(|rel| match u32::from(rel) {
         0 => run.elem_extent,
         1 => run.edge_extent,
         _ => NativeExtent::Filled,
-    })
-    .execute_active_pass(
+    });
+    selection.activate_root(run.program, run.root);
+    selection.execute_active_pass(
         run.program,
         &PrefixPassInput {
             tree: run.tree.as_ref(),
@@ -589,20 +571,7 @@ fn assert_multihop_parity_with_instruments(
         edge_extent: run.edge_extent,
         filled_edges: run.filled_edges.clone(),
     };
-    let mut buf_off = crate::run::factory::new(
-        crate::run_driver::factory::new(
-            builder::kernels(ryo_symbols::factory::new(Off), Off),
-            crate::stops::factory::new(
-                builder::evaluation(FunctionItems, &Off),
-                builder::prefix(Off, run.tree),
-                Off,
-            ),
-            crate::run::concepts::evaluate::factory::new(Off),
-            Off,
-        ),
-        Store::<false>::default(),
-        Off,
-    );
+    let mut buf_off = service_test::prefix_worker(builder::prefix(Off, run.tree), Off);
     let out_off = file_run::new(&mut buf_off, &mut in_off, &mut res_off).run(run.program, run.root);
     let out_off =
         out_off.map(|()| extract_canonical_rows(buf_off.table(run.root), shape, &res_off.symbols));

@@ -19,13 +19,15 @@ sha256 = "bfef2167f6c4b8b4f639eb9a479751a530910dea7c79e2e7de9db7b536d51013"
 "run.finish-lazy" = "src/run/concepts/writers/service.rs"
 "kernel.execute-unary" = "src/kernels/concepts/unary/service.rs"
 "kernel.run-unary" = "src/kernels/concepts/execute/service.rs"
-"kernel.dispatch" = "src/kernels/service.rs"
+"kernel.bind-execution" = "src/kernels/service.rs"
+"kernel.dispatch" = "src/kernels/concepts/kernel_execution/service.rs"
 "item.words" = "src/operator_catalog/collections/operators/words/item.rs"
 
 [operations]
 "run.finish-lazy" = 1
 "kernel.execute-unary" = 1
 "kernel.run-unary" = 1
+"kernel.bind-execution" = 1
 "kernel.dispatch" = 1
 "item.words" = 1
 
@@ -36,8 +38,14 @@ calls = 1
 counts = {}
 
 [[points]]
+operation = "kernel.bind-execution"
+point = "ryo_operators::kernels::service::execution"
+calls = 1
+counts = {}
+
+[[points]]
 operation = "kernel.dispatch"
-point = "ryo_operators::kernels::service::kernel"
+point = "ryo_operators::kernels::concepts::kernel_execution::service::execute"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
@@ -67,5 +75,6 @@ outcomes = { Succeeded = 1 }
 "run.finish-lazy" = ["ordered-table-and-dictionary"]
 "kernel.execute-unary" = ["ordered-table-and-dictionary"]
 "kernel.run-unary" = ["ordered-table-and-dictionary"]
+"kernel.bind-execution" = ["ordered-table-and-dictionary"]
 "kernel.dispatch" = ["ordered-table-and-dictionary"]
 "item.words" = ["ordered-table-and-dictionary"]

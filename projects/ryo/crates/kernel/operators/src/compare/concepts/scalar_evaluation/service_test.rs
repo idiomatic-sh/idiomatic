@@ -1,274 +1,309 @@
 //! Check the scanner's active dictionary and independently known outcomes.
 use super::interface::ScalarEvaluationServicePort;
+use super::service::ScalarEvaluationService;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
+use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
 use crate::compare::schema::FileDecision;
-use crate::compare::schema::{
-    DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell, WordSpelling,
-};
+use crate::compare::schema::ScalarCell;
 use crate::compare::types::{
-    AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundComparison, Comparator,
-    DynamicPatternKey, LiteralWord, Membership, Scalar, SymbolSet,
+    AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundComparison, Comparator, Scalar,
 };
-use crate::match_binding::interface::MatchBindingServicePort as _;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault::WrongBinding;
+use crate::run::service_test::Calls;
+use crate::run::service_test::ScanRecorder;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::scalar_match::interface::ScalarMatchServicePort as _;
-use crate::test_tables::TestCursor;
+use crate::scalar_selection::service_test::Remap;
+use crate::test_tables::{TestCursor, TestTable};
 use crate::test_worker::Context;
 use crate::{
-    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::interface::CompareServicePort as _, compare::types::Function,
-    compare::types::FunctionItems, compare::types::PredicateOutcome,
-    operator_catalog::errors::OperatorFault,
+    compare::types::PredicateOutcome, operator_catalog::errors::OperatorFault,
+    scalar_selection::interface::ScalarSelectionServicePort,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::types::CellKind;
-use std::borrow::Cow;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use std::cell::Cell;
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
+
+mod values;
+mod worker;
+
+struct Selected<'a, F>(&'a F);
+
+impl<F: ScalarSelectionServicePort> ScalarSelectionServicePort for Selected<'_, F> {
+    fn select(&self, function: Function) -> Function {
+        self.0.select(function)
+    }
+}
+
+/// Exercise private cell operations through the native worker's production session.
+/// Alternate workers only owe the public evaluator contract.
+pub(in crate::compare) struct CellWorker<'a, B: ObservationServicePort + ScalarBindingsServicePort>
+{
+    worker: ScalarEvaluationService<B::Kit, Selected<'a, B::Selection>>,
+    binder: &'a B,
+}
+impl<'a, B> From<&'a B> for CellWorker<'a, B>
+where
+    B: ObservationServicePort + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>,
+{
+    fn from(binder: &'a B) -> Self {
+        Self {
+            worker: ScalarEvaluationService::new(
+                binder.operation_observer().clone(),
+                Selected(binder.selected_functions()),
+            ),
+            binder,
+        }
+    }
+}
+impl<B> CellWorker<'_, B>
+where
+    B: ObservationServicePort
+        + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>
+        + ExpressionBindingServicePort,
+{
+    pub(in crate::compare) fn loan<'a>(
+        &'a self,
+        words: &'a mut impl ScalarWordsServicePort,
+    ) -> impl ScalarEvaluationServicePort + ScalarValuesServicePort + 'a {
+        session(&self.worker, self.binder, words)
+    }
+}
+
+/// Open a file through whichever implementation the worker selected.
+fn session<'a, S, B, W>(worker: &'a S, binder: &'a B, words: &'a mut W) -> S::Session<'a, B, W>
+where
+    S: ScalarWorkerServicePort,
+    B: ExpressionBindingServicePort,
+    W: ScalarWordsServicePort,
+{
+    S::Session::from((worker.scalar_policy(), words, binder))
+}
 
 #[test]
 fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
     let dictionaries = ryo_symbols::factory::new(Off);
     let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
-    let symbol = dictionaries.intern(&mut dictionary, b"django/".as_slice().into());
+    let mixed = dictionaries.intern(&mut dictionary, b"Django/Input.py".as_slice().into());
+    let path = dictionaries.intern(&mut dictionary, b"django/input.py".as_slice().into());
+    assert_ne!(mixed, path);
     let mut words = Context {
         dictionaries,
         dictionary,
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let compiled =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off)
-            .bind(Function::StartsWith, b"django/".as_slice().into())
-            .expect("valid prefix");
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
-    let file = CellKind::File;
-    assert_eq!(
-        service
-            .matcher(&mut words)
-            .matched(file, 1_u64.into(), &compiled),
-        PredicateOutcome::Holds
-    );
-    assert_eq!(
-        service
-            .matcher(&mut words)
-            .matched(CellKind::Number, 1_u64.into(), &compiled),
-        PredicateOutcome::Fails
-    );
-    let scalar = ScalarCell(CellKind::Symbol, u64::from(u32::from(symbol)).into());
-    {
-        let items = FunctionItems;
-        let mut evaluator = super::factory::values(&Off, &items, &service, &mut words);
-        let low = ScalarCell(CellKind::Number, 1_u64.into());
-        let high = ScalarCell(CellKind::Number, 7_u64.into());
-        assert_eq!(evaluator.order_cells(high, low), Some(Ordering::Greater));
-        assert_eq!(
-            evaluator.spelling(scalar),
-            WordSpelling(Cow::Borrowed(b"django/"))
-        );
-        let mut bank = AnswerBank::default();
-        let scope = DynamicPatternScope::Local;
-        let key = DynamicPatternKey {
-            function: Function::GlobAny,
-            symbol,
-        };
-        assert_eq!(
-            evaluator.evaluate_dynamic_pattern(Function::GlobAny, scalar, scalar, &mut bank),
-            Ok(ScalarCell(CellKind::Flag, 1_u64.into()))
-        );
-        assert_eq!(
-            evaluator.eval_cached_dynamic_pattern(&mut bank, key, scope, scalar),
-            Some(ScalarCell(CellKind::Flag, 1_u64.into()))
-        );
-    }
-    let set = [1_u64].into_iter().map(LiteralWord).collect::<SymbolSet>();
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
+    let compiled = service
+        .bind(Function::StartsWith, b"django/".as_slice().into())
+        .expect("valid prefix");
     let kit = Recorder::default();
+    let worker = super::factory::new(kit.clone(), Remap(Function::StartsWith, Function::EndsWith));
     check(
-        &mut super::factory::new(&kit, &FunctionItems, &service, &mut words),
-        &kit,
+        &worker,
+        &service,
+        &mut words,
         &compiled,
+        ScalarCell(CellKind::Symbol, u64::from(u32::from(mixed)).into()),
+        ScalarCell(CellKind::Symbol, u64::from(u32::from(path)).into()),
     );
-    check_values(
-        &mut super::factory::values(&Off, &FunctionItems, &service, &mut words),
-        &compiled,
-        symbol,
-        &set,
+    assert_eq!(
+        kit,
+        Calls(
+            "ryo_operators::compare::collections::functions::lower::item::write",
+            2
+        )
     );
 }
 
-fn check_file_rejection(
-    service: &mut impl ScalarEvaluationServicePort,
-    file: ScalarCell,
-    low: ScalarCell,
-    high: ScalarCell,
-) {
-    let value = |cell: ScalarCell| Box::new(Scalar::Value(cell.0, cell.1));
-    let passing = Scalar::Compare(Comparator::Less, value(low), value(high));
-    let denied = Scalar::Compare(Comparator::Less, value(high), value(low));
-    let domain = FileDomain::General;
-    assert!(matches!(
-        service.file_rejection(&passing, file.1, domain),
-        FileDecision::Proceed
-    ));
-    let right = Box::new(denied);
-    let expected = std::ptr::from_ref(right.as_ref());
-    let filter = Scalar::And(Box::new(passing), right);
-    let FileDecision::Rejected(failed) = service.file_rejection(&filter, file.1, domain) else {
-        panic!("second conjunct rejects the file")
-    };
-    assert!(std::ptr::eq(failed, expected));
-
-    let reject = || Box::new(Scalar::Compare(Comparator::Less, value(high), value(low)));
-    let left = reject();
-    let expected_left = std::ptr::from_ref(left.as_ref());
-    let both = Scalar::And(left, reject());
-    let FileDecision::Rejected(first) = service.file_rejection(&both, file.1, domain) else {
-        panic!("both conjuncts reject the file")
-    };
-    assert!(std::ptr::eq(first, expected_left));
+// A rejection identifies the exact authored expression, even for equal conjuncts.
+impl PartialEq for FileDecision<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Proceed, Self::Proceed) => true,
+            (Self::Rejected(left), Self::Rejected(right)) => std::ptr::eq(*left, *right),
+            (Self::Proceed, Self::Rejected(_)) | (Self::Rejected(_), Self::Proceed) => false,
+        }
+    }
 }
 
-fn check(
-    service: &mut (
-             impl ScalarEvaluationServicePort
-             + ScalarBindingsServicePort<Selection = FunctionItems>
-             + ObservationServicePort<Kit = Recorder>
-         ),
-    kit: &Recorder,
+fn check<S>(
+    worker: &S,
+    binder: &impl ExpressionBindingServicePort,
+    words: &mut impl ScalarWordsServicePort,
     predicate: &BoundComparison,
-) {
+    mixed: ScalarCell,
+    path: ScalarCell,
+) where
+    S: ScalarWorkerServicePort<Selection = Remap, Kit = Recorder>,
+{
+    const LOWER: &str = "ryo_operators::compare::collections::functions::lower::item::write";
+    let mut service = S::Session::from((worker.scalar_policy(), words, binder));
+    assert!(std::ptr::eq(
+        service.selected_functions(),
+        worker.selected_functions()
+    ));
+    assert_eq!(
+        service.selected_functions(),
+        &Remap(Function::StartsWith, Function::EndsWith)
+    );
     assert_eq!(
         service.selected_functions().select(Function::StartsWith),
-        Function::StartsWith
+        Function::EndsWith
     );
-    assert!(std::ptr::eq(service.operation_observer(), kit));
+    assert!(std::ptr::eq(
+        service.operation_observer(),
+        worker.operation_observer()
+    ));
     let file = ScalarCell(CellKind::File, 1_u64.into());
     let low = ScalarCell(CellKind::Number, 1_u64.into());
     let high = ScalarCell(CellKind::Number, 7_u64.into());
+    let file_word = file.1;
     assert_eq!(
-        service.matched(file.0, file.1, predicate),
+        service.matched(file.0, file_word, predicate),
         PredicateOutcome::Holds
     );
+    assert_eq!(
+        service.matched(mixed.0, mixed.1, predicate),
+        PredicateOutcome::Fails
+    );
+    assert_eq!(
+        service.matched(file.0, file_word, predicate),
+        PredicateOutcome::Holds
+    );
+    // The same raw word as a number has no file prefix.
+    assert_eq!(
+        service.matched(CellKind::Number, file_word, predicate),
+        PredicateOutcome::Fails
+    );
+    assert_eq!(service.operation_observer(), &Calls(LOWER, 0));
+    let lower =
+        |cell: ScalarCell| Scalar::Call(Function::Lower, vec![Scalar::Value(cell.0, cell.1)]);
+    assert_eq!(service.evaluate_file(&lower(mixed), file.1), Ok(path));
+    assert_eq!(service.evaluate_file(&lower(file), file.1), Ok(path));
+    assert_eq!(service.operation_observer(), &Calls(LOWER, 2));
     let one = Scalar::Value(low.0, low.1);
     let seven = Scalar::Value(high.0, high.1);
     let bad = Scalar::Call(Function::StartsWith, vec![]);
     assert_eq!(service.evaluate_file(&one, file.1), Ok(low));
     assert_eq!(service.evaluate_file(&bad, file.1), Err(WrongBinding));
-    check_file_rejection(service, file, low, high);
+    assert_eq!(service.evaluate_file(&one, file.1), Ok(low));
+    let domain = FileDomain::General;
+    let value = |cell: ScalarCell| Box::new(Scalar::Value(cell.0, cell.1));
+    let passing = Scalar::Compare(Comparator::Less, value(low), value(high));
+    let rejected = || Scalar::Compare(Comparator::Less, value(high), value(low));
+    let failing = rejected();
+    let proceed = FileDecision::Proceed;
+    let reject = FileDecision::Rejected(&failing);
+    assert_eq!(service.file_rejection(&passing, file_word, domain), proceed);
+    assert_eq!(service.file_rejection(&failing, file_word, domain), reject);
+    assert_eq!(service.file_rejection(&passing, file_word, domain), proceed);
+    check_conjuncts(&mut service, passing, rejected, file);
     let mut bank = AnswerBank::default();
     let columns: &[Vec<TestCursor<'_>>] = &[];
     assert_eq!(
-        service.evaluate_row(&seven, columns, &[], &mut bank),
+        service.row_evaluator()(columns, &mut bank)(&seven, &[]),
         Ok(high)
     );
     assert_eq!(
-        service.evaluate_row(&bad, columns, &[], &mut bank),
+        service.row_evaluator()(columns, &mut bank)(&bad, &[]),
         Err(WrongBinding)
     );
-}
-fn check_values(
-    service: &mut impl ScalarValuesServicePort,
-    predicate: &BoundComparison,
-    symbol: TextId,
-    set: &SymbolSet,
-) {
-    let shared = AnswerScope::Shared;
-    let inside = Membership::Inside;
-    let less = Comparator::Less;
-    let file = ScalarCell(CellKind::File, 1_u64.into());
-    let pattern = ScalarCell(CellKind::Symbol, u64::from(u32::from(symbol)).into());
-    let low = ScalarCell(CellKind::Number, 1_u64.into());
-    let high = ScalarCell(CellKind::Number, 7_u64.into());
-    let yes = ScalarCell(CellKind::Flag, 1_u64.into());
-    let no = ScalarCell(CellKind::Flag, 0_u64.into());
     assert_eq!(
-        service.spelling(file),
-        WordSpelling(Cow::Borrowed(b"django/input.py"))
+        service.row_evaluator()(columns, &mut bank)(&seven, &[]),
+        Ok(high)
     );
-    assert_eq!(service.symbol(symbol), b"django/".as_slice().into());
-    assert_eq!(service.make_text(Function::Lower, &[pattern]), Ok(pattern));
-    assert_eq!(
-        service.make_text(Function::StartsWith, &[pattern]),
-        Err(WrongBinding)
-    );
-    assert_eq!(service.test_scalar(predicate, file, shared, None), yes);
-    assert_eq!(service.test_scalar(predicate, low, shared, None), no);
-    assert_eq!(service.order_cells(low, high), Some(Ordering::Less));
-    let one = Scalar::Value(low.0, low.1);
-    let seven = Scalar::Value(high.0, high.1);
-    assert_eq!(service.compare_cells(less, &one, &seven, low, high), yes);
-    assert_eq!(service.compare_cells(less, &seven, &one, high, low), no);
-    assert_eq!(service.evaluate_member_set(low, low.0, set, inside), yes);
-    assert_eq!(service.evaluate_member_set(high, low.0, set, inside), no);
-    let mut bank = AnswerBank::default();
-    let key = DynamicPatternKey {
-        function: Function::GlobAny,
-        symbol,
-    };
-    let scope = DynamicPatternScope::Local;
-    let glob = Function::GlobAny;
-    assert_eq!(
-        service.evaluate_dynamic_pattern(Function::Lower, file, low, &mut bank),
-        Err(OperatorFault::WrongTest)
-    );
-    assert_eq!(
-        service.lookup_dynamic_pattern_slot(glob, low, &mut bank),
-        None
-    );
-    assert_eq!(
-        service.lookup_dynamic_pattern_slot(glob, pattern, &mut bank),
-        Some(DynamicPatternSlot {
-            key,
-            scope,
-            state: DynamicPatternState::Missing
-        })
-    );
-    assert_eq!(
-        service.eval_cached_dynamic_pattern(&mut bank, key, scope, file),
-        None
-    );
-    assert_eq!(
-        service.evaluate_dynamic_pattern(glob, file, pattern, &mut bank),
-        Ok(no)
-    );
-    assert_eq!(
-        service.lookup_dynamic_pattern_slot(glob, pattern, &mut bank),
-        Some(DynamicPatternSlot {
-            key,
-            scope,
-            state: DynamicPatternState::Cached
-        })
-    );
-    assert_eq!(
-        service.eval_cached_dynamic_pattern(&mut bank, key, scope, file),
-        Some(no)
-    );
-    assert_eq!(
-        service.eval_cached_dynamic_pattern(&mut bank, key, scope, pattern),
-        Some(yes)
-    );
+    check_source_rows(&mut service, &mut bank, seven, high, low);
 }
 
-#[derive(Clone)]
-struct Suffix;
-impl ScalarSelectionServicePort for Suffix {
-    fn select(&self, function: Function) -> Function {
-        if function == Function::StartsWith {
-            Function::EndsWith
-        } else {
-            function
-        }
-    }
+fn check_source_rows(
+    service: &mut impl ScalarEvaluationServicePort,
+    bank: &mut AnswerBank,
+    seven: Scalar,
+    high: ScalarCell,
+    low: ScalarCell,
+) {
+    let input = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[1], &[7]]);
+    let table = input.reader();
+    let sources = [vec![table.column(0.into())]];
+    let column = Scalar::Column(0.into(), 0.into(), CellKind::Number);
+    let row_test = Scalar::Compare(
+        Comparator::Less,
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Number)),
+        Box::new(seven),
+    );
+    assert_eq!(
+        service.file_rejection(&row_test, high.1, FileDomain::SingleFileClean),
+        FileDecision::Proceed
+    );
+    // A file-only comparison can reject early only when every row has this file.
+    let path_column = || Box::new(Scalar::Column(0.into(), 0.into(), CellKind::File));
+    let different = Scalar::Compare(Comparator::NotEqual, path_column(), path_column());
+    let general = FileDomain::General;
+    let clean = FileDomain::SingleFileClean;
+    let word = 1_u64.into();
+    assert_eq!(
+        service.file_rejection(&different, word, general),
+        FileDecision::Proceed
+    );
+    assert_eq!(
+        service.file_rejection(&different, word, clean),
+        FileDecision::Rejected(&different)
+    );
+    assert_eq!(
+        service.file_rejection(&different, word, general),
+        FileDecision::Proceed
+    );
+    let mut rows = service.row_evaluator()(&sources, bank);
+    assert_eq!(rows(&column, &[1.into()]), Ok(high));
+    assert_eq!(rows(&column, &[]), Err(OperatorFault::MissingInput));
+    assert_eq!(rows(&column, &[1.into()]), Ok(high));
+    assert_eq!(
+        rows(&row_test, &[0.into()]),
+        Ok(ScalarCell(CellKind::Flag, 1_u64.into()))
+    );
+    assert_eq!(
+        rows(&row_test, &[1.into()]),
+        Ok(ScalarCell(CellKind::Flag, 0_u64.into()))
+    );
+    assert_eq!(rows(&column, &[0.into()]), Ok(low));
+}
+
+fn check_conjuncts(
+    service: &mut impl ScalarEvaluationServicePort,
+    passing: Scalar,
+    rejected: impl Fn() -> Scalar,
+    file: ScalarCell,
+) {
+    let domain = FileDomain::General;
+    let reject = || Box::new(rejected());
+    let filter = Scalar::And(Box::new(passing), reject());
+    let Scalar::And(_, right) = &filter else {
+        panic!("expected a conjunction")
+    };
+    assert_eq!(
+        service.file_rejection(&filter, file.1, domain),
+        FileDecision::Rejected(right)
+    );
+    let both = Scalar::And(reject(), reject());
+    let Scalar::And(left, _) = &both else {
+        panic!("expected a conjunction")
+    };
+    assert_eq!(
+        service.file_rejection(&both, file.1, domain),
+        FileDecision::Rejected(left)
+    );
 }
 
 #[test]
@@ -290,21 +325,18 @@ fn file_gate_borrows_selection_and_recorder_from_the_active_worker() {
         ],
     );
     let kit = Recorder::default();
-    let worker =
-        crate::compare::factory::new(crate::builder::evaluation(Suffix, &kit), kit.clone());
-    let ordinary =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let worker = crate::compare::factory::new(
+        crate::builder::evaluation(Remap(Function::StartsWith, Function::EndsWith), &kit),
+        kit.clone(),
+    );
+    let ordinary = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let domain = FileDomain::SingleFileClean;
     assert!(matches!(
-        ordinary
-            .evaluation(&mut words)
-            .file_rejection(&predicate, 1_u64.into(), domain),
+        ordinary.evaluation()(&mut words).file_rejection(&predicate, 1_u64.into(), domain),
         FileDecision::Proceed
     ));
     let FileDecision::Rejected(failed) =
-        worker
-            .evaluation(&mut words)
-            .file_rejection(&predicate, 1_u64.into(), domain)
+        worker.evaluation()(&mut words).file_rejection(&predicate, 1_u64.into(), domain)
     else {
         panic!("suffix rejects file")
     };
@@ -379,8 +411,9 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let items = FunctionItems;
-    let worker = crate::compare::factory::new(crate::builder::evaluation(items, &Off), Off);
+    let items = crate::scalar_selection::factory::new(Off);
+    let worker = crate::compare::factory::new(crate::builder::evaluation(items.clone(), &Off), Off);
+    let scalar = super::factory::new(Off, items);
     let binder = RejectPrefix(Cell::new(0));
     let columns: &[Vec<TestCursor<'_>>] = &[];
     let mut answers = AnswerBank::default();
@@ -393,34 +426,36 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
     );
     let yes = ScalarCell(CellKind::Flag, 1_u64.into());
     {
-        let mut rejected = super::factory::new(&Off, &items, &binder, &mut words);
-        assert_eq!(
-            rejected.evaluate_row(&predicate, columns, &[], &mut answers),
-            Err(WrongBinding)
-        );
+        let mut rejected = session(&scalar, &binder, &mut words);
+        {
+            let mut scan = rejected.row_evaluator()(columns, &mut answers);
+            assert_eq!(scan(&predicate, &[]), Err(WrongBinding));
+            assert_eq!(scan(&predicate, &[]), Err(WrongBinding));
+            assert_eq!(binder.0.get(), 2);
+        }
         assert_eq!(
             rejected.evaluate_file(&predicate, 1_u64.into()),
             Err(WrongBinding)
         );
     }
-    assert_eq!(binder.0.get(), 2);
+    assert_eq!(binder.0.get(), 3);
     {
         let overridden = RejectVerdict(&worker);
-        let mut rejecting = super::factory::new(&Off, &items, &overridden, &mut words);
+        let mut rejecting = session(&scalar, &overridden, &mut words);
         let no = ScalarCell(CellKind::Flag, 0_u64.into());
         assert_eq!(
-            rejecting.evaluate_row(&predicate, columns, &[], &mut answers),
+            rejecting.row_evaluator()(columns, &mut answers)(&predicate, &[]),
             Ok(no)
         );
         assert_eq!(rejecting.evaluate_file(&predicate, 1_u64.into()), Ok(no));
     }
-    let mut accepting = super::factory::new(&Off, &items, &worker, &mut words);
+    let mut accepting = session(&scalar, &worker, &mut words);
     assert_eq!(
-        accepting.evaluate_row(&predicate, columns, &[], &mut answers),
+        accepting.row_evaluator()(columns, &mut answers)(&predicate, &[]),
         Ok(yes)
     );
     assert_eq!(accepting.evaluate_file(&predicate, 1_u64.into()), Ok(yes));
-    assert_eq!(binder.0.get(), 2);
+    assert_eq!(binder.0.get(), 3);
 }
 
 #[test]
@@ -444,11 +479,12 @@ fn symbol_answers_reuse_positive_and_negative_verdicts_across_pages() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let worker = crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let worker = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let predicate = worker
         .bind(Function::Matches, b"[02468]$".as_slice().into())
         .expect("even digit suffix");
-    let mut evaluator = super::factory::values(&Off, &FunctionItems, &worker, &mut words);
+    let cells = CellWorker::from(&worker);
+    let mut evaluator = cells.loan(&mut words);
     let mut bank = AnswerBank::default();
     bank.matchers.push(AnswerPages::default());
     for &(id, expected) in entries.iter().chain(entries.iter().rev()) {
@@ -467,4 +503,63 @@ fn symbol_answers_reuse_positive_and_negative_verdicts_across_pages() {
     assert_eq!(bank.dirty_local.len(), 1);
     assert!(!bank.matchers[0].base.tested.is_empty());
     assert!(bank.matchers[0].local.tested.len() >= 3);
+}
+
+#[test]
+fn one_column_scan_reuses_the_workers_positive_and_negative_symbol_answers() {
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
+    let mut input = [[0_u64; 10]; 2];
+    for (row, text) in input.iter_mut().zip(["src/ok", "other"]) {
+        let id = dictionaries.intern(&mut dictionary, text.as_bytes().into());
+        row[5] = u64::from(u32::from(id));
+    }
+    let table = TestTable::from_rows(&crate::test_operations::schema(), &[&input[0], &input[1]]);
+    let reader = table.reader();
+    let columns = [vec![reader.column(5.into())]];
+    let mut words = Context {
+        dictionaries,
+        dictionary,
+        rendered: BTreeMap::new(),
+        bytes: vec![],
+    };
+    let observer = ScanRecorder {
+        scope: "row scan",
+        events: Recorder::default(),
+    };
+    let scalar = super::factory::new(observer.clone(), crate::scalar_selection::factory::new(Off));
+    let binding = crate::compare::concepts::evaluation_binding::factory::new(
+        scalar,
+        crate::builder::globs(&Off),
+        Off,
+    );
+    let worker = crate::compare::factory::new(binding, Off);
+    let predicate = Scalar::Test(
+        worker
+            .bind(Function::StartsWith, b"src/".as_slice().into())
+            .unwrap(),
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
+        AnswerScope::Worker(AnswerSlot(0)),
+    );
+    let mut evaluator = worker.evaluation()(&mut words);
+    let mut bank = AnswerBank::default();
+    bank.matchers.push(AnswerPages::default());
+    {
+        let mut scan = evaluator.row_evaluator()(&columns, &mut bank);
+        for (row, expected) in [(0, true), (1, false), (1, false), (0, true)] {
+            assert_eq!(
+                scan(&predicate, &[row.into()]),
+                Ok(ScalarCell::from(expected))
+            );
+        }
+    }
+    assert_eq!(
+        observer.events,
+        Calls(
+            "ryo_operators::compare::concepts::scalar_evaluation::service::row_evaluator",
+            1
+        )
+    );
+    assert_eq!(bank.matchers[0].evaluations.0, 2);
+    assert_eq!(bank.dirty_local.len(), 1);
 }

@@ -2,6 +2,7 @@
 use super::interface::ExecutionPoliciesServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::axis::interface::AxisServicePort;
 use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
@@ -10,58 +11,112 @@ use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::scan_bindings::interface::{ProbePolicies, TraversalPolicies};
+use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use crate::kernels::concepts::unary_binding::interface::ProjectionBinding;
+use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
+use crate::kernels::types::SelectionPolicies;
+use crate::observation::interface::ObservationServicePort;
+use crate::operands::types::NullKeyPolicy;
+use crate::operands::types::ProbeMark;
+use crate::operator_catalog::collections::operators::base::types::BaseWriter;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
+use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
+use crate::operator_catalog::collections::operators::union::types::UnionWriter;
+use crate::operator_catalog::concepts::capture_dictionary;
+use crate::operator_catalog::concepts::capture_walk;
+use crate::operator_catalog::concepts::occurrence_sink;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
+use crate::prepare::types_test as prepared;
 use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
+use crate::run::concepts::writers::interface::WriterSessionServicePort;
+use crate::run::service_test as worker_tests;
 use crate::run::types::NativeExtent;
+use crate::run::types::TestFrame;
+use crate::run::types::{PreparedShapeId, WriterSlot};
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
+use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
+use rustc_hash::FxHashSet;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
+use std::fmt::{Debug, Formatter, Result as FormatResult};
 
-use crate::compare::types::FunctionItems;
+use crate::compare::types::Scalar;
+use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
+use crate::kernels::concepts::partition_binding::schema::SlotAvailability;
+use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort as _;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::operator_catalog::types::OperatorName;
+use crate::prepare::types::{Producer, StepScope};
+use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
+use crate::run::concepts::inputs::interface::InputsServicePort;
+use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
+use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
 use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writers::interface::WritersServicePort;
+use crate::run::interface::RunServicePort as _;
+use crate::run::service_test::Calls;
+use crate::run::service_test::ScanRecorder;
 use crate::run::types::NodeTable;
+use crate::run::types::{FileBuffers, Publication, TableHandle};
+use crate::steps::schema::NodeAddress;
+use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::{builder, test_operations};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellWord, RowCount};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+mod identity;
 mod pairs;
 
 #[derive(Clone)]
-struct EmptyNative(Arc<AtomicUsize>);
+struct EmptyNative(Arc<AtomicUsize>, Off);
 
 impl NativeKeyedServicePort for EmptyNative {
-    fn bind<'a, D, S, P, R>(
-        &'a self,
-        _run: &'a mut Evaluation<'_, D, S, P, R>,
-    ) -> impl NativeProbeServicePort<S> + 'a
+    type Kit = Off;
+    fn observer(&self) -> &Off {
+        &self.1
+    }
+    type Probe<'a, 'p, D, S, P, R>
+        = &'a Self
     where
-        S: Tables,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        self
+        Self: 'a,
+        'p: 'a,
+        D: 'p,
+        S: Tables + 'p,
+        P: PlanInputsServicePort<S> + 'p,
+        R: FileResourcesServicePort + 'p;
+}
+impl<'a, 'p, D, S: Tables, P, R> From<(&'a EmptyNative, &'a mut Evaluation<'p, D, S, P, R>)>
+    for &'a EmptyNative
+{
+    fn from((native, _run): (&'a EmptyNative, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
+        native
     }
 }
 impl<S: Tables> NativeProbeServicePort<S> for &EmptyNative {
@@ -97,11 +152,14 @@ impl<S: Tables> NativeProbeServicePort<S> for &EmptyNative {
 fn injected_native_probe_can_short_circuit_a_nonempty_select() {
     let baseline = select_using(crate::run::concepts::native_keyed::factory::new(
         Off,
-        crate::run::concepts::native_tables::factory::new(Off),
+        crate::run::concepts::native_tables::factory::new(
+            Off,
+            crate::run::concepts::writers::factory::new(Off),
+        ),
     ));
     assert!(matches!(baseline, NodeTable::Materialized(_)));
     let calls = Arc::new(AtomicUsize::default());
-    let replacement = select_using(EmptyNative(Arc::clone(&calls)));
+    let replacement = select_using(EmptyNative(Arc::clone(&calls), Off));
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     assert!(matches!(replacement, NodeTable::Empty));
 }
@@ -235,7 +293,10 @@ fn the_selected_hierarchy_controls_axis_dispatch() {
         4,
         crate::run::concepts::native_keyed::factory::new(
             Off,
-            crate::run::concepts::native_tables::factory::new(Off),
+            crate::run::concepts::native_tables::factory::new(
+                Off,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
         ),
         crate::kernels::concepts::axis::factory::new(Off),
     );
@@ -254,7 +315,10 @@ fn the_selected_hierarchy_controls_axis_dispatch() {
             if expected == AxisPlan::Empty { 0 } else { 4 },
             crate::run::concepts::native_keyed::factory::new(
                 Off,
-                crate::run::concepts::native_tables::factory::new(Off),
+                crate::run::concepts::native_tables::factory::new(
+                    Off,
+                    crate::run::concepts::writers::factory::new(Off),
+                ),
             ),
             RejectAxis {
                 expected,
@@ -291,7 +355,13 @@ fn execute(
         crate::kernels::concepts::unary_binding::factory::new(
             Off,
             ryo_symbols::factory::new(Off),
-            crate::run::concepts::row_groups::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
+            crate::kernels::concepts::graph_index_binding::factory::new(
+                Off,
+                crate::kernels::concepts::graph_read_binding::factory::new(Off),
+            ),
+            capture_dictionary::factory::new(Off, capture_walk::factory::new(Off)),
+            occurrence_sink::factory::new(Off),
         ),
     )
 }
@@ -304,21 +374,50 @@ pub(crate) fn configured(
     hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
     unary: impl UnaryBindingServicePort + Clone + Send + Sync,
 ) -> Result<NodeTable<TestTable>, OperatorFault> {
+    with_worklist(kind, size, native, hierarchy, unary, builder::worklist(Off))
+}
+/// Exercise a caller-selected worklist through the entire run driver.
+pub(crate) fn with_worklist(
+    kind: OperatorName,
+    size: u32,
+    native: impl NativeKeyedServicePort + Clone + Send + Sync,
+    hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
+    unary: impl UnaryBindingServicePort + Clone + Send + Sync,
+    worklist: impl WorklistKernelServicePort,
+) -> Result<NodeTable<TestTable>, OperatorFault> {
     let paired = builder::paired_columns(Off);
     run_configured(
         kind,
         size,
         native,
         crate::kernels::concepts::scan_bindings::factory::new(
-            hierarchy,
+            Off,
+            TraversalPolicies {
+                ordered: crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(Off),
+                hierarchy,
+                worklist,
+            },
             unary,
             paired.clone(),
             crate::kernels::concepts::ordered_sets_binding::factory::new(
                 Off,
                 paired,
                 crate::run::concepts::writers::factory::new(Off),
+                crate::operator_catalog::concepts::output_binding::factory::new(
+                    Off,
+                    BaseWriter::default(),
+                    RowsWriter::default(),
+                    UnionWriter::default(),
+                ),
             ),
             selection_policy(),
+            ProbePolicies {
+                keyed: crate::kernels::concepts::keyed::factory::new(Off),
+                partitions: crate::kernels::concepts::partition_binding::factory::new(
+                    Off,
+                    crate::run::concepts::writers::factory::new(Off),
+                ),
+            },
         ),
         crate::run::concepts::writers::factory::new(Off),
     )
@@ -335,24 +434,43 @@ fn execute_with_bindings(
     let unary = crate::kernels::concepts::unary_binding::factory::new(
         Off,
         ryo_symbols::factory::new(Off),
-        crate::run::concepts::row_groups::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
+        crate::kernels::concepts::graph_index_binding::factory::new(
+            Off,
+            crate::kernels::concepts::graph_read_binding::factory::new(Off),
+        ),
+        capture_dictionary::factory::new(Off, capture_walk::factory::new(Off)),
+        occurrence_sink::factory::new(Off),
     );
     run_configured(
         kind,
         size,
         native,
         crate::kernels::concepts::scan_bindings::factory::new(
-            hierarchy,
+            Off,
+            TraversalPolicies {
+                ordered: crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(Off),
+                hierarchy,
+                worklist: builder::worklist(Off),
+            },
             unary,
             paired,
             sets,
             selection_policy(),
+            ProbePolicies {
+                keyed: crate::kernels::concepts::keyed::factory::new(Off),
+                partitions: crate::kernels::concepts::partition_binding::factory::new(
+                    Off,
+                    crate::run::concepts::writers::factory::new(Off),
+                ),
+            },
         ),
         crate::run::concepts::writers::factory::new(Off),
     )
 }
 
-fn run_configured(
+/// Execute a workload with these exact scan bindings installed on the worker.
+pub(crate) fn run_configured(
     kind: OperatorName,
     size: u32,
     native: impl NativeKeyedServicePort + Clone + Send + Sync,
@@ -368,38 +486,54 @@ fn run_configured(
         assert_eq!(previous, None);
     }
     let policies = super::factory::new(
-        crate::run::concepts::evaluate::factory::new(Off),
+        Off,
+        crate::run::concepts::node_publication::factory::new(
+            Off,
+            crate::run::concepts::worker_recipe::factory::new(Off, writers.clone()),
+        ),
         crate::run::concepts::inputs::factory::new(
             Off,
-            crate::run::concepts::native_tables::factory::new(Off),
+            crate::run::concepts::native_tables::factory::new(Off, writers.clone()),
+            writers.clone(),
         ),
         native,
         crate::kernels::concepts::select_order::factory::new(Off),
         scans,
-        writers,
+        writers.clone(),
     );
     let kernels = crate::kernels::factory::new(
         &builder::operator_catalog(Off),
-        crate::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(builder::native_evaluation(&Off), Off),
         crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
         Off,
-        crate::kernels::concepts::select::factory::new(Off),
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: crate::kernels::concepts::selection_access::factory::new(Off),
+        },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
         policies,
     );
+    let functions = kernels.selected_functions().clone();
     let mut driver = crate::run::factory::new(
         crate::run_driver::factory::new(
             kernels,
             crate::stops::factory::new(
-                builder::evaluation(FunctionItems, &Off),
+                crate::stops::concepts::decision::factory::new(
+                    builder::evaluation(functions, &Off),
+                    crate::stops::concepts::sets::factory::new(Off),
+                    Off,
+                ),
                 builder::prefix(Off, &work.input.tree),
-                Off,
+                &Off,
             ),
-            crate::run::concepts::evaluate::factory::new(Off),
+            crate::run::concepts::node_publication::factory::new(
+                Off,
+                crate::run::concepts::worker_recipe::factory::new(Off, writers),
+            ),
+            crate::fact_selection::factory::new(Off),
             Off,
         ),
-        Store::<false>::default(),
-        Off,
+        crate::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     let answer =
         file_run::new(&mut driver, &mut work.input, &mut work.context).run(&work.plan, work.node);
@@ -412,6 +546,9 @@ fn selection_policy() -> impl SelectionBindingServicePort + Clone + Send + Sync 
     crate::kernels::concepts::selection_scan::factory::new(
         Off,
         crate::kernels::concepts::band::factory::new(Off),
+        crate::kernels::concepts::band_paths::factory::new(Off),
+        crate::operator_catalog::concepts::candidate_cursor::factory::new(Off),
+        crate::kernels::concepts::flat_eval::factory::new(Off),
     )
 }
 
@@ -419,31 +556,66 @@ fn policies(
     native: impl NativeKeyedServicePort + Clone + Send + Sync,
     hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
     selection: impl SelectionBindingServicePort + Clone + Send + Sync,
-    grouping: impl RowGroupsServicePort + Clone + Send + Sync,
+    grouping: impl RowGroupsServicePort + ProjectionBinding + Clone + Send + Sync,
 ) -> impl ExecutionPoliciesServicePort {
     let paired = builder::paired_columns(Off);
     super::factory::new(
-        crate::run::concepts::evaluate::factory::new(Off),
+        Off,
+        crate::run::concepts::node_publication::factory::new(
+            Off,
+            crate::run::concepts::worker_recipe::factory::new(
+                Off,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
+        ),
         crate::run::concepts::inputs::factory::new(
             Off,
-            crate::run::concepts::native_tables::factory::new(Off),
+            crate::run::concepts::native_tables::factory::new(
+                Off,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
+            crate::run::concepts::writers::factory::new(Off),
         ),
         native,
         crate::kernels::concepts::select_order::factory::new(Off),
         crate::kernels::concepts::scan_bindings::factory::new(
-            hierarchy,
+            Off,
+            TraversalPolicies {
+                ordered: crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(Off),
+                hierarchy,
+                worklist: builder::worklist(Off),
+            },
             crate::kernels::concepts::unary_binding::factory::new(
                 Off,
                 ryo_symbols::factory::new(Off),
                 grouping,
+                crate::kernels::concepts::graph_index_binding::factory::new(
+                    Off,
+                    crate::kernels::concepts::graph_read_binding::factory::new(Off),
+                ),
+                capture_dictionary::factory::new(Off, capture_walk::factory::new(Off)),
+                occurrence_sink::factory::new(Off),
             ),
             paired.clone(),
             crate::kernels::concepts::ordered_sets_binding::factory::new(
                 Off,
                 paired,
                 crate::run::concepts::writers::factory::new(Off),
+                crate::operator_catalog::concepts::output_binding::factory::new(
+                    Off,
+                    BaseWriter::default(),
+                    RowsWriter::default(),
+                    UnionWriter::default(),
+                ),
             ),
             selection,
+            ProbePolicies {
+                keyed: crate::kernels::concepts::keyed::factory::new(Off),
+                partitions: crate::kernels::concepts::partition_binding::factory::new(
+                    Off,
+                    crate::run::concepts::writers::factory::new(Off),
+                ),
+            },
         ),
         crate::run::concepts::writers::factory::new(Off),
     )
@@ -453,6 +625,7 @@ mod selection;
 
 #[derive(Clone)]
 struct CountingOutputs<W> {
+    sessions: Arc<AtomicUsize>,
     inner: W,
     calls: Arc<AtomicUsize>,
 }
@@ -462,6 +635,11 @@ impl<W: WritersServicePort> WritersServicePort for CountingOutputs<W> {
     fn observer(&self) -> &Self::Kit {
         self.inner.observer()
     }
+    type Session<'a, S>
+        = CountedOutput<W::Session<'a, S>>
+    where
+        Self: 'a,
+        S: Tables + 'a;
     type Writer<'a, S>
         = CountedOutput<W::Writer<'a, S>>
     where
@@ -471,6 +649,57 @@ impl<W: WritersServicePort> WritersServicePort for CountingOutputs<W> {
 
 struct CountedOutput<T>(T);
 
+impl<'a, W: WritersServicePort, S: Tables>
+    From<(&'a CountingOutputs<W>, FrameLoan<&'a mut FileBuffers<S>>)>
+    for CountedOutput<W::Session<'a, S>>
+{
+    fn from((binding, frame): (&'a CountingOutputs<W>, FrameLoan<&'a mut FileBuffers<S>>)) -> Self {
+        let _prior = binding.sessions.fetch_add(1, Ordering::Relaxed);
+        Self(W::Session::from((&binding.inner, frame)))
+    }
+}
+impl<S: Tables, T: WriterSessionServicePort<S>> WriterSessionServicePort<S> for CountedOutput<T> {
+    fn writer(self, node: PlanNodeId, room: RowCount) -> Result<S::Writer, OperatorFault> {
+        self.0.writer(node, room)
+    }
+    fn temporary_writer(
+        &mut self,
+        slot: WriterSlot,
+        shape: &Shape,
+        room: RowCount,
+    ) -> Result<S::Writer, OperatorFault> {
+        self.0.temporary_writer(slot, shape, room)
+    }
+    fn empty_source(&mut self, node: PlanNodeId, shape: &Shape) -> Result<S::Table, OperatorFault> {
+        self.0.empty_source(node, shape)
+    }
+    fn ensure_output_slot(&mut self, writer: WriterSlot, shape: &Shape) -> PreparedShapeId {
+        self.0.ensure_output_slot(writer, shape)
+    }
+    fn gather_keys(
+        &mut self,
+        shape: &Shape,
+        read: &S::Reader<'_>,
+        column: ColumnNumber,
+        keys: S::DistinctKeys,
+    ) -> Result<S::Table, OperatorFault> {
+        self.0.gather_keys(shape, read, column, keys)
+    }
+    fn gather_keys_ordered(
+        &mut self,
+        shape: &Shape,
+        read: &S::Reader<'_>,
+        column: ColumnNumber,
+        keys: S::DistinctKeys,
+        policy: NullKeyPolicy,
+    ) -> Result<S::Table, OperatorFault> {
+        self.0
+            .gather_keys_ordered(shape, read, column, keys, policy)
+    }
+    fn prepared_shape(&self, node: PlanNodeId) -> Result<PreparedShapeId, OperatorFault> {
+        self.0.prepared_shape(node)
+    }
+}
 impl<'a, W: WritersServicePort, S: Tables>
     From<(&'a CountingOutputs<W>, &'a mut S, &'a S::Prepared, RowCount)>
     for CountedOutput<W::Writer<'a, S>>
@@ -544,6 +773,7 @@ fn projection_and_selection_use_the_injected_output_policy() {
     let policies = builder::execution(Off, ryo_symbols::factory::new(Off));
     let calls = Arc::new(AtomicUsize::new(0));
     let writers = CountingOutputs {
+        sessions: Arc::default(),
         inner: crate::run::concepts::writers::factory::new(Off),
         calls: Arc::clone(&calls),
     };
@@ -553,12 +783,13 @@ fn projection_and_selection_use_the_injected_output_policy() {
             panic!("expected a materialized baseline")
         };
         let before = calls.load(Ordering::Relaxed);
+        let prepared = writers.sessions.load(Ordering::Relaxed);
         let NodeTable::Materialized(actual) = run_configured(
             kind,
             3,
             crate::run::concepts::native_keyed::factory::new(
                 Off,
-                crate::run::concepts::native_tables::factory::new(Off),
+                crate::run::concepts::native_tables::factory::new(Off, writers.clone()),
             ),
             policies.scans().clone(),
             writers.clone(),
@@ -567,6 +798,11 @@ fn projection_and_selection_use_the_injected_output_policy() {
             panic!("expected a materialized output")
         };
         assert_eq!(actual.rows_as_words(), expected.rows_as_words());
+        if kind == OperatorName::Project {
+            assert_eq!(actual.rows_as_words(), [[0, 0], [0, 1], [1, 2]]);
+        }
+        // The selected recipe writer must have prepared the new frame.
+        assert!(writers.sessions.load(Ordering::Relaxed) > prepared);
         assert_eq!(calls.load(Ordering::Relaxed), before + 1);
     }
 }
@@ -574,10 +810,381 @@ fn projection_and_selection_use_the_injected_output_policy() {
 #[test]
 fn counted_outputs_preserve_the_writer_contract_and_count_every_loan() {
     let writers = CountingOutputs {
+        sessions: Arc::default(),
         inner: crate::run::concepts::writers::factory::new(Off),
         calls: Arc::new(AtomicUsize::new(0)),
     };
     crate::run::concepts::writers::service_test::check(&writers);
     // Empty, row, gather, append, projection, partial failure, unopened failure.
     assert_eq!(writers.calls.load(Ordering::Relaxed), 7);
+    assert_eq!(writers.sessions.load(Ordering::Relaxed), 0);
+    let mut frame = FileBuffers::from(Store::<false>::default());
+    let shape = crate::test_dispatch::numeric_shape(1);
+    let node = PlanNodeId::from(2);
+    let mut session = crate::run::concepts::writers::service_test::session(&writers, &mut frame);
+    assert_eq!(session.prepared_shape(node), Err(OperatorFault::NotRun));
+    let slot = session.ensure_output_slot(WriterSlot::Output(node), &shape);
+    assert_eq!(slot, PreparedShapeId(0));
+    assert_eq!(session.prepared_shape(node), Ok(PreparedShapeId(0)));
+    assert_eq!(writers.sessions.load(Ordering::Relaxed), 1);
+    assert_eq!(writers.calls.load(Ordering::Relaxed), 7);
+}
+
+/// Prefer probing the left input when the caller gives no preference.
+#[derive(Clone)]
+struct LeftDefault<O> {
+    inner: O,
+    calls: Arc<AtomicUsize>,
+}
+
+impl<O: SelectOrderServicePort> SelectOrderServicePort for LeftDefault<O> {
+    fn partner_ordinal(&self, probe: &ProbeMark) -> SourceOrdinal {
+        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
+        match probe {
+            ProbeMark::Unmarked => 0.into(),
+            ProbeMark::Probed(_) | ProbeMark::Filtered(_) => self.inner.partner_ordinal(probe),
+        }
+    }
+    fn kept_ordinal(&self, partner: SourceOrdinal) -> SourceOrdinal {
+        self.inner.kept_ordinal(partner)
+    }
+    fn order_pair_readers<R>(&self, partner: SourceOrdinal, kept: R, matched: R) -> [R; 2] {
+        self.inner.order_pair_readers(partner, kept, matched)
+    }
+    fn choose_pair_partner(
+        &self,
+        program: &PreparedProgram,
+        node: &BoundNode,
+        fills: &FxHashSet<RelationInput>,
+        condition: BoundCondition<'_>,
+        probe: &ProbeMark,
+    ) -> SourceOrdinal {
+        let preference = ProbeMark::Probed(self.partner_ordinal(probe));
+        self.inner
+            .choose_pair_partner(program, node, fills, condition, &preference)
+    }
+    fn choose_paired_first(
+        &self,
+        program: &PreparedProgram,
+        node: &BoundNode,
+        fills: &FxHashSet<RelationInput>,
+    ) -> SourceOrdinal {
+        self.inner.choose_paired_first(program, node, fills)
+    }
+}
+
+#[test]
+fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
+    let calls = Arc::new(AtomicUsize::default());
+    let inner = crate::kernels::concepts::select_order::factory::new(Off);
+    assert_eq!(
+        inner.partner_ordinal(&ProbeMark::Unmarked),
+        SourceOrdinal::from(1)
+    );
+    let evaluation = Recorder::default();
+    let inputs = Recorder::default();
+    let scanning = Recorder::default();
+    let native = Recorder::default();
+    let writing = Recorder::default();
+    let outputs = Arc::new(AtomicUsize::default());
+    let scans = builder::execution(
+        ScanRecorder {
+            scope: "scanning",
+            events: scanning.clone(),
+        },
+        ryo_symbols::factory::new(Off),
+    );
+    check(&super::factory::new(
+        Off,
+        crate::run::concepts::node_publication::factory::new(
+            evaluation.clone(),
+            crate::run::concepts::worker_recipe::factory::new(
+                evaluation.clone(),
+                crate::run::concepts::writers::factory::new(Off),
+            ),
+        ),
+        crate::run::concepts::inputs::factory::new(
+            inputs.clone(),
+            crate::run::concepts::native_tables::factory::new(
+                Off,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
+            crate::run::concepts::writers::factory::new(Off),
+        ),
+        crate::run::concepts::native_keyed::factory::new(
+            native.clone(),
+            crate::run::concepts::native_tables::factory::new(
+                Off,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
+        ),
+        LeftDefault {
+            inner,
+            calls: Arc::clone(&calls),
+        },
+        scans.scans().clone(),
+        CountingOutputs {
+            sessions: Arc::default(),
+            inner: crate::run::concepts::writers::factory::new(writing.clone()),
+            calls: Arc::clone(&outputs),
+        },
+    ));
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+    assert_eq!(outputs.load(Ordering::Relaxed), 2);
+    assert_eq!(
+        writing,
+        Calls(
+            "ryo_operators::run::concepts::writers::service::finish_lazy",
+            1
+        )
+    );
+    let id = thread::current().id();
+    assert_eq!(
+        evaluation.snapshot().unwrap().threads[&id].points["ryo_operators::run::service::install"]
+            .calls,
+        1
+    );
+    let buckets = native.snapshot().unwrap();
+    let bucket = &buckets.threads[&id].points["ryo_operators::run::concepts::native_keyed::service::select_bucket"];
+    assert_eq!(bucket.calls, 1);
+    assert_eq!(bucket.outcomes["Declined"], 1);
+    let reading = inputs.snapshot().unwrap();
+    let point = &reading.threads[&id].points["ryo_operators::run::concepts::inputs::service::resolve_input"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.outcomes["Succeeded"], 1);
+    assert_eq!(point.outcomes["Failed"], 1);
+    let probes = scanning.snapshot().unwrap();
+    let slots = &probes.threads[&id].points["ryo_operators::kernels::concepts::partition_binding::service::slots"];
+    assert_eq!(slots.calls, 2);
+}
+
+fn availability<B>(binding: &B, buffers: &FileBuffers<Store>, node: PlanNodeId) -> SlotAvailability
+where
+    B: PartitionBindingServicePort,
+{
+    B::Probe::from((binding, buffers)).slots(&[node])
+}
+
+fn check<S>(service: &S)
+where
+    S: ExecutionPoliciesServicePort,
+    S::Evaluator: ObservationServicePort<Kit = Recorder>,
+    S::Resolver: InputsServicePort<Kit = Recorder>,
+    S::Native: NativeKeyedServicePort<Kit = Recorder>,
+    S::Writers: WritersServicePort<Kit = Recorder>,
+{
+    let install = "ryo_operators::run::service::install";
+    let resolve = "ryo_operators::run::concepts::inputs::service::resolve_input";
+    let probe = "ryo_operators::run::concepts::native_keyed::service::select_bucket";
+    let finish = "ryo_operators::run::concepts::writers::service::finish_lazy";
+    assert_eq!(service.resolver().observer(), &Calls(resolve, 0));
+    assert_eq!(service.native().observer(), &Calls(probe, 0));
+    assert_eq!(service.writers().observer(), &Calls(finish, 0));
+    let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
+    prepared::edit_graph(&mut work.plan).nodes[NodeAddress::from(work.node).0].producers[0] =
+        Producer::Supplied(0.into());
+    let TestFrame { driver, buffers } = work.worker.split_frame();
+    let mut run = Evaluation {
+        driver,
+        program: &work.plan,
+        node: work.node,
+        buffers,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &[const { OnceCell::new() }; 2],
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let slot = OnceCell::new();
+    assert!(matches!(
+        <S::Resolver as InputsServicePort>::Reader::from((service.resolver(), &mut run))
+            .resolve_input(work.node, 1.into(), &slot),
+        Err(OperatorFault::MissingInput)
+    ));
+    assert!(matches!(
+        <S::Resolver as InputsServicePort>::Reader::from((service.resolver(), &mut run))
+            .resolve_input(work.node, 0.into(), &slot),
+        Ok(ResolvedInput::Ready(_))
+    ));
+    assert_eq!(service.resolver().observer(), &Calls(resolve, 2));
+    assert_eq!(u64::from(run.rows_in), 2);
+    let condition = Scalar::Value(CellKind::Flag, 1_u64.into());
+    assert!(matches!(
+        <S::Native as NativeKeyedServicePort>::Probe::from((service.native(), &mut run))
+            .select_bucket(0.into(), BoundCondition(&condition), &OnceCell::new()),
+        Ok(BucketedScan::Declined)
+    ));
+
+    assert_eq!(service.native().observer(), &Calls(probe, 1));
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let empty = <S::Writers as WritersServicePort>::Writer::from((
+        service.writers(),
+        &mut run.buffers.store,
+        &shape,
+        2.into(),
+    ));
+    assert!(matches!(empty.finish_lazy(Ok(())), Ok(WrittenTable::Empty)));
+    assert_eq!(service.writers().observer(), &Calls(finish, 1));
+    let mut writer = <S::Writers as WritersServicePort>::Writer::from((
+        service.writers(),
+        &mut run.buffers.store,
+        &shape,
+        2.into(),
+    ));
+    writer.row(&[13.into(), 17.into()]);
+    writer.row(&[23.into(), 29.into()]);
+    let table = writer.finish_lazy_table(Ok(())).unwrap();
+    assert_eq!(table.rows_as_words(), [[13, 17], [23, 29]]);
+    let publication = Publication(NodeTable::Materialized(TableHandle::Owned(table)));
+    assert_eq!(
+        availability(service.scans().partitions(), run.buffers, work.node),
+        SlotAvailability::Vacant
+    );
+    assert_eq!(service.evaluator().operation_observer(), &Calls(install, 0));
+    worker_tests::publisher(service.evaluator(), run.buffers).install(
+        work.node,
+        publication,
+        StepScope::PerFile,
+    );
+    assert_eq!(
+        availability(service.scans().partitions(), run.buffers, work.node),
+        SlotAvailability::Occupied
+    );
+    assert_eq!(service.evaluator().operation_observer(), &Calls(install, 1));
+    let NodeTable::Materialized(result) = work.worker.table(work.node) else {
+        panic!("expected the installed rows")
+    };
+    assert_eq!(result.rows_as_words(), [[13, 17], [23, 29]]);
+    assert_eq!(
+        service
+            .order()
+            .partner_ordinal(&ProbeMark::Probed(0.into())),
+        SourceOrdinal::from(0)
+    );
+    assert_eq!(
+        service
+            .order()
+            .partner_ordinal(&ProbeMark::Probed(1.into())),
+        SourceOrdinal::from(1)
+    );
+    check_reader_order(service.order());
+}
+
+fn check_reader_order(order: &impl SelectOrderServicePort) {
+    assert_eq!(
+        order.order_pair_readers(0.into(), "left", "right"),
+        ["right", "left"]
+    );
+    assert_eq!(
+        order.order_pair_readers(1.into(), "left", "right"),
+        ["left", "right"]
+    );
+    let partner = order.partner_ordinal(&ProbeMark::Unmarked);
+    assert_eq!(partner, SourceOrdinal::from(0));
+    assert_eq!(order.kept_ordinal(partner), SourceOrdinal::from(1));
+    assert_eq!(
+        order.order_pair_readers(partner, [11_u64, 13], [17_u64, 19]),
+        [[17_u64, 19], [11_u64, 13]]
+    );
+}
+
+/// The expected number of policy borrows on a selected worker.
+#[derive(Debug)]
+pub(crate) struct Loans(pub(crate) usize);
+
+/// Track policy borrows across worker clones while preserving the actual sessions.
+#[derive(Clone)]
+pub(crate) struct TracePolicy<B> {
+    /// Binding supplied by the worker factory.
+    pub(crate) inner: B,
+    /// Borrow counter shared by this policy's clones.
+    pub(crate) calls: Arc<AtomicUsize>,
+    /// Refuse an extra loan before it can affect the session.
+    pub(crate) limit: usize,
+}
+
+impl<B> Debug for TracePolicy<B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FormatResult {
+        f.debug_struct("TracePolicy")
+            .field("calls", &self.calls)
+            .field("limit", &self.limit)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<B> PartialEq<Loans> for TracePolicy<B> {
+    fn eq(&self, other: &Loans) -> bool {
+        self.calls.load(Ordering::Relaxed) == other.0
+    }
+}
+
+impl<B: ObservationServicePort> ObservationServicePort for TracePolicy<B> {
+    type Kit = B::Kit;
+    fn operation_observer(&self) -> &Self::Kit {
+        self.inner.operation_observer()
+    }
+}
+
+impl<B: PairedBindingServicePort> PairedBindingServicePort for TracePolicy<B> {
+    type PairKit = B::PairKit;
+    type Matcher = <B as PairedBindingServicePort>::Matcher;
+    type Policy = <B as PairedBindingServicePort>::Policy;
+    fn pair_policy(&self) -> &Self::Policy {
+        assert!(self.calls.fetch_add(1, Ordering::Relaxed) < self.limit);
+        self.inner.pair_policy()
+    }
+    type Pair<'a, L, R, W, const N: usize>
+        = <B as PairedBindingServicePort>::Pair<'a, L, R, W, N>
+    where
+        Self: 'a,
+        L: TableColumnsServicePort + 'a,
+        R: TableColumnsServicePort + 'a,
+        W: RowWriteServicePort + 'a;
+}
+
+impl<B: OrderedSetsBindingServicePort> OrderedSetsBindingServicePort for TracePolicy<B> {
+    type Outputs = B::Outputs;
+    fn outputs(&self) -> &Self::Outputs {
+        self.inner.outputs()
+    }
+    type Policy = B::Policy;
+    fn set_policy(&self) -> &Self::Policy {
+        assert!(self.calls.fetch_add(1, Ordering::Relaxed) < self.limit);
+        self.inner.set_policy()
+    }
+    type Session<'scan, 'frame, D, S, P, R>
+        = B::Session<'scan, 'frame, D, S, P, R>
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        D: 'frame,
+        S: Tables + 'frame,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type UnionSession<'scan, 'frame, 'table, D, S, P, R>
+        = B::UnionSession<'scan, 'frame, 'table, D, S, P, R>
+    where
+        Self: 'scan,
+        'table: 'scan,
+        'frame: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'table,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+}
+
+impl<B: WorklistKernelServicePort> WorklistKernelServicePort for TracePolicy<B> {
+    type Policy = B::Policy;
+    fn propagation_policy(&self) -> &Self::Policy {
+        assert!(self.calls.fetch_add(1, Ordering::Relaxed) < self.limit);
+        self.inner.propagation_policy()
+    }
+    type Session<'a, C, K>
+        = B::Session<'a, C, K>
+    where
+        Self: 'a,
+        C: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+        K: TableColumnsServicePort + 'a;
 }

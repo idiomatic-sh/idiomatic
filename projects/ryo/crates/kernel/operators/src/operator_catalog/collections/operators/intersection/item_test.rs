@@ -32,7 +32,7 @@ fn intersection_case_table() -> Result<(), OperatorFault> {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Intersection, super::factory::new),
+        operator_sample!(Intersection, super::factory::new),
         OperatorName::Intersection,
         &[0, 1],
         crate::test_operations::schema(),

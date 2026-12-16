@@ -1,62 +1,79 @@
 //! The `inputs` service.
 
 use super::interface::InputsServicePort;
-use super::schema::{InputCount, RelationSource};
-use super::types::{FactSource, ResolvedInput};
+use super::schema::{InputCount, ProducerLoan};
+use super::types::ResolvedInput;
+use crate::fact_reader::types::FactSource;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundSource, Producer, TreeForm};
-use crate::relation_fill::interface::RelationFillServicePort as _;
-use crate::run::concepts::fact_reader::interface::FactReaderServicePort;
-use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
-use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
+use crate::run::concepts::native_tables::interface::{NativeReadPolicy, NativeTablesServicePort};
 use crate::run::concepts::native_tables::schema::NativeProjection;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
-use crate::run::types::FileBuffers;
+use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
 use crate::run::types::{
-    FactRows, FrameColoring, HeldRows, NativeExtent, NodeTable, OverflowEpoch, RunPhase,
-    WorkerStorage, WriterSlot,
+    FactRows, FrameColoring, HeldRows, NativeExtent, NodeTable, RunPhase, WriterSlot,
 };
-use crate::steps::types::{NodeAddress, PlanNodeId, SourceOrdinal};
-use crate::worker_frame::interface::WorkerFrameServicePort as _;
+use crate::steps::schema::NodeAddress;
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::Instruments;
-use instrumentation::MeasurementCount;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::borrow::Borrow;
 use std::cell::OnceCell;
 
 /// Select the native table reader once for all inputs of this worker.
 #[derive(Clone)]
-pub(super) struct InputsService<I, T> {
-    /// Worker observer.
-    instruments: I,
-    /// Selected native projections.
-    tables: T,
+pub(super) struct InputsService<Policy, Y, Run = ()> {
+    /// Borrow the observer and materializer as one configured unit.
+    policy: Policy,
+    /// Output allocation for inputs with a known shape but no rows.
+    writers: Y,
+    /// Exclusive evaluation loan, present only during a read.
+    run: Run,
 }
 
-impl<I: Instruments, T: NativeTablesServicePort> InputsService<I, T> {
+impl<I: Instruments, T: NativeTablesServicePort, Y: WritersServicePort>
+    InputsService<NativeReadPolicy<I, T>, Y>
+{
     /// Retain each independently selected collaborator.
-    pub(super) fn new(instruments: I, tables: T) -> Self {
+    pub(super) fn new(instruments: I, tables: T, writers: Y) -> Self {
         Self {
-            instruments,
-            tables,
+            policy: NativeReadPolicy {
+                instruments,
+                tables,
+            },
+            writers,
+            run: (),
         }
     }
 }
 
-impl<I: Instruments, T: NativeTablesServicePort> InputsServicePort for InputsService<I, T> {
+impl<I, T, Y> AsRef<T> for InputsService<NativeReadPolicy<I, T>, Y> {
+    fn as_ref(&self) -> &T {
+        &self.policy.tables
+    }
+}
+impl<I, T, Y> Borrow<Y> for InputsService<NativeReadPolicy<I, T>, Y> {
+    fn borrow(&self) -> &Y {
+        &self.writers
+    }
+}
+impl<I: Instruments, T: NativeTablesServicePort, Y: WritersServicePort> InputsServicePort
+    for InputsService<NativeReadPolicy<I, T>, Y>
+{
     type Kit = I;
     fn observer(&self) -> &I {
-        &self.instruments
+        &self.policy.instruments
     }
     type Reader<'a, 'p, D, S, P, R>
-        = InputReaderService<'a, 'p, I, T, D, S, P, R>
+        = InputsService<NativeReadPolicy<&'a I, &'a T>, &'a Y, &'a mut Evaluation<'p, D, S, P, R>>
     where
         Self: 'a,
         'p: 'a,
@@ -66,46 +83,42 @@ impl<I: Instruments, T: NativeTablesServicePort> InputsServicePort for InputsSer
         R: FileResourcesServicePort + 'p;
 }
 
-/// Borrow the installed reader and one evaluation while acquiring a physical input.
-pub(super) struct InputReaderService<'a, 'p, I, T, D, S: Tables, P, R> {
-    /// Instrumentation selected by the worker.
-    instruments: &'a I,
-    /// Native projections for this input.
-    tables: &'a T,
-    /// Provider, store and resources of the active invocation.
-    run: &'a mut Evaluation<'p, D, S, P, R>,
-}
-impl<'a, 'p, I: Instruments, T, D, S: Tables, P, R> InputReaderService<'a, 'p, I, T, D, S, P, R> {
-    /// Bind the execution once, before reading producer ordinals.
-    pub(super) fn new(
-        instruments: &'a I,
-        tables: &'a T,
-        run: &'a mut Evaluation<'p, D, S, P, R>,
-    ) -> Self {
+impl<
+    'a,
+    'p,
+    I: Instruments,
+    T: NativeTablesServicePort,
+    Y: WritersServicePort,
+    W: InputsServicePort<Kit = I> + AsRef<T> + Borrow<Y>,
+    D,
+    S: Tables,
+    P,
+    R,
+> From<(&'a W, &'a mut Evaluation<'p, D, S, P, R>)>
+    for InputsService<NativeReadPolicy<&'a I, &'a T>, &'a Y, &'a mut Evaluation<'p, D, S, P, R>>
+{
+    fn from((worker, run): (&'a W, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
         Self {
-            instruments,
-            tables,
+            policy: NativeReadPolicy {
+                instruments: worker.observer(),
+                tables: worker.as_ref(),
+            },
+            writers: <W as Borrow<Y>>::borrow(worker),
             run,
         }
-    }
-}
-impl<'a, 'p, I: Instruments, T: NativeTablesServicePort, D, S: Tables, P, R>
-    From<(&'a InputsService<I, T>, &'a mut Evaluation<'p, D, S, P, R>)>
-    for InputReaderService<'a, 'p, I, T, D, S, P, R>
-{
-    fn from((worker, run): (&'a InputsService<I, T>, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
-        Self::new(worker.observer(), &worker.tables, run)
     }
 }
 impl<
     'p,
     I: Instruments,
     T: NativeTablesServicePort,
+    Y: WritersServicePort,
     D,
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> InputReaderServicePort<'p, S> for InputReaderService<'_, 'p, I, T, D, S, P, R>
+> InputReaderServicePort<'p, S>
+    for InputsService<NativeReadPolicy<&I, &T>, &Y, &mut Evaluation<'p, D, S, P, R>>
 {
     fn resolve_input<'t>(
         &mut self,
@@ -117,7 +130,7 @@ impl<
         S: 't,
     {
         let run = &mut *self.run;
-        self.instruments.measure_result(
+        self.policy.instruments.measure_result(
             concat!(module_path!(), stringify!(::resolve_input)).into(),
             || {
                 let Some(bound) = run.program.as_ref().nodes.get(NodeAddress::from(owner).0) else {
@@ -132,7 +145,7 @@ impl<
                 };
                 let result = match source {
                     Producer::Node(id) => {
-                        if let RelationSource::Lent(fact) = RelationSource::from((
+                        if let ProducerLoan::Lent(fact) = ProducerLoan::from((
                             run.program,
                             id,
                             &run.buffers.scratch,
@@ -159,22 +172,26 @@ impl<
                             let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
                                 return Err(OperatorFault::MissingInput);
                             };
-                            self.tables
-                                .bind(run.buffers, run.inputs, run.resources)
-                                .materialize(
-                                    NativeProjection {
-                                        writer: if matches!(bound.call, OperatorCall::Base(_)) {
-                                            WriterSlot::Output(owner)
-                                        } else {
-                                            WriterSlot::Source
-                                        },
-                                        shape,
-                                        form: *form,
-                                        columns,
+                            T::Rows::from((
+                                self.policy.tables,
+                                FrameLoan(&mut *run.buffers),
+                                &*run.inputs,
+                                &mut *run.resources,
+                            ))
+                            .materialize(
+                                NativeProjection {
+                                    writer: if matches!(bound.call, OperatorCall::Base(_)) {
+                                        WriterSlot::Output(owner)
+                                    } else {
+                                        WriterSlot::Source
                                     },
-                                    extent,
-                                    file,
-                                )?
+                                    shape,
+                                    form: *form,
+                                    columns,
+                                },
+                                extent,
+                                file,
+                            )?
                         }
                         _ => {
                             let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
@@ -223,9 +240,8 @@ impl<
                 let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
                     return Err(OperatorFault::MissingInput);
                 };
-                run.buffers
-                    .store
-                    .empty_source(&mut run.buffers.scratch, producer, shape)?
+                Y::Session::from((self.writers, FrameLoan(&mut *run.buffers)))
+                    .empty_source(producer, shape)?
             }
         };
         let reader = run.buffers.store.read_held(slot, result)?;
@@ -235,13 +251,6 @@ impl<
 }
 
 impl<S: Tables> InputStoreServicePort for S {
-    type Facts<'a, I, P, R>
-        = FactReaderService<'a, I, S, P, R>
-    where
-        Self: 'a,
-        I: Instruments + 'a,
-        P: PlanInputsServicePort<Self> + 'a,
-        R: FileResourcesServicePort + 'a;
     fn read_held<'t>(
         &self,
         slot: &'t OnceCell<Self::Table>,
@@ -279,147 +288,5 @@ impl<S: Tables> InputStoreServicePort for S {
             }
             FactRows::Refused(reason) => Err(reason),
         }
-    }
-
-    fn read_new_fact<'t>(
-        &mut self,
-        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
-        source: FactSource<'_>,
-        slot: &'t OnceCell<Self::Table>,
-        facts: FactRows<Self::Table>,
-    ) -> Result<Self::Reader<'t>, OperatorFault>
-    where
-        Self: 't,
-    {
-        let newly_filled = state.fills.insert(source.relation);
-        // A successful provider fill survives a refused loan. Only the first
-        // validated table can establish emptiness for the stop memo.
-        let reader = self
-            .read_filled_fact(source, slot, facts)
-            .inspect_err(|_| {
-                if newly_filled {
-                    state.pending_loans.push(source.relation);
-                }
-            })?;
-        if !newly_filled {
-            let Some(index) = state
-                .pending_loans
-                .iter()
-                .position(|&relation| relation == source.relation)
-            else {
-                return Ok(reader);
-            };
-            let _resolved = state.pending_loans.swap_remove(index);
-        }
-        if usize::from(reader.rows()) == 0 {
-            let rel_ord = u32::from(source.relation);
-            if rel_ord < u64::BITS {
-                state.empty_fills_mask.0 |= 1_u64 << rel_ord;
-            } else if let Some(next) = state.empty_fills_overflow.0.checked_add(1) {
-                state.empty_fills_overflow = OverflowEpoch(next);
-            } else {
-                state.empty_fills_overflow = OverflowEpoch(0);
-                self.clear_known(state);
-            }
-        }
-        Ok(reader)
-    }
-}
-
-/// A single demand over the selected store and file provider.
-pub(crate) struct FactReaderService<'a, I, S: Tables, P, R> {
-    /// Recorder of the kernel or gate issuing this demand.
-    instruments: &'a I,
-    /// Retained storage for this invocation.
-    buffers: &'a mut FileBuffers<S>,
-    /// Provider that selects the concrete fill implementation.
-    inputs: &'a mut P,
-    /// Current file dictionary.
-    resources: &'a mut R,
-}
-
-impl<'a, I: Instruments, S: Tables, P, R> FactReaderService<'a, I, S, P, R> {
-    /// Borrow the active dependencies without opening or filling a relation.
-    pub(super) fn new(
-        instruments: &'a I,
-        buffers: &'a mut FileBuffers<S>,
-        inputs: &'a mut P,
-        resources: &'a mut R,
-    ) -> Self {
-        Self {
-            instruments,
-            buffers,
-            inputs,
-            resources,
-        }
-    }
-}
-
-impl<'a, I: Instruments, S: Tables, P, R>
-    From<(&'a I, &'a mut FileBuffers<S>, &'a mut P, &'a mut R)>
-    for FactReaderService<'a, I, S, P, R>
-{
-    fn from(
-        (instruments, buffers, inputs, resources): (
-            &'a I,
-            &'a mut FileBuffers<S>,
-            &'a mut P,
-            &'a mut R,
-        ),
-    ) -> Self {
-        Self::new(instruments, buffers, inputs, resources)
-    }
-}
-
-impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>, R: FileResourcesServicePort>
-    FactReaderServicePort<S> for FactReaderService<'_, I, S, P, R>
-{
-    fn read_fact<'t>(
-        self,
-        source: FactSource<'_>,
-        slot: &'t OnceCell<S::Table>,
-    ) -> Result<S::Reader<'t>, OperatorFault>
-    where
-        S: 't,
-    {
-        let relation = source.relation;
-        if self.buffers.scratch.fills.contains(&relation) {
-            let facts = self.inputs.facts(relation);
-            if self.buffers.scratch.pending_loans.contains(&relation) {
-                return self.buffers.store.read_new_fact(
-                    &mut self.buffers.scratch,
-                    source,
-                    slot,
-                    facts,
-                );
-            }
-            return self.buffers.store.read_filled_fact(source, slot, facts);
-        }
-        let start = self.instruments.enter(crate::run::constants::FILL.into());
-        let filled = P::Fill::from((
-            &mut *self.inputs,
-            self.buffers.writes(),
-            self.resources.symbols(),
-        ))
-        .fill(relation, source.into())
-        .and_then(|()| {
-            self.buffers.store.read_new_fact(
-                &mut self.buffers.scratch,
-                source,
-                slot,
-                self.inputs.facts(relation),
-            )
-        });
-        let rows = filled
-            .as_ref()
-            .map_or(0, |reader| usize::from(reader.rows()));
-        self.instruments.leave(
-            start,
-            &[MeasurementCount {
-                name: crate::run::constants::ROWS_OUT.into(),
-                value: u64::try_from(rows).unwrap_or(u64::MAX).into(),
-            }],
-        );
-        filled
     }
 }

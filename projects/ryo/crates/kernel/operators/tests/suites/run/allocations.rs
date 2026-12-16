@@ -8,7 +8,6 @@ use ops::prepare::interface::PrepareServicePort as _;
 use ryo_operators as ops;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
-use ryo_operators::compare::types::FunctionItems;
 use ryo_operators::compare::types::PlanExpression;
 use ryo_operators::compare::types::PlanNumber;
 use ryo_operators::compare::types::RowComparison;
@@ -36,13 +35,13 @@ use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeTable;
+use ryo_operators::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::collections::BTreeMap;
@@ -226,7 +225,7 @@ fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
     }
 
     let fixture_words = ryo_symbols::factory::new(Off);
-    let schema: Shape = vec![ShapeColumn {
+    let schema = vec![ShapeColumn {
         name: row_allocations::name("path"),
         kind: CellKind::Symbol,
     }]
@@ -303,7 +302,6 @@ struct ScaleMetrics {
 /// enables `MultiplicityBlindness::Blind` and static `HeavyPartition` pushdown precomputation.
 fn build_declared_work<'plan>(
     steps: &[(&'plan OperatorCall, &'plan [PlanInput<'plan>])],
-    shapes: &[Shape],
     tables: Vec<TestTable>,
     dictionary: Dictionary,
 ) -> Work<
@@ -313,18 +311,18 @@ fn build_declared_work<'plan>(
 > {
     let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
     let mut logical = LogicalProgram::default();
-    for (index, table_shape) in shapes.iter().enumerate() {
+    for (index, table) in tables.iter().enumerate() {
         builder.input(
             &mut logical,
             PlanInput::Relation(u32::try_from(index).unwrap().into()),
-            table_shape.clone(),
+            table.shape().clone(),
         );
     }
     for (_, inputs) in steps {
         for &source in *inputs {
             if let PlanInput::Catalog { input, .. } = source {
                 let idx = usize::try_from(u32::from(input)).unwrap();
-                builder.input(&mut logical, source, shapes[idx].clone());
+                builder.input(&mut logical, source, tables[idx].shape().clone());
             }
         }
     }
@@ -347,6 +345,7 @@ fn build_declared_work<'plan>(
         bytes: b"fixture text".to_vec(),
     };
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let selection = kernels.selected_functions().clone();
     let plan = builder::planner(
         kernels.clone(),
         ryo_symbols::factory::new(Off),
@@ -366,15 +365,25 @@ fn build_declared_work<'plan>(
             ryo_operators::run_driver::factory::new(
                 kernels,
                 ryo_operators::stops::factory::new(
-                    builder::evaluation(FunctionItems, &Off),
+                    ryo_operators::stops::concepts::decision::factory::new(
+                        builder::evaluation(selection, &Off),
+                        ryo_operators::stops::concepts::sets::factory::new(Off),
+                        Off,
+                    ),
                     builder::prefix(Off, &tree),
-                    Off,
+                    &Off,
                 ),
-                ryo_operators::run::concepts::evaluate::factory::new(Off),
+                ryo_operators::run::concepts::node_publication::factory::new(
+                    Off,
+                    ryo_operators::run::concepts::worker_recipe::factory::new(
+                        Off,
+                        ryo_operators::run::concepts::writers::factory::new(Off),
+                    ),
+                ),
+                ryo_operators::fact_selection::factory::new(Off),
                 Off,
             ),
-            Store::<false>::default(),
-            Off,
+            ryo_operators::frame_owner::factory::new(Store::<false>::default(), Off),
         ),
         plan,
         input: Inputs {
@@ -512,7 +521,7 @@ fn skewed_multikey_antijoin_scales_linearly_n_vs_4n() {
     )) {
         return;
     }
-    let schema = Shape::from(vec![
+    let schema = vec![
         ShapeColumn {
             name: row_allocations::name("grp"),
             kind: CellKind::Node,
@@ -525,7 +534,8 @@ fn skewed_multikey_antijoin_scales_linearly_n_vs_4n() {
             name: row_allocations::name("tag"),
             kind: CellKind::Number,
         },
-    ]);
+    ]
+    .into();
     let run_size = |count: usize| -> ScaleMetrics {
         let left_rows: Vec<[u64; 3]> = (0..count)
             .map(|idx| {
@@ -570,12 +580,7 @@ fn skewed_multikey_antijoin_scales_linearly_n_vs_4n() {
             PlanInput::Relation(1_u32.into()),
         ];
         let dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-        let mut work = build_declared_work(
-            &[(&anti, &inputs)],
-            &[schema.clone(), schema.clone()],
-            vec![left_tbl, right_tbl],
-            dict,
-        );
+        let mut work = build_declared_work(&[(&anti, &inputs)], vec![left_tbl, right_tbl], dict);
         measure_declared_run(&mut work, count / 2)
     };
     let small = run_size(200);
@@ -675,7 +680,7 @@ fn blind_key_dropping_select_scales_linearly_n_vs_4n() {
     }
 
     let fixture_words = ryo_symbols::factory::new(Off);
-    let parent_schema = Shape::from(vec![
+    let parent_schema = vec![
         ShapeColumn {
             name: row_allocations::name("parent"),
             kind: CellKind::Node,
@@ -684,8 +689,9 @@ fn blind_key_dropping_select_scales_linearly_n_vs_4n() {
             name: row_allocations::name("ptag"),
             kind: CellKind::Number,
         },
-    ]);
-    let child_schema = Shape::from(vec![
+    ]
+    .into();
+    let child_schema = vec![
         ShapeColumn {
             name: row_allocations::name("parent"),
             kind: CellKind::Node,
@@ -698,7 +704,8 @@ fn blind_key_dropping_select_scales_linearly_n_vs_4n() {
             name: row_allocations::name("kind"),
             kind: CellKind::Symbol,
         },
-    ]);
+    ]
+    .into();
     let (drop_witness_join, rejoin_children) = blind_select_operators();
     let base_children = OperatorCall::Base(0_u32.into());
     let emit_project = OperatorCall::Project(ProjectArguments {
@@ -739,7 +746,6 @@ fn blind_key_dropping_select_scales_linearly_n_vs_4n() {
                 (&rejoin_children, &in_step2),
                 (&emit_project, &in_step3),
             ],
-            &[parent_schema.clone(), child_schema.clone()],
             vec![parent_tbl, child_tbl],
             dict,
         );
@@ -873,7 +879,7 @@ fn selective_driver_partition_keyed_pushdown_scales_linearly_n_vs_4n() {
     )) {
         return;
     }
-    let data_schema = Shape::from(vec![
+    let data_schema = vec![
         ShapeColumn {
             name: row_allocations::name("grp"),
             kind: CellKind::Node,
@@ -882,11 +888,13 @@ fn selective_driver_partition_keyed_pushdown_scales_linearly_n_vs_4n() {
             name: row_allocations::name("val"),
             kind: CellKind::Number,
         },
-    ]);
-    let driver_schema = Shape::from(vec![ShapeColumn {
+    ]
+    .into();
+    let driver_schema = vec![ShapeColumn {
         name: row_allocations::name("grp"),
         kind: CellKind::Node,
-    }]);
+    }]
+    .into();
     let (calls, inputs) = build_pushdown_steps();
     let step_refs: Vec<(&OperatorCall, &[PlanInput<'static>])> = calls
         .iter()
@@ -907,12 +915,7 @@ fn selective_driver_partition_keyed_pushdown_scales_linearly_n_vs_4n() {
             );
             let driver_tbl = TestTable::from_rows(&driver_schema, driver_rows);
             let dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-            let mut work = build_declared_work(
-                &step_refs,
-                &[data_schema.clone(), driver_schema.clone()],
-                vec![data_tbl, driver_tbl],
-                dict,
-            );
+            let mut work = build_declared_work(&step_refs, vec![data_tbl, driver_tbl], dict);
             measure_declared_run(&mut work, expected_out)
         };
 

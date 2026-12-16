@@ -5,9 +5,10 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_operators::match_binding::interface::MatchBindingServicePort as _;
 use ryo_operators::scalar_match::interface::ScalarMatchServicePort as _;
+use ryo_operators::scalar_selection;
 use ryo_operators::{
     compare::interface::CompareServicePort as _, compare::types::Function,
-    compare::types::FunctionItems, compare::types::PredicateOutcome,
+    compare::types::PredicateOutcome,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -26,7 +27,7 @@ fn compiled_and_interpreted_alternatives_reuse_the_worker_program() {
     let _profiler = Profiler::builder().testing().build();
     let kit = Recorder::default();
     let compare = ryo_operators::compare::factory::new(
-        crate::builder::evaluation(FunctionItems, &kit),
+        crate::builder::evaluation(scalar_selection::factory::new(kit.clone()), &kit),
         kit.clone(),
     );
     let program = compare
@@ -73,7 +74,7 @@ fn borrowing_a_worker_and_matching_symbol_cells_allocates_nothing() {
     let _profiler = Profiler::builder().testing().build();
     let kit = Recorder::default();
     let compare = ryo_operators::compare::factory::new(
-        crate::builder::evaluation(FunctionItems, &kit),
+        crate::builder::evaluation(scalar_selection::factory::new(kit.clone()), &kit),
         kit.clone(),
     );
     let predicate = compare
@@ -93,7 +94,7 @@ fn borrowing_a_worker_and_matching_symbol_cells_allocates_nothing() {
     };
     let before = HeapStats::get();
     {
-        let matcher = compare.matcher(&mut file);
+        let matcher = compare.matcher()(&mut file);
         for _ in 0_usize..128 {
             assert_eq!(
                 cells.map(|word| matcher.matched(

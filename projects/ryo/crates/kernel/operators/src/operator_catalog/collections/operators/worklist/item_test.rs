@@ -1,8 +1,12 @@
 //! Historical queued-walk and finite lattice checks through the real column-based execution.
 use super::types::WorkQueue;
 use crate::cases::Recipe;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
+use crate::kernels::concepts::traversal_binding::types::QueueLoan;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort as _;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
+use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
 use crate::operator_catalog::types::WorklistArguments;
 use crate::test_tables::{TestTable, TestWriter};
@@ -85,24 +89,19 @@ fn execute(
     let bound_table = TestTable::from_rows(&lattice_shape, lattice);
     let mut queue = WorkQueue::default();
     let bound_reader = bound_table.reader();
-    let order = crate::operator_catalog::concepts::worklist_lattice::factory::new(
-        &Off,
-        &bound_reader,
-        &mut queue.lattice,
-    );
-    crate::kernels::concepts::worklist_kernel::factory::new(
-        crate::operator_catalog::concepts::worklist_columns::factory::new(worker.paired(
-            &root_table.reader(),
-            &edge_table.reader(),
-            [],
-            &mut out,
+    crate::test_kernels::open_worklist(
+        worker.policies().scans().worklist(),
+        QueueLoan::from((
+            pairs::open(
+                &worker,
+                &root_table.reader(),
+                &edge_table.reader(),
+                [],
+                &mut out,
+            ),
+            &bound_reader,
+            &mut queue,
         )),
-        order,
-        crate::operator_catalog::concepts::worklist_traversal::factory::new(
-            &Off,
-            &mut queue.traversal,
-        ),
-        &mut queue.walk,
     )
     .run_worklist(
         &declaration,
@@ -217,7 +216,7 @@ fn cycles_and_multiple_minimal_upper_bounds_are_refused() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Worklist, super::factory::new),
+        operator_sample!(Worklist, super::factory::new),
         OperatorName::Worklist,
         &[0, 1, 2],
         crate::cases::projected(&[

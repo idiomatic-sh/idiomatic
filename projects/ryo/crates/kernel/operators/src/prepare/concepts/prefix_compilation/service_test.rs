@@ -23,6 +23,7 @@ use crate::prepare::concepts::{
     prefix_anchors, prefix_expand, prefix_fields, prefix_joins, prefix_patterns, prefix_predicates,
     prefix_probes, prefix_semijoins,
 };
+use crate::prepare::schema::KindDispatch;
 use crate::prepare::types::{BoundGraph, FaultRisk, PlanInput};
 use crate::prepare::types::{PreparedProgram, TreeForm, TreeInput};
 use instrumentation::Off;
@@ -73,14 +74,8 @@ fn csr_dispatch_indexes_each_matching_kind() {
         },
     ];
     let kind_words = [CellWord::from(10_u64), CellWord::from(20_u64)];
-    let mut offsets: Vec<PrefixDispatchOffset> = Vec::new();
-    let mut entries: Vec<PrefixMatcherId> = Vec::new();
-    prefix_anchors::service::build_kind_dispatch(
-        &matchers,
-        &kind_words,
-        &mut offsets,
-        &mut entries,
-    );
+    let KindDispatch { offsets, entries } =
+        KindDispatch::from((&matchers[..], &kind_words[..], KindDispatch::default()));
     assert_eq!(
         offsets,
         vec![
@@ -93,6 +88,13 @@ fn csr_dispatch_indexes_each_matching_kind() {
         entries,
         vec![PrefixMatcherId(0), PrefixMatcherId(1), PrefixMatcherId(1)]
     );
+    let reused = KindDispatch::from((
+        &matchers[..],
+        &kind_words[..0],
+        KindDispatch { offsets, entries },
+    ));
+    assert_eq!(reused.offsets, []);
+    assert_eq!(reused.entries, []);
 }
 
 #[test]

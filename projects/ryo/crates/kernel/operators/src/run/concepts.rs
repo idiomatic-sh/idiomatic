@@ -1,8 +1,6 @@
-/// Publication of completed node tables.
-pub mod evaluate;
-pub(crate) mod fact_reader;
+pub(crate) mod frame_access;
 pub(crate) mod frame_accounting;
-pub(in crate::run) mod frame_storage;
+pub(crate) mod frame_storage;
 pub mod group_keys;
 pub mod input_reader;
 pub(crate) mod input_store;
@@ -11,6 +9,9 @@ pub mod native_keyed;
 pub mod native_probe;
 pub mod native_rows;
 pub mod native_tables;
+/// Publication of completed node tables.
+pub mod node_publication;
+pub(crate) mod prefix_epoch;
 /// Run an active prefix scan.
 pub mod prefix_eval;
 /// Match tree nodes and choose pattern anchors.
@@ -23,9 +24,11 @@ pub mod prefix_pattern_eval;
 pub mod prefix_pattern_walk;
 /// Combine syntax alternatives.
 pub mod prefix_union;
+pub mod publication_session;
+pub mod recipe_session;
 pub mod row_groups;
 /// Finalize a scoped output once for publication or disposal.
 pub mod worker_output;
-pub(crate) mod worker_recipe;
+pub mod worker_recipe;
 pub(crate) mod writer_store;
 pub mod writers;

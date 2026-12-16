@@ -1,14 +1,21 @@
 //! Kernel invocation without access to the worker's internal frame.
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort;
+use crate::file_run::types::FileLoan;
+#[cfg(test)]
+use crate::frame_owner::interface::FrameOwnerServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::prefix::interface::PrefixSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
 #[cfg(test)]
 use crate::run::types::FileBuffers;
+use crate::run::types::NativeExtent;
+#[cfg(test)]
+use crate::run::types::TestFrame;
 #[cfg(test)]
 use crate::run_driver::interface::RunDriverServicePort;
+use crate::steps::types::RelationInput;
 use crate::worker_frame::interface::WorkerFrameServicePort;
+use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Evaluate a prepared graph with worker-local buffers.
@@ -30,8 +37,20 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// use ryo_operators::run_driver::interface::RunDriverServicePort;
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// fn replace<S: WorkerTablesServicePort>(store: S, driver: impl RunDriverServicePort<S>) {
-///     let mut worker = factory::new(driver, store, instrumentation::Off);
+///     let mut worker = factory::new(driver, ryo_operators::frame_owner::factory::new(store, instrumentation::Off));
 ///     let _ = AsMut::<FileBuffers<S>>::as_mut(&mut worker);
+/// }
+/// ```
+///
+/// A worker also keeps its internal buffer borrow private.
+///
+/// ```compile_fail,E0277
+/// use ryo_operators::run::{factory, types::FileBuffers};
+/// use ryo_operators::run_driver::interface::RunDriverServicePort;
+/// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+/// fn replace<S: WorkerTablesServicePort>(store: S, driver: impl RunDriverServicePort<S>) {
+///     let mut worker = factory::new(driver, ryo_operators::frame_owner::factory::new(store, instrumentation::Off));
+///     let _ = std::borrow::BorrowMut::<FileBuffers<S>>::borrow_mut(&mut worker);
 /// }
 /// ```
 ///
@@ -77,24 +96,73 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
     type Prefix: PrefixServicePort;
     /// Borrow the configured syntax worker.
     fn prefix(&self) -> &Self::Prefix;
-    /// A simultaneous loan of the worker, input source and file resources.
-    type File<'a, P, R>: FileRunServicePort<Table = S::Table>
-        + From<(&'a mut Self, &'a mut P, &'a mut R)>
-        + 'a
+    /// Observer for the outer request, independent of recursive demand instrumentation.
+    type Kit: Instruments;
+    /// The operation chosen by this worker for recursive producer demands.
+    type Demand<'a, P, R>: FileRunServicePort<Table = S::Table> + 'a
     where
         Self: 'a,
         S: 'a,
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
-    /// Borrow the selected scanner and this worker's matcher state together.
-    fn selection(&mut self) -> impl PrefixSelectionServicePort + '_;
+    /// Bind the frame and recorder before the file factory supplies its two open ports.
+    /// The constructor holds the exclusive worker borrow until the demand is dropped.
+    fn file<'a, P, R>(
+        &'a mut self,
+    ) -> impl FnOnce(&'a mut P, &'a mut R) -> FileLoan<'a, Self::Kit, Self::Demand<'a, P, R>> + 'a
+    where
+        S: 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+    /// Bind the current file’s extent resolver before selecting any matcher roots.
+    fn selection<'a, Resolve>(
+        &'a mut self,
+    ) -> impl FnOnce(
+        Resolve,
+    ) -> <Self::Prefix as PrefixServicePort>::Selection<
+        'a,
+        S::Table,
+        S::Prepared,
+        Resolve,
+    > + 'a
+    where
+        S: 'a,
+        Resolve: FnMut(RelationInput) -> NativeExtent + 'a,
+        Self::Prefix: 'a;
+    /// Inherit slot coloring and protections while isolating output rows.
+    /// Release temporary tables and restore the caller's slots, coloring and
+    /// protections on return or unwind, including nested restrictions.
+    /// Changes to request-wide seeds and prepared bindings persist. Invalidated
+    /// stop decisions cannot be reused when returning to the caller.
+    /// Hold the returned guard for the full duration of the restricted run.
+    /// Saved slots stay with their store. The loan controls when they are
+    /// restored and cannot expose a mutable reference to its worker. Forgetting
+    /// an inner loan leaves the worker restricted even after the outer loan ends.
+    ///
+    /// ```compile_fail,E0614
+    /// use ryo_operators::run::interface::RunServicePort;
+    /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+    /// fn replace<S: WorkerTablesServicePort, W: RunServicePort<S>>(worker: &mut W, other: &mut W) {
+    ///     let mut loan = worker.restricted_frame();
+    ///     std::mem::swap(&mut *loan, other);
+    /// }
+    /// ```
+    #[must_use = "hold the loan until the restricted run finishes"]
+    fn restricted_frame<'a>(
+        &'a mut self,
+    ) -> impl RunServicePort<S, Prefix = Self::Prefix, Kit = Self::Kit> + 'a
+    where
+        S: 'a;
     /// Inspect the active frame from unit tests within this crate.
     #[cfg(test)]
     fn frame(&self) -> &FileBuffers<S>;
-    /// Seed the worker's private frame for a unit test.
+    /// Exercise the worker's selected frame policy in unit tests.
+    #[cfg(test)]
+    fn frame_owner(&mut self) -> &mut impl FrameOwnerServicePort<Store = S>;
+    /// Inspect the worker's private frame for a unit test.
     #[cfg(test)]
     fn frame_mut(&mut self) -> &mut FileBuffers<S>;
     /// Check that the selected driver and worker storage are paired.
     #[cfg(test)]
-    fn split_frame(&mut self) -> (&impl RunDriverServicePort<S>, &mut FileBuffers<S>);
+    fn split_frame(&mut self) -> TestFrame<'_, impl RunDriverServicePort<S>, S>;
 }

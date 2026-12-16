@@ -1,14 +1,15 @@
 //! Operations that publish materialized syntax matches.
 use super::types::{MatchSource, PendingMatcher, WriteSpec};
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::MatcherFileState;
 use crate::prefix::types::PrefixResolution;
 use crate::prepare::concepts::prefix::types::PrefixOutCol;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
-use crate::run::types::WorkerStorage;
-use crate::run::types::{NativeExtent, NodeTable, SourceSpelling};
+use crate::run::types::FileBuffers;
+use crate::run::types::{NativeExtent, NodeTable};
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_table::table::types::{CellWord, Position, RowCount};
@@ -21,8 +22,10 @@ pub trait PrefixMaterializeServicePort {
     /// Use the same observer for each output table.
     fn observer(&self) -> &Self::Kit;
 
-    /// Select a writer bound to this file's dictionary and table store.
-    type Writer<'a, S, R>: PrefixWriterServicePort<S> + From<(&'a Self, &'a mut S, &'a mut R)> + 'a
+    /// Select a writer bound to this file's dictionary and worker frame.
+    type Writer<'a, S, R>: PrefixWriterServicePort<S>
+        + From<(&'a Self, FrameLoan<&'a mut FileBuffers<S>>, &'a mut R)>
+        + 'a
     where
         Self: 'a,
         S: Tables + 'a,
@@ -39,7 +42,6 @@ pub trait PrefixWriterServicePort<S: Tables> {
         matcher: PendingMatcher<'_>,
         extent: NativeExtent,
         state: MatcherFileState,
-        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &HitColumns<'_>,
     ) -> Result<PrefixResolution<MatcherFileState>, OperatorFault>;
     /// Deduplicate `raw_table` into `spec.node`'s output writer and release `raw_table`.
@@ -48,7 +50,6 @@ pub trait PrefixWriterServicePort<S: Tables> {
     /// Returns the shape, writer or projection fault that prevented deduplication.
     fn deduplicate_table(
         &mut self,
-        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         spec: &WriteSpec<'_>,
         raw_table: S::Table,
         room: RowCount,
@@ -59,7 +60,6 @@ pub trait PrefixWriterServicePort<S: Tables> {
     /// Returns the first projection, span, writer or deduplication fault.
     fn write_hit_tuples(
         &mut self,
-        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &HitColumns<'_>,
         spec: &WriteSpec<'_>,
         positions: &[Position],
@@ -72,7 +72,6 @@ pub trait PrefixWriterServicePort<S: Tables> {
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
-        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         source: MatchSource<'_>,
     ) -> Result<PrefixResolution<NodeTable<S::Table>>, OperatorFault>;
     /// Check base text even if the output omits the token.
@@ -95,6 +94,5 @@ pub trait PrefixWriterServicePort<S: Tables> {
         col: PrefixOutCol,
         tuple: &[Position],
         columns: &HitColumns<'a>,
-        spelling: &'a mut SourceSpelling,
     ) -> Result<CellWord, OperatorFault>;
 }

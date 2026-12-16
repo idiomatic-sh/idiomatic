@@ -27,17 +27,6 @@ pub struct OrderedKey<K> {
     /// The point within the group.
     pub point: OrderedRow,
 }
-/// The original ordered comparison for one column; its value exists only during comparison.
-#[derive(Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum Part<'a> {
-    /// Borrowed UTF-8 or arbitrary symbol bytes.
-    Text(Spelling<'a>),
-    /// A signed numeric cell.
-    Number(SignedWord),
-    /// All other table cell kinds compare by their stored word.
-    Word(CellWord),
-}
-
 /// The two signed numeric components with the sign bits biased into unsigned order.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct NumericKey(pub u128);
@@ -61,10 +50,6 @@ pub struct Input<'a> {
     /// Signed order word within each equality group.
     pub order: &'a ColumnName,
 }
-
-/// Bytes are compared lexicographically, including reserved and non-UTF8 spellings.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Spelling<'a>(pub &'a [u8]);
 
 /// The signed interpretation of one numerical cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

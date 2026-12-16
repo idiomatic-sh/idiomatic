@@ -2,13 +2,17 @@
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, ExtendedFields};
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, LowOrdinal, RowNumbers};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    DeclaredFieldIndex, ExtendedFields,
+};
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    InputShapes, LowOrdinal, RowNumbers,
+};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::{OperatorFault, RenderContext, UnsupportedRenderFault};
 use crate::operator_catalog::types::RenderSyntaxArguments;
 use crate::render_rows::interface::RenderRowsServicePort as _;
@@ -61,12 +65,11 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let access = column_access::new(input);
-                let output_columns = access.all_columns()?;
-                let nodes = input.column(ColumnNumber::try_from(DeclaredFieldIndex(
+                let output_columns = input.all_columns()?;
+                let nodes = input.column(ColumnNumber::from(DeclaredFieldIndex::try_from((
                     shape,
                     &arguments.node,
-                ))?);
+                ))?));
                 if usize::from(input.rows()) == 0 {
                     return Ok(());
                 }
@@ -77,7 +80,8 @@ where
                         node: LowOrdinal::from(nodes.at(row_number)).0.into(),
                         context: &context,
                     });
-                resources.renderer().render(requests, |result| {
+                for outcome in resources.renderer().render(requests) {
+                    let result = outcome?;
                     let Some(at) = results.next() else {
                         return Err(OperatorFault::WrongBinding);
                     };
@@ -86,12 +90,12 @@ where
                         RenderOutcome::Rendered(id) => {
                             RowWriteServicePort::project_row(
                                 writer,
-                                access.with_field(
+                                ProjectedRow::from((
                                     &output_columns,
                                     at,
                                     CellKind::Symbol,
                                     u64::from(u32::from(id)).into(),
-                                ),
+                                )),
                             );
                         }
                         RenderOutcome::Unsupported(reason) => {
@@ -103,8 +107,7 @@ where
                             )));
                         }
                     }
-                    Ok(())
-                })?;
+                }
                 if results.next().is_some() {
                     return Err(OperatorFault::MissingInput);
                 }

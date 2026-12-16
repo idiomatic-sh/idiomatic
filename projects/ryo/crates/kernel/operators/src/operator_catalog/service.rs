@@ -1,14 +1,14 @@
 //! Resolve operator names and calculate output schemas with the selected bindings.
 use super::collections::operators;
-use super::collections::operators::interface::OperatorSelection;
+use super::concepts::operator_bindings::interface::OperatorBindingsServicePort;
+use super::concepts::operator_selection::interface::OperatorSelectionServicePort;
 use super::schema::OperatorList;
-use super::types::OperatorItems;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::interface::OperatorCatalogServicePort;
 use crate::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorName, OperatorWord};
 use instrumentation::Instruments;
-use operators::interface::{OperatorBindings, OperatorsItem as _};
+use operators::interface::OperatorsItem as _;
 use ryo_table::table::schema::Shape;
 
 /// Query-language operator metadata and row-free schema calculation.
@@ -19,13 +19,13 @@ pub(super) struct OperatorCatalogService<I, Ops> {
     /// Operations for this catalog.
     operators: Ops,
 }
-impl<I, Ops> OperatorSelection for OperatorCatalogService<I, Ops> {
+impl<I, Ops> OperatorSelectionServicePort for OperatorCatalogService<I, Ops> {
     type Items = Ops;
     fn selected_operators(&self) -> &Self::Items {
         &self.operators
     }
 }
-impl<I: Instruments, Ops: OperatorBindings<OperatorCall>> OperatorCatalogService<I, Ops> {
+impl<I: Instruments, Ops: OperatorBindingsServicePort> OperatorCatalogService<I, Ops> {
     /// Install the operator collection and observer for schema calculations.
     pub(super) fn new(operators: Ops, instruments: I) -> Self {
         Self {
@@ -76,30 +76,18 @@ const QUERY_OPERATORS: OperatorList = &[
 macro_rules! dispatch {
     ($( $variant:ident($arguments:ident) => $module:ident, $word:literal; )+) => {
         fn spelling(name:OperatorName)->OperatorWord<'static>{match name{OperatorName::Join=>super::constants::JOIN_SPELLING,$(OperatorName::$variant=>$word,)+}.into()}
-        pub(crate) fn identity(call: &OperatorCall) -> OperatorName {
-            match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).name(),)+ }
+        impl From<&OperatorCall> for OperatorName {
+            fn from(call: &OperatorCall) -> Self {
+                match call { $(OperatorCall::$variant(_) => Self::$variant,)+ }
+            }
         }
-        impl OperatorBindings<OperatorCall> for OperatorItems {
-            fn sources(&self, call: &OperatorCall) -> StepInputs {
-                match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).inputs(),)+ }
-            }
-            fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape,OperatorFault> {
-                match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).shape(inputs),)+ }
-            }
-            fn bind_item(&self, call: &OperatorCall, inputs: &[&Shape])
-                -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault> {
-                match call {
-                    $(OperatorCall::$variant(arguments) => {
-                        let item = operators::$module::factory::new(arguments);
-                        item.prepare(inputs)
-                    },)+
-                }
-            }
+        fn identity(call: &OperatorCall) -> OperatorName {
+            match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).name(),)+ }
         }
     }
 }
 crate::operator_catalog::schema::collection!(dispatch);
-impl<I: Instruments, Ops: OperatorBindings<OperatorCall>> OperatorCatalogServicePort
+impl<I: Instruments, Ops: OperatorBindingsServicePort> OperatorCatalogServicePort
     for OperatorCatalogService<I, Ops>
 {
     fn operators(&self) -> &'static [OperatorName] {

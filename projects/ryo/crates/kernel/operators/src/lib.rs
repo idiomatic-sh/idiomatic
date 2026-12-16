@@ -9,8 +9,9 @@ use kernels::service_test as test_kernels;
 
 #[cfg(test)]
 use run::service_test::{
-    test_admission, test_dispatch, test_feeds, test_observed, test_operations, test_probes,
-    test_streams, test_tables as tables, test_tables, test_worker as builder, test_worker,
+    file_loans, test_admission, test_dispatch, test_feeds, test_observed, test_operations,
+    test_probes, test_streams, test_tables as tables, test_tables, test_worker as builder,
+    test_worker,
 };
 
 /// Select a scoped worker for a single kernel invocation.
@@ -19,17 +20,25 @@ pub mod active_kernel;
 pub mod compare;
 /// Sensitivity of operator results to incomplete inputs.
 pub mod completeness;
+/// Provider-selected access to a declared relation.
+pub mod fact_reader;
+/// Bind the fact reader used by direct and gated producer demands.
+pub mod fact_selection;
 pub mod factory;
 /// File bytes, path handles and dictionary access for a worker.
 pub mod file_resources;
 /// Per-file worker operations over the selected ports.
 pub mod file_run;
+/// Bind the worker frame and its recorder.
+pub mod frame_owner;
 /// Bind and execute operator kernels.
 pub mod kernel_prepare;
 /// Execute prepared steps against the worker store.
 pub mod kernels;
 /// Bind scalar cell matching to one worker file.
 pub mod match_binding;
+/// Recorder ownership for measured operations.
+pub mod observation;
 /// Shared operands of authored calls.
 pub mod operands;
 /// Query vocabulary and per-operation output schemas.
@@ -46,12 +55,18 @@ pub mod render_rows;
 pub mod run;
 /// Select recursive producer execution.
 pub mod run_driver;
+/// Share the configured scalar vocabulary with stops, kernels and comparisons.
+pub mod scalar_bindings;
 /// Test bound predicates using the current file dictionary.
 pub mod scalar_match;
+/// Select scalar implementations for comparisons, kernel execution and stop decisions.
+pub mod scalar_selection;
 /// Persist and restore prepared graphs and their compiled syntax prefixes.
 pub mod snapshot;
 /// Ordinals and relation inputs in an authored or prepared plan.
 pub mod steps;
+/// Borrow a selected stop policy for the active file.
+pub mod stop_file;
 /// File-local reasons for an early empty result.
 pub mod stops;
 /// Bind plan codecs or syntax execution to their worker inputs.

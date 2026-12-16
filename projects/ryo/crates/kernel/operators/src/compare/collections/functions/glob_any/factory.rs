@@ -2,7 +2,7 @@
 use super::super::interface::FunctionsItem;
 use super::item::GlobAnyItem;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 
 /// Bind a scalar observer and the caller's glob compiler.
 ///
@@ -13,13 +13,15 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 ///     FunctionInput, FunctionResult, FunctionsItem, PredicateInput,
 /// }};
 /// use ryo_operators::compare::interface::CompareServicePort;
-/// use ryo_operators::compare::types::{FunctionItems, PredicateOutcome};
+/// use ryo_operators::compare::types::PredicateOutcome;
+/// use ryo_operators::scalar_selection;
 ///
 /// let patterns = glob_pattern::factory::new(Off);
 /// let compiler = glob_matching::factory::new(Off, patterns);
-/// let evaluation = compare::concepts::evaluation_binding::factory::new(FunctionItems, compiler.clone(), Off);
+/// let scalar = compare::concepts::scalar_evaluation::factory::new(Off, scalar_selection::factory::new(Off));
+/// let evaluation = compare::concepts::evaluation_binding::factory::new(scalar, compiler.clone(), Off);
 /// let worker = compare::factory::new(evaluation, Off);
-/// let member = glob_any::factory::new(&worker, compiler);
+/// let member = glob_any::factory::new(&worker, &compiler);
 /// let choices = ["part*".to_owned().into(), "entry[1-3]".to_owned().into()];
 /// let input = FunctionInput::Bind(PredicateInput::Alternatives(&choices));
 /// let FunctionResult::Bound(test) = member.apply(input).unwrap() else {
@@ -31,7 +33,7 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 /// ```
 pub fn new(
     owner: impl ObservationServicePort,
-    compiler: impl GlobMatchingServicePort,
+    compiler: &impl GlobMatchingServicePort,
 ) -> impl FunctionsItem {
     GlobAnyItem { owner, compiler }
 }

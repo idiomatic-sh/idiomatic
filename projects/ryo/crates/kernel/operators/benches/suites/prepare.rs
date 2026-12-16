@@ -8,6 +8,8 @@ use instrumentation::{Instruments, Off};
 use ops::snapshot::types::StopDepsSnapshot::{None, One};
 use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::kernels::types::SelectionPolicies;
+use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::prepare::types::PreparedOverview;
@@ -15,14 +17,13 @@ use ryo_operators::prepare::types::RuleDemands;
 use ryo_operators::prepare::types::{LogicalCapacity, LogicalProgram, SubjectScope};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
     prepare::interface::PrepareServicePort, prepare::types::Demand, prepare::types::LogicalNode,
     prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::PreparedProgram,
-    prepare::types::StepScope, run::types::NodeTable, snapshot::interface::SnapshotServicePort,
-    snapshot::types::PartitionSubgraphSnapshot, snapshot::types::PreparedSnapshot,
-    steps::types::PlanNodeId,
+    prepare::types::StepScope, run::types::NodeTable, scalar_selection,
+    snapshot::interface::SnapshotServicePort, snapshot::types::PartitionSubgraphSnapshot,
+    snapshot::types::PreparedSnapshot, steps::types::PlanNodeId,
 };
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::Relation;
@@ -62,18 +63,24 @@ pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
 /// Construct the kernel service with its comparison service.
 pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
-    let compare =
-        ryo_operators::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
-    let select = ops::kernels::concepts::select::factory::new(Off);
+    let compare = ryo_operators::compare::factory::new(
+        crate::builder::evaluation(scalar_selection::factory::new(Off), &Off),
+        Off,
+    );
+    let planner = ops::operator_catalog::concepts::select_execution::factory::new(Off);
+    let select = ops::kernels::concepts::selection_access::factory::new(Off);
     let uniqueness = ops::kernels::concepts::select_uniqueness::factory::new(Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
-                &ops::operator_catalog::factory::new(OperatorItems, Off),
+            ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
+                &ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
                 hint::black_box(compare.clone()),
                 ryo_operators::compare::concepts::binding::factory::new(Off, dictionaries.clone()),
                 Off,
-                select.clone(),
+                SelectionPolicies {
+                    planner: planner.clone(),
+                    access: select.clone(),
+                },
                 uniqueness.clone(),
                 crate::builder::execution(Off, dictionaries.clone()),
             )
@@ -299,11 +306,15 @@ where
 }
 
 /// Demand all physical columns in the original two union operands.
-pub(crate) struct DemandReplay;
-impl<P: PrepareServicePort + 'static, G: LogicalProgramServicePort + 'static>
-    ReplayCase<RecordingKit, (P, G, Dictionary)> for DemandReplay
+pub(crate) struct DemandReplay<const POLICY: bool = false>;
+impl<const POLICY: bool, P: PrepareServicePort + 'static, G: LogicalProgramServicePort + 'static>
+    ReplayCase<RecordingKit, (P, G, Dictionary)> for DemandReplay<POLICY>
 {
-    const OPERATION: OperationId = OperationId::new("prepare.collect-demands");
+    const OPERATION: OperationId = OperationId::new(if POLICY {
+        "policy.prepare"
+    } else {
+        "prepare.collect-demands"
+    });
     type Prepared = <PrepareReplay as ReplayCase<RecordingKit, (P, G, Dictionary)>>::Prepared;
     type Expected = Oracle;
     type Output<'a>
@@ -476,7 +487,13 @@ pub(crate) trait BindingTarget {
     /// Independently selectable operation.
     const OPERATION: OperationId;
     /// Entry recorded by the owning planner.
-    const POINT: &'static str;
+    type Observer: Instruments;
+    /// The planner can run outside the policy trace.
+    type Planner: Instruments;
+    /// Select which planner calls belong in this trace.
+    fn planner(observer: &Self::Observer) -> Self::Planner;
+    /// Construct the recorder before restoring the program.
+    fn observer(kit: RecordingKit) -> Self::Observer;
     /// Reconstruct the logical call and its historical table answer.
     fn invocation(capture: &Capture) -> Result<Invocation, ReplayError>;
 }
@@ -491,7 +508,14 @@ macro_rules! target {
         pub(crate) struct $case;
         impl BindingTarget for $case {
             const OPERATION: OperationId = OperationId::new($op);
-            const POINT: &'static str = $point;
+            type Observer = ComponentKit;
+            type Planner = ComponentKit;
+            fn planner(observer: &ComponentKit) -> ComponentKit {
+                observer.clone()
+            }
+            fn observer(kit: RecordingKit) -> ComponentKit {
+                kit.at_point($point)
+            }
             fn invocation(capture: &Capture) -> Result<crate::fixtures::Invocation, ReplayError> {
                 $restore(capture, Self::OPERATION)
             }
@@ -501,7 +525,7 @@ macro_rules! target {
 target!(
     Graph,
     "prepare.graph",
-    "ryo_operators::prepare::concepts::binding::service::build_graph",
+    "ryo_operators::prepare::concepts::graph_binding::service::build_graph",
     projection
 );
 target!(
@@ -513,7 +537,7 @@ target!(
 target!(
     Selection,
     "kernel.plan-select",
-    "ryo_operators::kernels::concepts::select::service::build_selection",
+    "ryo_operators::kernels::concepts::selection_access::service::build_selection",
     super::kernels::band_invocation
 );
 target!(
@@ -539,7 +563,7 @@ target!(
 /// Measure one preparation service and execute the resulting graph to check the recipe.
 pub(crate) struct BindingReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
+    Bind: FnOnce(T::Observer, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
     G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
@@ -553,7 +577,7 @@ impl<
         OperatorCall,
         Vec<Shape>,
         Vec<TestTable>,
-        ComponentKit,
+        T::Planner,
         Words,
         Option<(Tree, Services<K, D, G>)>,
     );
@@ -565,7 +589,7 @@ impl<
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, (file, bind)) = kit;
         let data = T::invocation(capture)?;
-        let observer = kit.at_point(T::POINT);
+        let observer = T::observer(kit);
         let services = bind(observer.clone(), &file, dictionaries.clone());
         let file_tree = (file, services);
         Ok(Preparation {
@@ -573,7 +597,7 @@ impl<
                 data.call,
                 data.shapes,
                 data.tables,
-                observer,
+                T::planner(&observer),
                 dictionaries,
                 Some(file_tree),
             ),
@@ -604,6 +628,22 @@ impl<
     }
 }
 
+/// Check the decisions made when the captured interval join binds and runs.
+pub(crate) struct BandPolicies;
+impl BindingTarget for BandPolicies {
+    const OPERATION: OperationId = OperationId::new("policy.band");
+    type Observer = RecordingKit;
+    type Planner = Off;
+    fn planner(_: &RecordingKit) -> Off {
+        Off
+    }
+    fn observer(kit: RecordingKit) -> RecordingKit {
+        kit
+    }
+    fn invocation(capture: &Capture) -> Result<Invocation, ReplayError> {
+        super::kernels::band_invocation(capture, Self::OPERATION)
+    }
+}
 /// Select one planner operation over the same captured filter, join and antijoin.
 pub(crate) trait SelectionPlanTarget {
     /// The operation selected by the runner.

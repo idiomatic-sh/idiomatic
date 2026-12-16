@@ -1,6 +1,6 @@
 //! Retain the first row for each distinct projected key.
 use super::schema::{DistinctRows, GroupIndex, Groups, Occurrence};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort;
 use ryo_table::table::schema::ColumnNumber;
@@ -12,9 +12,12 @@ use ryo_table::{
 /// Stable duplicate removal over worker-local buffers.
 pub trait RowGroupsServicePort: ObservationServicePort {
     /// Retain the same source columns for all rows of a group or membership index.
-    fn bind_columns<'a, C>(&'a self, columns: &'a [C]) -> impl GroupKeysServicePort + 'a
+    type Keys<'a, C>: GroupKeysServicePort + From<(&'a Self, &'a [C])> + 'a
     where
-        C: ColumnRead;
+        Self: 'a,
+        C: ColumnRead + 'a;
+    /// Begin a fresh projection. Release the entire table if it exceeds the retention limit.
+    fn reset_distinct(&self, keys: &mut DistinctRows);
     /// Borrow the accumulator for a previously resolved group.
     ///
     /// # Errors

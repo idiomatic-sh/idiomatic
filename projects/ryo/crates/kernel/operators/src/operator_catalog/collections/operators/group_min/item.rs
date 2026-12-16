@@ -1,20 +1,19 @@
 //! Catalog and execution behavior for the group-min operator.
 use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelServicePort;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::{FileDomain, SortDirection, StepInputs};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{
+use crate::operator_catalog::concepts::paired_columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices,
 };
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupOrderArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::Groups;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -65,7 +64,10 @@ where
     ) -> Result<(), OperatorFault> {
         let grouping = self.worker().row_groups();
         let UnaryIo { source, writer, .. } = self.active_io();
-        let key_ords = Vec::try_from(DeclaredFieldIndices(shape, &arguments.keys))?;
+        let key_ords = Vec::from(DeclaredFieldIndices::try_from((
+            shape,
+            arguments.keys.as_slice(),
+        ))?);
         let shape_cols = shape.as_ref();
         let non_file: Vec<ColumnNumber> =
             if file_domain == FileDomain::SingleFileClean && key_ords.len() >= 2 {
@@ -86,7 +88,7 @@ where
         } else {
             non_file.as_slice()
         };
-        let keys = column_access::new(source).cursors(hash_ords);
+        let keys = source.cursors(hash_ords);
         let columns = (0..usize::from(source.width()))
             .map(|n| {
                 u32::try_from(n)
@@ -94,11 +96,11 @@ where
                     .map_err(|_overflow| OperatorFault::ShapeMismatch)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let order = source.column(ColumnNumber::try_from(DeclaredFieldIndex(
+        let order = source.column(ColumnNumber::from(DeclaredFieldIndex::try_from((
             shape,
             &arguments.order,
-        ))?);
-        let projected = grouping.bind_columns(&keys);
+        ))?));
+        let projected = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &keys));
         let mut groups = Groups::<Option<i64>>::default();
         let mut selected = Vec::new();
         for number in RowNumbers::try_from(source.rows())? {
@@ -118,10 +120,7 @@ where
                 selected.push(number);
             }
         }
-        writer.gather(
-            column_access::new(source).gathered(&selected, &columns),
-            selected.len().into(),
-        );
+        writer.gather(source.gathered(&selected, &columns), selected.len().into());
         Ok(())
     }
 }

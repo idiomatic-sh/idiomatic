@@ -1,12 +1,12 @@
-//! Install worklist field resolution on the caller's paired readers.
+//! Select field binding before opening a worklist.
 use super::interface::WorklistColumnsServicePort;
 use super::service::WorklistColumnsService;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
+use instrumentation::Instruments;
 
-/// Bind the paired reader session without touching root or edge fields.
-pub(crate) fn new<'scan, C>(columns: C) -> impl WorklistColumnsServicePort<'scan, Pair = C> + 'scan
+/// Keep the supplied observer as the policy for each borrowed session.
+pub fn new<I>(kit: I) -> impl WorklistColumnsServicePort<Policy = I>
 where
-    C: ColumnsServicePort<'scan, 0> + 'scan,
+    I: Instruments,
 {
-    WorklistColumnsService::new(columns.recorder(), columns)
+    WorklistColumnsService::new(kit)
 }

@@ -13,8 +13,8 @@ pub struct UnionSource<R> {
 }
 
 /// Reordering of source columns into the left input's schema.
-#[derive(Clone, Copy)]
-pub(crate) enum UnionColumns<'a> {
+#[derive(Clone, Copy, Debug)]
+pub enum UnionColumns<'a> {
     /// A restricted pair maps only the right input.
     Restricted(&'a [ColumnNumber]),
     /// One complete mapping per authored non-leading input, including any empty ones.
@@ -25,3 +25,14 @@ pub(crate) enum UnionColumns<'a> {
         columns: &'a [ColumnNumber],
     },
 }
+
+/// Merge aligned inputs in the selected worker's store.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnionWriter<Worker = (), Destination = (), Sources = ()>(
+    /// An active operation borrows the worker that selected it.
+    pub(super) Worker,
+    /// The current destination is borrowed only while writing.
+    pub(super) Destination,
+    /// Aligned input readers in declaration order.
+    pub(super) Sources,
+);

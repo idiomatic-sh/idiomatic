@@ -1,8 +1,8 @@
 //! Input refusal and rendering details returned by the worker.
 use crate::compare::types::{AnswerBank, Function};
 use crate::file_resources::types::OpenFileBytes;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::schema::GraphScratch;
-use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use crate::operator_catalog::errors::{OperatorFault, WithheldInput};
@@ -17,6 +17,47 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use ryo_tree::tree_read::types::FileColumns;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+/// File-local state saved with its store, even if a kernel moves the whole buffer.
+pub(crate) struct FrameSnapshot<T> {
+    /// Caller-owned bindings restored on exit.
+    pub(super) coloring: FrameColoring,
+    /// The caller's protected nodes, saved on the first change.
+    pub(super) protection: FrameProtection,
+    /// Suspended file-local results.
+    pub(crate) original: Vec<FrameSlotEntry<T>>,
+    /// Suspended list of live slots.
+    pub(super) original_dirty: Vec<FrameSlot>,
+    /// Debug history of released slots.
+    #[cfg(debug_assertions)]
+    pub(super) original_released: FxHashSet<PlanNodeId>,
+    /// Cached decisions belonging to the caller.
+    pub(super) known: Vec<KnownStop>,
+    /// Epoch of the caller's cached decisions.
+    pub(super) known_epoch: StopEpoch,
+    /// Initial epoch used to detect changes to shared request seeds.
+    pub(super) entry_epoch: StopEpoch,
+}
+
+/// A unit test can inspect the original driver while lending the matching frame.
+#[cfg(test)]
+#[derive(Debug)]
+pub struct TestFrame<'a, D, S: WorkerTablesServicePort> {
+    /// Configured driver on the borrowed worker.
+    pub(crate) driver: &'a D,
+    /// Scratch owned by the same worker.
+    pub(crate) buffers: &'a mut FileBuffers<S>,
+}
+
+/// State of the selected word slot. A vacant slot permits exactly one publication.
+#[must_use = "publish the map when the word slot is vacant"]
+#[derive(Debug)]
+pub enum WordBindingSlot<Write> {
+    /// The original map must be reused.
+    Bound,
+    /// Finish the first binding before using the frame again.
+    Vacant(Write),
+}
 
 /// Worker counters across operator evaluations.
 #[derive(Clone, Copy, Debug)]
@@ -97,7 +138,7 @@ pub struct AdmittedSubjects<'a>(pub &'a [CellWord]);
 
 /// Field words supplied for the current traversal.
 #[derive(Debug)]
-pub enum FieldWords<'a> {
+pub enum TraversalFieldWords<'a> {
     /// Words common to all files.
     Fixed(&'a [CellWord]),
     /// Field words allocated in the current file dictionary.
@@ -208,22 +249,25 @@ pub(crate) struct FrameSlotEntry<T> {
 
 /// One worker's tables, request memo and retained per-node shape preparation.
 ///
-/// To migrate from the former `run::service` table helpers, import
+/// Build a worker with [the frame factory](crate::frame_owner::factory::new)
+/// using the selected store and instruments. Import
 /// `worker_write::interface::WorkerWriteServicePort` and call `worker.writes()`
 /// for preparation, writing, packing, population and release. Finish a fill with
 /// `FillWriterServicePort::filled`. Prepare a reduced shape to write a prefix.
 /// Pass the write loan to callers doing packing instead of treating the worker
 /// itself as a `PackTablesServicePort`.
 ///
-/// Use `worker.as_ref()` for shared operations such as `raw`, `bound`, `read` and
+/// Use `buffers.as_ref()` for shared operations such as `raw`, `bound`, `read` and
 /// `same_rows`. These may warm indexes or retain table handles. The selected
-/// store must preserve existing bindings across shared calls. Only
-/// `WorkerFrameServicePort::bind_words` installs a worker's word map.
+/// store must preserve existing bindings across shared calls. Publish a worker's word
+/// map through the vacant handle returned by `WorkerFrameServicePort::word_slot`.
 pub struct FileBuffers<S: WorkerTablesServicePort> {
     /// The selected store, opened once on this worker thread.
     pub(crate) store: S,
     /// Retained data and scratch belonging to this store.
     pub(crate) scratch: WorkerStorage<S::Table, S::Prepared>,
+    /// Saved callers travel with the store. Capacity is reused across restrictions.
+    pub(crate) suspended: Vec<FrameSnapshot<S::Table>>,
 }
 
 /// Whether this worker has counted this node before, including earlier files.
@@ -275,7 +319,18 @@ pub(crate) struct KnownStop {
 
 /// Deduplicated index into `WorkerStorage::prepared_shapes` for one canonical `Shape`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct PreparedShapeId(pub usize);
+pub struct PreparedShapeId(pub(crate) usize);
+
+/// Protection is inherited by restricted frames. Save it only on the first
+/// change in each scope so ordinary restricted reads copy no node sets.
+pub(crate) enum FrameProtection {
+    /// The current frame has no caller.
+    Root,
+    /// The current frame still uses the caller's set.
+    Inherited,
+    /// Restore the caller's set when the current frame closes.
+    Saved(FxHashSet<PlanNodeId>),
+}
 
 /// Retained execution state. Table and schema values belong to the worker's store.
 pub struct WorkerStorage<T, P> {
@@ -304,6 +359,8 @@ pub struct WorkerStorage<T, P> {
     pub(crate) constants: BTreeMap<PlanNodeId, NodeTable<TableHandle<T>>>,
     /// Nodes whose consumers require a full materialized result (sparse set).
     pub(crate) protected: FxHashSet<PlanNodeId>,
+    /// Protection to restore along with the original physical slots.
+    pub(crate) frame_protection: FrameProtection,
     /// Observable node and kernel execution totals.
     pub(crate) counts: RunCounts,
     /// Nodes counted as produced by this worker, across files.
@@ -352,13 +409,21 @@ pub(crate) enum OperatorsPoint {
     Shape,
     /// One external request, including its recursive producers.
     WorkerRun,
+    /// Suspend the caller's file-local tables for a restricted evaluation.
+    WorkerRestrict,
+    /// Installing an external request table in the worker frame.
+    WorkerFrame,
+    /// Publishing a dictionary into a previously unbound slot.
+    WorkerWords,
     /// Around a node asked of `run`.
     Run,
     /// Publish a finished table into its frame or request scope.
     Install,
     /// Borrow the active file and bind its stop policy.
     StopBinding,
-    /// Around one `DecisionServicePort::stopped` decision.
+    /// Pair a decision policy with the worker prefix matcher.
+    StopPolicy,
+    /// Around one `StopFileServicePort::stopped` decision.
     Stop,
     /// Around `PlanInputsServicePort::fill`.
     Fill,

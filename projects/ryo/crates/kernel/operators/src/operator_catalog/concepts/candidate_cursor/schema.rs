@@ -2,13 +2,16 @@
 use super::types::{KeyRows, Partner};
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::band::schema::PairPhase;
+use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::schema::{PairDirection, ProbeMode};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::RowNumber;
 use ryo_table::table::types::{CellWord, DirectSlice, KeyReach};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+
 /// Maximum contiguous partner row count scanned linearly in `Partner::Linear`.
 const SMALL_PAIR_PARTNER_LIMIT: usize = 4;
 
@@ -16,19 +19,16 @@ const SMALL_PAIR_PARTNER_LIMIT: usize = 4;
 const SMALL_PAIR_PRODUCT_LIMIT: usize = 64;
 
 /// Logical request prior to checking the source list.
-pub(crate) struct Request<'a, 'q, S> {
-    /// Caller-selected table readers.
-    pub(crate) inputs: &'a [S],
+#[derive(Debug, Clone, Copy)]
+pub struct CandidatePlan<'q> {
     /// Predicate from the query.
-    pub(crate) candidates: &'q Candidates,
-    /// Early termination policy.
-    pub(crate) mode: ProbeMode,
-    /// Requested driving side.
-    pub(crate) direction: PairDirection,
+    pub candidates: &'q Candidates,
+    /// Semijoin source, if one side may stop after the first hit.
+    pub probe: &'q ProbeMark,
     /// Lookup scope in source order.
-    pub(crate) reaches: [KeyReach; 2],
+    pub reaches: [KeyReach; 2],
     /// Which translations may be scanned linearly.
-    pub(crate) phase: PairPhase,
+    pub phase: PairPhase,
 }
 
 /// Single column whose keys may be merged from multiple posting lists.
@@ -46,7 +46,9 @@ pub(super) struct MembershipCandidates<'a, 'q, S> {
 }
 
 /// Physical source selection with the validated number of readers for each predicate.
-pub(super) enum Path<'a, 'q, S: TableRead> {
+pub(super) enum CandidateScanPath<'a, 'q, S: TableRead> {
+    /// A Cartesian source has no rows, so no tuple is possible.
+    Empty,
     /// An equality on exactly one reader.
     Literal {
         /// Reader for this predicate.
@@ -77,30 +79,43 @@ pub(super) enum Path<'a, 'q, S: TableRead> {
     All(&'a [S], PairDirection),
 }
 
+/// One advance of the cursor, borrowing the tuple until its next advance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CandidateStep<'scan> {
+    /// Source row ordinals in authored order.
+    Tuple(&'scan [RowNumber]),
+    /// This scan has no further candidates.
+    Exhausted,
+}
+
 /// Only an arity-checked source choice can reach cursor construction.
-pub(crate) struct BoundScan<'a, 'q, S: TableRead> {
+pub(super) struct BoundScan<'a, 'q, S: TableRead> {
     /// Bound readers for this predicate.
-    pub(super) path: Path<'a, 'q, S>,
+    pub(super) path: CandidateScanPath<'a, 'q, S>,
     /// Whether to advance the driver after a hit.
     pub(super) mode: ProbeMode,
 }
-impl<'a, 'q, S: TableRead> TryFrom<Request<'a, 'q, S>> for BoundScan<'a, 'q, S> {
+impl<'a, 'q, S: TableRead> TryFrom<(&'a [S], CandidatePlan<'q>)> for BoundScan<'a, 'q, S> {
     type Error = OperatorFault;
-    fn try_from(request: Request<'a, 'q, S>) -> Result<Self, Self::Error> {
-        let Request {
-            inputs,
-            candidates,
-            mode,
-            direction,
-            reaches,
-            phase,
-        } = request;
-        let path = match candidates {
+    fn try_from((inputs, request): (&'a [S], CandidatePlan<'q>)) -> Result<Self, Self::Error> {
+        let reaches = request.reaches;
+        let phase = request.phase;
+        // Drive a semijoin from the side whose rows are kept.
+        let (mode, direction) = match (inputs.len(), request.probe) {
+            (2, ProbeMark::Probed(index)) if usize::from(*index) == 0 => {
+                (ProbeMode::StopOnFirst, PairDirection::Reversed)
+            }
+            (2, ProbeMark::Probed(index)) if usize::from(*index) == 1 => {
+                (ProbeMode::StopOnFirst, PairDirection::Forward)
+            }
+            _ => (ProbeMode::Exhaustive, PairDirection::Forward),
+        };
+        let path = match request.candidates {
             Candidates::Literal { column, key } => {
                 let [source] = inputs else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
-                Path::Literal {
+                CandidateScanPath::Literal {
                     source,
                     column: *column,
                     key: *key,
@@ -112,7 +127,7 @@ impl<'a, 'q, S: TableRead> TryFrom<Request<'a, 'q, S>> for BoundScan<'a, 'q, S> 
                 let [source] = inputs else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
-                Path::Membership(MembershipCandidates {
+                CandidateScanPath::Membership(MembershipCandidates {
                     source,
                     column: *column,
                     keys,
@@ -172,15 +187,33 @@ impl<'a, 'q, S: TableRead> TryFrom<Request<'a, 'q, S>> for BoundScan<'a, 'q, S> 
                     }
                 };
 
-                Path::Pair {
+                CandidateScanPath::Pair {
                     source,
                     key,
                     partner,
                     driving,
                 }
             }
-            Candidates::All => Path::All(inputs, direction),
+            Candidates::All => CandidateScanPath::try_from((inputs, direction))?,
         };
         Ok(Self { path, mode })
+    }
+}
+
+/// Bind an unrestricted product. No sources yield one empty tuple. An empty
+/// source yields none, even if another input is wider than the row ordinal.
+impl<'a, S: TableRead> TryFrom<(&'a [S], PairDirection)> for CandidateScanPath<'a, '_, S> {
+    type Error = OperatorFault;
+    fn try_from((inputs, direction): (&'a [S], PairDirection)) -> Result<Self, Self::Error> {
+        let mut largest = 0;
+        for source in inputs {
+            let Some(last) = usize::from(source.rows()).checked_sub(1) else {
+                return Ok(Self::Empty);
+            };
+            largest = largest.max(last);
+        }
+        // The odometer only needs to represent the last row, never one past it.
+        let _checked = u32::try_from(largest).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
+        Ok(Self::All(inputs, direction))
     }
 }

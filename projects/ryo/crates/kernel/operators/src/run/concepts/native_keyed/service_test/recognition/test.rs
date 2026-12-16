@@ -3,34 +3,33 @@
 use super::super::TREE_PROBE;
 use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::types::Evaluation;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort as _;
+use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use crate::run::concepts::native_keyed::service::Probe;
 use crate::run::concepts::native_keyed::service::ProbeQuery;
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort;
 use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
-use crate::run::interface::RunServicePort;
+use crate::run::concepts::native_tables::schema::{
+    BucketMaterialize, BucketScan, NativeProjection,
+};
+use crate::run::interface::RunServicePort as _;
 use crate::run::types::FileBuffers;
-use crate::test_tables::Store;
+use crate::run::types::TestFrame;
 use crate::test_tables::TestTable;
-use crate::test_worker::Work;
 use crate::{
     cases, compare::types::Comparator, compare::types::Function,
-    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
-    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
-    run::types::NativeExtent, run::types::NodeTable, test_worker,
+    operator_catalog::errors::OperatorFault, prepare::types::TreeForm, run::types::NativeExtent,
+    run::types::NodeTable,
 };
 use instrumentation::Off;
-use instrumentation::recording::Recorder;
-use ryo_relations::catalog::types::Relation;
-use ryo_symbols::intern::interface::InternServicePort;
-use ryo_table::table::types::CellKind;
+use ryo_table::table::types::{CellKind, CellWord, Position};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
-use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use std::cell::OnceCell;
 use std::sync::{
     Arc,
@@ -188,148 +187,75 @@ fn original_unsupported_compound_edge_key() {
     );
 }
 
-fn bucket_worker()
--> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
-    let shape = super::super::shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
-    let source = PlanInput::Tree(TreeInput {
-        catalog: Relation::SyntaxTree,
-        form: TreeForm::Elements,
-        columns: &[],
-        slot: 0.into(),
-        relation: 0.into(),
-    });
-    test_worker::restore_graph(
-        crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
-        &[(&OperatorCall::Base(0.into()), &[source])],
-        std::slice::from_ref(&shape),
-        Vec::new(),
-        Off,
-    )
-    .unwrap()
-}
-
-#[test]
-fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_failures() {
-    let kit = Recorder::default();
-    let native_keyed = crate::run::concepts::native_keyed::factory::new(
-        kit.clone(),
-        crate::run::concepts::native_tables::factory::new(kit.clone()),
-    );
-    let mut work = bucket_worker();
-    {
-        let tree = work.input.tree.writer(1.into());
-        tree.enter_node(0.into(), 0.into(), 0.into());
-        tree.leave_node(1.into());
-        let _root = tree.finished();
-    }
-    let kind = |word: u64| {
-        Scalar::Compare(
-            Comparator::Equal,
-            Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
-            Box::new(Scalar::Value(CellKind::Symbol, word.into())),
-        )
-    };
-    let (driver, buffers) = work.worker.split_frame();
-    let mut run = Evaluation {
-        driver,
-        program: &work.plan,
-        node: work.node,
-        buffers,
-        inputs: &mut work.input,
-        resources: &mut work.context,
-        excluded: None,
-        frame_slots: &[const { OnceCell::new() }; 2],
-        primary_reader: None,
-        rows_in: 0_u64.into(),
-        output: NodeTable::Absent,
-    };
-    let slot = OnceCell::new();
-    run.node = u32::MAX.into();
-    assert_eq!(
-        native_keyed
-            .bind(&mut run)
-            .select_bucket(0.into(), (&kind(1)).into(), &slot)
-            .err(),
-        Some(OperatorFault::NotRun)
-    );
-    run.node = work.node;
-    run.inputs.extent = NativeExtent::Filled;
-    assert!(matches!(
-        native_keyed
-            .bind(&mut run)
-            .select_bucket(0.into(), (&kind(1)).into(), &slot),
-        Ok(BucketedScan::Declined)
-    ));
-    run.inputs.extent = NativeExtent::Whole;
-    run.inputs.grammar_kinds = TestTable::vocabulary([]);
-    assert_eq!(
-        native_keyed
-            .bind(&mut run)
-            .select_bucket(0.into(), (&kind(1)).into(), &slot)
-            .err(),
-        Some(OperatorFault::Unbound)
-    );
-    run.inputs.grammar_kinds = TestTable::vocabulary([1.into()]);
-    assert!(matches!(
-        native_keyed
-            .bind(&mut run)
-            .select_bucket(0.into(), (&kind(2)).into(), &slot),
-        Ok(BucketedScan::Empty)
-    ));
-    assert!(slot.get().is_none());
-    assert!(matches!(
-        native_keyed
-            .bind(&mut run)
-            .select_bucket(0.into(), (&kind(1)).into(), &slot),
-        Ok(BucketedScan::Matched(_))
-    ));
-    assert_eq!(
-        native_keyed
-            .bind(&mut run)
-            .select_bucket(0.into(), (&kind(1)).into(), &slot)
-            .err(),
-        Some(OperatorFault::WrongBinding)
-    );
-    assert_eq!(u64::from(run.rows_in), 1);
-    let mut damaged = bucket_worker().plan;
-    damaged.0.nodes[0].source_shapes.clear();
-    run.program = &damaged;
-    assert_eq!(
-        native_keyed
-            .bind(&mut run)
-            .select_bucket(0.into(), (&kind(1)).into(), &slot)
-            .err(),
-        Some(OperatorFault::ShapeMismatch)
-    );
-    let snapshot = kit.snapshot().expect("each bucket attempt closes");
-    let measured = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::native_keyed::service::select_bucket"];
-    assert_eq!(measured.calls, 7);
-    for name in ["Declined", "Matched", "Empty"] {
-        assert_eq!(measured.outcomes[name], 1);
-    }
-    assert_eq!(measured.outcomes["Failed"], 4);
-}
-
 #[derive(Clone)]
 struct CountedTables<T> {
     calls: Arc<AtomicUsize>,
     inner: T,
 }
 impl<T: NativeTablesServicePort> NativeTablesServicePort for CountedTables<T> {
-    fn bind<'a, S, P, R>(
-        &'a self,
-        buffers: &'a mut FileBuffers<S>,
-        inputs: &'a P,
-        resources: &'a mut R,
-    ) -> impl NativeRowsServicePort<Table = S::Table> + 'a
+    type Kit = T::Kit;
+    fn observer(&self) -> &Self::Kit {
+        self.inner.observer()
+    }
+    type Rows<'a, S, P, R>
+        = CountedRows<T::Rows<'a, S, P, R>>
     where
-        S: Tables,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
-        self.inner.bind(buffers, inputs, resources)
+        Self: 'a,
+        S: Tables + 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+struct CountedRows<T>(T);
+impl<
+    'a,
+    T: NativeTablesServicePort,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+>
+    From<(
+        &'a CountedTables<T>,
+        FrameLoan<&'a mut FileBuffers<S>>,
+        &'a P,
+        &'a mut R,
+    )> for CountedRows<T::Rows<'a, S, P, R>>
+{
+    fn from(
+        (worker, buffers, inputs, resources): (
+            &'a CountedTables<T>,
+            FrameLoan<&'a mut FileBuffers<S>>,
+            &'a P,
+            &'a mut R,
+        ),
+    ) -> Self {
+        let _previous = worker.calls.fetch_add(1, Ordering::Relaxed);
+        Self(T::Rows::from((&worker.inner, buffers, inputs, resources)))
+    }
+}
+impl<T: NativeRowsServicePort> NativeRowsServicePort for CountedRows<T> {
+    type Table = T::Table;
+    fn materialize(
+        self,
+        projection: NativeProjection<'_>,
+        extent: NativeExtent,
+        file: CellWord,
+    ) -> Result<Self::Table, OperatorFault> {
+        self.0.materialize(projection, extent, file)
+    }
+    fn materialize_bucket(
+        self,
+        scan: BucketScan<'_>,
+    ) -> Result<BucketMaterialize<Self::Table>, OperatorFault> {
+        self.0.materialize_bucket(scan)
+    }
+    fn project(
+        self,
+        projection: NativeProjection<'_>,
+        extent: NativeExtent,
+        file: CellWord,
+        positions: &[Position],
+    ) -> Result<Self::Table, OperatorFault> {
+        self.0.project(projection, extent, file, positions)
     }
 }
 
@@ -340,17 +266,26 @@ fn bucket_and_partner_share_the_selected_materializer() {
         Off,
         CountedTables {
             calls: Arc::clone(&calls),
-            inner: crate::run::concepts::native_tables::factory::new(Off),
+            inner: crate::run::concepts::native_tables::factory::new(
+                Off,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
         },
     );
-    let mut work = bucket_worker();
+    check_both_paths(&native, &calls);
+}
+fn check_both_paths<N>(native: &N, calls: &AtomicUsize)
+where
+    N: NativeKeyedServicePort,
+{
+    let mut work = super::super::bucket_worker();
     let tree = work.input.tree.writer(1.into());
     tree.enter_node(0.into(), 0.into(), 0.into());
     tree.leave_node(1.into());
     let _root = tree.finished();
     work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
     work.input.extent = NativeExtent::Whole;
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let mut run = Evaluation {
         driver,
         program: &work.plan,
@@ -370,24 +305,29 @@ fn bucket_and_partner_share_the_selected_materializer() {
         Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
         Box::new(Scalar::Value(CellKind::Symbol, 7.into())),
     );
-    assert!(matches!(
-        native
-            .bind(&mut run)
-            .select_bucket(0.into(), (&condition).into(), &bucket),
-        Ok(BucketedScan::Matched(_))
-    ));
+    let expected_shape = super::super::shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
+    let expected = TestTable::from_rows(&expected_shape, &[&[0, 7]]);
+    let BucketedScan::Matched(found) = N::Probe::from((native, &mut run))
+        .select_bucket(0.into(), (&condition).into(), &bucket)
+        .unwrap()
+    else {
+        panic!("the only element has kind 7");
+    };
+    assert_eq!(found.column, 1.into());
+    assert_eq!(found.reader, expected.reader());
     assert_eq!(bucket.get().unwrap().rows_as_words(), [[0, 7]]);
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 
     let partner = OnceCell::new();
     let keys = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[0], &[0]]);
     let join = equal(0, 0, CellKind::Node);
-    assert!(matches!(
-        native
-            .bind(&mut run)
-            .partner((&join).into(), 0.into(), &keys.reader(), &partner),
-        Ok(NativePartner::Matched(_))
-    ));
+    let NativePartner::Matched(reader) = N::Probe::from((native, &mut run))
+        .partner((&join).into(), 0.into(), &keys.reader(), &partner)
+        .unwrap()
+    else {
+        panic!("both driving keys name the only element");
+    };
+    assert_eq!(reader, expected.reader());
     assert_eq!(partner.get().unwrap().rows_as_words(), [[0, 7]]);
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     assert_eq!(u64::from(run.rows_in), 2);

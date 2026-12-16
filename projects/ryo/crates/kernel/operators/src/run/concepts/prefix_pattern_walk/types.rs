@@ -1,6 +1,8 @@
 //! Per-pattern inputs and outcomes for syntax traversal.
+use crate::operands::types::ExistsMark;
 use crate::prefix::types::PrefixEpoch;
 use crate::prepare::concepts::prefix::types::BytePredicate;
+use crate::prepare::concepts::prefix::types::{AxisPatternDir, NodeCheck};
 use crate::run::types::PrefixPassInput;
 use ryo_table::table::types::Position;
 use ryo_tree::tree_read::types::Presence;
@@ -40,4 +42,15 @@ pub struct PatternEvalCtx<'a> {
     pub has_embedded: Presence,
     /// Active file epoch for `spans_valid` / `spans_invalid` caching.
     pub file_epoch: PrefixEpoch,
+}
+
+/// Relation and domain shared by all steps of a syntax axis.
+#[derive(Clone, Copy)]
+pub(super) struct AxisTarget<'a> {
+    /// Authored direction.
+    pub(super) direction: AxisPatternDir,
+    /// Domain applied before accepting a relative.
+    pub(super) domain: &'a NodeCheck,
+    /// Stop after a single witness when marked.
+    pub(super) exists: ExistsMark,
 }

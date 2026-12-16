@@ -2,15 +2,14 @@
 use crate::compare::service_test::registration::test::ScalarCase;
 use crate::{
     compare::interface::CompareServicePort as _, compare::types::Function,
-    compare::types::FunctionItems, compare::types::PredicateOutcome,
+    compare::types::PredicateOutcome,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 
 #[test]
 fn matching_fixtures_contract_rows() {
-    let compare =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     for (label, left, right, expected) in [
         (
             "regex_directive",
@@ -41,8 +40,7 @@ fn matching_fixtures_contract_rows() {
 }
 #[test]
 fn matching_use_case_test_rows() {
-    let compare =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let bound = compare
         .bind(Function::Matches, b"^ok$".as_slice().into())
         .expect("valid regex");
@@ -55,8 +53,7 @@ fn matching_use_case_test_rows() {
 }
 #[test]
 fn regex_refuses() {
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let actual = matches!(
         service.bind(Function::Matches, "[".as_bytes().into()),
         Err(crate::operator_catalog::errors::OperatorFault::InvalidPattern(_))
@@ -70,8 +67,7 @@ fn regex_refuses() {
 }
 #[test]
 fn regex_refusal() {
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let actual = matches!(
         service.bind(Function::Matches, "[".as_bytes().into()),
         Err(crate::operator_catalog::errors::OperatorFault::InvalidPattern(_))
@@ -89,7 +85,7 @@ fn function_contract() {
     let kit = Recorder::default();
     crate::cases::check_function(
         &super::factory::new(kit.clone()),
-        &crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &kit), kit.clone()),
+        &crate::compare::factory::new(crate::builder::native_evaluation(&kit), kit.clone()),
         &kit,
         Function::Matches,
         &ScalarCase::Predicate {

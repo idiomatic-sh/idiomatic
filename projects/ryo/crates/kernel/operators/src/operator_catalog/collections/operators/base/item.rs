@@ -1,17 +1,23 @@
 //! Base rows belong to the declared relation; the worker opens their provider on first demand.
 use super::super::interface::OperatorsItem;
-use super::types::BaseTable;
+use super::types::BaseWriter;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::schema::InputShapes;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
+use crate::operator_catalog::concepts::output_binding::interface::{BaseOutput, OutputPolicies};
+use crate::operator_catalog::concepts::paired_columns::schema::InputShapes;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::{OperatorName, SelectedRecipe};
+use crate::operator_catalog::types::OperatorName;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::types::FileBuffers;
+use crate::run::types::{NodeTable, Publication, TableHandle};
 use crate::steps::types::RelationInput;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{Count, RowCount};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
 /// Operations on an authored base relation.
@@ -34,36 +40,57 @@ impl OperatorsItem for BaseItem<'_> {
     fn shape(&self, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         Ok(<&Shape>::try_from(InputShapes(inputs))?.clone())
     }
-    fn prepare(&self, _: &[&Shape]) -> Result<SelectedRecipe, OperatorFault> {
+    fn prepare(&self, inputs: &[&Shape]) -> Result<SelectedRecipe, OperatorFault> {
+        // Worker binding may already have resolved the relation's single schema.
+        if inputs.len() > 1 {
+            return Err(OperatorFault::ShapeMismatch);
+        }
         Ok(SelectedRecipe::Ready(
             (self.name(), BoundOperation::Read).into(),
         ))
     }
 }
 
-impl<Owner: ObservationServicePort> BaseKernelServicePort for Owner {
-    /// Publish a ready base table according to its ownership and row count.
-    fn finish_base<T>(
-        &self,
-        slot: OnceCell<T>,
+impl<I: Instruments, R, U> BaseOutput<OutputPolicies<I, BaseWriter, R, U>> for BaseWriter {
+    type Writer<'a, S>
+        = BaseWriter<&'a OutputPolicies<I, BaseWriter, R, U>, FrameLoan<&'a mut FileBuffers<S>>>
+    where
+        OutputPolicies<I, BaseWriter, R, U>: 'a,
+        S: Tables + 'a;
+}
+
+impl<I: Instruments, R, U, S: Tables> BaseKernelServicePort
+    for BaseWriter<&OutputPolicies<I, BaseWriter, R, U>, FrameLoan<&mut FileBuffers<S>>>
+{
+    type Table = S::Table;
+    fn finish_base(
+        self,
+        slot: OnceCell<S::Table>,
         rows: RowCount,
         mark: Count,
-        temporaries: Count,
-        publish: impl FnOnce(BaseTable<T>),
-    ) -> Result<(), OperatorFault> {
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                let Some(result) = slot.into_inner() else {
-                    return Err(OperatorFault::NotRun);
-                };
-                publish(if usize::from(temporaries) > usize::from(mark) {
-                    BaseTable::Promote(result)
+    ) -> Result<Publication<S::Table>, OperatorFault> {
+        let Self(policies, FrameLoan(buffers)) = self;
+        let instruments = &policies.observer;
+        instruments.measure(concat!(module_path!(), stringify!(::run)).into(), || {
+            let result = slot.into_inner().ok_or(OperatorFault::NotRun)?;
+            Ok(Publication(
+                if buffers.scratch.temporaries.len() > usize::from(mark) {
+                    drop(buffers.scratch.temporaries.pop());
+                    buffers.store.publish_output(Some(result))
                 } else if usize::from(rows) == 0 {
-                    BaseTable::Empty
+                    NodeTable::Empty
                 } else {
-                    BaseTable::Lend(result)
-                });
-                Ok(())
-            })
+                    NodeTable::Materialized(TableHandle::Lent(result))
+                },
+            ))
+        })
+    }
+}
+
+impl<'a, Worker, S: Tables> From<(&'a Worker, FrameLoan<&'a mut FileBuffers<S>>)>
+    for BaseWriter<&'a Worker, FrameLoan<&'a mut FileBuffers<S>>>
+{
+    fn from((worker, buffers): (&'a Worker, FrameLoan<&'a mut FileBuffers<S>>)) -> Self {
+        Self(worker, buffers)
     }
 }

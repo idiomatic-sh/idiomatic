@@ -1,6 +1,7 @@
-//! Open and reuse cursors on the reader chosen for the current operation.
-pub(crate) mod factory;
+//! Borrow columns from the selected table without constructing another reader.
 pub(crate) mod interface;
-mod service;
 #[cfg(test)]
-mod service_test;
+mod interface_test;
+pub(crate) mod schema;
+#[cfg(test)]
+mod schema_test;

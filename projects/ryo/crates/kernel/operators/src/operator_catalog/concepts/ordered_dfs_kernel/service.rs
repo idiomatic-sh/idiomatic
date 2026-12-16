@@ -1,16 +1,19 @@
 //! Catalog and execution behavior for the ordered-dfs operator.
 use super::interface::OrderedDfsKernelServicePort;
+use super::interface::OrderedDfsKernelSessionServicePort;
 use super::schema::{EdgeOrder, EdgeVisit};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::partitions::schema::{PartitionPrefix, PartitionRow};
+use crate::kernels::concepts::traversal_binding::types::OrderedLoan;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::{
-    EdgeRange, EdgeRun, VertexHash, Walk,
+    EdgeRange, EdgeRun, VertexHash,
 };
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
-use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
-use crate::operator_catalog::concepts::columns::schema::RowNumbers;
+use crate::operator_catalog::concepts::paired_columns::interface::{
+    PairIo, PairedColumnsServicePort,
+};
+use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
+use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
@@ -29,41 +32,6 @@ use std::hash::Hasher as _;
 fn vertex_hash(mut prefix: PartitionPrefix, source: CellWord) -> VertexHash {
     prefix.0.write_u64(u64::from(source));
     VertexHash(prefix.0.finish())
-}
-
-impl<C: ColumnRead> EdgeVisit<'_, C> {
-    /// Resolve an output ordinal without copying the root tuple.
-    fn cell(&self, column: ColumnNumber) -> CellWord {
-        let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        if let Some(cursor) = self.roots.get(index) {
-            return cursor.at(self.row);
-        }
-        match index - self.roots.len() {
-            0 => self.source,
-            1 => self.destination,
-            2 => self.edge,
-            _ => self.sequence,
-        }
-    }
-
-    /// The visit determines the width, even if the kind list is incomplete or has extra fields.
-    pub(super) fn projection(
-        &self,
-        kinds: &[CellKind],
-    ) -> ProjectedRow<
-        impl ExactSizeIterator<Item = CellKind>,
-        impl ExactSizeIterator<Item = CellWord>,
-    > {
-        let columns = (0..self.roots.len() + 4)
-            .map(|i| ColumnNumber::from(u32::try_from(i).unwrap_or(u32::MAX)));
-        ProjectedRow {
-            kinds: columns.clone().map(|column| {
-                let ordinal = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-                kinds.get(ordinal).copied().unwrap_or(CellKind::Number)
-            }),
-            values: columns.map(|column| self.cell(column)),
-        }
-    }
 }
 
 impl<C: ColumnRead, R: ColumnRead> EdgeOrder<'_, C, R> {
@@ -176,14 +144,15 @@ fn bind_partitions(
     root_columns.clear();
     edge_columns.clear();
     for name in &arguments.keys {
-        root_columns.push(ColumnNumber::try_from(DeclaredFieldIndex(
+        root_columns.push(ColumnNumber::from(DeclaredFieldIndex::try_from((
             root_shape, name,
-        ))?);
-        edge_columns.push(ColumnNumber::try_from(DeclaredFieldIndex(
+        ))?));
+        edge_columns.push(ColumnNumber::from(DeclaredFieldIndex::try_from((
             edge_shape, name,
-        ))?);
+        ))?));
     }
-    let root_number = ColumnNumber::try_from(DeclaredFieldIndex(root_shape, &arguments.root))?;
+    let root_number =
+        ColumnNumber::from(DeclaredFieldIndex::try_from((root_shape, &arguments.root))?);
     root_columns.push(root_number);
     Ok(())
 }
@@ -193,9 +162,15 @@ fn edge_fields(
     edge_shape: &Shape,
 ) -> Result<[ColumnNumber; 3], OperatorFault> {
     Ok([
-        ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.source))?,
-        ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.destination))?,
-        ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.edge))?,
+        ColumnNumber::from(DeclaredFieldIndex::try_from((
+            edge_shape,
+            &arguments.source,
+        ))?),
+        ColumnNumber::from(DeclaredFieldIndex::try_from((
+            edge_shape,
+            &arguments.destination,
+        ))?),
+        ColumnNumber::from(DeclaredFieldIndex::try_from((edge_shape, &arguments.edge))?),
     ])
 }
 /// Skip exhausted ranges and resume the parent frame in place.
@@ -215,29 +190,56 @@ fn next_edge(
     }
     Ok(None)
 }
-/// Traverse one physical reader pair using this worker's retained edge index.
-pub(super) struct OrderedDfsKernelService<'a, I, S> {
-    /// Recorder retained across the whole operation.
-    kit: &'a I,
-    /// Bound column operations and output writer.
-    session: S,
-    /// Worker storage reused between root sets.
-    walk: &'a mut Walk,
-}
-impl<'a, I: Instruments, S> OrderedDfsKernelService<'a, I, S> {
-    /// Keep the paired readers and reusable worker storage together.
-    pub(super) const fn new(kit: &'a I, session: S, walk: &'a mut Walk) -> Self {
-        Self { kit, session, walk }
+/// Retained traversal policy or a session borrowing that policy.
+#[derive(Clone)]
+pub(super) struct OrderedDfsKernelService<State>(State);
+
+impl<I: Instruments> OrderedDfsKernelService<I> {
+    /// Store the selected recorder for all traversals by this worker.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self(instruments)
     }
 }
-impl<'a, I: Instruments, S> OrderedDfsKernelServicePort<'a> for OrderedDfsKernelService<'a, I, S>
+
+impl<I: Instruments> OrderedDfsKernelServicePort for OrderedDfsKernelService<I> {
+    type Kit = I;
+    fn observer(&self) -> &I {
+        &self.0
+    }
+    type Session<'a, C>
+        = OrderedDfsKernelService<OrderedScan<'a, I, C>>
+    where
+        Self: 'a,
+        C: PairedColumnsServicePort<'a, 0, Writer: TableWrite> + 'a;
+}
+
+/// Exclusive access to one ordered traversal.
+pub(super) struct OrderedScan<'a, I, C> {
+    /// The recorder selected for traversal, independently of paired reads.
+    kit: &'a I,
+    /// Reader pair, writer and frontier with matching lifetimes.
+    loan: OrderedLoan<'a, C>,
+}
+
+impl<'a, I: Instruments, C, P: OrderedDfsKernelServicePort<Kit = I>>
+    From<(&'a P, OrderedLoan<'a, C>)> for OrderedDfsKernelService<OrderedScan<'a, I, C>>
+{
+    fn from((worker, loan): (&'a P, OrderedLoan<'a, C>)) -> Self {
+        Self(OrderedScan {
+            kit: worker.observer(),
+            loan,
+        })
+    }
+}
+
+impl<'a, I: Instruments, C> OrderedDfsKernelSessionServicePort<'a>
+    for OrderedDfsKernelService<OrderedScan<'a, I, C>>
 where
-    S: ColumnsServicePort<'a, 0, Kit = I>,
-    S::Writer: TableWrite,
+    C: PairedColumnsServicePort<'a, 0, Writer: TableWrite>,
 {
     type Kit = I;
     fn recorder(&self) -> &'a I {
-        self.kit
+        self.0.kit
     }
     /// Visit roots and edges in the requested depth-first order.
     fn write_ordered_dfs(
@@ -246,7 +248,7 @@ where
         root_shape: &Shape,
         edge_shape: &Shape,
     ) -> Result<(), OperatorFault> {
-        self.kit.measure(
+        self.0.kit.measure(
             concat!(module_path!(), stringify!(::write_ordered_dfs)).into(),
             || {
                 let PairIo {
@@ -254,8 +256,8 @@ where
                     right: edges,
                     related: [],
                     writer: out,
-                } = self.session.active_pair();
-                let walk = &mut *self.walk;
+                } = self.0.loan.columns.active_pair();
+                let walk = &mut *self.0.loan.walk;
                 bind_partitions(
                     &mut walk.root_columns,
                     &mut walk.edge_columns,
@@ -264,21 +266,22 @@ where
                     edge_shape,
                 )?;
                 let mut root_opened = OpenedColumns::default();
-                let bound_roots =
-                    column_access::new(roots).bind_columns(&mut root_opened, &walk.root_columns);
+                let bound_roots = roots.bind_columns(&mut root_opened, &walk.root_columns);
                 let Some((root, root_partitions)) = bound_roots.as_ref().split_last() else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
                 let edge_outputs = edge_fields(arguments, edge_shape)?;
                 let mut edge_opened = OpenedColumns::default();
-                let [source, destination, edge] = edge_outputs
-                    .map(|number| column_access::new(edges).open_column(&mut edge_opened, number));
-                let order = column_access::new(edges).open_column(
+                let [source, destination, edge] =
+                    edge_outputs.map(|number| edges.open_column(&mut edge_opened, number));
+                let order = edges.open_column(
                     &mut edge_opened,
-                    ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.order))?,
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((
+                        edge_shape,
+                        &arguments.order,
+                    ))?),
                 );
-                let bound_edges =
-                    column_access::new(edges).bind_columns(&mut edge_opened, &walk.edge_columns);
+                let bound_edges = edges.bind_columns(&mut edge_opened, &walk.edge_columns);
                 let partitions = bound_edges.as_ref();
                 walk.output_kinds.clear();
                 walk.output_kinds.extend(
@@ -299,7 +302,11 @@ where
                 walk.roots_seen.groups.clear();
                 for row in RowNumbers::try_from(roots.rows())? {
                     let origin = root.at(row);
-                    if PartitionRow(&mut walk.roots_seen, bound_roots.as_ref(), row).first() != row
+                    if RowNumber::from(PartitionRow(
+                        &mut walk.roots_seen,
+                        bound_roots.as_ref(),
+                        row,
+                    )) != row
                     {
                         continue;
                     }
@@ -325,7 +332,7 @@ where
                             edge: edge.at(current),
                             sequence: CellWord::from(sequence),
                         };
-                        out.project_row(visit.projection(kinds));
+                        out.project_row(ProjectedRow::from((&visit, kinds.as_slice())));
                         sequence += 1;
                         if walk.visited.insert(next) {
                             walk.stack.push(neighbors(next));

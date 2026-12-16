@@ -267,7 +267,8 @@ pub struct AntijoinRegPair {
 }
 
 /// Specification for counting direct children of a bound register (`GroupCount` fusion).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// The default admits every direct child without an ordinal restriction.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ChildCountSpec {
     /// Predicate that each counted direct child must satisfy.
     pub(crate) child_check: NodeCheck,

@@ -1,23 +1,22 @@
 //! Catalog and execution behavior for the order operator.
-use super::types::{Key, SortBytes, SortText};
+use super::types::{Key, ResolvedBytes, SortBytes, SortText};
 use crate::compare::types::NaturalKey;
-use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
+use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::{OrderKind, SortDirection, StepInputs};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{
+use crate::operator_catalog::concepts::paired_columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices, ExtendedFields,
 };
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::{Group, Groups};
 use instrumentation::Instruments as _;
 use ryo_symbols::lookup::types::TextBytes;
@@ -25,7 +24,7 @@ use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, CellWord, RowNumber, ShapeColumn};
+use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use std::cell::{Cell, OnceCell};
@@ -51,6 +50,63 @@ fn shape(arguments: &OrderArguments, shapes: &[&Shape]) -> Result<Shape, Operato
             },
         ],
     )))
+}
+
+/// Materialize a non-null sort operand after resolving its file-local bytes.
+fn text_key(how: OrderKind, word: CellWord, bytes: ResolvedBytes) -> Key {
+    match how {
+        OrderKind::Text => Key::Text(SortBytes(bytes.0.into())),
+        OrderKind::Natural | OrderKind::NaturalFolded => {
+            let original = SortText(String::from_utf8_lossy(&bytes.0).into());
+            if how == OrderKind::NaturalFolded {
+                Key::Folded {
+                    lower: SortText(original.0.to_lowercase().into()),
+                    original,
+                }
+            } else {
+                Key::Natural(original)
+            }
+        }
+        OrderKind::Number => Key::Number(u64::from(word).cast_signed().into()),
+    }
+}
+
+/// Apply the declared direction to the first differing operand.
+fn directed(order: Ordering, direction: SortDirection) -> Ordering {
+    if direction == SortDirection::Descending {
+        order.reverse()
+    } else {
+        order
+    }
+}
+
+/// Allocate the lazy operand slots without overflowing on wide orders.
+fn comparison_cache(rows: RowCount, columns: Count) -> Result<Vec<OnceCell<Key>>, OperatorFault> {
+    let slots = usize::from(rows)
+        .checked_mul(usize::from(columns))
+        .ok_or(OperatorFault::ShapeMismatch)?;
+    Ok(std::iter::repeat_with(OnceCell::new).take(slots).collect())
+}
+
+/// Encode a row's relative position against its predecessor.
+fn step_code(order: Ordering) -> CellWord {
+    match order {
+        Ordering::Less => 0_u64.into(),
+        Ordering::Equal => 1_u64.into(),
+        Ordering::Greater => 2_u64.into(),
+    }
+}
+
+/// Assign the final sorted positions while retaining input order for publication.
+fn record_ranks(partition: &[Entry<'_>]) -> Result<(), OperatorFault> {
+    for (rank, entry) in partition.iter().enumerate() {
+        entry.ranking.rank.set(
+            u64::try_from(rank)
+                .map_err(|_overflow| OperatorFault::ShapeMismatch)?
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 /// Compare the same character and decimal runs as a bound natural comparison.
@@ -88,47 +144,6 @@ fn compare(left: &Key, right: &Key) -> Ordering {
         (Key::Number(_) | Key::Text(_) | Key::Natural(_) | Key::Folded { .. }, _) => {
             Ordering::Equal
         }
-    }
-}
-
-/// Resolve a non-identical word with the formatting rules of its declared sort mode.
-fn prepared(
-    resources: &mut impl FileResourcesServicePort,
-    kind: CellKind,
-    how: OrderKind,
-    word: CellWord,
-) -> Key {
-    let number = u64::from(word);
-    if number == u64::MAX {
-        return Key::Null;
-    }
-    if how == OrderKind::Number {
-        return Key::Number(number.cast_signed().into());
-    }
-    let bytes = match kind {
-        CellKind::Symbol => {
-            let [first, second, third, fourth, ..] = number.to_le_bytes();
-            let id = u32::from_le_bytes([first, second, third, fourth]);
-            <&[u8]>::from(TextBytes::from(&resources.symbols()[id.into()])).to_vec()
-        }
-        CellKind::File => <&[u8]>::from(resources.path(word)).to_vec(),
-        CellKind::Number => number.cast_signed().to_string().into_bytes(),
-        CellKind::Node | CellKind::Flag | CellKind::Span => number.to_string().into_bytes(),
-    };
-    match how {
-        OrderKind::Text => Key::Text(SortBytes(bytes.into())),
-        OrderKind::Natural | OrderKind::NaturalFolded => {
-            let original = SortText(String::from_utf8_lossy(&bytes).into());
-            if how == OrderKind::NaturalFolded {
-                Key::Folded {
-                    lower: SortText(original.0.to_lowercase().into()),
-                    original,
-                }
-            } else {
-                Key::Natural(original)
-            }
-        }
-        OrderKind::Number => Key::Number(number.cast_signed().into()),
     }
 }
 
@@ -173,16 +188,37 @@ where
         let io = self.active_io();
         let resources = io.resources;
         let source = io.source;
+        // Resolve only non-identical words against this file's symbols and paths.
+        let mut prepared = |kind: CellKind, how: OrderKind, word: CellWord| -> Key {
+            let number = u64::from(word);
+            if number == u64::MAX {
+                return Key::Null;
+            }
+            if how == OrderKind::Number {
+                return Key::Number(number.cast_signed().into());
+            }
+            let bytes = match kind {
+                CellKind::Symbol => {
+                    let [first, second, third, fourth, ..] = number.to_le_bytes();
+                    let id = u32::from_le_bytes([first, second, third, fourth]);
+                    <&[u8]>::from(TextBytes::from(&resources.symbols()[id.into()])).to_vec()
+                }
+                CellKind::File => <&[u8]>::from(resources.path(word)).to_vec(),
+                CellKind::Number => number.cast_signed().to_string().into_bytes(),
+                CellKind::Node | CellKind::Flag | CellKind::Span => number.to_string().into_bytes(),
+            };
+            text_key(how, word, ResolvedBytes(bytes))
+        };
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let projection = DeclaredFieldIndices(shape, &arguments.keys);
-                let keys = column_access::new(source).cursors(&Vec::try_from(projection)?);
-                let position_field = DeclaredFieldIndex(shape, &arguments.position);
-                let position = source.column(ColumnNumber::try_from(position_field)?);
+                let projection = DeclaredFieldIndices::try_from((shape, arguments.keys.as_slice()))?;
+                let keys = source.cursors(&Vec::from(projection));
+                let position_field = DeclaredFieldIndex::try_from((shape, &arguments.position))?;
+                let position = source.column(ColumnNumber::from(position_field));
                 let mut comparisons = Vec::with_capacity(arguments.by.len());
                 for comparison in &arguments.by {
-                    let id = ColumnNumber::try_from(DeclaredFieldIndex(shape, &comparison.column))?;
+                    let id = ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &comparison.column))?);
                     comparisons.push((
                         source.column(id),
                         source.kind(id),
@@ -191,17 +227,10 @@ where
                     ));
                 }
                 let length = usize::from(source.rows());
-                let cache_size = length
-                    .checked_mul(comparisons.len())
-                    .ok_or(OperatorFault::ShapeMismatch)?;
-                let cached_keys = std::iter::repeat_with(OnceCell::new)
-                    .take(cache_size)
-                    .collect::<Vec<_>>();
+                let cached_keys = comparison_cache(source.rows(), comparisons.len().into())?;
                 let mut caches = cached_keys.chunks(comparisons.len().max(1));
-                let rankings = std::iter::repeat_with(Ranking::default)
-                    .take(length)
-                    .collect::<Vec<_>>();
-                let projected = grouping.bind_columns(&keys);
+                let rankings = Vec::from_iter(std::iter::repeat_with(Ranking::default).take(length));
+                let projected = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &keys));
                 let mut partitions = Groups::<Vec<Entry<'_>>>::default();
                 for (row, ranking) in RowNumbers::try_from(source.rows())?.zip(&rankings) {
                     let ordinal = projected.position(&mut partitions, row);
@@ -221,16 +250,12 @@ where
                             continue;
                         }
                         let left_key =
-                            left_cache.get_or_init(|| prepared(resources, *kind, *mode, first));
+                            left_cache.get_or_init(|| prepared(*kind, *mode, first));
                         let right_key =
-                            right_cache.get_or_init(|| prepared(resources, *kind, *mode, second));
+                            right_cache.get_or_init(|| prepared(*kind, *mode, second));
                         let order = compare(left_key, right_key);
                         if order != Ordering::Equal {
-                            return if *direction == SortDirection::Descending {
-                                order.reverse()
-                            } else {
-                                order
-                            };
+                            return directed(order, *direction);
                         }
                     }
                     Ordering::Equal
@@ -242,24 +267,14 @@ where
                 {
                     partition.sort_by_key(|entry| u64::from(position.at(entry.row)).cast_signed());
                     for [previous, current] in partition.array_windows() {
-                        let step = match compare_rows(current, previous) {
-                            Ordering::Less => 0_u64.into(),
-                            Ordering::Equal => 1_u64.into(),
-                            Ordering::Greater => 2_u64.into(),
-                        };
+                        let step = step_code(compare_rows(current, previous));
                         current.ranking.step.set(step);
                     }
                     partition.sort_by(&mut compare_rows);
-                    for (rank, entry) in partition.iter().enumerate() {
-                        entry.ranking.rank.set(
-                            u64::try_from(rank)
-                                .map_err(|_overflow| OperatorFault::ShapeMismatch)?
-                                .into(),
-                        );
-                    }
+                    record_ranks(&partition)?;
                 }
-                let access = column_access::new(source);
-                RowWriteServicePort::append(io.writer, access.batches(), source.rows());
+
+                RowWriteServicePort::append(io.writer, source.batches(), source.rows());
                 let ranks = rankings.iter().map(|row| row.rank.get()).collect();
                 io.writer.column(ranks);
                 let steps = rankings.into_iter().map(|row| row.step.get()).collect();

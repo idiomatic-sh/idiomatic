@@ -1,6 +1,9 @@
 //! Wire names observed at the stops boundary.
 use crate::run::types::{OperatorsOutcome, OperatorsPoint};
 
+/// Selection of the policies shared across files.
+pub(super) const POLICY: OperatorsPoint = OperatorsPoint::StopPolicy;
+
 /// Binding of a file to its configured policy.
 pub(super) const BIND: OperatorsPoint = OperatorsPoint::StopBinding;
 

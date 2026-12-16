@@ -4,14 +4,14 @@ use super::interface::RowGroupsServicePort as _;
 use super::schema::{DistinctRows, Occurrence};
 use crate::compare::service_test::comparators::fixtures::PureComparison;
 use crate::compare::types::Scalar;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
+use crate::run::concepts::row_groups::service_test as grouping;
 use crate::test_tables::TestTable;
 use crate::{
-    compare::types::Comparator, compare::types::FunctionItems,
-    operator_catalog::errors::OperatorFault, prepare::types::PlanInput, run::types::NodeTable,
-    test_dispatch, test_streams, test_worker,
+    compare::types::Comparator, operator_catalog::errors::OperatorFault, prepare::types::PlanInput,
+    run::types::NodeTable, test_dispatch, test_streams, test_worker,
 };
 use instrumentation::Off;
 use rustc_hash::FxHasher;
@@ -29,7 +29,7 @@ const EQUALITY: &str = "crates/ryo/crates/derived/src/domain/equality/service_te
 const KEYS: &str = "crates/ryo/crates/derived/src/domain/key/service_test.rs";
 #[test]
 fn posting_rows() {
-    let groups = super::factory::new(Off);
+    let groups = super::factory::new(Off, ProjectWriter::default());
     let shape = test_dispatch::numeric_shape(1);
     let table = TestTable::from_rows(&shape, &[&[5], &[6], &[5]]);
     let reader = table.reader();
@@ -44,7 +44,7 @@ fn posting_rows() {
         &found,
     );
     let cols = [reader.column(0.into())];
-    let hashes = [0, 1, 2].map(|at| groups.bind_columns(&cols).row_hash(at.into()).0);
+    let hashes = [0, 1, 2].map(|at| grouping::project_keys(&groups, &cols).row_hash(at.into()).0);
     assert_eq!(hashes[0], hashes[2]);
     crate::cases::check(
         EQUALITY,
@@ -58,19 +58,15 @@ fn posting_rows() {
     let mut scratch = DistinctRows::default();
     for row in 0_u32..4 {
         assert_eq!(
-            groups
-                .bind_columns(&distinct_cols)
-                .first(&mut scratch, row.into()),
+            grouping::project_keys(&groups, &distinct_cols).first(&mut scratch, row.into()),
             Occurrence::First
         );
     }
     let capacity = scratch.slots.capacity();
     assert!(capacity >= 4);
-    scratch.clear();
+    groups.reset_distinct(&mut scratch);
     assert_eq!(
-        groups
-            .bind_columns(&distinct_cols)
-            .first(&mut scratch, 0.into()),
+        grouping::project_keys(&groups, &distinct_cols).first(&mut scratch, 0.into()),
         Occurrence::First
     );
     crate::cases::check(
@@ -109,7 +105,7 @@ fn absent_column_is_refused() {
 
 #[test]
 fn word_keys() -> Result<(), OperatorFault> {
-    let groups = super::factory::new(Off);
+    let groups = super::factory::new(Off, ProjectWriter::default());
     let shape = test_dispatch::numeric_shape(1);
     let table = TestTable::from_rows(&shape, &[&[1]]);
     let mut worker = test_worker::restore(
@@ -135,7 +131,7 @@ fn word_keys() -> Result<(), OperatorFault> {
     let one = || Scalar::Value(CellKind::Number, 1.into());
     let equal = Scalar::Compare(Comparator::Equal, Box::new(one()), Box::new(one()));
     let raised = PureComparison(crate::compare::factory::new(
-        crate::builder::evaluation(FunctionItems, &Off),
+        crate::builder::native_evaluation(&Off),
         Off,
     ))
     .projected_pure(
@@ -160,17 +156,23 @@ fn word_keys() -> Result<(), OperatorFault> {
         KEYS,
         "mixing_one_into_zero_is_the_standard_fx_hash_of_one",
         &standard.finish(),
-        &groups.bind_columns(&[flag]).row_hash(0.into()).0,
+        &grouping::project_keys(&groups, &[flag])
+            .row_hash(0.into())
+            .0,
     );
-    let all = column_access::new(&view).all_columns()?;
+    let all = view.all_columns()?;
     crate::cases::check(
         KEYS,
         "a_whole_row_hashes_as_all_of_its_columns",
-        &groups.bind_columns(&all).row_hash(0.into()).0,
-        &groups.bind_columns(&[number, flag]).row_hash(0.into()).0,
+        &grouping::project_keys(&groups, all.as_ref())
+            .row_hash(0.into())
+            .0,
+        &grouping::project_keys(&groups, &[number, flag])
+            .row_hash(0.into())
+            .0,
     );
     // A zero-width key has no words. A present all-ones word remains distinct from zero.
-    let empty = &all[..0];
+    let empty = &all.as_ref()[..0];
 
     let lookup = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
     let zero = lookup.key_of(std::iter::empty());
@@ -182,7 +184,7 @@ fn word_keys() -> Result<(), OperatorFault> {
         KEYS,
         "an_absent_cell_hashes_as_the_zero_word",
         &0,
-        &groups.bind_columns(empty).row_hash(0.into()).0,
+        &grouping::project_keys(&groups, empty).row_hash(0.into()).0,
     );
     Ok(())
 }

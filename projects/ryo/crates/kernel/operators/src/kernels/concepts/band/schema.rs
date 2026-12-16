@@ -3,7 +3,7 @@ use crate::compare::types::{Comparator, Scalar};
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, KeyReach};
+use ryo_table::table::types::CellKind;
 
 /// Which input of a two-source select plays a given role (`Left` = 0, `Right` = 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,26 +80,13 @@ pub(crate) struct BandShape<'a> {
 
 /// Whether a two-source select executes within a single file or across multiple files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PairPhase {
+pub enum PairPhase {
     /// Per-file execution where every `CellKind::File` cell is guaranteed to equal the open file.
     SingleFileClean,
     /// Per-file execution where inputs may carry synthetic or project-scoped file values.
     SingleFile,
     /// Cross-file execution where rows may originate from different files.
     CrossFile,
-}
-
-/// Execution context passed into two-source band and pushdown join executors.
-#[derive(Clone, Copy)]
-pub(crate) struct PairContext<'a, C> {
-    /// Pre-opened column cursors for both input sources (`columns[0]`, `columns[1]`).
-    pub columns: &'a [Vec<C>],
-    /// Logical column already bucket-filtered by `select_bucket` for each source, if any.
-    pub bucketed: [Option<ColumnNumber>; 2],
-    /// Single-file vs cross-file execution phase.
-    pub phase: PairPhase,
-    /// Piece-routing reach for each side's primary join key column (`EveryPiece` when non-population).
-    pub reaches: [KeyReach; 2],
 }
 
 /// Decomposition of a two-source select predicate for single-source pushdown and equijoin execution.

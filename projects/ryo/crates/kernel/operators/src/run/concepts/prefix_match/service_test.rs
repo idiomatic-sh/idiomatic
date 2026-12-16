@@ -1,7 +1,7 @@
 //! Unit proofs for `run::concepts::prefix_match::service` span/text resolution and condition eval.
 #![cfg(test)]
 use super::interface::PrefixMatchServicePort;
-use super::types::{AnchorChoice, ChildCountOutcome, GuardEvalCtx};
+use super::types::{AnchorChoice, AnchorSource, ChildCountOutcome, GuardEvalCtx};
 use super::types::{ConditionInput, SpanBytes};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::types::OpenFileBytes;
@@ -16,10 +16,12 @@ use crate::prepare::concepts::prefix::types::{
     BytePredicate, PrefixAtom, PrefixCondition, PrefixPatternBytes, PrefixPredicateId,
 };
 use crate::run::concepts::prefix_match::types::EvalOutcome;
+use crate::run::service_test::Recording;
 use crate::run::types::PrefixPassInput;
 use crate::run::types::TextCarriage;
 use instrumentation::Off;
-use ryo_table::table::types::Position;
+use instrumentation::recording::{Recorder, Snapshot};
+use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
@@ -121,13 +123,36 @@ fn checks_the_same_token_through_the_worker_lookup_and_pattern_guards() {
     sink.token(1.into(), 0.into(), 0.into(), 3.into());
     sink.leave_node(3.into());
     let read = sink.finished();
+    let kit = Recorder::default();
     check(
-        &super::factory::new(Off, read.lookup().clone()),
+        &super::factory::new(kit.clone(), read.lookup().clone()),
         read.as_ref(),
     );
+    let recorded = kit.snapshot().unwrap();
+    let point = &recorded.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_match::service::select_rarest_anchor"];
+    assert_eq!(point.calls, 5);
 }
 
-fn check(service: &impl PrefixMatchServicePort, tree: &FileColumns) {
+/// Register, posting count and whether candidates come from the kind index.
+#[derive(Debug, PartialEq, Eq)]
+struct AnchorSummary(PrefixReg, Count, bool);
+impl From<&AnchorChoice<'_>> for AnchorSummary {
+    fn from(choice: &AnchorChoice<'_>) -> Self {
+        Self(
+            choice.plan.anchor,
+            choice.count,
+            matches!(choice.source, AnchorSource::KindCodes),
+        )
+    }
+}
+
+fn check(service: &impl PrefixMatchServicePort<Kit = Recorder>, tree: &FileColumns) {
+    let empty = Recording(Snapshot::default());
+    assert_eq!(service.operation_observer(), &empty);
+    assert_eq!(
+        service.reader().presence_of(tree, 7.into()),
+        Presence::Absent
+    );
     let source = OpenFileBytes::from(b"abc".as_slice());
     let short = OpenFileBytes::from(b"ab".as_slice());
     let carriage = [TextCarriage::Omitted, TextCarriage::Carries];
@@ -160,16 +185,7 @@ fn check(service: &impl PrefixMatchServicePort, tree: &FileColumns) {
         field_words: &[],
         text_kinds: &carriage,
     };
-    let child = NodeCheck {
-        required_kinds: Box::from([LiteralWord(102)]),
-        condition: PrefixCondition::Always,
-        field: FieldCondition::default(),
-        must_have_parent: Presence::Present,
-        reads_base_text: Presence::Present,
-        needs_text: Presence::Present,
-        needs_span: Presence::Absent,
-        seed: None,
-    };
+    let child = token_check();
     let root = Position::from(0);
     assert_eq!(
         service.eval_node_check(&file, &child, &[], root),
@@ -206,26 +222,73 @@ fn check(service: &impl PrefixMatchServicePort, tree: &FileColumns) {
         EvalOutcome::Match
     );
     let pattern = child_pattern(child);
-    assert!(matches!(
-        service.select_rarest_anchor(&pattern, &[], PrefixEpoch(1), Presence::Present, &[]),
+    assert_eq!(
+        service
+            .select_rarest_anchor(&pattern, &[], PrefixEpoch(1), Presence::Present, &[])
+            .map(|choice| choice.count),
         Err(OperatorFault::WrongBinding)
-    ));
-    assert!(matches!(
-        service.select_rarest_anchor(
+    );
+    assert_eq!(
+        service
+            .select_rarest_anchor(
+                &pattern,
+                &[],
+                PrefixEpoch(1),
+                Presence::Present,
+                &[1.into()]
+            )
+            .map(|choice| choice.count),
+        Ok(Count::from(1_usize))
+    );
+    check_anchor_ranking(service, pattern);
+}
+
+fn check_anchor_ranking(
+    service: &impl PrefixMatchServicePort<Kit = Recorder>,
+    mut pattern: TreePattern,
+) {
+    let single = service
+        .select_rarest_anchor(
             &pattern,
             &[],
             PrefixEpoch(1),
             Presence::Present,
-            &[1.into()]
+            &[1.into()],
+        )
+        .unwrap();
+    assert_eq!(
+        AnchorSummary::from(&single),
+        AnchorSummary(PrefixReg(0), 1.into(), true)
+    );
+    // Fewer postings take priority. Only equal counts defer to branching cost.
+    pattern.nodes = Box::from([pattern.nodes[0].clone(), pattern.nodes[0].clone()]);
+    pattern.anchors = Box::from([
+        AnchorPlan {
+            anchor: PrefixReg(0),
+            hops: Box::new([]),
+            branch_weight: AnchorWeight(2),
+        },
+        AnchorPlan {
+            anchor: PrefixReg(1),
+            hops: Box::new([]),
+            branch_weight: AnchorWeight(1),
+        },
+    ]);
+    for (postings, expected) in [
+        (
+            [1.into(), 3.into()],
+            AnchorSummary(PrefixReg(0), 1.into(), true),
         ),
-        Ok(AnchorChoice {
-            plan: AnchorPlan {
-                anchor: PrefixReg(0),
-                ..
-            },
-            ..
-        })
-    ));
+        (
+            [3.into(), 3.into()],
+            AnchorSummary(PrefixReg(1), 3.into(), true),
+        ),
+    ] {
+        let choice = service
+            .select_rarest_anchor(&pattern, &[], PrefixEpoch(1), Presence::Present, &postings)
+            .unwrap();
+        assert_eq!(AnchorSummary::from(&choice), expected);
+    }
 }
 
 fn child_pattern(child: NodeCheck) -> TreePattern {
@@ -247,5 +310,18 @@ fn child_pattern(child: NodeCheck) -> TreePattern {
         rhs_text_fields: Box::new([]),
         upstream_all_spans: Presence::Absent,
         rhs_all_spans: Presence::Absent,
+    }
+}
+
+fn token_check() -> NodeCheck {
+    NodeCheck {
+        required_kinds: Box::from([LiteralWord(102)]),
+        condition: PrefixCondition::Always,
+        field: FieldCondition::default(),
+        must_have_parent: Presence::Present,
+        reads_base_text: Presence::Present,
+        needs_text: Presence::Present,
+        needs_span: Presence::Absent,
+        seed: None,
     }
 }

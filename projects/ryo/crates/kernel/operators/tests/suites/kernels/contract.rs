@@ -5,11 +5,11 @@ use crate::{
 };
 use instrumentation::{Off, recording::Recorder};
 use ryo_operators::{
-    compare::types::FunctionItems,
     kernels::interface::KernelsServicePort,
     operator_catalog::types::{OperatorCall, ProjectArguments},
     prepare::types::PlanInput,
     run::types::NodeTable,
+    scalar_selection::interface::ScalarSelectionServicePort,
 };
 use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
 
@@ -21,10 +21,15 @@ fn projection_uses_written_column_order_and_keeps_first_distinct_rows() {
     let report = recorder.snapshot().expect("kernel completed");
     let points = &report.threads[&std::thread::current().id()].points;
     assert_eq!(points["operators.prepare.project"].calls, 1);
-    assert_eq!(points["ryo_operators::kernels::service::kernel"].calls, 1);
+    assert_eq!(
+        points["ryo_operators::kernels::concepts::kernel_execution::service::execute"].calls,
+        1
+    );
 }
 
-fn project(kernels: impl KernelsServicePort<Store, Selection = FunctionItems>) {
+fn project(
+    kernels: impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync>,
+) {
     let tree = builder::empty_tree();
     let words = ryo_symbols::factory::new(Off);
     let dictionary = words.layer(&FrozenDictionary::default());
@@ -32,15 +37,25 @@ fn project(kernels: impl KernelsServicePort<Store, Selection = FunctionItems>) {
         ryo_operators::run_driver::factory::new(
             kernels.clone(),
             ryo_operators::stops::factory::new(
-                builder::evaluation(FunctionItems, &Off),
+                ryo_operators::stops::concepts::decision::factory::new(
+                    builder::evaluation(kernels.selected_functions().clone(), &Off),
+                    ryo_operators::stops::concepts::sets::factory::new(Off),
+                    Off,
+                ),
                 builder::prefix(Off, &tree),
-                Off,
+                &Off,
             ),
-            ryo_operators::run::concepts::evaluate::factory::new(Off),
+            ryo_operators::run::concepts::node_publication::factory::new(
+                Off,
+                ryo_operators::run::concepts::worker_recipe::factory::new(
+                    Off,
+                    ryo_operators::run::concepts::writers::factory::new(Off),
+                ),
+            ),
+            ryo_operators::fact_selection::factory::new(Off),
             Off,
         ),
-        Store::default(),
-        Off,
+        ryo_operators::frame_owner::factory::new(Store::default(), Off),
     );
     let shape = operations::schema();
     let table = TestTable::from_rows(

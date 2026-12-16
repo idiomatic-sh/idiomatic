@@ -1,36 +1,42 @@
 //! Run the real dispatch boundary with one swapped operation.
-use super::service::{KernelExecutionService, KernelsService};
-use crate::active_kernel::interface::{ActiveKernelFactory, ActiveKernelServicePort};
+use super::concepts::paired_binding::interface::PairedBindingServicePort;
+use super::concepts::selection_compiler::interface::SelectionCompilerServicePort;
+use super::concepts::selection_worker::interface::SelectionWorkerServicePort;
+use super::service::KernelsService;
+use crate::active_kernel::interface::ActiveKernelServicePort;
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
-use crate::compare::interface::CompareServicePort;
-use crate::compare::types::FunctionItems;
+use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
-use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
-use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
+use crate::kernel_prepare::types::PreparedStep;
+use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort as _;
 use crate::kernels::concepts::keyed::schema::{SelectProbe, SelectedKey};
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-use crate::kernels::concepts::select::interface::SelectServicePort;
-use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
+use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
+use crate::kernels::concepts::traversal_binding::types::OrderedLoan;
+use crate::kernels::concepts::traversal_binding::types::QueueLoan;
+use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
-use crate::kernels::types::PreparedStep;
+use crate::kernels::types::SelectionPolicies;
 use crate::kernels::types::{Evaluation, KernelOutcome};
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
+use crate::operator_catalog::concepts::operator_bindings;
+use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
-use crate::operator_catalog::types::OperatorItems;
 use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::operator_catalog::types::UnionArguments;
@@ -43,13 +49,16 @@ use crate::prepare::types::PlanInputList;
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{FaultRisk, InputNumber, InputSet, LogicalNode, RowFailure};
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::prepare::types_test as prepared;
 use crate::run::interface::RunServicePort as _;
-use crate::run::types::NodeTable;
+use crate::run::types::TestFrame;
+use crate::run::types::{FileBuffers, NodeTable};
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::run_driver::interface::RunDriverServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::steps::types::PlanNodeId;
-use crate::test_tables::{PORTS, PortCall, Store, TestTable};
+use crate::test_tables::{PORTS, PortCall, Store, TestReader, TestTable};
 use crate::test_worker;
 use crate::test_worker::Inputs;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -57,39 +66,58 @@ use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::cell::OnceCell;
 use std::ops::Index;
+use std::ptr;
+
+/// Pair the recipe worker with a fresh dictionary from its own symbol service.
+pub(crate) fn recipe_worker(
+    kit: impl Instruments,
+) -> (impl RecipeServicePort<OperatorCall>, Dictionary) {
+    let dictionaries = ryo_symbols::factory::new(kit.clone());
+    let symbols = dictionaries.layer(&FrozenDictionary::default());
+    (worker(dictionaries, kit), symbols)
+}
 
 /// Assemble a worker for unit checks of its private execution and binding operations.
 pub(crate) fn worker<I, Words>(
     dictionaries: Words,
     kit: I,
-) -> KernelsService<
-    impl CompareServicePort
-    + EvaluationBindingServicePort
-    + ScalarBindingsServicePort<Selection = FunctionItems>
-    + Clone
-    + Send
-    + Sync,
-    I,
-    impl BindingServicePort<Words = Words>,
-    impl SelectServicePort,
-    impl SelectUniquenessServicePort,
-    impl ExecutionPoliciesServicePort,
->
+) -> impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync>
++ KernelsServicePort<Store<true>>
++ RecipeServicePort<OperatorCall>
++ SelectionCompilerServicePort
++ PairedBindingServicePort
++ OrderedSetsBindingServicePort
++ ExecutionBindingServicePort
++ KernelBindingServicePort
++ BindingWordsServicePort<Words = Words>
++ SelectionWorkerServicePort<Kit = I>
 where
     I: Instruments,
     Words: InternServicePort,
 {
     KernelsService::new(
-        &crate::operator_catalog::factory::new(OperatorItems, kit.clone()),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &kit), kit.clone()),
+        &crate::operator_catalog::factory::new(
+            operator_bindings::factory::new(kit.clone()),
+            kit.clone(),
+        ),
+        crate::compare::factory::new(
+            crate::builder::evaluation(crate::scalar_selection::factory::new(kit.clone()), &kit),
+            kit.clone(),
+        ),
         crate::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
-        crate::kernels::concepts::select::factory::new(kit.clone()),
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(kit.clone()),
+            access: crate::kernels::concepts::selection_access::factory::new(kit.clone()),
+        },
         crate::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
         crate::builder::execution(kit, dictionaries),
     )
@@ -113,21 +141,27 @@ pub(crate) fn unary() -> (Shape, OperatorCall, OperatorCall) {
 }
 
 #[derive(Clone)]
-enum ProjectOverride {
+struct ProjectOverride<K> {
+    primary: K,
+    outcome: ProjectOutcome,
+}
+
+#[derive(Clone, Copy)]
+enum ProjectOutcome {
     Refuse,
     RefuseAfterWriting,
     RefuseAfterBorrowing,
     Publish,
 }
-impl OperatorShapeServicePort<OperatorCall> for ProjectOverride {
+impl<K: KernelsServicePort<Store>> OperatorShapeServicePort<OperatorCall> for ProjectOverride<K> {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         if inputs.is_empty() {
             return Err(OperatorFault::WrongBinding);
         }
-        worker(ryo_symbols::factory::new(Off), Off).shape_of(call, inputs)
+        self.primary.shape_of(call, inputs)
     }
 }
-impl KernelPrepareServicePort for ProjectOverride {
+impl<K: KernelsServicePort<Store>> KernelPrepareServicePort for ProjectOverride<K> {
     fn prepare(
         &self,
         program: &PreparedProgram,
@@ -136,31 +170,66 @@ impl KernelPrepareServicePort for ProjectOverride {
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
-        worker(ryo_symbols::factory::new(Off), Off)
+        self.primary
             .prepare(program, node, inputs, kind_words, symbols)
     }
 }
-impl KernelsServicePort<Store> for ProjectOverride {
-    type Selection = FunctionItems;
-}
-impl ActiveKernelFactory<Store> for ProjectOverride {
-    fn bind<'a, D, P, R>(
-        kernels: &'a Self,
-        _driver: &'a D,
-        _inputs: &'a mut P,
-        _resources: &'a mut R,
-    ) -> impl ActiveKernelServicePort<'a, Store> + 'a
-    where
-        D: RunDriverServicePort<Store>,
-        P: PlanInputsServicePort<Store>,
-        R: FileResourcesServicePort,
-        Store: 'a,
-    {
-        kernels.clone()
+impl<K: ScalarBindingsServicePort> ScalarBindingsServicePort for ProjectOverride<K> {
+    type Selection = K::Selection;
+
+    fn selected_functions(&self) -> &Self::Selection {
+        self.primary.selected_functions()
     }
 }
-impl<'a> ActiveKernelServicePort<'a, Store> for ProjectOverride {
-    fn kernel(self, step: &PreparedStep, _run: KernelRun<'a, Store>) -> KernelOutcome<TestTable> {
+
+impl<K: KernelsServicePort<Store>> KernelsServicePort<Store> for ProjectOverride<K> {
+    fn prepare_for_run(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        kind_words: &[CellWord],
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedStep, OperatorFault> {
+        self.primary
+            .prepare_for_run(program, node, kind_words, symbols)
+    }
+
+    type Active<'a, D, P, R>
+        = ProjectOutcome
+    where
+        Self: 'a,
+        Store: 'a,
+        D: RunDriverServicePort<Store> + 'a,
+        P: PlanInputsServicePort<Store> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+impl<'a, K, D, P, R>
+    From<(
+        &'a ProjectOverride<K>,
+        &'a D,
+        &'a mut P,
+        &'a mut R,
+        FrameLoan<&'a mut FileBuffers<Store>>,
+        Option<TestReader<'a>>,
+        KernelRun<'a, Store>,
+    )> for ProjectOutcome
+{
+    fn from(
+        (selected, _, _, _, _, _, _): (
+            &'a ProjectOverride<K>,
+            &'a D,
+            &'a mut P,
+            &'a mut R,
+            FrameLoan<&'a mut FileBuffers<Store>>,
+            Option<TestReader<'a>>,
+            KernelRun<'a, Store>,
+        ),
+    ) -> Self {
+        selected.outcome
+    }
+}
+impl ActiveKernelServicePort<'_, Store> for ProjectOutcome {
+    fn kernel(self, step: &PreparedStep) -> KernelOutcome<TestTable> {
         assert_eq!(step.as_ref().name, OperatorName::Project);
         match self {
             Self::Refuse => OperatorFault::WrongBinding.into(),
@@ -198,9 +267,12 @@ fn swapped_shape_routes_only_the_selected_operator() {
     let normal_union = primary.shape_of(&union, &[]);
     assert!(!matches!(normal_union, Err(OperatorFault::WrongBinding)));
     let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
-        primary,
+        primary.clone(),
         OperatorName::Project,
-        ProjectOverride::Refuse,
+        ProjectOverride {
+            primary,
+            outcome: ProjectOutcome::Refuse,
+        },
         Off,
     );
     assert!(matches!(
@@ -240,16 +312,20 @@ fn swapped_kernel_answers_its_operator() {
             },
         )
     });
+    let primary = worker(ryo_symbols::factory::new(Off), Off);
     let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
-        worker(ryo_symbols::factory::new(Off), Off),
+        primary.clone(),
         OperatorName::Project,
-        ProjectOverride::Refuse,
+        ProjectOverride {
+            primary: primary.clone(),
+            outcome: ProjectOutcome::Refuse,
+        },
         Off,
     );
     let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
         swapped,
         OperatorName::Rows,
-        worker(ryo_symbols::factory::new(Off), Off),
+        primary,
         Off,
     );
     let plan = crate::builder::planner(
@@ -261,19 +337,24 @@ fn swapped_kernel_answers_its_operator() {
     )
     .prepare(&logical, &[], work.context.symbols())
     .unwrap();
+    let functions = swapped.selected_functions().clone();
     let mut driver = crate::run::factory::new(
         crate::run_driver::factory::new(
             swapped,
             crate::stops::factory::new(
-                crate::builder::evaluation(FunctionItems, &Off),
+                crate::stops::concepts::decision::factory::new(
+                    crate::builder::evaluation(functions, &Off),
+                    crate::stops::concepts::sets::factory::new(Off),
+                    Off,
+                ),
                 crate::builder::prefix(Off, &work.input.tree),
-                Off,
+                &Off,
             ),
-            crate::run::concepts::evaluate::factory::new(Off),
+            crate::builder::evaluator(Off),
+            crate::fact_selection::factory::new(Off),
             Off,
         ),
-        Store::<false>::default(),
-        Off,
+        crate::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     assert_eq!(
         file_run::new(&mut driver, &mut work.input, &mut work.context).run(&plan, independent[0]),
@@ -292,29 +373,38 @@ fn swapped_kernel_answers_its_operator() {
 #[test]
 fn refused_kernel_returns_only_its_owned_output_to_the_pool() {
     for (replacement, pooled) in [
-        (ProjectOverride::RefuseAfterBorrowing, 0),
-        (ProjectOverride::RefuseAfterWriting, 1),
+        (ProjectOutcome::RefuseAfterBorrowing, 0),
+        (ProjectOutcome::RefuseAfterWriting, 1),
     ] {
         let mut work = crate::test_operations::workload(OperatorName::Project, 3, Off).unwrap();
+        let primary = worker(ryo_symbols::factory::new(Off), Off);
         let selected = crate::kernel_prepare::factory::new::<Store, _, _>(
-            worker(ryo_symbols::factory::new(Off), Off),
+            primary.clone(),
             OperatorName::Project,
-            replacement,
+            ProjectOverride {
+                primary,
+                outcome: replacement,
+            },
             Off,
         );
+        let functions = selected.selected_functions().clone();
         let mut driver = crate::run::factory::new(
             crate::run_driver::factory::new(
                 selected,
                 crate::stops::factory::new(
-                    crate::builder::evaluation(FunctionItems, &Off),
+                    crate::stops::concepts::decision::factory::new(
+                        crate::builder::evaluation(functions, &Off),
+                        crate::stops::concepts::sets::factory::new(Off),
+                        Off,
+                    ),
                     crate::builder::prefix(Off, &work.input.tree),
-                    Off,
+                    &Off,
                 ),
-                crate::run::concepts::evaluate::factory::new(Off),
+                crate::builder::evaluator(Off),
+                crate::fact_selection::factory::new(Off),
                 Off,
             ),
-            Store::<false>::default(),
-            Off,
+            crate::frame_owner::factory::new(Store::<false>::default(), Off),
         );
         assert_eq!(
             file_run::new(&mut driver, &mut work.input, &mut work.context)
@@ -340,25 +430,34 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
         Off,
     )
     .unwrap();
+    let primary = worker(ryo_symbols::factory::new(Off), Off);
     let selected = crate::kernel_prepare::factory::new::<Store, _, _>(
-        worker(ryo_symbols::factory::new(Off), Off),
+        primary.clone(),
         OperatorName::Project,
-        ProjectOverride::Publish,
+        ProjectOverride {
+            primary,
+            outcome: ProjectOutcome::Publish,
+        },
         Off,
     );
+    let functions = selected.selected_functions().clone();
     let mut driver = crate::run::factory::new(
         crate::run_driver::factory::new(
             selected,
             crate::stops::factory::new(
-                crate::builder::evaluation(FunctionItems, &Off),
+                crate::stops::concepts::decision::factory::new(
+                    crate::builder::evaluation(functions, &Off),
+                    crate::stops::concepts::sets::factory::new(Off),
+                    Off,
+                ),
                 crate::builder::prefix(Off, &work.input.tree),
-                Off,
+                &Off,
             ),
-            crate::run::concepts::evaluate::factory::new(Off),
+            crate::builder::evaluator(Off),
+            crate::fact_selection::factory::new(Off),
             Off,
         ),
-        Store::<false>::default(),
-        Off,
+        crate::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     file_run::new(&mut driver, &mut work.input, &mut work.context)
         .run(&work.plan, work.node)
@@ -371,6 +470,7 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
 }
 
 mod derived;
+mod literals;
 
 /// Exercise the service itself so earlier shape checks in the frame cannot mask its errors.
 #[test]
@@ -383,7 +483,7 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
         ),
         (
             OperatorName::AsOf,
-            "ryo_operators::kernels::concepts::ordered_sets::service::as_of",
+            "ryo_operators::kernels::concepts::ordered_sets_binding::service::as_of",
             OperatorFault::ShapeMismatch,
         ),
     ] {
@@ -391,15 +491,18 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
             let kit = Recorder::default();
             let kernels = worker(ryo_symbols::factory::new(Off), kit.clone());
             let mut work = crate::test_operations::workload(kind, 4, Off).unwrap();
-            let bound = work.plan.0.nodes.last_mut().unwrap();
+            let bound = prepared::edit_graph(&mut work.plan)
+                .nodes
+                .last_mut()
+                .unwrap();
             assert_eq!(bound.source_shapes.len(), 2);
             bound.source_shapes.truncate(count);
-            let (driver, buffers) = work.worker.split_frame();
+            let TestFrame { driver, buffers } = work.worker.split_frame();
             let expected = if count == 2 {
                 OperatorFault::NotRun
             } else {
-                let _slot = buffers.store.ensure_output_slot(
-                    &mut buffers.scratch,
+                let _slot = crate::run::concepts::writers::service_test::prepare(
+                    buffers,
                     WriterSlot::Output(work.node),
                     &bound.shape,
                 );
@@ -473,7 +576,7 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
     )
     .unwrap();
     let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let mut frame = Evaluation {
         driver,
         program: &work.plan,
@@ -495,8 +598,8 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
         &Err(OperatorFault::NotRun),
     );
     assert!(matches!(frame.output, NodeTable::Absent));
-    let _slot = frame.buffers.store.ensure_output_slot(
-        &mut frame.buffers.scratch,
+    let _slot = crate::run::concepts::writers::service_test::prepare(
+        frame.buffers,
         WriterSlot::Output(frame.node),
         &shape,
     );
@@ -507,7 +610,7 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
     // Project keeps the first occurrence of each tuple in encounter order.
     assert_eq!(result.rows_as_words(), [vec![43], vec![41]]);
     let snapshot = kit.snapshot().expect("both invocations closed");
-    let dispatch = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::service::kernel"];
+    let dispatch = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::kernel_execution::service::execute"];
     assert_eq!(dispatch.calls, 2);
     assert_eq!(dispatch.outcomes["Failed"], 1);
     assert_eq!(dispatch.outcomes["Succeeded"], 1);
@@ -551,9 +654,13 @@ impl Drop for PriorTrace {
 
 /// The probe has already selected an input key when a worker-local recipe is missing.
 #[test]
-fn restricted_select_recycles_its_gather_when_preparation_fails() {
+fn restricted_select_recycles_its_gather_on_preparation_error() {
     let mut work = crate::test_operations::workload(OperatorName::Select, 3, Off).unwrap();
-    work.plan.0.nodes.last_mut().unwrap().binding = None;
+    prepared::edit_graph(&mut work.plan)
+        .nodes
+        .last_mut()
+        .unwrap()
+        .binding = None;
     let node = Index::index(work.plan.as_ref(), work.node);
     let OperatorCall::Select(arguments) = &node.call else {
         panic!("expected a select")
@@ -562,15 +669,21 @@ fn restricted_select_recycles_its_gather_when_preparation_fails() {
     let policies = crate::builder::execution(Off, words.clone());
     let owner = KernelsService::new(
         &crate::builder::operator_catalog(Off),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(
+            crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
+            Off,
+        ),
         RejectSelect(words),
         Off,
-        crate::kernels::concepts::select::factory::new(Off),
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: crate::kernels::concepts::selection_access::factory::new(Off),
+        },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
-        policies.clone(),
+        policies,
     );
     let mut traced = crate::test_dispatch::traced(&work.worker, Off);
-    let (driver, buffers) = traced.split_frame();
+    let TestFrame { driver, buffers } = traced.split_frame();
     let source = work.input.tables[0].clone();
     let reader = buffers.store.read(&source);
     // Keys hold shared words. Only the gathered table needs a store release.
@@ -604,18 +717,14 @@ fn restricted_select_recycles_its_gather_when_preparation_fails() {
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
-    let mut execution = KernelExecutionService::new(
-        &Off,
-        &owner,
-        policies.evaluator(),
-        policies.resolver(),
-        policies.native(),
-        policies.order(),
-        &mut frame,
-    );
     let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
-    let result = execution.finish_restricted_select(probe, &[reader], &[OnceCell::new()]);
-    let calls = PORTS.take().expect("traced gather");
+    let (result, calls) = {
+        let mut execution = super::concepts::kernel_execution::factory::new(&owner, &mut frame);
+        let result = execution.finish_restricted_select(probe, &[reader], &[OnceCell::new()]);
+        // The failed loan must still belong to the worker selected by the caller.
+        assert!(ptr::eq(execution.worker(), &raw const owner));
+        (result, PORTS.take().expect("traced gather"))
+    };
     assert_eq!(result.unwrap_err(), OperatorFault::SourceNotText);
     assert!(matches!(frame.output, NodeTable::Absent));
     assert!(
@@ -691,12 +800,18 @@ fn bind(
     symbols: &mut Dictionary,
 ) -> Result<PreparedProgram, OperatorFault> {
     let words = binder.literals().clone();
-    let kernels = super::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
+    let kernels = super::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
         &crate::builder::operator_catalog(Off),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(
+            crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
+            Off,
+        ),
         binder,
         Off,
-        crate::kernels::concepts::select::factory::new(Off),
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: crate::kernels::concepts::selection_access::factory::new(Off),
+        },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
         crate::builder::execution(Off, words.clone()),
     );
@@ -710,6 +825,15 @@ fn bind(
     .prepare(graph, &[], symbols)
 }
 
+/// Bind the selected traversal to the same exclusive frontier as the real worker.
+pub(crate) fn open_ordered<'a, B, C>(worker: &'a B, loan: OrderedLoan<'a, C>) -> B::Session<'a, C>
+where
+    B: OrderedDfsKernelServicePort,
+    C: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+{
+    B::Session::from((worker, loan))
+}
+
 /// Open the chosen scan without requiring tests to name its private type.
 pub(crate) fn selection<'a, B, P>(binding: &'a B, paths: P) -> B::Scan<'a, P>
 where
@@ -717,4 +841,114 @@ where
     P: SelectionPathsServicePort + 'a,
 {
     B::Scan::from((binding, paths))
+}
+/// Assemble the worker-selected loan exactly as the driver does.
+pub(crate) fn open<'a, K, D, P, R>(
+    worker: &'a K,
+    driver: &'a D,
+    inputs: &'a mut P,
+    resources: &'a mut R,
+    buffers: &'a mut FileBuffers<Store>,
+    run: KernelRun<'a, Store>,
+) -> K::Active<'a, D, P, R>
+where
+    K: KernelsServicePort<Store>,
+    D: RunDriverServicePort<Store>,
+    P: PlanInputsServicePort<Store>,
+    R: FileResourcesServicePort,
+{
+    K::Active::from((
+        worker,
+        driver,
+        inputs,
+        resources,
+        FrameLoan(&mut *buffers),
+        None,
+        run,
+    ))
+}
+/// Borrow all three selected services for one physical dispatch.
+pub(crate) fn open_worklist<'a, B, C, K>(
+    worker: &'a B,
+    loan: QueueLoan<'a, C, K>,
+) -> B::Session<'a, C, K>
+where
+    B: WorklistKernelServicePort,
+    C: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+    K: TableColumnsServicePort,
+{
+    B::Session::from((worker.propagation_policy(), loan))
+}
+
+#[test]
+fn successive_loans_on_one_frame_report_only_to_the_selected_worker() {
+    let (shape, project, _) = unary();
+    let input = TestTable::from_rows(&shape, &[&[43], &[41], &[43]]);
+    let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &project,
+        [PlanInput::Relation(0.into())],
+        std::slice::from_ref(&shape),
+        vec![input],
+        Off,
+    )
+    .unwrap();
+    let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
+    let slots = [const { OnceCell::new() }; 2];
+    let run = || KernelRun {
+        program: &work.plan,
+        node: work.node,
+        excluded: None,
+        frame_slots: &slots,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let first = Recorder::default();
+    let second = Recorder::default();
+    let before = worker(ryo_symbols::factory::new(Off), first.clone());
+    let after = worker(ryo_symbols::factory::new(Off), second.clone());
+    let refused = open(
+        &before,
+        driver,
+        &mut work.input,
+        &mut work.context,
+        buffers,
+        run(),
+    )
+    .kernel(step);
+    assert_eq!(refused.answer, Err(OperatorFault::NotRun));
+    assert!(matches!(refused.output, NodeTable::Absent));
+    let _slot = crate::run::concepts::writers::service_test::prepare(
+        buffers,
+        WriterSlot::Output(work.node),
+        &shape,
+    );
+    let published = open(
+        &after,
+        driver,
+        &mut work.input,
+        &mut work.context,
+        buffers,
+        run(),
+    )
+    .kernel(step);
+    assert_eq!(published.answer, Ok(()));
+    assert_eq!(u64::from(published.rows_in), 3);
+    let NodeTable::Materialized(TableHandle::Owned(result)) = published.output else {
+        panic!("the second worker must publish its projection")
+    };
+    assert_eq!(result.rows_as_words(), [vec![43], vec![41]]);
+    for (kit, outcome) in [(first, "Failed"), (second, "Succeeded")] {
+        let snapshot = kit.snapshot().expect("loan closed");
+        let points = &snapshot.threads[&std::thread::current().id()].points;
+        for path in [
+            "ryo_operators::active_kernel::service::kernel",
+            "ryo_operators::kernels::concepts::kernel_execution::service::execute",
+        ] {
+            assert_eq!(points[path].calls, 1);
+            assert_eq!(points[path].outcomes[outcome], 1);
+        }
+    }
 }

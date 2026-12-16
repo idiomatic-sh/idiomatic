@@ -1,2 +1,2 @@
-//! Bind read-only set probes to one worker snapshot.
-pub(crate) mod interface;
+//! Bind read-only probes to one active worker frame.
+pub mod interface;

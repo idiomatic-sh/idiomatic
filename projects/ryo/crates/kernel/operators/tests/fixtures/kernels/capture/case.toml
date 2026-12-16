@@ -16,9 +16,20 @@ roles = ["expected"]
 sha256 = "6f5ab4acf3734da0e47637ebbd2d9843bc2ee6009934fb2ff4beef03027c7819"
 
 [components]
+"capture.match-groups" = "src/operator_catalog/collections/operators/capture/item.rs"
+"capture.lookup" = "src/operator_catalog/concepts/capture_dictionary/service.rs"
+"capture.walk" = "src/operator_catalog/concepts/capture_walk/service.rs"
 "item.capture" = "src/operator_catalog/collections/operators/capture/item.rs"
 
+[batch_clocks]
+"capture.walk" = "ryo_operators::operator_catalog::concepts::capture_walk::service::walk"
+"capture.match-groups" = "ryo_operators::operator_catalog::collections::operators::capture::item::match_groups"
+"capture.lookup" = "ryo_operators::operator_catalog::concepts::capture_dictionary::service::match_groups"
+
 [operations]
+"capture.walk" = 16
+"capture.match-groups" = 16
+"capture.lookup" = 16
 "item.capture" = 1
 capture = 1
 
@@ -74,7 +85,7 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "capture"
-point = "ryo_operators::kernels::service::kernel"
+point = "ryo_operators::kernels::concepts::kernel_execution::service::execute"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
@@ -114,6 +125,47 @@ calls = 1
 counts = {}
 outcomes = { FirstWrite = 1 }
 
+[[points]]
+operation = "capture"
+point = "operators.policy.single_source"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "capture"
+point = "operators.policy.writers"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "capture"
+point = "operators.policy.resolve_input"
+calls = 1
+counts = {}
+outcomes = { Ready = 1 }
+
+[[points]]
+operation = "capture.match-groups"
+point = "ryo_operators::operator_catalog::collections::operators::capture::item::match_groups"
+calls = 16
+counts = {}
+outcomes = { Examined = 16 }
+
+[[points]]
+operation = "capture.walk"
+point = "ryo_operators::operator_catalog::concepts::capture_walk::service::walk"
+calls = 16
+counts = {}
+
+[[points]]
+operation = "capture.lookup"
+point = "ryo_operators::operator_catalog::concepts::capture_dictionary::service::match_groups"
+calls = 16
+counts = {}
+
 [expected_outputs]
+"capture.walk" = ["logical-row-count", "ordered-output-names", "ordered-captured-spellings"]
+"capture.match-groups" = ["logical-row-count", "ordered-output-names", "ordered-captured-spellings"]
+"capture.lookup" = ["logical-row-count", "ordered-output-names", "ordered-captured-spellings"]
 "item.capture" = ["logical-row-count", "ordered-output-names", "ordered-captured-spellings"]
 "capture" = ["logical-row-count", "ordered-output-names", "ordered-captured-spellings"]

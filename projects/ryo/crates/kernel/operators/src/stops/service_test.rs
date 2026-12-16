@@ -1,13 +1,11 @@
 //! Compare file-decided stops with the actual prepared worker execution.
 use super::interface::StopsServicePort;
-use super::service::StopsService;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::Comparator;
 use crate::compare::types::ExpressionColumn;
 use crate::compare::types::ExpressionPair;
-use crate::compare::types::FunctionItems;
 use crate::compare::types::PlanConstant;
 use crate::compare::types::PlanExpression;
 use crate::compare::types::RowComparison;
@@ -15,34 +13,34 @@ use crate::compare::types::Scalar;
 use crate::compare::types::SourceAlias;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::operands::types::CountMark;
 use crate::operands::types::ProbeMark;
 use crate::operands::types::RowCondition;
 use crate::operands::types::SelectSource;
 use crate::operands::types::SelectedColumns;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prefix::interface::PrefixServicePort as _;
-use crate::prepare::concepts::stop_meta::service::has_stop_flag;
 use crate::prepare::constants::{STOP_FLAG_FILE, STOP_FLAG_KIND};
+use crate::prepare::schema::StopMask;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::TreeInput;
 use crate::prepare::types::{StopDeps, StopFlags, TreeForm};
-use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
+use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::interface::RunServicePort;
+use crate::run::service_test as worker_tests;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::Publication;
 use crate::run::types::TableHandle;
-use crate::stops::concepts::decision::factory as decision;
+use crate::stop_file::interface::StopFileServicePort as _;
 use crate::stops::concepts::sets::interface::SetsServicePort as _;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
-use crate::stops::interface::StopDecisionServicePort as _;
-use crate::stops::types::StopAnswer;
+use crate::stops::types::{FactPredicate, StopAnswer};
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker as worker;
@@ -124,7 +122,7 @@ fn stops_no_rows_leaf_only_after_relation_is_already_filled() {
     assert_eq!(
         stop(&mut work),
         StopAnswer::Proceed,
-        "unfilled base relation must not be eagerly filled by StopDecisionServicePort::stopped"
+        "unfilled base relation must not be eagerly filled by StopFileServicePort::stopped"
     );
     assert!(
         work.input.fail_next_fill,
@@ -500,8 +498,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     .unwrap();
 
     // Install an empty table into producer node 0 (simulating an empty first worklist seed).
-    crate::run::concepts::evaluate::factory::new(Off).install(
-        work.worker.frame_mut(),
+    worker_tests::publisher(&crate::builder::evaluator(Off), work.worker.frame_mut()).install(
         0.into(),
         Publication(NodeTable::Materialized(TableHandle::Owned(empty_seed))),
         StepScope::PerFile,
@@ -513,8 +510,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     );
 
     // Overwrite producer node 0 with a non-empty table without clearing `known` manually.
-    crate::run::concepts::evaluate::factory::new(Off).install(
-        work.worker.frame_mut(),
+    worker_tests::publisher(&crate::builder::evaluator(Off), work.worker.frame_mut()).install(
         0.into(),
         Publication(NodeTable::Materialized(TableHandle::Owned(populated_seed))),
         StepScope::PerFile,
@@ -585,10 +581,9 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
         StopAnswer::Proceed
     );
     // Re-checking node 0 after clearing its stored slot still sees relation 0's empty fill bit.
-    let frame = work.worker.frame_mut();
-    frame
-        .store
-        .clear_temporary_subgraph(&mut frame.scratch, &[0.into()]);
+    work.worker
+        .frame_owner()
+        .clear_temporary_subgraph(&[0.into()]);
     assert_eq!(
         file_run::new(&mut work.worker, &mut work.input, &mut work.context)
             .stopped(&work.plan, 0.into()),
@@ -636,12 +631,12 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
     .unwrap();
     let clean_bound = Index::index(clean_work.plan.as_ref(), clean_work.node);
     assert_eq!(
-        has_stop_flag(clean_bound.stop_flags, STOP_FLAG_FILE),
+        Presence::from(StopMask(clean_bound.stop_flags, STOP_FLAG_FILE)),
         Presence::Present,
         "SingleFileClean tree select with file equality must set STOP_FLAG_FILE"
     );
     assert_eq!(
-        has_stop_flag(clean_bound.stop_flags, STOP_FLAG_KIND),
+        Presence::from(StopMask(clean_bound.stop_flags, STOP_FLAG_KIND)),
         Presence::Absent,
         "select without kind predicate must not set STOP_FLAG_KIND"
     );
@@ -673,7 +668,7 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
     .unwrap();
     let general_bound = Index::index(general_work.plan.as_ref(), general_work.node);
     assert_eq!(
-        has_stop_flag(general_bound.stop_flags, STOP_FLAG_FILE),
+        Presence::from(StopMask(general_bound.stop_flags, STOP_FLAG_FILE)),
         Presence::Absent,
         "FileDomain::General relation select must NOT set STOP_FLAG_FILE for file column test"
     );
@@ -721,7 +716,7 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
     .unwrap();
     let scan_bound = Index::index(work.plan.as_ref(), 0.into());
     assert_eq!(
-        has_stop_flag(scan_bound.stop_flags, STOP_FLAG_KIND),
+        Presence::from(StopMask(scan_bound.stop_flags, STOP_FLAG_KIND)),
         Presence::Present,
         "tree kind MemberSet select must set STOP_FLAG_KIND"
     );
@@ -774,22 +769,32 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
 fn selected_policy_evaluates_scalars_and_records_file_stops() {
     let tree = crate::builder::empty_tree();
     let kit = Recorder::default();
-    let service = StopsService::new(
-        crate::builder::evaluation(FunctionItems, &kit),
-        crate::builder::prefix(kit.clone(), &tree),
-        kit,
+    let evaluation = crate::builder::native_evaluation(&kit);
+    let sets = crate::stops::concepts::sets::factory::new(kit.clone());
+    check(
+        &super::factory::new(
+            crate::stops::concepts::decision::factory::new(
+                evaluation.clone(),
+                sets.clone(),
+                kit.clone(),
+            ),
+            crate::builder::prefix(kit.clone(), &tree),
+            &kit,
+        ),
+        &evaluation,
+        &sets,
+        &kit,
     );
-    check(&service);
 }
 
-fn check(
-    service: &(
-         impl StopsServicePort<Store>
-         + SetsBindingServicePort<Store>
-         + EvaluationBindingServicePort
-         + ObservationServicePort<Kit = Recorder>
-     ),
-) {
+fn check<B>(
+    service: &impl StopsServicePort<Store>,
+    evaluation: &impl EvaluationBindingServicePort,
+    sets: &B,
+    kit: &Recorder,
+) where
+    B: SetsBindingServicePort,
+{
     let mut work = worker::restore(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
@@ -807,22 +812,22 @@ fn check(
     assert_eq!(service.prefix().has_matchers(&work.plan), Presence::Absent);
     let value = Scalar::Value(CellKind::Number, 7.into());
     assert_eq!(
-        service
-            .evaluation(&mut work.context)
-            .evaluate_file(&value, 1.into()),
+        evaluation.evaluation()(&mut work.context).evaluate_file(&value, 1.into()),
         Ok(ScalarCell(CellKind::Number, 7.into()))
     );
     work.input.fail_next_fill = true;
     let node = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(
-        service
-            .sets(work.worker.frame(), &work.input)
-            .excludes_facts(&work.plan, node, None, None),
+        B::Probe::from((sets.probe_policy(), work.worker.frame(), &work.input)).excludes_facts(
+            &work.plan,
+            node,
+            FactPredicate::Base
+        ),
         StopAnswer::Proceed
     );
-    let mut probe = decision::new(
+    let mut probe = crate::file_loans::stop_file(
         service,
-        work.worker.frame_mut(),
+        work.worker.frame_owner().lend(),
         &work.input,
         &mut work.context,
     );
@@ -830,9 +835,9 @@ fn check(
     drop(probe);
     work.input.closed = true;
     assert_eq!(
-        decision::new(
+        crate::file_loans::stop_file(
             service,
-            work.worker.frame_mut(),
+            work.worker.frame_owner().lend(),
             &work.input,
             &mut work.context
         )
@@ -840,12 +845,11 @@ fn check(
         StopAnswer::Proceed
     );
     assert!(work.input.fail_next_fill);
-    let snapshot = service
-        .operation_observer()
-        .snapshot()
-        .expect("stops close");
+    let snapshot = kit.snapshot().expect("stops close");
     let point = &snapshot.threads[&std::thread::current().id()].points["operators.stop"];
     assert_eq!(point.calls, 2);
     assert_eq!(point.outcomes["Empty"], 1);
     assert_eq!(point.outcomes["Proceed"], 1);
 }
+
+mod selection;

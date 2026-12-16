@@ -1,5 +1,6 @@
 //! Archived join presentation, missing source, and delayed regex faults through the physical worker.
 #![cfg(test)]
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::types::OperatorName::{Project, Select};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::types::LogicalProgram;
@@ -11,12 +12,12 @@ use crate::{
     operands::types::OptionalColumn, operands::types::SelectedColumns, operands::types::StepInputs,
     operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
-    operator_catalog::types::OperatorName, operator_catalog::types::SourceMatchesArguments,
-    operator_catalog::types::SpanBoundsArguments, operator_catalog::types::UnionArguments,
-    operator_catalog::types::WorklistArguments, prepare::interface::PrepareServicePort as _,
-    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
-    prepare::types::StepScope, run::types::NodeTable, test_dispatch, test_streams, test_worker,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::SourceMatchesArguments, operator_catalog::types::SpanBoundsArguments,
+    operator_catalog::types::UnionArguments, operator_catalog::types::WorklistArguments,
+    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
+    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
+    run::types::NodeTable, test_dispatch, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
@@ -51,7 +52,7 @@ fn ordered_join_and_binary_arity() {
         ],
         &actual,
     );
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let shape = test_dispatch::numeric_shape(2);
     let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
@@ -215,7 +216,7 @@ fn invalid_unary() -> [OperatorCall; 4] {
 fn missing_unary_and_binary_columns_preserve_diagnostics() {
     let number = named("0", CellKind::Number);
     let span = named("0", CellKind::Span);
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     for (call, shape) in invalid_unary()
         .into_iter()
         .zip([&number, &number, &span, &span])
@@ -299,7 +300,7 @@ fn six_positive_operators_report_their_scoped_source_reads() {
         slot: 0.into(),
     };
     let relations = [source(11, Relation::Function), source(17, Relation::Scope)];
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let mut collected = Vec::new();
     for kind in [
         Select,

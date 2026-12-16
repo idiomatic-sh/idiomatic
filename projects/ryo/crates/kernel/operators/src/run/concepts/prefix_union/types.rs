@@ -2,9 +2,35 @@
 use crate::prefix::types::{MatcherFileState, PrefixEpoch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::{PrefixDedup, PrefixMatcherId, UnionBranch};
 use crate::prepare::types::PreparedProgram;
+use crate::run::concepts::prefix_materialize::types::{PendingMatcher, WriteSpec};
 use crate::run::types::NativeExtent;
 use crate::steps::types::PlanNodeId;
-use ryo_table::table::types::{CellWord, Count};
+use ryo_table::table::types::{CellWord, Count, Position};
+use std::borrow::Cow;
+
+/// Unresolved branch with an initial state from the current file and program.
+pub(super) struct PendingBranch<'a> {
+    /// Matcher to evaluate on demand.
+    pub(super) pending: PendingMatcher<'a>,
+    /// Matcher result before deferred evaluation.
+    pub(super) initial: MatcherFileState,
+}
+
+/// Branch result and its projection's distinctness requirement.
+pub(super) struct ResolvedBranch {
+    /// Outcome after resolving pending matches.
+    pub(super) state: MatcherFileState,
+    /// Whether projection can emit duplicates.
+    pub(super) dedup: PrefixDedup,
+}
+
+/// One branch's projection and the positions consumed by its tuples.
+pub(super) struct BranchHits<'a> {
+    /// Column mapping, validation rules and register stride.
+    pub(super) spec: WriteSpec<'a>,
+    /// Packed positions for this branch only.
+    pub(super) tuples: Cow<'a, [Position]>,
+}
 
 /// Bundled context for materializing one `MatcherPlan::Union` node.
 #[derive(Debug)]

@@ -1,5 +1,7 @@
 //! Compare distinct spelling identities and the full signed range of compound keys.
 use super::interface::OrderedMatchGroupsServicePort;
+use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::item_test::outcomes;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
@@ -8,11 +10,16 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, OrderedMatchRows,
 };
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
+use crate::operator_catalog::errors::NoColumnNamedFault;
+use crate::run::service_test::ScanRecorder;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operands::types::AsOfBound, operator_catalog::errors::OperatorFault};
+use instrumentation::Instruments as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -57,18 +64,34 @@ fn equal_reserved_spellings_are_one_key_and_do_not_hide_a_duplicate() {
 #[test]
 fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
     let kit = Recorder::default();
-    let owner = super::factory::new(
-        kit.clone(),
-        crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone()),
-    );
-    check(&owner);
+    let keys = Recorder::default();
+    check(&super::factory::new(
+        ScanRecorder {
+            scope: "groups",
+            events: kit.clone(),
+        },
+        crate::operator_catalog::concepts::ordered_match_keys::factory::new(keys.clone()),
+    ));
     let snapshot = kit.snapshot().expect("all grouping spans closed");
-    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"];
+    let label =
+        "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs";
+    assert!(
+        keys.snapshot()
+            .unwrap()
+            .threads
+            .values()
+            .all(|thread| !thread.points.contains_key(label))
+    );
+    let point = &snapshot.threads[&std::thread::current().id()].points[label];
     assert_eq!(point.calls, 1);
     assert_eq!(point.outcomes["Succeeded"], 1);
 }
 
-fn check(owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Kit = Recorder>)) {
+fn check(
+    owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Kit = ScanRecorder> + Sync),
+) {
+    assert_eq!(owner.operation_observer().scope, "groups");
+    let selected = owner.group_policy();
     let shape: Shape = ["major", "minor", "order", "id"]
         .map(|name| ShapeColumn {
             name: name.to_owned().into(),
@@ -114,18 +137,18 @@ fn check(owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Ki
         side,
         column: "id".to_owned().into(),
     });
-    let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let groups = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
+    let binding = crate::operator_catalog::concepts::paired_columns::factory::new(
+        Off,
+        owner,
+        groups,
+        CompositeProbeReader::default(),
+    );
     let mut matched = TestWriter::new(&crate::test_dispatch::numeric_shape(2));
     {
-        let mut session = crate::operator_catalog::concepts::columns::factory::new(
-            owner,
-            &groups,
-            &left_reader,
-            &right_reader,
-            [],
-            &mut matched,
-        );
-        let mut service = owner.bind(&mut session);
+        let mut session = pairs::open(&binding, &left_reader, &right_reader, [], &mut matched);
+        assert!(std::ptr::eq(session.matcher().group_policy(), selected));
+        let mut service = pairs::ordered_pair(&mut session);
         check_pair(
             &mut service,
             &left,
@@ -140,21 +163,16 @@ fn check(owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Ki
     );
     let snapshot = owner
         .operation_observer()
+        .events
         .snapshot()
         .expect("the selected observer closed");
     let spans = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(spans["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"].calls,1);
     let mut writer = TestWriter::new(&Shape::from(Vec::new()));
     {
-        let mut session = crate::operator_catalog::concepts::columns::factory::new(
-            owner,
-            &groups,
-            &left_reader,
-            &right_reader,
-            [],
-            &mut writer,
-        );
-        let mut service = owner.bind(&mut session);
+        let mut session = pairs::open(&binding, &left_reader, &right_reader, [], &mut writer);
+        assert!(std::ptr::eq(session.matcher().group_policy(), selected));
+        let mut service = pairs::ordered_pair(&mut session);
         check_pair(
             &mut service,
             &left,
@@ -169,6 +187,7 @@ fn check(owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Ki
 #[test]
 fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
     let kit = Recorder::default();
+    let pair_kit = Recorder::default();
     let owner = super::factory::new(
         kit.clone(),
         crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone()),
@@ -186,7 +205,7 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
             kind: CellKind::Number,
         },
     ]);
-    let attempt = |name: &str, kind, rows: &[&[u64]], pairing| {
+    let project = |name: &str, kind, rows: &[&[u64]], pairing, output: &[OutputColumn]| {
         let right_shape = Shape::from(vec![
             ShapeColumn {
                 name: key.clone(),
@@ -199,19 +218,19 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         ]);
         let left = TestTable::from_rows(&shape, rows);
         let right = TestTable::from_rows(&right_shape, &[&[1, 3]]);
-        let groups = crate::run::concepts::row_groups::factory::new(Off);
+        let groups = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
+        let binding = crate::operator_catalog::concepts::paired_columns::factory::new(
+            pair_kit.clone(),
+            &owner,
+            groups,
+            CompositeProbeReader::default(),
+        );
         let mut writer = TestWriter::new(&Shape::from(Vec::new()));
         let left_reader = left.reader();
         let right_reader = right.reader();
-        let mut session = crate::operator_catalog::concepts::columns::factory::new(
-            &owner,
-            &groups,
-            &left_reader,
-            &right_reader,
-            [],
-            &mut writer,
-        );
-        owner.bind(&mut session).pair_rows(
+        let mut session = pairs::open(&binding, &left_reader, &right_reader, [], &mut writer);
+        let _attempt = session.recorder().span("pair.attempt".into());
+        pairs::ordered_pair(&mut session).pair_rows(
             &Input {
                 shape: &shape,
                 keys: &[name.to_owned().into()],
@@ -222,11 +241,13 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
                 keys: std::slice::from_ref(&key),
                 order: &order,
             },
-            &[],
+            output,
             pairing,
             FileScope::All,
         )
     };
+    let attempt =
+        |name: &str, kind, rows: &[&[u64]], pairing| project(name, kind, rows, pairing, &[]);
     let consume = Pairing::Consume(&dictionary);
     let rows: [&[u64]; 1] = [&[1, 2]];
     assert_eq!(attempt("key", CellKind::Number, &rows, consume), Ok(()));
@@ -234,10 +255,10 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         attempt("key", CellKind::Symbol, &rows, consume),
         Err(OperatorFault::ShapeMismatch)
     );
-    assert!(matches!(
+    assert_eq!(
         attempt("unknown", CellKind::Number, &rows, consume),
-        Err(OperatorFault::NoColumnNamed(_))
-    ));
+        Err(missing_column("unknown", shape.clone()))
+    );
     assert_eq!(
         attempt("key", CellKind::Number, &[&[1, 2], &[1, 2]], consume),
         Err(OperatorFault::DuplicateOrder)
@@ -251,11 +272,53 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         ),
         Ok(())
     );
+    let missing = OutputColumn {
+        name: "projected".to_owned().into(),
+        side: Side::Right,
+        column: "missing".to_owned().into(),
+    };
+    assert_eq!(
+        project("key", CellKind::Number, &rows, consume, &[missing]),
+        Err(missing_column("missing", shape))
+    );
+    check_group_and_pair_recorders(&kit, &pair_kit);
+}
+
+fn missing_column(name: &str, shape: Shape) -> OperatorFault {
+    OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+        name: name.to_owned().into(),
+        shape,
+    }))
+}
+
+fn check_group_and_pair_recorders(kit: &Recorder, pair_kit: &Recorder) {
     let snapshot = kit.snapshot().expect("every grouped match exits cleanly");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"];
     assert_eq!(point.calls, 4);
     assert_eq!(point.outcomes["Succeeded"], 1);
     assert_eq!(point.outcomes["Failed"], 3);
+    let projection =
+        "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::bind_projection";
+    assert!(
+        snapshot
+            .threads
+            .values()
+            .all(|thread| !thread.points.contains_key(projection))
+    );
+    let pair = pair_kit.snapshot().expect("paired scan closed");
+    let bindings = &pair.threads[&std::thread::current().id()].points[projection];
+    assert_eq!(bindings.calls, 6);
+    assert_eq!(bindings.outcomes["Failed"], 1);
+    assert_eq!(bindings.outcomes["Succeeded"], 5);
+    assert_eq!(
+        pair.threads[&std::thread::current().id()].points["pair.attempt"].calls,
+        6
+    );
+    assert!(pair.threads.values().all(|thread| {
+        !thread.points.contains_key(
+        "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"
+    )
+    }));
 }
 
 fn check_pair(
@@ -315,21 +378,23 @@ fn selected_merger_controls_the_rows_written_from_the_bound_pair() {
     let kit = Recorder::default();
     let keys = crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone());
     let owner = super::factory::new(Off, FirstMatch(keys));
-    let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let groups = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
+    let binding = crate::operator_catalog::concepts::paired_columns::factory::new(
+        Off,
+        &owner,
+        groups,
+        CompositeProbeReader::default(),
+    );
     let mut writer = TestWriter::new(&shape);
     {
         let lhs = left.reader();
         let rhs = right.reader();
-        let mut session = crate::operator_catalog::concepts::columns::factory::new(
-            &owner,
-            &groups,
-            &lhs,
-            &rhs,
-            [],
-            &mut writer,
-        );
-        owner
-            .bind(&mut session)
+        let mut session = pairs::open(&binding, &lhs, &rhs, [], &mut writer);
+        assert!(std::ptr::eq(
+            session.matcher().group_policy(),
+            owner.group_policy()
+        ));
+        pairs::ordered_pair(&mut session)
             .pair_rows(
                 &source,
                 &source,

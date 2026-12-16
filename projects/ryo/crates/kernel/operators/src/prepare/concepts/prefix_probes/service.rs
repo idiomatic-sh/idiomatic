@@ -6,8 +6,10 @@ use super::schema::{
 };
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operands::types::{Direction, ProbeMark, RowCondition};
-use crate::operator_catalog::concepts::columns::schema::{BorrowedIndex, DeclaredFieldIndex};
+use crate::operands::types::{ProbeMark, RowCondition};
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    BorrowedIndex, DeclaredFieldIndex,
+};
 use crate::operator_catalog::constants::AXIS_ID;
 use crate::operator_catalog::types::{AntijoinArguments, AxisArguments, OperatorCall};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
@@ -30,7 +32,7 @@ use crate::prepare::concepts::prefix_patterns::schema::{
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::RelationInput;
 use instrumentation::Instruments;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -199,20 +201,6 @@ fn has_parent_child(chain: &ChainState, parent: PrefixReg, child: PrefixReg) -> 
     }
 }
 
-/// Map an operator [`Direction`] to a compiled [`AxisPatternDir`].
-const fn map_axis_direction(dir: Direction) -> Option<AxisPatternDir> {
-    match dir {
-        Direction::Parent => Some(AxisPatternDir::Parent),
-        Direction::Child => Some(AxisPatternDir::Child),
-        Direction::Ancestor => Some(AxisPatternDir::Ancestor),
-        Direction::NearestAncestor => Some(AxisPatternDir::NearestAncestor),
-        Direction::NextSibling => Some(AxisPatternDir::NextSibling),
-        Direction::PreviousSibling => Some(AxisPatternDir::PreviousSibling),
-        Direction::Descendant => Some(AxisPatternDir::Descendant),
-        Direction::Deep => None,
-    }
-}
-
 /// Resolve input `1` of an `Axis` node to its native `TreeForm::Edges` [`RelationInput`].
 fn resolve_axis_edges_rel(graph: &BoundGraph, bound: &BoundNode) -> Option<RelationInput> {
     match (bound.sources.get(1), bound.producers.get(1)) {
@@ -249,7 +237,9 @@ fn resolve_axis_edges_rel(graph: &BoundGraph, bound: &BoundNode) -> Option<Relat
 
 /// Read the column named by the axis contract from a shape-aligned projection.
 fn axis_id<'a, T>(shape: &Shape, values: &'a [T]) -> Option<&'a T> {
-    let Ok(ordinal) = ColumnNumber::try_from(BorrowedIndex(shape, AXIS_ID)) else {
+    let Ok(ordinal) =
+        DeclaredFieldIndex::try_from(BorrowedIndex(shape, AXIS_ID)).map(ColumnNumber::from)
+    else {
         return None;
     };
     let Ok(index) = usize::try_from(u32::from(ordinal)) else {
@@ -512,8 +502,8 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
             let mut id_pairs: Vec<AntijoinRegPair> = Vec::new();
             for (l_name, r_name) in args.left_on.iter().zip(&args.right_on) {
                 let (Ok(l_ord), Ok(r_ord)) = (
-                    ColumnNumber::try_from(DeclaredFieldIndex(left_shape, l_name)),
-                    ColumnNumber::try_from(DeclaredFieldIndex(right_shape, r_name)),
+                    DeclaredFieldIndex::try_from((left_shape, l_name)).map(ColumnNumber::from),
+                    DeclaredFieldIndex::try_from((right_shape, r_name)).map(ColumnNumber::from),
                 ) else {
                     return None;
                 };
@@ -615,7 +605,7 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
         chains: Chains<'_>,
     ) -> Lowering<ChainState> {
         let result = (|| {
-            let direction = map_axis_direction(args.direction)?;
+            let direction = Option::<AxisPatternDir>::from(args.direction)?;
             let mut from =
                 Option::<ResolvedInputChain>::from(ChainInput(graph, bound, 0.into(), chains))?
                     .chain;

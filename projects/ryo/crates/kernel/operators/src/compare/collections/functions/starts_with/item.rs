@@ -1,7 +1,7 @@
 //! The starts with comparison.
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem, PredicateInput};
 use crate::compare::types::{BoundBytes, BoundComparison, BoundPredicate, Function};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
 

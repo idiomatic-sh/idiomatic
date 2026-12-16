@@ -1,7 +1,7 @@
 //! The float text gte comparison.
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem, PredicateInput};
 use crate::compare::types::{BoundComparison, BoundFinite, BoundPredicate, Function, NumericValue};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
 use ryo_symbols::lookup::types::TextBytes;

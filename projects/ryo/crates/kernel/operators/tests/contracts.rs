@@ -3,6 +3,8 @@
 
 #[path = "support/run/builder.rs"]
 mod builder;
+#[path = "support/file_loans/builder.rs"]
+mod file_loans;
 #[path = "support/function_file/builder.rs"]
 mod function_file;
 #[path = "support/operations/builder.rs"]
@@ -15,6 +17,8 @@ mod producer;
 mod projection;
 #[path = "support/instruments/recorder.rs"]
 mod recorder;
+#[path = "support/scalar_selection/fixtures.rs"]
+mod scalar_fixtures;
 #[path = "support/stops/builder.rs"]
 mod stops;
 #[path = "suites/contracts.rs"]

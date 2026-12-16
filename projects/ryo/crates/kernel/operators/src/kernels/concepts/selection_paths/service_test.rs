@@ -2,8 +2,9 @@
 use super::interface::SelectionPathsServicePort;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::schema::{BandHandled, PairPhase};
-use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
-use crate::kernels::schema::SelectScratch;
+use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
+use crate::kernels::types::SelectScratch;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
@@ -17,9 +18,19 @@ use ryo_table::table::types::{CellKind, KeyReach};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::ops::Index;
 
-fn check(
-    mut paths: impl SelectionPathsServicePort,
-    mut rejected: impl SelectionPathsServicePort,
+fn request<'a>(select: &'a Selection, args: &'a SelectArguments) -> SelectSpec<'a> {
+    SelectSpec {
+        select,
+        args,
+        bucketed: [None, None],
+        phase: PairPhase::CrossFile,
+        reaches: [KeyReach::EveryPiece; 2],
+    }
+}
+
+fn check_single(
+    paths: &mut impl SelectionPathsServicePort,
+    rejected: &mut impl SelectionPathsServicePort,
     args: &SelectArguments,
 ) {
     let mut recipe = Selection {
@@ -29,27 +40,27 @@ fn check(
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
         values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Number)],
     };
-    let spec = SelectSpec {
-        select: &recipe,
-        args,
-        bucketed: [None, None],
-        phase: PairPhase::CrossFile,
-        reaches: [KeyReach::EveryPiece; 2],
-    };
-    assert_eq!(paths.empty_input(), ScanInputs::Ready);
+    let spec = request(&recipe, args);
+    assert_eq!(paths.empty_input(), ScanReadiness::Ready);
     assert_eq!(paths.run_select_pair(spec), Ok(BandHandled::Fallback));
-    assert_eq!(paths.run_select_general(spec), Ok(()));
     recipe.values[0] = Scalar::Column(1.into(), 0.into(), CellKind::Number);
+    let invalid = request(&recipe, args);
     assert_eq!(
-        rejected.run_select_general(SelectSpec {
-            select: &recipe,
-            args,
-            bucketed: [None, None],
-            phase: PairPhase::CrossFile,
-            reaches: [KeyReach::EveryPiece; 2],
-        }),
+        rejected.run_select_general(invalid),
         Err(OperatorFault::MissingInput)
     );
+    // A single-source distinct projection must resolve to source columns before opening its writer.
+    recipe.multiplicity = Multiplicity::Distinct;
+    recipe.values[0] = Scalar::Value(CellKind::Number, 7.into());
+    let unresolved = request(&recipe, args);
+    assert_eq!(
+        paths.run_select_general(unresolved),
+        Err(OperatorFault::ShapeMismatch)
+    );
+    recipe.multiplicity = Multiplicity::All;
+    recipe.values[0] = Scalar::Column(0.into(), 0.into(), CellKind::Number);
+    let valid = request(&recipe, args);
+    assert_eq!(paths.run_select_general(valid), Ok(()));
 }
 
 #[test]
@@ -66,31 +77,168 @@ fn a_declined_pair_and_failed_projection_do_not_publish_extra_rows() {
     let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let state = &mut work.worker.frame_mut().scratch;
     let other = &mut invalid.worker.frame_mut().scratch;
-    check(
-        super::factory::new(
-            &Off,
+    check_single(
+        &mut super::factory::new(
             &worker,
+            worker.selection(),
             &[table.reader()],
             &mut work.context,
             &mut writer,
-            SelectScratch {
-                seen: &mut state.projected,
-                answers: &mut state.answers,
-            },
+            SelectScratch::from(&mut *state),
         ),
-        super::factory::new(
-            &Off,
+        &mut super::factory::new(
             &worker,
+            worker.selection(),
             &[table.reader()],
             &mut invalid.context,
             &mut rejected,
-            SelectScratch {
-                seen: &mut other.projected,
-                answers: &mut other.answers,
-            },
+            SelectScratch::from(&mut *other),
         ),
         args,
     );
     assert_eq!(rejected.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     assert_eq!(writer.finish().rows_as_words(), [[7], [2], [7]]);
+}
+
+fn check(paths: &mut impl SelectionPathsServicePort, args: &SelectArguments) {
+    let mut recipe = Selection {
+        admission: None,
+        candidates: Candidates::All,
+        multiplicity: Multiplicity::All,
+        condition: Scalar::Column(64.into(), 0.into(), CellKind::Flag),
+        values: vec![
+            Scalar::Column(0.into(), 0.into(), CellKind::Number),
+            Scalar::Column(1.into(), 0.into(), CellKind::Number),
+        ],
+    };
+    let invalid = request(&recipe, args);
+    assert_eq!(paths.empty_input(), ScanReadiness::Ready);
+    assert_eq!(
+        paths.run_select_pair(invalid),
+        Err(OperatorFault::ShapeMismatch)
+    );
+    assert_eq!(
+        paths.run_select_general(invalid),
+        Err(OperatorFault::MissingInput)
+    );
+    recipe.condition = Scalar::Value(CellKind::Flag, 0.into());
+    let filtered = request(&recipe, args);
+    assert_eq!(paths.run_select_general(filtered), Ok(()));
+    recipe.condition = Scalar::Value(CellKind::Flag, 1.into());
+    let valid = request(&recipe, args);
+    assert_eq!(paths.run_select_pair(valid), Ok(BandHandled::Handled));
+}
+
+#[test]
+fn a_rejected_pair_emits_nothing_before_a_valid_cartesian_scan() {
+    let mut work = test_operations::workload(OperatorName::Select, 4, Off).unwrap();
+    let OperatorCall::Select(args) = &work.plan.as_ref()[work.node].call else {
+        panic!("expected a select")
+    };
+    let shape = test_dispatch::numeric_shape(1);
+    let left = TestTable::from_rows(&shape, &[&[7], &[2]]);
+    let right = TestTable::from_rows(&shape, &[&[9]]);
+    let mut writer = TestWriter::new(&test_dispatch::numeric_shape(2));
+    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let state = &mut work.worker.frame_mut().scratch;
+    check(
+        &mut super::factory::new(
+            &worker,
+            worker.selection(),
+            &[left.reader(), right.reader()],
+            &mut work.context,
+            &mut writer,
+            SelectScratch::from(&mut *state),
+        ),
+        args,
+    );
+    assert_eq!(writer.finish().rows_as_words(), [[7, 9], [2, 9]]);
+}
+
+#[test]
+fn distinct_pairs_keep_the_first_projected_row_even_with_no_output_columns() {
+    let mut work = test_operations::workload(OperatorName::Select, 4, Off).unwrap();
+    let OperatorCall::Select(args) = &work.plan.as_ref()[work.node].call else {
+        panic!("expected a select")
+    };
+    let shape = test_dispatch::numeric_shape(1);
+    let left = TestTable::from_rows(&shape, &[&[7], &[2], &[7]]);
+    let right = TestTable::from_rows(&shape, &[&[9]]);
+    let readers = [left.reader(), right.reader()];
+    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    // Reuse the same distinct scratch across scans. No row may survive into the next scan.
+    for (multiplicity, width, expected) in [
+        (Multiplicity::Distinct, 1, vec![vec![7], vec![2]]),
+        (Multiplicity::All, 1, vec![vec![7], vec![2], vec![7]]),
+        (Multiplicity::Distinct, 0, vec![vec![]]),
+        (Multiplicity::All, 0, vec![vec![], vec![], vec![]]),
+        (Multiplicity::Distinct, 5, vec![vec![7; 5], vec![2; 5]]),
+        (Multiplicity::Distinct, 1, vec![vec![7], vec![2]]),
+    ] {
+        let recipe = Selection {
+            admission: None,
+            candidates: Candidates::All,
+            multiplicity,
+            condition: Scalar::Value(CellKind::Flag, 1.into()),
+            values: std::iter::repeat_with(|| Scalar::Column(0.into(), 0.into(), CellKind::Number))
+                .take(width)
+                .collect(),
+        };
+        let spec = request(&recipe, args);
+        let mut writer = TestWriter::new(&test_dispatch::numeric_shape(width));
+        let state = &mut work.worker.frame_mut().scratch;
+        assert_eq!(
+            super::factory::new(
+                &worker,
+                worker.selection(),
+                &readers,
+                &mut work.context,
+                &mut writer,
+                SelectScratch::from(&mut *state),
+            )
+            .run_select_pair(spec),
+            Ok(BandHandled::Handled)
+        );
+        assert_eq!(writer.finish().rows_as_words(), expected);
+    }
+}
+
+#[test]
+fn missing_second_projection_discards_the_partial_pair_in_both_modes() {
+    let mut work = test_operations::workload(OperatorName::Select, 4, Off).unwrap();
+    let OperatorCall::Select(args) = &work.plan.as_ref()[work.node].call else {
+        panic!("expected a select")
+    };
+    let shape = test_dispatch::numeric_shape(1);
+    let left = TestTable::from_rows(&shape, &[&[7]]);
+    let right = TestTable::from_rows(&shape, &[&[9]]);
+    let readers = [left.reader(), right.reader()];
+    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    for multiplicity in [Multiplicity::All, Multiplicity::Distinct] {
+        let recipe = Selection {
+            admission: None,
+            candidates: Candidates::All,
+            multiplicity,
+            condition: Scalar::Value(CellKind::Flag, 1.into()),
+            values: vec![
+                Scalar::Column(0.into(), 0.into(), CellKind::Number),
+                Scalar::Column(2.into(), 0.into(), CellKind::Number),
+            ],
+        };
+        let mut writer = TestWriter::new(&test_dispatch::numeric_shape(2));
+        let state = &mut work.worker.frame_mut().scratch;
+        assert_eq!(
+            super::factory::new(
+                &worker,
+                worker.selection(),
+                &readers,
+                &mut work.context,
+                &mut writer,
+                SelectScratch::from(&mut *state),
+            )
+            .run_select_pair(request(&recipe, args)),
+            Err(OperatorFault::MissingInput)
+        );
+        assert_eq!(writer.finish().rows_as_words(), Vec::<Vec<u64>>::new());
+    }
 }

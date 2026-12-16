@@ -38,6 +38,7 @@ impl<C> Default for OpenedColumns<C> {
     }
 }
 /// Values bound once per physical column; wide declared keys retain their full width.
+#[derive(Debug)]
 pub(crate) enum BoundCursors<C> {
     /// No partition tuple was declared.
     Empty,

@@ -23,11 +23,12 @@ sha256 = "5617fd5694128c92eb15245004a82f5c8fbde9565eb8f71621be5144f29a8893"
 "compare.bind-select" = "src/compare/concepts/binding/service.rs"
 "kernel.plan-candidates" = "src/operator_catalog/concepts/select_execution/service.rs"
 "kernel.multiplicity" = "src/kernels/concepts/select_uniqueness/service.rs"
-"kernel.plan-select" = "src/kernels/concepts/select/service.rs"
+"kernel.plan-select" = "src/kernels/concepts/selection_access/service.rs"
 "kernel.run-pair" = "src/kernels/concepts/band/service.rs"
 "item.select" = "src/operator_catalog/collections/operators/select/item.rs"
 
 [operations]
+"policy.band" = 1
 "kernel.sorted-band" = 1
 "kernel.scan-selection" = 1
 "kernel.select-pair" = 1
@@ -140,7 +141,7 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "band"
-point = "ryo_operators::kernels::service::kernel"
+point = "ryo_operators::kernels::concepts::kernel_execution::service::execute"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
@@ -168,7 +169,7 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "kernel.plan-select"
-point = "ryo_operators::kernels::concepts::select::service::build_selection"
+point = "ryo_operators::kernels::concepts::selection_access::service::build_selection"
 calls = 1
 counts = {}
 outcomes = { Admitted = 1 }
@@ -261,7 +262,234 @@ calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
+[[points]]
+operation = "band"
+point = "operators.policy.choose_pair_partner"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "band"
+point = "operators.policy.kept_ordinal"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "band"
+point = "operators.policy.order_pair_readers"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "band"
+point = "operators.policy.selection"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "band"
+point = "operators.policy.writers"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.build_selection"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.choose_pair_partner"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.kept_ordinal"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.order_pair_readers"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.select_multiplicity"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.selection"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.writers"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.bind_select_step"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.partner"
+calls = 1
+counts = {}
+outcomes = { Declined = 1 }
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.resolve_input"
+calls = 2
+counts = {}
+outcomes = { Ready = 2 }
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.select_bucket"
+calls = 2
+counts = {}
+outcomes = { Declined = 2 }
+
+[[points]]
+operation = "band"
+point = "operators.policy.partner"
+calls = 1
+counts = {}
+outcomes = { Declined = 1 }
+
+[[points]]
+operation = "band"
+point = "operators.policy.resolve_input"
+calls = 2
+counts = {}
+outcomes = { Ready = 2 }
+
+[[points]]
+operation = "band"
+point = "operators.policy.select_bucket"
+calls = 2
+counts = {}
+outcomes = { Declined = 2 }
+
+[[points]]
+operation = "policy.band"
+point = "operators.admission.decision"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.scan.bands"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.scan.pair_paths"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.scan.empty_input"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.scan.run_pair"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "policy.band"
+point = "operators.scan.scan"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.band"
+point = "operators.scan.select_pair"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "policy.band"
+point = "operators.scan.sorted"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "band"
+point = "operators.scan.bands"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "band"
+point = "operators.scan.pair_paths"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "band"
+point = "operators.scan.empty_input"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "band"
+point = "operators.scan.run_pair"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "band"
+point = "operators.scan.scan"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "band"
+point = "operators.scan.select_pair"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "band"
+point = "operators.scan.sorted"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
+"policy.band" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.sorted-band" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.scan-selection" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.select-pair" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
