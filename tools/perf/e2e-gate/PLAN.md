@@ -55,6 +55,11 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[TM assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · borrowed reader proof review** · 2026-12-16
+
+- [CI for 20aa04e41](https://github.com/idiomatic-sh/idiomatic/actions/runs/49804449301) passed root, Tastemaker and Asymptote. Ryo failed, including E0220 for the missing Row associated type in the language interface. Keep that migration on its consumer PR.
+- A local proof for a fallible reader cleared exactly one additional Operators finding. Opus identified a route for the expected fixture to depend on production behavior through a nested call. The experiment stays off this PR. Leave the original finding open. The [feedback log](TASTEMAKER.md) records the counterexample and the requirement for an independent fixture.
+
 **[TM contract and replay rules #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · adjacent method coverage** · 2026-12-16
 
 - The Operators branch still uses replay rule 0.1.1. A focused check with 0.1.2 cleared the three reports on test-only frame accessors. Added a ledger example proving a neighboring production method and a method guarded by a production feature still need replay coverage. A disposable change that exempted every attribute containing test failed the new scenario. The replay harness and production visibility are unchanged.
