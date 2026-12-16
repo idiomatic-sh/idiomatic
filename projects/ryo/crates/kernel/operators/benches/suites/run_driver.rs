@@ -3,8 +3,7 @@ use crate::builder::{self, Work};
 use crate::fixtures::{self, Oracle, Services};
 use crate::tables::{Store, TestTable};
 use instrumentation::Instruments;
-use ryo_operators::active_kernel;
-use ryo_operators::active_kernel::interface::{ActiveKernelFactory, ActiveKernelServicePort};
+use ryo_operators::active_kernel::interface::ActiveKernelServicePort;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernel_prepare::interface::OperatorShapeServicePort;
@@ -103,26 +102,27 @@ impl<I: Instruments, S: WorkerTablesServicePort, K: KernelsServicePort<S>> Kerne
     for DirectKernel<K, I>
 {
     type Selection = K::Selection;
+    type Active<'a, D, P, R>
+        = DirectKernel<K::Active<'a, D, P, R>, I>
+    where
+        Self: 'a,
+        S: 'a,
+        D: RunDriverServicePort<S> + 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
 }
 
-impl<I: Instruments, S: WorkerTablesServicePort, K: KernelsServicePort<S>> ActiveKernelFactory<S>
-    for DirectKernel<K, I>
+impl<'a, K: 'a, I: Instruments, D: 'a, P: 'a, R: 'a, A>
+    From<(&'a DirectKernel<K, I>, &'a D, &'a mut P, &'a mut R)> for DirectKernel<A, I>
+where
+    A: From<(&'a K, &'a D, &'a mut P, &'a mut R)>,
 {
-    fn bind<'a, D, P, R>(
-        kernels: &'a Self,
-        driver: &'a D,
-        inputs: &'a mut P,
-        resources: &'a mut R,
-    ) -> impl ActiveKernelServicePort<'a, S> + 'a
-    where
-        S: 'a,
-        D: RunDriverServicePort<S>,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        DirectKernel(
-            active_kernel::factory::new(&kernels.0, driver, inputs, resources),
-            kernels.1.clone(),
+    fn from(
+        (worker, driver, inputs, resources): (&'a DirectKernel<K, I>, &'a D, &'a mut P, &'a mut R),
+    ) -> Self {
+        Self(
+            A::from((&worker.0, driver, inputs, resources)),
+            worker.1.clone(),
         )
     }
 }

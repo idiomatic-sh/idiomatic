@@ -1,9 +1,7 @@
 //! Select an active execution of the configured worker.
-use super::interface::{ActiveKernelFactory, ActiveKernelServicePort};
-use super::service::ActiveKernelService;
+use super::interface::ActiveKernelServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::kernels::interface::KernelsServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run_driver::interface::RunDriverServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -17,36 +15,10 @@ pub fn new<'a, S, K, D, P, R>(
 ) -> impl ActiveKernelServicePort<'a, S> + 'a
 where
     S: Tables + 'a,
-    K: ActiveKernelFactory<S>,
+    K: KernelsServicePort<S>,
     D: RunDriverServicePort<S>,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
-    K::bind(kernels, driver, inputs, resources)
-}
-
-impl<S: Tables, K> ActiveKernelFactory<S> for K
-where
-    K: ExecutionBindingServicePort + ObservationServicePort,
-{
-    fn bind<'a, D, P, R>(
-        kernels: &'a Self,
-        driver: &'a D,
-        inputs: &'a mut P,
-        resources: &'a mut R,
-    ) -> impl ActiveKernelServicePort<'a, S> + 'a
-    where
-        S: 'a,
-        D: RunDriverServicePort<S>,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        ActiveKernelService::new(
-            kernels.operation_observer(),
-            kernels,
-            driver,
-            inputs,
-            resources,
-        )
-    }
+    K::Active::from((kernels, driver, inputs, resources))
 }

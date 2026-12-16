@@ -4,12 +4,13 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort as _;
 use crate::kernels::types::{Evaluation, KernelOutcome, KernelRun, PreparedStep};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run_driver::interface::RunDriverServicePort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Exclusive resources for a single operation.
-pub(super) struct ActiveKernelService<'a, I, K, D, P, R> {
+pub(crate) struct ActiveKernelService<'a, I, K, D, P, R> {
     /// Recorder selected for the active worker.
     kit: &'a I,
     /// Kernel choice used for this request.
@@ -38,6 +39,20 @@ impl<'a, I: Instruments, K, D, P, R> ActiveKernelService<'a, I, K, D, P, R> {
             inputs,
             resources,
         }
+    }
+}
+
+impl<'a, I: Instruments, K: ObservationServicePort<Kit = I>, D, P, R>
+    From<(&'a K, &'a D, &'a mut P, &'a mut R)> for ActiveKernelService<'a, I, K, D, P, R>
+{
+    fn from((worker, driver, inputs, resources): (&'a K, &'a D, &'a mut P, &'a mut R)) -> Self {
+        Self::new(
+            worker.operation_observer(),
+            worker,
+            driver,
+            inputs,
+            resources,
+        )
     }
 }
 

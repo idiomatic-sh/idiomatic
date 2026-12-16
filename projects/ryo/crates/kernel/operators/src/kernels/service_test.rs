@@ -4,7 +4,7 @@ use super::concepts::paired_binding::interface::PairedBindingServicePort;
 use super::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use super::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use super::service::KernelsService;
-use crate::active_kernel::interface::{ActiveKernelFactory, ActiveKernelServicePort};
+use crate::active_kernel::interface::ActiveKernelServicePort;
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
@@ -148,21 +148,18 @@ impl KernelPrepareServicePort for ProjectOverride {
 }
 impl KernelsServicePort<Store> for ProjectOverride {
     type Selection = FunctionItems;
-}
-impl ActiveKernelFactory<Store> for ProjectOverride {
-    fn bind<'a, D, P, R>(
-        kernels: &'a Self,
-        _driver: &'a D,
-        _inputs: &'a mut P,
-        _resources: &'a mut R,
-    ) -> impl ActiveKernelServicePort<'a, Store> + 'a
+    type Active<'a, D, P, R>
+        = Self
     where
-        D: RunDriverServicePort<Store>,
-        P: PlanInputsServicePort<Store>,
-        R: FileResourcesServicePort,
+        Self: 'a,
         Store: 'a,
-    {
-        kernels.clone()
+        D: RunDriverServicePort<Store> + 'a,
+        P: PlanInputsServicePort<Store> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+impl<'a, D, P, R> From<(&'a Self, &'a D, &'a mut P, &'a mut R)> for ProjectOverride {
+    fn from((selected, _, _, _): (&'a Self, &'a D, &'a mut P, &'a mut R)) -> Self {
+        selected.clone()
     }
 }
 impl<'a> ActiveKernelServicePort<'a, Store> for ProjectOverride {

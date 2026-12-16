@@ -1,6 +1,5 @@
 //! Route each operation to its selected binder and executor.
 use super::interface::{KernelPrepareServicePort, OperatorShapeServicePort};
-use crate::active_kernel;
 use crate::active_kernel::interface::ActiveKernelServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::interface::KernelsServicePort;
@@ -95,12 +94,26 @@ impl<
 > KernelsServicePort<Store> for KernelPrepareService<K, X, I>
 {
     type Selection = K::Selection;
+    type Active<'a, D, P, R>
+        = RoutedKernelService<'a, K, X, I, D, P, R>
+    where
+        Self: 'a,
+        Store: 'a,
+        D: RunDriverServicePort<Store> + 'a,
+        P: PlanInputsServicePort<Store> + 'a,
+        R: FileResourcesServicePort + 'a;
 }
 
 /// Exclusive resources for a single operation.
 pub(super) struct RoutedKernelService<'a, K, X, I, D, P, R> {
-    /// Kernel choice used for this request.
-    kernels: &'a KernelPrepareService<K, X, I>,
+    /// Retain the same routing policy and observer as preparation.
+    kit: &'a I,
+    /// Default implementation.
+    primary: &'a K,
+    /// Operator handled by the replacement.
+    name: OperatorName,
+    /// Selected implementation.
+    replacement: &'a X,
     /// Recursive upstream execution.
     driver: &'a D,
     /// File-local providers.
@@ -109,16 +122,50 @@ pub(super) struct RoutedKernelService<'a, K, X, I, D, P, R> {
     resources: &'a mut R,
 }
 
-impl<'a, K, X, I, D, P, R> RoutedKernelService<'a, K, X, I, D, P, R> {
-    /// Retain the selected providers only through the requested step.
-    pub(super) const fn new(
-        kernels: &'a KernelPrepareService<K, X, I>,
+impl<'a, K, X, I: Instruments, D, P, R>
+    From<(
+        &'a KernelPrepareService<K, X, I>,
+        &'a D,
+        &'a mut P,
+        &'a mut R,
+    )> for RoutedKernelService<'a, K, X, I, D, P, R>
+{
+    fn from(
+        (worker, driver, inputs, resources): (
+            &'a KernelPrepareService<K, X, I>,
+            &'a D,
+            &'a mut P,
+            &'a mut R,
+        ),
+    ) -> Self {
+        Self::new(
+            &worker.kit,
+            &worker.primary,
+            worker.name,
+            &worker.replacement,
+            driver,
+            inputs,
+            resources,
+        )
+    }
+}
+
+impl<'a, K, X, I: Instruments, D, P, R> RoutedKernelService<'a, K, X, I, D, P, R> {
+    /// Retain the same observer and both borrowed choices for this step.
+    const fn new(
+        kit: &'a I,
+        primary: &'a K,
+        name: OperatorName,
+        replacement: &'a X,
         driver: &'a D,
         inputs: &'a mut P,
         resources: &'a mut R,
     ) -> Self {
         Self {
-            kernels,
+            kit,
+            primary,
+            name,
+            replacement,
             driver,
             inputs,
             resources,
@@ -139,24 +186,14 @@ where
 {
     fn kernel(self, step: &PreparedStep, run: KernelRun<'a, S>) -> KernelOutcome<S::Table> {
         let point = concat!(module_path!(), stringify!(::kernel)).into();
-        let kit = &self.kernels.kit;
+        let kit = self.kit;
         kit.measure(point, || {
-            let result = if step.as_ref().name == self.kernels.name {
-                active_kernel::factory::new(
-                    &self.kernels.replacement,
-                    self.driver,
-                    self.inputs,
-                    self.resources,
-                )
-                .kernel(step, run)
+            let result = if step.as_ref().name == self.name {
+                X::Active::from((self.replacement, self.driver, self.inputs, self.resources))
+                    .kernel(step, run)
             } else {
-                active_kernel::factory::new(
-                    &self.kernels.primary,
-                    self.driver,
-                    self.inputs,
-                    self.resources,
-                )
-                .kernel(step, run)
+                K::Active::from((self.primary, self.driver, self.inputs, self.resources))
+                    .kernel(step, run)
             };
             let outcome = if result.as_ref().is_ok() {
                 stringify!(Succeeded)
