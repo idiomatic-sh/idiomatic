@@ -70,11 +70,7 @@ fn check<'scope, 'r>(
     assert!(probe.phase.is_none());
     assert_eq!(service.frame().rows_in, 0_u64.into());
     assert_eq!(service.descend_pair_anti(&mut probe, valid, args), Ok(None));
-    assert!(matches!(
-        probe.phase,
-        Some(PairProbePhase::Unwind { current: None })
-    ));
-    assert!(probe.stack.is_empty());
+    assert_unrestricted_unwind(&probe);
     let mut state = super::super::pending();
     assert_eq!(
         service.probe_one_anti(u32::MAX.into(), args, left, &mut state),
@@ -141,4 +137,12 @@ fn check<'scope, 'r>(
         service.advance_pair_probe(&mut probe),
         Ok(PairProbeOutcome::Fallback)
     );
+}
+
+fn assert_unrestricted_unwind(probe: &PairProbeState<'_, Store>) {
+    assert!(matches!(
+        probe.phase,
+        Some(PairProbePhase::Unwind { current: None })
+    ));
+    assert!(probe.stack.is_empty());
 }
