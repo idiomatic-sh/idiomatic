@@ -95,7 +95,7 @@ fn try_materialize_declines_suspended_and_unbound_nodes() {
             .as_mut()
             .suspended_depth = depth;
         let answer = prefix_file::new(&owner, &mut buffers, &inputs, &mut resources)
-            .try_materialize(&program, PlanNodeId::from(0_u32))
+            .materialize_active_matcher(&program, PlanNodeId::from(0_u32))
             .expect("no fault");
         assert!(matches!(answer, PrefixResolution::Fallback));
     }

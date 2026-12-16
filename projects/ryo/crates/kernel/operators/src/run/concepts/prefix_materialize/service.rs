@@ -10,8 +10,8 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
 use crate::prepare::concepts::prefix::types::{
-    ChildCountSpec, MatcherPlan, PrefixDedup, PrefixMatcher, PrefixMaterializeMode, PrefixOutCol,
-    PrefixPhysicalCol,
+    ChildCountSpec, MatcherPlan, PrefixDedup, PrefixMatcher, PrefixMaterializeMode,
+    PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol,
 };
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
@@ -43,6 +43,31 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::{Element, FileSummary, KindBits, Presence, TokenText};
 use std::ops::Index;
+
+/// Derive the tuple layout and validation policy for a direct projection.
+fn direct_write_spec<'a>(
+    program: &'a PreparedProgram,
+    node: PlanNodeId,
+    matcher: &'a PrefixMatcher,
+    binding: &'a PrefixNodeBinding,
+    extent: NativeExtent,
+    file: CellWord,
+) -> WriteSpec<'a> {
+    let bound = Index::index(program.as_ref(), node);
+    let layout = HitLayout::from((matcher, binding.output.as_ref()));
+    WriteSpec {
+        program: &program.as_ref().prefix,
+        node,
+        shape: &bound.shape,
+        output: &binding.output,
+        child_counts: layout.child_counts,
+        stride: layout.stride,
+        dedup: binding.dedup,
+        validate_base_text: layout.validate_base_text,
+        extent,
+        file,
+    }
+}
 
 /// Projects resolved matches into worker tables.
 #[derive(Clone)]
@@ -422,21 +447,61 @@ impl<
         if binding.mode != PrefixMaterializeMode::Direct {
             return Ok(PrefixResolution::Fallback);
         }
-        let bound = Index::index(program.as_ref(), node);
-        let layout = HitLayout::from((matcher, binding.output.as_ref()));
-        let spec = WriteSpec {
-            program: prefix,
-            node,
-            shape: &bound.shape,
-            output: &binding.output,
-            child_counts: layout.child_counts,
-            stride: layout.stride,
-            dedup: binding.dedup,
-            validate_base_text: layout.validate_base_text,
-            extent,
-            file,
-        };
-        self.materialize_resolved_state(matcher, state, &spec, buffers, inputs)
+        let spec = direct_write_spec(program, node, matcher, binding, extent, file);
+        match (state.status, extent) {
+            (MatcherEvalStatus::HitsOwn, NativeExtent::Own)
+            | (MatcherEvalStatus::HitsWhole, NativeExtent::Whole) => {
+                let start = usize::try_from(state.hit_start.0).unwrap_or(0);
+                let end = usize::try_from(state.hit_end.0).unwrap_or(0);
+                let hit_positions = std::mem::take(
+                    &mut buffers
+                        .prefix
+                        .get_or_insert_default()
+                        .as_mut()
+                        .hit_positions,
+                );
+                let result = self.write_hit_tuples(
+                    buffers,
+                    inputs,
+                    &spec,
+                    hit_positions.get(start..end).unwrap_or_default(),
+                );
+                buffers
+                    .prefix
+                    .get_or_insert_default()
+                    .as_mut()
+                    .hit_positions = hit_positions;
+                Ok(PrefixResolution::Ready(result?))
+            }
+            (MatcherEvalStatus::AllKindsOwn, NativeExtent::Own)
+            | (MatcherEvalStatus::AllKindsWhole, NativeExtent::Whole) => {
+                let MatcherPlan::SingleNode { required_kinds, .. } = &matcher.plan else {
+                    return Ok(PrefixResolution::Fallback);
+                };
+                Ok(PrefixResolution::Ready(self.materialize_all_kinds(
+                    buffers,
+                    inputs,
+                    required_kinds,
+                    extent,
+                    &spec,
+                )?))
+            }
+            (
+                MatcherEvalStatus::Unevaluated
+                | MatcherEvalStatus::Fallback
+                | MatcherEvalStatus::EmptyOwn
+                | MatcherEvalStatus::EmptyWhole
+                | MatcherEvalStatus::HitsOwn
+                | MatcherEvalStatus::HitsWhole
+                | MatcherEvalStatus::MultiOwn
+                | MatcherEvalStatus::MultiWhole
+                | MatcherEvalStatus::AllKindsOwn
+                | MatcherEvalStatus::AllKindsWhole
+                | MatcherEvalStatus::PendingOwn
+                | MatcherEvalStatus::PendingWhole,
+                NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole,
+            ) => Ok(PrefixResolution::Fallback),
+        }
     }
 }
 impl<
@@ -632,74 +697,6 @@ impl<
                 merged.dedup();
                 self.write_hit_tuples(buffers, inputs, spec, &merged)
             }
-        }
-    }
-    /// Materialize a resolved prefix matcher state into a [`NodeTable`] (or defer to the ordinary kernel).
-    fn materialize_resolved_state(
-        &mut self,
-        matcher: &PrefixMatcher,
-        state: MatcherFileState,
-        spec: &WriteSpec<'_>,
-        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
-        inputs: &HitColumns<'_>,
-    ) -> Result<PrefixResolution<NodeTable<S::Table>>, OperatorFault> {
-        match (state.status, spec.extent) {
-            (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
-            | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole) => {
-                Ok(PrefixResolution::Ready(NodeTable::Empty))
-            }
-            (MatcherEvalStatus::HitsOwn, NativeExtent::Own)
-            | (MatcherEvalStatus::HitsWhole, NativeExtent::Whole) => {
-                let start = usize::try_from(state.hit_start.0).unwrap_or(0);
-                let end = usize::try_from(state.hit_end.0).unwrap_or(0);
-                let hit_positions = std::mem::take(
-                    &mut buffers
-                        .prefix
-                        .get_or_insert_default()
-                        .as_mut()
-                        .hit_positions,
-                );
-                let result = self.write_hit_tuples(
-                    buffers,
-                    inputs,
-                    spec,
-                    hit_positions.get(start..end).unwrap_or_default(),
-                );
-                buffers
-                    .prefix
-                    .get_or_insert_default()
-                    .as_mut()
-                    .hit_positions = hit_positions;
-                Ok(PrefixResolution::Ready(result?))
-            }
-            (MatcherEvalStatus::AllKindsOwn, NativeExtent::Own)
-            | (MatcherEvalStatus::AllKindsWhole, NativeExtent::Whole) => {
-                let MatcherPlan::SingleNode { required_kinds, .. } = &matcher.plan else {
-                    return Ok(PrefixResolution::Fallback);
-                };
-                Ok(PrefixResolution::Ready(self.materialize_all_kinds(
-                    buffers,
-                    inputs,
-                    required_kinds,
-                    spec.extent,
-                    spec,
-                )?))
-            }
-            (
-                MatcherEvalStatus::Unevaluated
-                | MatcherEvalStatus::Fallback
-                | MatcherEvalStatus::EmptyOwn
-                | MatcherEvalStatus::EmptyWhole
-                | MatcherEvalStatus::HitsOwn
-                | MatcherEvalStatus::HitsWhole
-                | MatcherEvalStatus::MultiOwn
-                | MatcherEvalStatus::MultiWhole
-                | MatcherEvalStatus::AllKindsOwn
-                | MatcherEvalStatus::AllKindsWhole
-                | MatcherEvalStatus::PendingOwn
-                | MatcherEvalStatus::PendingWhole,
-                NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole,
-            ) => Ok(PrefixResolution::Fallback),
         }
     }
 }

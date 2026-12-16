@@ -246,6 +246,23 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
         budget: Count,
         outcomes: &mut PatternState<'_>,
     ) -> Result<(), OperatorFault> {
+        self.instruments.measure_result(
+            concat!(module_path!(), stringify!(::eval_pending_union)).into(),
+            || self.probe_branches(program, mid, input, budget, outcomes),
+        )
+    }
+}
+
+impl<I, P: PrefixPatternEvalServicePort, U> PrefixUnionService<I, P, U> {
+    /// Settle a union only when every branch proves empty within the probe budget.
+    fn probe_branches(
+        &self,
+        program: &SyntaxPrefixProgram,
+        mid: PrefixMatcherId,
+        input: &PrefixPassInput<'_>,
+        budget: Count,
+        outcomes: &mut PatternState<'_>,
+    ) -> Result<(), OperatorFault> {
         let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
         let (Some(matcher), Some(&state)) = (program.matchers.get(idx), outcomes.states.get(idx))
         else {

@@ -40,10 +40,13 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
 use ryo_tree::tree_read::types::Presence;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 /// Per-run counts of admitted stages, independent of the produced rows.
 #[derive(Default)]
 pub(crate) struct Counts {
+    /// Isolated structural pair with all four compiled witness checks.
+    pub(super) edge: OnceLock<ChainState>,
     /// Successful calls to `compile_program`.
     compile_program: AtomicUsize,
     /// Calls to the injected pair compiler.
@@ -445,6 +448,9 @@ impl<J: PrefixJoinsServicePort, C: PrefixCompilationServicePort> PrefixJoinsServ
             && matches_edge_pair(&chain, index)
             && matches_edge_pair(actual, index)
         {
+            if index == 1 {
+                let _edge = self.counts.edge.get_or_init(|| *chain);
+            }
             let _previous = self.counts.verified_pairs.fetch_add(1, Ordering::Relaxed);
         }
         joined

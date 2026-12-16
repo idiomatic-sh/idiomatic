@@ -8,12 +8,18 @@ use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
-use ryo_operators::prefix::interface::PrefixSelectionServicePort as _;
-use ryo_operators::prefix::interface::PrefixServicePort as _;
+use ryo_operators::prefix::factory as prefix_policy;
+use ryo_operators::prefix::interface::{PrefixSelectionServicePort as _, PrefixServicePort as _};
 use ryo_operators::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::run::concepts::{
+    prefix_eval::{self, interface::PrefixEvalServicePort as _},
+    prefix_match,
+    prefix_materialize::{self, interface::PrefixMaterializeServicePort as _},
+    prefix_pattern_eval, prefix_pattern_walk, prefix_union, row_groups,
+};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     operator_catalog::errors::OperatorFault, prepare::interface::PrepareServicePort as _,
@@ -31,6 +37,37 @@ use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
+
+/// Require the writer's retained recorder to reach union probes and the scanner's
+/// retained recorder to reach dispatch. Both paths have independent entry checks.
+pub(crate) fn observed_worker<Tree, Words>(
+    kit: ComponentKit,
+    tree: &Tree,
+    words: Words,
+) -> Services<
+    impl KernelPrepareServicePort + use<Tree, Words>,
+    impl RunServicePort<Store> + use<Tree, Words>,
+    impl LogicalProgramServicePort + use<Tree, Words>,
+>
+where
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
+{
+    let pass = prefix_match::factory::new(kit.clone(), tree.lookup().clone());
+    let walk = prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
+    let patterns = prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
+    let tables = prefix_materialize::factory::new(
+        kit.clone(),
+        pass.clone(),
+        patterns.clone(),
+        row_groups::factory::new(kit.clone()),
+    );
+    let unions =
+        prefix_union::factory::new(tables.observer().clone(), patterns.clone(), tables.clone());
+    let scan = prefix_eval::factory::new(kit.clone(), pass, patterns.clone(), unions.clone());
+    let policy = prefix_policy::new(scan.observer().clone(), scan, patterns, tables, unions);
+    fixtures::with_prefix(kit, policy, words)
+}
 
 /// Compile a captured prefix before activating any file-local matchers.
 pub(super) fn compile_prefix<Tree, Words, K, D, G>(
@@ -284,8 +321,10 @@ pub(crate) trait PrefixTarget {
 }
 
 /// Time hit materialization after compiling and activating the prefix.
-pub(crate) struct HitReplay<T>(PhantomData<T>);
+pub(crate) struct HitReplay<T, const PROBE: bool = false>(PhantomData<T>);
+
 impl<
+    const PROBE: bool,
     Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
     G: LogicalProgramServicePort + 'static,
@@ -293,12 +332,15 @@ impl<
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     T: PrefixTarget,
-> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for HitReplay<T>
+> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for HitReplay<T, PROBE>
 {
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = Work<Tree, Words, D>;
     type Expected = Oracle;
-    type Output<'a> = Result<NodeTable<TestTable>, OperatorFault>;
+    type Output<'a> = (
+        Option<Presence>,
+        Result<NodeTable<TestTable>, OperatorFault>,
+    );
     fn prepare(
         capture: &Capture,
         kit: (RecordingKit, Words, (Tree, Bind)),
@@ -351,16 +393,35 @@ impl<
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        Option::from(
-            file_run::new(&mut state.worker, &mut state.input, &mut state.context)
-                .try_materialize(&state.plan, state.node)?,
-        )
-        .ok_or(OperatorFault::NotRun)
+        let mut file = file_run::new(&mut state.worker, &mut state.input, &mut state.context);
+        let empty = PROBE.then(|| file.is_known_empty(&state.plan, state.node));
+        let table = file
+            .try_materialize(&state.plan, state.node)
+            .and_then(|answer| Option::from(answer).ok_or(OperatorFault::NotRun));
+        (empty, table)
     }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
+    fn verify<'a>(
+        expected: &Self::Expected,
+        (empty, actual): Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where
         Self::Prepared: 'a,
     {
+        if PROBE {
+            let answer = if expected.rows == 0 {
+                Presence::Present
+            } else {
+                Presence::Absent
+            };
+            checks.check(
+                "known-empty",
+                if empty == Some(answer) {
+                    Ok(())
+                } else {
+                    Err(fixtures::err("speculative prefix answer differs"))
+                },
+            );
+        }
         fixtures::verify(expected, actual, checks);
     }
 }

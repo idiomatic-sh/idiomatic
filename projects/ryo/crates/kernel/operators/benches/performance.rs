@@ -28,7 +28,7 @@ use suites::kernels::{
 };
 use suites::operator_catalog::CatalogReplay;
 use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget};
-use suites::prefix_stages::StagesReplay;
+use suites::prefix_stages::{PrefixMatchReplay, StagesReplay};
 use suites::prepare::{
     BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions, Graph,
     Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
@@ -488,8 +488,22 @@ fn syntax_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError
         DispatchHits,
         aliases,
         "run.materialize-prefix",
-        "ryo_operators::run::concepts::prefix::service::try_materialize"
+        "ryo_operators::run::concepts::prefix::service::try_materialize",
+        |kit| fixtures::bind_scan(builder::empty_tree(), fixtures::bind_words(kit), suites::prefix::observed_worker)
     );
+    struct ProbeUnion;
+    impl PrefixTarget for ProbeUnion {
+        const OPERATION: OperationId = OperationId::new("run.probe-union");
+        const POINT: &'static str =
+            "ryo_operators::run::concepts::prefix_union::service::eval_pending_union";
+    }
+    suite.run_with::<HitReplay<ProbeUnion, true>, _>(&union, |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            suites::prefix::observed_worker,
+        )
+    })?;
     syntax_case!(suite;
         HitReplay,
         UnionHits,
@@ -503,6 +517,13 @@ fn syntax_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError
 /// Check each stage of the captured edge query against its ordered answer.
 fn edge_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
     let edge = Capture::manifest(&directory.join("prefix-edge"));
+    suite.run_with::<PrefixMatchReplay, _>(&edge, |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            fixtures::services,
+        )
+    })?;
     suite.run_with::<StagesReplay, _>(&edge, |kit| {
         fixtures::bind_scan(
             builder::empty_tree(),

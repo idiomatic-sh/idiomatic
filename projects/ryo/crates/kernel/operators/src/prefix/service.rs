@@ -427,7 +427,7 @@ impl<
 {
     type Table = S::Table;
     /// A speculative fault leaves the matcher pending for demand.
-    fn is_known_empty(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence {
+    fn probe_active_matcher(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence {
         let buffers = &mut self.buffers.scratch;
         let inputs = self.inputs;
         let resources = &mut *self.resources;
@@ -511,7 +511,7 @@ impl<
     }
 
     /// Publish on first demand, preserving fallback separately from an absent table.
-    fn try_materialize(
+    fn materialize_active_matcher(
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,

@@ -173,7 +173,7 @@ where
             &*self.inputs,
             self.resources,
         )
-        .is_known_empty(program, node)
+        .probe_active_matcher(program, node)
     }
     fn try_materialize(
         &mut self,
@@ -186,7 +186,7 @@ where
             &*self.inputs,
             self.resources,
         )
-        .try_materialize(program, node)
+        .materialize_active_matcher(program, node)
     }
 }
 

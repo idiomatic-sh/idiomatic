@@ -144,7 +144,7 @@ impl<
         }
         if try_prefix
             && prefix_file::new(self.prefix, self.buffers, self.inputs, self.resources)
-                .is_known_empty(program, node)
+                .probe_active_matcher(program, node)
                 == Presence::Present
         {
             return StopAnswer::Empty;
