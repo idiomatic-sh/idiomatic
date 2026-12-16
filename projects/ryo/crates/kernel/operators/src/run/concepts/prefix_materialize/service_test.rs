@@ -8,7 +8,6 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort as _;
-use crate::prefix::interface::PrefixStorageServicePort as _;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::PrefixSuspendDepth;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
@@ -89,7 +88,7 @@ fn try_materialize_declines_suspended_and_unbound_nodes() {
     };
     let owner = builder::prefix(Off, &inputs.tree);
     for depth in [PrefixSuspendDepth(1), PrefixSuspendDepth(0)] {
-        buffers.scratch.prefix_mut().suspended_depth = depth;
+        buffers.scratch.as_mut().suspended_depth = depth;
         let answer = prefix_file::new(&owner, &mut buffers, &inputs, &mut resources)
             .try_materialize(&program, PlanNodeId::from(0_u32))
             .expect("no fault");

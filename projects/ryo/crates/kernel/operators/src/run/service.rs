@@ -10,12 +10,15 @@ use crate::kernels::types::Evaluation;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prefix::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
 use crate::prefix::interface::PrefixSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
-use crate::prefix::interface::PrefixStorageServicePort as _;
+use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
+use crate::prepare::concepts::prefix::types::PrefixFingerprint;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::service::absent_slot_entry;
+use crate::run::concepts::prefix_eval;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::constants::{
     SOFT_CAP_FRAME_DIRTY, SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ, SOFT_CAP_GRAPH_EDGES, SOFT_CAP_LINES,
@@ -198,7 +201,9 @@ where
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         inputs::clear_known(&mut state.known, &mut state.known_epoch);
-        state.clear_prefix_file();
+        if let Some(prefix) = state.prefix.as_deref_mut() {
+            clear_file(prefix);
+        }
         let target_len = match &coloring {
             FrameColoring::Identity => 0_usize,
             FrameColoring::Colored(table) => usize::from(table.slot_count),
@@ -231,7 +236,9 @@ where
         shrink_worklist(&mut state.worklist, graph_cap);
         shrink_ordered_dfs(&mut state.ordered_walk, graph_cap);
         inputs::clear_known(&mut state.known, &mut state.known_epoch);
-        state.end_prefix_file();
+        if let Some(prefix) = state.prefix.as_deref_mut() {
+            end_file_and_shrink(prefix);
+        }
         crate::compare::service::clear_local(&mut state.answers);
         state.counts = RunCounts {
             nodes_made: 0.into(),
@@ -248,7 +255,9 @@ where
         state.empty_fills_mask = RunEmptyRelationMask(0);
         state.empty_fills_overflow = RunOverflowEpoch(0);
         inputs::clear_known(&mut state.known, &mut state.known_epoch);
-        state.clear_prefix_file();
+        if let Some(prefix) = state.prefix.as_deref_mut() {
+            clear_file(prefix);
+        }
     }
     fn request_ended(&mut self) {
         let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
@@ -257,7 +266,9 @@ where
         state.protected.clear();
         state.prepared.clear();
         state.steps.clear();
-        state.clear_prefix_request();
+        if let Some(prefix) = state.prefix.as_deref_mut() {
+            clear_request(prefix);
+        }
         crate::compare::service::clear_local(&mut state.answers);
     }
     fn protect(&mut self, nodes: &[PlanNodeId]) {
@@ -306,7 +317,7 @@ where
         let known = std::mem::take(&mut state.known);
         let known_epoch = state.known_epoch;
         inputs::clear_known(&mut state.known, &mut state.known_epoch);
-        let prefix = state.prefix_mut();
+        let prefix = state.as_mut();
         prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| visit(self)));
         let FrameLoan(active): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
@@ -575,4 +586,62 @@ where
         let demand = D::Demand::from((&worker.driver, &mut worker.frame, inputs, resources));
         Self::new(&worker.instruments, demand)
     }
+}
+
+impl<T, P> AsMut<PrefixScratch> for WorkerStorage<T, P> {
+    /// Returns a mutable reference to the syntax prefix scratch, allocating lazily on first use.
+    #[inline]
+    fn as_mut(&mut self) -> &mut PrefixScratch {
+        self.prefix.get_or_insert_with(|| {
+            let mut scratch = Box::<PrefixScratch>::default();
+            scratch.active_epoch = PrefixEpoch(1);
+            scratch
+        })
+    }
+}
+
+/// Clear per-file prefix state in O(1) without releasing cross-file caches.
+fn clear_file(scratch: &mut PrefixScratch) {
+    let _epoch = prefix_eval::service::bump_file_epoch(scratch);
+    scratch.hit_positions.clear();
+    scratch.multi_hits.clear();
+    scratch.active_list.clear();
+    scratch.kind_active.clear();
+    scratch.pattern_active.clear();
+    scratch.union_active.clear();
+    scratch.desc_stack.clear();
+}
+
+/// Clear per-file prefix state and shrink scratch arenas back to soft caps at file end.
+fn end_file_and_shrink(scratch: &mut PrefixScratch) {
+    clear_file(scratch);
+    if scratch.hit_positions.capacity() > SOFT_CAP_PREFIX_HITS {
+        scratch.hit_positions.shrink_to(SOFT_CAP_PREFIX_HITS);
+    }
+    if scratch.multi_hits.capacity() > SOFT_CAP_PREFIX_HITS {
+        scratch.multi_hits.shrink_to(SOFT_CAP_PREFIX_HITS);
+    }
+    if scratch.active_list.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+        scratch.active_list.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+    }
+    if scratch.kind_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+        scratch.kind_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+    }
+    if scratch.pattern_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+        scratch.pattern_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+    }
+    if scratch.union_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+        scratch.union_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+    }
+    if scratch.desc_stack.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+        scratch.desc_stack.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+    }
+}
+
+/// Clear cross-file worker caches (`root_matchers`, `dispatch_cache`) at request end.
+fn clear_request(scratch: &mut PrefixScratch) {
+    end_file_and_shrink(scratch);
+    scratch.root_matchers.clear();
+    scratch.root_cache_fp = PrefixFingerprint(0);
+    scratch.dispatch_cache = PrefixKindDispatch::default();
 }

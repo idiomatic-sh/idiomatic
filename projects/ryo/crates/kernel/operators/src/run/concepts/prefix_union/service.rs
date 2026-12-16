@@ -3,7 +3,6 @@ use super::types::{ResolvedUnion, UnionMaterialize, UnionState};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prefix::interface::PrefixStorageServicePort as _;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
 use crate::prepare::concepts::prefix::types::{
@@ -416,7 +415,7 @@ impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResource
                         .take(bound.shape.as_ref().len())
                         .collect();
                 let mut rows_emitted = 0_usize;
-                let hit_positions = std::mem::take(&mut buffers.prefix_mut().hit_positions);
+                let hit_positions = std::mem::take(&mut buffers.as_mut().hit_positions);
 
                 let written = (|| -> Result<(), OperatorFault> {
                     let mut writer =
@@ -458,7 +457,7 @@ impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResource
                     }
                     Ok(())
                 })();
-                buffers.prefix_mut().hit_positions = hit_positions;
+                buffers.as_mut().hit_positions = hit_positions;
                 for mut field in fields {
                     if written.is_err() {
                         field.clear();
@@ -497,7 +496,7 @@ impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResource
         for branch in ctx.branches {
             let b_mid = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
             let initial = {
-                let Some(scratch) = buffers.prefix_ref() else {
+                let Some(scratch) = buffers.prefix.as_deref() else {
                     return Ok(PrefixResolution::Fallback);
                 };
                 let Some(&entry) = scratch.states.get(b_mid) else {

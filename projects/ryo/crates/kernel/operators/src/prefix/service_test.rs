@@ -4,15 +4,19 @@ use super::interface::{PrefixSelectionServicePort as _, PrefixServicePort};
 use super::types::{MatcherEvalStatus, MatcherFileState, PrefixHitOffset, PrefixSuspendDepth};
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
-use crate::prefix::interface::PrefixStorageServicePort as _;
 use crate::prepare::concepts::prefix::types::{
-    MatcherPlan, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
+    MatcherPlan, PrefixCondition, PrefixDedup, PrefixFingerprint, PrefixMatcher, PrefixMatcherId,
     PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::prepare::types::PreparedProgram;
+use crate::run::concepts::{
+    prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
+    prefix_union, row_groups,
+};
 use crate::run::interface::RunServicePort;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::Work;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
     prepare::types::PlanInput, run::types::FileBuffers, run::types::NativeExtent,
@@ -21,6 +25,7 @@ use crate::{
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::types::Count;
 use ryo_table::table::types::Position;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -46,17 +51,40 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
 
     let mut buffers = FileBuffers::from(Store::<false>::default());
     reset(&prefix, &mut buffers);
-    let scratch = buffers.scratch.prefix_mut();
+    let scratch = buffers.scratch.as_mut();
     scratch
         .hit_positions
         .resize(SOFT_CAP_PREFIX_HITS * 2, Position::from(0));
-    buffers.scratch.end_prefix_file();
-    let after_file = buffers.scratch.prefix_ref().expect("initialized matcher");
+    scratch.root_cache_fp = PrefixFingerprint(7);
+    scratch.dispatch_cache.fingerprint = PrefixFingerprint(7);
+    scratch.dispatch_cache.kind_entries.push(PrefixMatcherId(3));
+    let _old = scratch
+        .root_matchers
+        .insert(0.into(), Box::from([PrefixMatcherId(3)]));
+    buffers.ended();
+    let after_file = buffers
+        .scratch
+        .prefix
+        .as_deref()
+        .expect("initialized matcher");
     assert_eq!(after_file.hit_positions.len(), 0_usize);
+    assert_eq!(after_file.root_cache_fp, PrefixFingerprint(7));
+    assert_eq!(after_file.dispatch_cache.fingerprint, PrefixFingerprint(7));
+    assert_eq!(after_file.root_matchers.len(), 1);
     assert!(after_file.hit_positions.capacity() <= SOFT_CAP_PREFIX_HITS);
-    buffers.scratch.clear_prefix_request();
-    let after_request = buffers.scratch.prefix_ref().expect("initialized matcher");
-    assert_eq!(after_request.root_matchers.len(), 0_usize);
+    buffers.request_ended();
+    let after_request = buffers
+        .scratch
+        .prefix
+        .as_deref()
+        .expect("initialized matcher");
+    assert!(after_request.root_matchers.is_empty());
+    assert_eq!(after_request.root_cache_fp, PrefixFingerprint(0));
+    assert_eq!(
+        after_request.dispatch_cache.fingerprint,
+        PrefixFingerprint(0)
+    );
+    assert_eq!(after_request.dispatch_cache.kind_entries.len(), 0_usize);
 }
 
 fn attempt<Tree, Words, D>(
@@ -98,7 +126,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         writer.leave_node(1.into());
         let _root = writer.finished();
     }
-    let scratch = work.worker.frame_mut().scratch.prefix_mut();
+    let scratch = work.worker.frame_mut().scratch.as_mut();
     scratch.hit_positions.push(1.into());
     scratch.states.push(MatcherFileState {
         epoch: scratch.file_epoch,
@@ -128,11 +156,11 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
     }]);
     // This binding and epoch are live. Suspension alone must prevent dispatch
     // and leave the same matcher usable once the enclosing scan resumes.
-    work.worker.frame_mut().scratch.prefix_mut().suspended_depth = PrefixSuspendDepth(1);
+    work.worker.frame_mut().scratch.as_mut().suspended_depth = PrefixSuspendDepth(1);
     assert!(matches!(attempt(&mut work), Ok(None)));
-    work.worker.frame_mut().scratch.prefix_mut().suspended_depth = PrefixSuspendDepth(0);
+    work.worker.frame_mut().scratch.as_mut().suspended_depth = PrefixSuspendDepth(0);
     assert!(matches!(attempt(&mut work), Ok(Some(NodeTable::Empty))));
-    work.worker.frame_mut().scratch.prefix_mut().states[0].status = MatcherEvalStatus::HitsOwn;
+    work.worker.frame_mut().scratch.as_mut().states[0].status = MatcherEvalStatus::HitsOwn;
     assert!(matches!(
         attempt(&mut work),
         Err(OperatorFault::InvalidSpan)
@@ -150,8 +178,52 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
 #[test]
 fn unused_workers_do_not_allocate_prefix_storage_at_file_or_request_boundaries() {
     let mut buffers = FileBuffers::from(Store::<false>::default());
-    buffers.scratch.clear_prefix_file();
-    buffers.scratch.end_prefix_file();
-    buffers.scratch.clear_prefix_request();
-    assert!(buffers.scratch.prefix_ref().is_none());
+    buffers.clear_file_memo();
+    buffers.ended();
+    buffers.request_ended();
+    assert!(buffers.scratch.prefix.is_none());
+}
+
+fn check(service: &impl PrefixServicePort) {
+    let empty = PreparedProgram::default();
+    let mut active = PreparedProgram::default();
+    active.0.prefix.matchers = Box::from([PrefixMatcher {
+        relation: 0.into(),
+        edges_relation: None,
+        plan: MatcherPlan::SingleNode {
+            required_kinds: Box::default(),
+            condition: PrefixCondition::Always,
+            reads_base_text: Presence::Present,
+            needs_text: Presence::Present,
+            needs_span: Presence::Absent,
+        },
+    }]);
+    active.0.prefix.node_to_matcher =
+        Box::from([Some(PrefixMatcherId(0)), None, Some(PrefixMatcherId(0))]);
+    assert_eq!(service.has_matchers(&empty), Presence::Absent);
+    assert_eq!(service.has_matchers(&active), Presence::Present);
+    assert_eq!(service.compiled_matcher_count(&empty), Count::from(0_usize));
+    assert_eq!(
+        service.compiled_matcher_count(&active),
+        Count::from(1_usize)
+    );
+    assert_eq!(service.compiled_node_count(&empty), Count::from(0_usize));
+    assert_eq!(service.compiled_node_count(&active), Count::from(2_usize));
+}
+
+#[test]
+fn shared_prefix_contract_distinguishes_matchers_from_bound_nodes() {
+    let tree = crate::builder::empty_tree();
+    let pass = prefix_match::factory::new(Off, tree.lookup().clone());
+    let walk = prefix_pattern_walk::factory::new(Off, pass.clone());
+    let patterns = prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
+    let tables = prefix_materialize::factory::new(
+        Off,
+        pass.clone(),
+        patterns.clone(),
+        row_groups::factory::new(Off),
+    );
+    let unions = prefix_union::factory::new(Off, patterns.clone(), tables.clone());
+    let scan = prefix_eval::factory::new(Off, pass, patterns.clone(), unions.clone());
+    check(&super::factory::new(Off, scan, patterns, tables, unions));
 }

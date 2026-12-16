@@ -1,6 +1,5 @@
 //! Operations that evaluate a prepared syntax prefix.
 
-use super::types::PrefixScratch;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix_file::interface::PrefixFileServicePort;
@@ -59,18 +58,4 @@ pub trait PrefixSelectionServicePort: Sized {
     type Pass<F>: PrefixPassServicePort + From<(Self, F)>
     where
         F: FnMut(RelationInput) -> NativeExtent;
-}
-
-/// The worker owns the optional matcher state across files in one request.
-pub(crate) trait PrefixStorageServicePort {
-    /// Inspect existing state without allocating on a cold worker.
-    fn prefix_ref(&self) -> Option<&PrefixScratch>;
-    /// Initialize only when an actual matcher needs storage.
-    fn prefix_mut(&mut self) -> &mut PrefixScratch;
-    /// Invalidate file-local results while retaining matcher plans.
-    fn clear_prefix_file(&mut self);
-    /// Reclaim surplus file-local capacity at the end of a file.
-    fn end_prefix_file(&mut self);
-    /// Discard cached matcher plans at a request boundary.
-    fn clear_prefix_request(&mut self);
 }

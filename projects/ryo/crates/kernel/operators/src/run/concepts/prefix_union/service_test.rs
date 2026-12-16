@@ -9,7 +9,6 @@ use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort as _;
-use crate::prefix::interface::PrefixStorageServicePort as _;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
@@ -172,7 +171,7 @@ fn check_writer(
         service.materialize_union(ctx, buffers, columns),
         Ok(PrefixResolution::Fallback)
     ));
-    let scratch = buffers.prefix_mut();
+    let scratch = buffers.as_mut();
     scratch.evaluated_fingerprint = ctx.program.as_ref().prefix.fingerprint;
     scratch.states = vec![
         MatcherFileState {
@@ -213,7 +212,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
             needs_span: Presence::Absent,
         },
     }]);
-    let scratch = work.worker.frame_mut().scratch.prefix_mut();
+    let scratch = work.worker.frame_mut().scratch.as_mut();
     scratch.hit_positions.push(1.into());
     scratch.states.push(MatcherFileState {
         epoch: scratch.file_epoch,
@@ -270,13 +269,13 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         run(work.worker.frame_mut(), &mut work.context, 0),
         Ok(PrefixResolution::Ready(NodeTable::Empty))
     ));
-    work.worker.frame_mut().scratch.prefix_mut().states[0].status = MatcherEvalStatus::HitsOwn;
+    work.worker.frame_mut().scratch.as_mut().states[0].status = MatcherEvalStatus::HitsOwn;
     assert!(matches!(
         run(work.worker.frame_mut(), &mut work.context, 1),
         Err(OperatorFault::ShapeMismatch)
     ));
     assert_eq!(
-        work.worker.frame_mut().scratch.prefix_mut().hit_positions,
+        work.worker.frame_mut().scratch.as_mut().hit_positions,
         [1.into()]
     );
     let Ok(PrefixResolution::Ready(NodeTable::Materialized(table))) =
@@ -343,7 +342,7 @@ fn hits_own_text_uses_the_active_file_dictionary_for_the_union_cell() {
         field_words: &[],
     };
     let worker = work.worker.frame_mut();
-    let scratch = worker.scratch.prefix_mut();
+    let scratch = worker.scratch.as_mut();
     scratch.evaluated_fingerprint = work.plan.0.prefix.fingerprint;
     scratch.hit_positions.push(1.into());
     scratch.states.push(MatcherFileState {

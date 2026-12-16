@@ -22,7 +22,6 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::interface::PrefixSelectionServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
-use crate::prefix::interface::PrefixStorageServicePort as _;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
@@ -1484,7 +1483,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     );
     assert!(matches!(buffers.rows(first_node), NodeRows::Absent));
     assert!(matches!(buffers.rows(second_node), NodeRows::Absent));
-    let before = buffers.frame().scratch.prefix_ref().expect("prefix");
+    let before = buffers.frame().scratch.prefix.as_deref().expect("prefix");
     assert!(before.hit_positions.len() > SOFT_CAP_PREFIX_HITS);
 
     let mut res = SynthResources {
@@ -1504,7 +1503,8 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         assert_eq!(
             buf.frame()
                 .scratch
-                .prefix_ref()
+                .prefix
+                .as_deref()
                 .expect("prefix")
                 .suspended_depth
                 .0,
@@ -1515,7 +1515,8 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         buffers
             .frame()
             .scratch
-            .prefix_ref()
+            .prefix
+            .as_deref()
             .expect("prefix")
             .suspended_depth
             .0,
@@ -1540,7 +1541,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     assert_eq!(tbl_second.rows_as_words().len(), 1_usize);
 
     buffers.ended();
-    let after = buffers.frame().scratch.prefix_ref().expect("prefix");
+    let after = buffers.frame().scratch.prefix.as_deref().expect("prefix");
     assert!(after.hit_positions.capacity() <= SOFT_CAP_PREFIX_HITS);
 }
 

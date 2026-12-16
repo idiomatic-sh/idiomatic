@@ -1,7 +1,6 @@
 //! Public and internal orchestration entry points for fused single-pass syntax prefix execution.
-use super::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
-use super::interface::{PrefixSelectionServicePort, PrefixServicePort, PrefixStorageServicePort};
-use super::types::{MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScratch};
+use super::interface::{PrefixSelectionServicePort, PrefixServicePort};
+use super::types::{MatcherEvalStatus, PrefixEpoch};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -9,10 +8,9 @@ use crate::prefix::types::PrefixResolution;
 use crate::prefix_file::interface::PrefixFileServicePort;
 use crate::prefix_pass::interface::PrefixPassServicePort;
 use crate::prepare::concepts::prefix::types::{
-    MatcherPlan, PrefixFingerprint, PrefixMatcherId, PrefixMaterializeMode, SyntaxPrefixProgram,
+    MatcherPlan, PrefixMatcherId, PrefixMaterializeMode, SyntaxPrefixProgram,
 };
 use crate::prepare::types::{Gate, PreparedProgram, Producer};
-use crate::run::concepts::prefix_eval;
 use crate::run::concepts::prefix_eval::interface::ActivePassServicePort as _;
 use crate::run::concepts::prefix_eval::interface::PrefixEvalServicePort;
 use crate::run::concepts::prefix_materialize::interface::{
@@ -36,78 +34,6 @@ use rustc_hash::FxHashSet;
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
-
-impl<T, P> PrefixStorageServicePort for WorkerStorage<T, P> {
-    /// Returns a shared reference to the syntax prefix scratch if it has been initialized.
-    #[inline]
-    fn prefix_ref(&self) -> Option<&PrefixScratch> {
-        self.prefix.as_deref()
-    }
-
-    /// Returns a mutable reference to the syntax prefix scratch, allocating lazily on first use.
-    #[inline]
-    fn prefix_mut(&mut self) -> &mut PrefixScratch {
-        self.prefix.get_or_insert_with(|| {
-            let mut scratch = Box::<PrefixScratch>::default();
-            scratch.active_epoch = PrefixEpoch(1);
-            scratch
-        })
-    }
-    /// Clear per-file prefix state in O(1) without releasing cross-file caches.
-    fn clear_prefix_file(&mut self) {
-        let Some(scratch) = self.prefix.as_deref_mut() else {
-            return;
-        };
-        let _epoch = prefix_eval::service::bump_file_epoch(scratch);
-        scratch.hit_positions.clear();
-        scratch.multi_hits.clear();
-        scratch.active_list.clear();
-        scratch.kind_active.clear();
-        scratch.pattern_active.clear();
-        scratch.union_active.clear();
-        scratch.desc_stack.clear();
-    }
-
-    /// Clear per-file prefix state and shrink scratch arenas back to soft caps at file end.
-    fn end_prefix_file(&mut self) {
-        self.clear_prefix_file();
-        let Some(scratch) = self.prefix.as_deref_mut() else {
-            return;
-        };
-        if scratch.hit_positions.capacity() > SOFT_CAP_PREFIX_HITS {
-            scratch.hit_positions.shrink_to(SOFT_CAP_PREFIX_HITS);
-        }
-        if scratch.multi_hits.capacity() > SOFT_CAP_PREFIX_HITS {
-            scratch.multi_hits.shrink_to(SOFT_CAP_PREFIX_HITS);
-        }
-        if scratch.active_list.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-            scratch.active_list.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-        }
-        if scratch.kind_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-            scratch.kind_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-        }
-        if scratch.pattern_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-            scratch.pattern_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-        }
-        if scratch.union_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-            scratch.union_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-        }
-        if scratch.desc_stack.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-            scratch.desc_stack.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-        }
-    }
-
-    /// Clear cross-file worker caches (`root_matchers`, `dispatch_cache`) at request end.
-    fn clear_prefix_request(&mut self) {
-        self.end_prefix_file();
-        let Some(scratch) = self.prefix.as_deref_mut() else {
-            return;
-        };
-        scratch.root_matchers.clear();
-        scratch.root_cache_fp = PrefixFingerprint(0);
-        scratch.dispatch_cache = PrefixKindDispatch::default();
-    }
-}
 
 /// Mark one [`PrefixMatcherId`] active in disjoint active-set fields for the current file.
 #[inline]
@@ -249,7 +175,7 @@ fn active_node_matcher<T, P>(
     node: PlanNodeId,
     buffers: &WorkerStorage<T, P>,
 ) -> Option<PrefixMatcherId> {
-    let scratch = buffers.prefix_ref()?;
+    let scratch = buffers.prefix.as_deref()?;
     let prefix = &program.as_ref().prefix;
     if scratch.suspended_depth.0 > 0 || scratch.evaluated_fingerprint != prefix.fingerprint {
         return None;
@@ -364,7 +290,7 @@ impl<A: PrefixEvalServicePort, T, P> PrefixSelectionServicePort
         if prefix.matchers.is_empty() {
             return;
         }
-        let scratch = self.buffers.prefix_mut();
+        let scratch = self.buffers.as_mut();
         if scratch.root_cache_fp != prefix.fingerprint {
             scratch.root_matchers.clear();
             scratch.root_cache_fp = prefix.fingerprint;
@@ -402,7 +328,7 @@ impl<A: PrefixEvalServicePort, T, P> PrefixSelectionServicePort
             return;
         }
         self.begin_active_selection();
-        let scratch = self.buffers.prefix_mut();
+        let scratch = self.buffers.as_mut();
         for &node in active_nodes {
             if let Some(mid) = prefix
                 .node_to_matcher
@@ -441,7 +367,7 @@ impl<A: PrefixEvalServicePort, T, P, F: FnMut(RelationInput) -> NativeExtent> Pr
         }
         A::Active::from((
             self.selection.scan,
-            self.selection.buffers.prefix_mut(),
+            self.selection.buffers.as_mut(),
             self.resolve,
         ))
         .run_active_pass(&program.as_ref().prefix, input);
@@ -515,7 +441,8 @@ impl<
             return Presence::Absent;
         };
         let status = buffers
-            .prefix_ref()
+            .prefix
+            .as_deref()
             .and_then(|scratch| scratch.states.get(idx))
             .map_or(MatcherEvalStatus::Unevaluated, |state| state.status);
         match (status, extent) {
@@ -541,7 +468,7 @@ impl<
                         mid,
                         &pass_in,
                         budget,
-                        &mut PatternState::from(buffers.prefix_mut()),
+                        &mut PatternState::from(buffers.as_mut()),
                     ),
                     MatcherPlan::TreePattern(_) | MatcherPlan::SingleNode { .. } => {
                         self.owner.patterns.eval_pending_matcher(
@@ -549,7 +476,7 @@ impl<
                             mid,
                             &pass_in,
                             AnchorBudget::AtMost(budget),
-                            &mut PatternState::from(buffers.prefix_mut()),
+                            &mut PatternState::from(buffers.as_mut()),
                         )
                     }
                 };
@@ -559,7 +486,8 @@ impl<
                     return Presence::Absent;
                 }
                 let after = buffers
-                    .prefix_ref()
+                    .prefix
+                    .as_deref()
                     .and_then(|scratch| scratch.states.get(idx))
                     .map_or(MatcherEvalStatus::Unevaluated, |state| state.status);
                 if matches!(
@@ -590,7 +518,8 @@ impl<
         };
         if buffers
             .scratch
-            .prefix_ref()
+            .prefix
+            .as_deref()
             .is_none_or(|scratch| scratch.suspended_depth.0 != 0)
         {
             return Ok(PrefixResolution::Fallback);
@@ -613,7 +542,7 @@ impl<
                 let Some(matcher) = prefix.matchers.get(mid) else {
                     return Ok(PrefixResolution::Fallback);
                 };
-                let Some(scratch) = buffers.scratch.prefix_ref() else {
+                let Some(scratch) = buffers.scratch.prefix.as_deref() else {
                     return Ok(PrefixResolution::Fallback);
                 };
                 let Some(&entry) = scratch.states.get(mid) else {

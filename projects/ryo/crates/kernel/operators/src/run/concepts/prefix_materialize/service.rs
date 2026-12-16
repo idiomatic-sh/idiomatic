@@ -7,7 +7,6 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prefix::interface::PrefixStorageServicePort as _;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
 use crate::prepare::concepts::prefix::types::{
@@ -248,11 +247,12 @@ impl<
                 matcher_id,
                 &pass_in,
                 AnchorBudget::Unbounded,
-                &mut PatternState::from(buffers.prefix_mut()),
+                &mut PatternState::from(buffers.as_mut()),
             )?;
             let mid = usize::try_from(matcher_id.0).unwrap_or(usize::MAX);
             let Some(&resolved) = buffers
-                .prefix_ref()
+                .prefix
+                .as_deref()
                 .and_then(|scratch| scratch.states.get(mid))
             else {
                 return Ok(PrefixResolution::Fallback);
@@ -652,14 +652,14 @@ impl<
             | (MatcherEvalStatus::HitsWhole, NativeExtent::Whole) => {
                 let start = usize::try_from(state.hit_start.0).unwrap_or(0);
                 let end = usize::try_from(state.hit_end.0).unwrap_or(0);
-                let hit_positions = std::mem::take(&mut buffers.prefix_mut().hit_positions);
+                let hit_positions = std::mem::take(&mut buffers.as_mut().hit_positions);
                 let result = self.write_hit_tuples(
                     buffers,
                     inputs,
                     spec,
                     hit_positions.get(start..end).unwrap_or_default(),
                 );
-                buffers.prefix_mut().hit_positions = hit_positions;
+                buffers.as_mut().hit_positions = hit_positions;
                 Ok(PrefixResolution::Ready(result?))
             }
             (MatcherEvalStatus::AllKindsOwn, NativeExtent::Own)
