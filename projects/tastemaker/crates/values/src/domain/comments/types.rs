@@ -18,9 +18,9 @@ pub struct ByteSpan {
 /// What a comment is.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CommentKind {
-    /// A line comment that is not documentation, with what follows its marker.
+    /// The body of a single-line comment, without language-specific delimiters.
     Line(CommentBody),
-    /// Documentation or a block.
+    /// A comment spanning several lines.
     Other,
 }
 
@@ -78,6 +78,15 @@ pub struct SourceLines {
     pub comments: Vec<ByteSpan>,
     /// The byte ranges of the comments a finding's shown line passes over, sorted.
     pub passed: Vec<ByteSpan>,
+}
+
+/// What remains after a recognized ignore marker, before syntax validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IgnoreMarker<'a> {
+    /// The bracketed rule and its reason.
+    Bracketed(CommentText<'a>),
+    /// The original dash-separated rule and reason.
+    Legacy(CommentText<'a>),
 }
 
 /// What follows a line comment's marker.

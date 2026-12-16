@@ -11,3 +11,5 @@ pub const DOC: &str = "doc";
 pub const TEXT: &str = "text";
 /// How a raised flag cell is written: a comment row's `doc` when the comment is documentation.
 pub const RAISED: &str = "true";
+/// An unfinished scaffold instruction with no payload.
+pub const EMPTY_INSTRUCTION: &str = "Remove the empty `tastemaker-delete` comment.";

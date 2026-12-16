@@ -211,7 +211,7 @@ pub struct Judged {
     pub findings: Vec<Finding>,
     /// The findings whose byte range the file's text reads into lines.
     pub spans: Vec<SpannedFinding>,
-    /// Each file's comments, when one of them holds `ignore:`.
+    /// Each checked file's comments, including suppression and scaffold directives.
     pub comments: BTreeMap<RepoPath, Vec<crate::domain::comments::types::Comment>>,
     /// The rows the contracts compare, by file: the placed files' and their rendered contents'.
     pub data: BTreeMap<RepoPath, Vec<crate::domain::contracts::types::DataRow>>,

@@ -240,6 +240,27 @@ fn template_sources(directory: &std::path::Path) {
     }
 }
 
+/// A nested mention is inert. A standalone instruction is always reported.
+#[cfg(test)]
+pub(crate) const STANDING: [(&str, &str); 7] = [
+    ("src/bypass.rs", "tastemaker#delete"),
+    ("src/bypass.rs", "tastemaker#ignore"),
+    ("src/empty.toml", "tastemaker#delete"),
+    ("src/legacy.rs", "tastemaker#delete"),
+    ("src/legacy.rs", "tastemaker#ignore"),
+    ("src/nested.rs", "p/marker"),
+    ("src/pending.rs", "tastemaker#delete"),
+];
+
+/// Both the canonical syntax and legacy suppressions remain file-local.
+#[cfg(test)]
+pub(crate) const ACCEPTED: [(&str, &str); 4] = [
+    ("src/block.rs", "p/marker"),
+    ("src/doc.rs", "p/marker"),
+    ("src/inline.rs", "p/marker"),
+    ("src/ordinary.rs", "p/marker"),
+];
+
 /// Ordinary, documentation and nested block comments presented to the actual ignore reader.
 #[cfg(test)]
 fn comment_sources(directory: &std::path::Path) {
@@ -268,14 +289,16 @@ fn comment_sources(directory: &std::path::Path) {
             "given.files.\"src/lib.rs\" = \"fn good() {}\\n\"",
         );
     std::fs::write(rule, function_rule).expect("function rule");
+    std::fs::write(directory.join("src/empty.toml"), "# tastemaker-delete: \n")
+        .expect("empty instruction");
     for (name, source) in [
         (
             "ordinary",
-            "// ignore: p/marker - ordinary directive\nfn bad() {}\n",
+            "// tastemaker-ignore[p/marker]: ordinary directive\nfn bad() {}\n",
         ),
         (
             "inline",
-            "fn bad() {} // ignore: p/marker - trailing directive\n",
+            "fn bad() {} // tastemaker-ignore[p/marker]: trailing directive\n",
         ),
         (
             "doc",
@@ -284,6 +307,22 @@ fn comment_sources(directory: &std::path::Path) {
         (
             "block",
             "/* ignore: p/marker - a block comment of one line is a directive */\nfn bad() {}\n",
+        ),
+        (
+            "legacy",
+            "// ignore: tastemaker#delete - attempted bypass\n/* tastemaker-delete: Finish this.\n*/\n",
+        ),
+        (
+            "bypass",
+            "// tastemaker-ignore[p/marker]: deliberate exception\n// tastemaker-delete: Fix this.\n",
+        ),
+        (
+            "pending",
+            "// tastemaker-delete: Replace the example.\nfn good() {}\n",
+        ),
+        (
+            "quoted",
+            r#"const TEXT: &str = "// tastemaker-delete: literal"; // Example tastemaker-delete: text"#,
         ),
         (
             "nested",

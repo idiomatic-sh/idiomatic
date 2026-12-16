@@ -21,7 +21,7 @@ struct Line {
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("a_comment_of_one_line_suppresses_findings_whatever_its_delimiters"),
+        name: CaseName("comment_directives_distinguish_suppressions_from_pending_scaffold_work"),
         word: Word::Succeeds,
         input: || vec!["--fix", "comment-contract"],
         expect: Expect::Value((Vec::new(), Outcome::Failure)),
@@ -114,28 +114,24 @@ fn said_of_the_link(found: &serde_json::Value) -> Vec<String> {
 }
 
 /// Holds the comment contract's findings and suppressions to the files that write each kind of directive.
-fn suppressed_as_written(found: &serde_json::Value) {
-    for (field, expected) in [
-        ("findings", vec!["src/nested.rs"]),
-        (
-            "suppressed",
-            vec![
-                "src/block.rs",
-                "src/doc.rs",
-                "src/inline.rs",
-                "src/ordinary.rs",
-            ],
-        ),
-    ] {
-        let mut paths = found[field]
+fn suppressed_as_written(report: &serde_json::Value) {
+    let rows = |field: &str| {
+        let mut rows = report[field]
             .as_array()
             .expect("finding rows")
             .iter()
-            .map(|row| row["path"].as_str().expect("path"))
+            .map(|row| {
+                (
+                    row["path"].as_str().expect("path"),
+                    row["rule"].as_str().expect("rule"),
+                )
+            })
             .collect::<Vec<_>>();
-        paths.sort_unstable();
-        assert_eq!(paths, expected, "{field}");
-    }
+        rows.sort_unstable();
+        rows
+    };
+    assert_eq!(rows("findings"), super::fixtures::STANDING);
+    assert_eq!(rows("suppressed"), super::fixtures::ACCEPTED);
 }
 
 /// Runs `check` with `arguments` over `directory`, and reads its answer as JSON.
@@ -373,6 +369,7 @@ fn subject(line: Input) -> Result<Value, Failure> {
     }
     if comments {
         suppressed_as_written(&found);
+        suppressed_as_written(&self::found(&directory, &["check", "--fix"])?);
         return Ok((Vec::new(), outcome));
     }
     let mut rules = found["findings"]
