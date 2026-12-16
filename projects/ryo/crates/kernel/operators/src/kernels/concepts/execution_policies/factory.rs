@@ -11,6 +11,8 @@ use instrumentation::Instruments;
 
 /// Bind the worker policies once before the first step.
 ///
+/// The associated types are the supplied policies, so callers can retain their
+/// worker-specific contracts while borrowing through the policy set.
 /// The caller selects the instruments of each policy. Pass clones of the same
 /// worker recorder to all factories to collect one complete trace.
 pub fn new<I, Evaluator, Resolver, Native, Order, Scans, Writers>(
@@ -21,7 +23,14 @@ pub fn new<I, Evaluator, Resolver, Native, Order, Scans, Writers>(
     order: Order,
     scans: Scans,
     writers: Writers,
-) -> impl ExecutionPoliciesServicePort
+) -> impl ExecutionPoliciesServicePort<
+    Evaluator = Evaluator,
+    Resolver = Resolver,
+    Native = Native,
+    Order = Order,
+    Scans = Scans,
+    Writers = Writers,
+>
 where
     I: Instruments,
     Evaluator: EvaluateServicePort + Clone + Send + Sync,

@@ -35,6 +35,7 @@ use ryo_table::table::types::CellKind;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
+use crate::compare::service_test::Calls;
 use crate::compare::types::{FunctionItems, Scalar};
 use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
 use crate::kernels::concepts::partition_binding::schema::SlotAvailability;
@@ -65,6 +66,7 @@ use ryo_table::table::types::{CellWord, RowCount};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
+mod identity;
 mod pairs;
 
 #[derive(Clone)]
@@ -692,6 +694,7 @@ fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
     let inputs = Recorder::default();
     let scanning = Recorder::default();
     let native = Recorder::default();
+    let writing = Recorder::default();
     let outputs = Arc::new(AtomicUsize::default());
     let scans = builder::execution(
         ScanRecorder {
@@ -720,12 +723,19 @@ fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
         },
         scans.scans().clone(),
         CountingOutputs {
-            inner: crate::run::concepts::writers::factory::new(Off),
+            inner: crate::run::concepts::writers::factory::new(writing.clone()),
             calls: Arc::clone(&outputs),
         },
     ));
     assert_eq!(calls.load(Ordering::Relaxed), 3);
-    assert_eq!(outputs.load(Ordering::Relaxed), 1);
+    assert_eq!(outputs.load(Ordering::Relaxed), 2);
+    assert_eq!(
+        writing,
+        Calls(
+            "ryo_operators::run::concepts::writers::service::finish_lazy",
+            1
+        )
+    );
     let id = thread::current().id();
     assert_eq!(
         evaluation.snapshot().unwrap().threads[&id].points["ryo_operators::run::service::install"]
@@ -756,7 +766,16 @@ where
 fn check<S>(service: &S)
 where
     S: ExecutionPoliciesServicePort,
+    S::Resolver: InputsServicePort<Kit = Recorder>,
+    S::Native: NativeKeyedServicePort<Kit = Recorder>,
+    S::Writers: WritersServicePort<Kit = Recorder>,
 {
+    let resolve = "ryo_operators::run::concepts::inputs::service::resolve_input";
+    let probe = "ryo_operators::run::concepts::native_keyed::service::select_bucket";
+    let finish = "ryo_operators::run::concepts::writers::service::finish_lazy";
+    assert_eq!(service.resolver().observer(), &Calls(resolve, 0));
+    assert_eq!(service.native().observer(), &Calls(probe, 0));
+    assert_eq!(service.writers().observer(), &Calls(finish, 0));
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     work.plan.0.nodes[NodeAddress::from(work.node).0].producers[0] = Producer::Supplied(0.into());
     let (driver, buffers) = work.worker.split_frame();
@@ -784,6 +803,7 @@ where
             .resolve_input(work.node, 0.into(), &slot),
         Ok(ResolvedInput::Ready(_))
     ));
+    assert_eq!(service.resolver().observer(), &Calls(resolve, 2));
     assert_eq!(u64::from(run.rows_in), 2);
     let condition = Scalar::Value(CellKind::Flag, 1_u64.into());
     assert!(matches!(
@@ -792,7 +812,16 @@ where
         Ok(BucketedScan::Declined)
     ));
 
+    assert_eq!(service.native().observer(), &Calls(probe, 1));
     let shape = crate::test_dispatch::numeric_shape(2);
+    let empty = <S::Writers as WritersServicePort>::Writer::from((
+        service.writers(),
+        &mut run.buffers.store,
+        &shape,
+        2.into(),
+    ));
+    assert!(matches!(empty.finish_lazy(Ok(())), Ok(WrittenTable::Empty)));
+    assert_eq!(service.writers().observer(), &Calls(finish, 1));
     let mut writer = <S::Writers as WritersServicePort>::Writer::from((
         service.writers(),
         &mut run.buffers.store,
@@ -831,28 +860,23 @@ where
             .partner_ordinal(&ProbeMark::Probed(1.into())),
         SourceOrdinal::from(1)
     );
+    check_reader_order(service.order());
+}
+
+fn check_reader_order(order: &impl SelectOrderServicePort) {
     assert_eq!(
-        service
-            .order()
-            .order_pair_readers(0.into(), "left", "right"),
+        order.order_pair_readers(0.into(), "left", "right"),
         ["right", "left"]
     );
     assert_eq!(
-        service
-            .order()
-            .order_pair_readers(1.into(), "left", "right"),
+        order.order_pair_readers(1.into(), "left", "right"),
         ["left", "right"]
     );
-    let partner = service.order().partner_ordinal(&ProbeMark::Unmarked);
+    let partner = order.partner_ordinal(&ProbeMark::Unmarked);
     assert_eq!(partner, SourceOrdinal::from(0));
+    assert_eq!(order.kept_ordinal(partner), SourceOrdinal::from(1));
     assert_eq!(
-        service.order().kept_ordinal(partner),
-        SourceOrdinal::from(1)
-    );
-    assert_eq!(
-        service
-            .order()
-            .order_pair_readers(partner, [11_u64, 13], [17_u64, 19]),
+        order.order_pair_readers(partner, [11_u64, 13], [17_u64, 19]),
         [[17_u64, 19], [11_u64, 13]]
     );
 }
