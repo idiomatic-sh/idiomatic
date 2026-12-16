@@ -1760,8 +1760,10 @@ where
             let table = seeded_projection::new(
                 self.kit,
                 &driving,
-                &destination,
-                &mut buffers.scratch.graph,
+                <GraphReads<O> as GraphIndexBindingServicePort>::Seeds::from((
+                    &mut buffers.scratch.graph,
+                    &destination,
+                )),
                 &mut buffers.store,
                 out,
             )

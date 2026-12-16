@@ -3,12 +3,15 @@ use super::service::GraphReadBindingService;
 use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort;
+use crate::kernels::concepts::partitions::schema::GraphColumns;
+use crate::kernels::concepts::seeded_projection::interface::SeededWalkBindingServicePort;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 
 use crate::test_dispatch;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
-use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::table::types::CellWord;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 static WORKER: GraphReadBindingService<Off> = GraphReadBindingService::new(Off);
@@ -24,6 +27,24 @@ where
     <GraphReadBindingService<Off> as GraphIndexBindingServicePort>::Index::from((
         &WORKER, source, scratch,
     ))
+}
+
+pub(crate) fn seeds<'a, C>(
+    scratch: &'a mut GraphScratch,
+    columns: &'a GraphColumns<C>,
+) -> impl SeededWalkBindingServicePort + 'a
+where
+    C: ColumnReadServicePort,
+{
+    <GraphReadBindingService<Off> as GraphIndexBindingServicePort>::Seeds::from((scratch, columns))
+}
+
+pub(crate) fn walk<W, F>(seeds: &mut W, emit: F) -> W::Walk<'_, F>
+where
+    W: SeededWalkBindingServicePort,
+    F: FnMut(CellWord),
+{
+    W::Walk::from((seeds, emit))
 }
 
 pub(crate) fn edges<T>(source: &T) -> impl ComponentEdgesServicePort

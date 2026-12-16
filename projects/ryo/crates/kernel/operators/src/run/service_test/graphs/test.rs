@@ -266,13 +266,12 @@ fn succeeds() -> Result<(), OperatorFault> {
             .collect();
         assert_eq!(actual, expected_reach);
         assert!(matches!(work.worker.table(0.into()), NodeTable::Absent));
+        let graph = &work.worker.frame().scratch.graph;
         crate::cases::check(
             ORIGINAL,
             label,
-            &[bound.len().into(), (10 * bound.len()).into()],
-            &crate::kernels::concepts::traversal::service::cached_reach(
-                &work.worker.frame().scratch.graph,
-            ),
+            &[bound.len(), 10 * bound.len()],
+            &[graph.runs.len(), graph.reached_rows.len()],
         );
     }
     Ok(())

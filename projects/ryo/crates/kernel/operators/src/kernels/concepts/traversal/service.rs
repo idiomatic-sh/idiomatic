@@ -9,6 +9,9 @@ use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingSer
 use crate::kernels::concepts::graph_read_binding::interface::GraphReaderServicePort as _;
 use crate::kernels::concepts::graph_read_binding::types::{GraphBuffers, GraphInput, GraphRequest};
 use crate::kernels::concepts::partitions::schema::{GraphColumns, PartitionProbe, PartitionRow};
+use crate::kernels::concepts::seeded_projection::interface::{
+    SeededWalkBindingServicePort, SeededWalkServicePort,
+};
 use crate::kernels::concepts::storage::schema::{
     Components, DirectedEdge, EdgeOffset, GraphFault, NodeSlot, PartitionedVertex, Vertex, Visit,
     VisitMark,
@@ -305,7 +308,7 @@ fn mark_components(graph: &mut Components) -> Result<(), GraphFault> {
 }
 
 /// Mark an endpoint once per walk and retain its identity for a proportional reset.
-pub(super) fn meet(search: &mut Search, vertex: Vertex) -> RowHit {
+fn meet(search: &mut Search, vertex: Vertex) -> RowHit {
     if search.visited.insert(vertex) {
         search.touched.push(vertex);
         RowHit::Miss
@@ -316,7 +319,7 @@ pub(super) fn meet(search: &mut Search, vertex: Vertex) -> RowHit {
 
 /// Reset dense sets in bulk and sparse sets by their actual touched slots.
 /// The return value counts the slots processed by the selected branch.
-pub(super) fn reset_search(search: &mut Search) -> Count {
+fn reset_search(search: &mut Search) -> Count {
     let touched = search.touched.len();
     let capacity = search.visited.capacity();
     let work = if touched.saturating_mul(8) >= capacity {
@@ -346,43 +349,47 @@ fn last_row(rows: RowCount) -> Result<Option<RowNumber>, GraphFault> {
         .transpose()
 }
 
-/// Physical roots and row positions retained for the current indexed traversal.
-#[cfg(test)]
-pub(crate) fn cached_reach(scratch: &GraphScratch) -> [RowCount; 2] {
-    [scratch.runs.len().into(), scratch.reached_rows.len().into()]
-}
-
-/// One seeded lookup. The sink consumes discoveries as they are made.
-pub(crate) struct SeededWalk<'a, C, F> {
+/// Reuse the index and cached discoveries across all origins in the projection.
+pub(crate) struct IndexedSeeds<'a, C> {
     /// The index and its cached row positions.
     scratch: &'a mut GraphScratch,
     /// Cursors opened once for all origins.
     columns: &'a GraphColumns<C>,
+}
+impl<'a, C> From<(&'a mut GraphScratch, &'a GraphColumns<C>)> for IndexedSeeds<'a, C> {
+    fn from((scratch, columns): (&'a mut GraphScratch, &'a GraphColumns<C>)) -> Self {
+        Self { scratch, columns }
+    }
+}
+impl<C: ColumnReadServicePort> SeededWalkBindingServicePort for IndexedSeeds<'_, C> {
+    type Walk<'a, F: FnMut(CellWord)>
+        = SeededWalk<'a, C, F>
+    where
+        Self: 'a;
+}
+
+/// One seeded lookup. The sink consumes discoveries as they are made.
+pub(crate) struct SeededWalk<'a, C, F> {
+    /// Reborrow just for this row.
+    graph: IndexedSeeds<'a, C>,
     /// Projection for this driving row.
     emit: F,
 }
-impl<'a, C: ColumnReadServicePort, F: FnMut(CellWord)> SeededWalk<'a, C, F> {
-    /// Borrow the opened cursors and the projection for one driving row.
-    pub(crate) const fn new(
-        scratch: &'a mut GraphScratch,
-        columns: &'a GraphColumns<C>,
-        emit: F,
-    ) -> Self {
+impl<'a, C, F> From<(&'a mut IndexedSeeds<'_, C>, F)> for SeededWalk<'a, C, F> {
+    fn from((graph, emit): (&'a mut IndexedSeeds<'_, C>, F)) -> Self {
         Self {
-            scratch,
-            columns,
+            graph: IndexedSeeds {
+                scratch: graph.scratch,
+                columns: graph.columns,
+            },
             emit,
         }
     }
-    /// Emit distinct reachable endpoints for one origin, including the origin only through an actual cycle.
-    pub(crate) fn reachable_from(
-        self,
-        partition: &[CellWord],
-        origin: CellWord,
-    ) -> Result<(), GraphFault> {
+}
+impl<C: ColumnReadServicePort, F: FnMut(CellWord)> SeededWalkServicePort for SeededWalk<'_, C, F> {
+    fn reachable_from(self, partition: &[CellWord], origin: CellWord) -> Result<Count, GraphFault> {
         let Self {
-            scratch,
-            columns,
+            graph: IndexedSeeds { scratch, columns },
             mut emit,
         } = self;
         if partition.len() != columns.keys.as_ref().len() {
@@ -393,14 +400,14 @@ impl<'a, C: ColumnReadServicePort, F: FnMut(CellWord)> SeededWalk<'a, C, F> {
             columns.keys.as_ref(),
             partition,
         )) else {
-            return Ok(());
+            return Ok(0_usize.into());
         };
         let Some(&slot) = scratch
             .edges
             .starts
             .get(&PartitionedVertex(group, Vertex(origin)))
         else {
-            return Ok(());
+            return Ok(0_usize.into());
         };
         let to = &columns.destination;
         if let Some(range) = scratch.runs.get(&slot) {
@@ -411,20 +418,21 @@ impl<'a, C: ColumnReadServicePort, F: FnMut(CellWord)> SeededWalk<'a, C, F> {
             {
                 emit(to.at(row));
             }
-            return Ok(());
+            return Ok(0_usize.into());
         }
         let start = scratch.reached_rows.len();
-        DepthFirst::new(&scratch.edges, &mut scratch.walk, to, |word, position| {
-            if let Some(row) = position {
-                scratch.reached_rows.push(row);
-            }
-            emit(word);
-        })
-        .walk(group, origin, Destinations::Reachable)?;
+        let reset_work =
+            DepthFirst::new(&scratch.edges, &mut scratch.walk, to, |word, position| {
+                if let Some(row) = position {
+                    scratch.reached_rows.push(row);
+                }
+                emit(word);
+            })
+            .walk(group, origin, Destinations::Reachable)?;
         let _previous = scratch
             .runs
             .insert(slot, start.into()..scratch.reached_rows.len().into());
-        Ok(())
+        Ok(reset_work)
     }
 }
 
@@ -460,14 +468,14 @@ impl<'a, C: ColumnReadServicePort, F: FnMut(CellWord, Option<RowNumber>)> DepthF
         partition: RowNumber,
         origin: CellWord,
         destinations: Destinations,
-    ) -> Result<(), GraphFault> {
+    ) -> Result<Count, GraphFault> {
         let Self {
             edges,
             search,
             to,
             mut emit,
         } = self;
-        let _reset_work = reset_search(search);
+        let reset_work = reset_search(search);
         search.stack.push(Vertex(origin));
         if destinations == Destinations::Fixed {
             let _first = meet(search, Vertex(origin));
@@ -496,7 +504,7 @@ impl<'a, C: ColumnReadServicePort, F: FnMut(CellWord, Option<RowNumber>)> DepthF
                 emit(node.0, None);
             }
         }
-        Ok(())
+        Ok(reset_work)
     }
 }
 /// Translate graph addressing errors into the public operator refusal.
@@ -525,6 +533,7 @@ impl<G: GraphReadBindingServicePort> GraphIndexBindingServicePort for G {
         = GraphIndexService<'a, 'r, G, T, &'a mut GraphScratch>
     where
         Self: 'a;
+    type Seeds<'a, C: ColumnReadServicePort + 'a> = IndexedSeeds<'a, C>;
     type Edges<'a, T: TableColumnsServicePort + 'a>
         = GraphIndexService<'a, 'a, G, T, ()>
     where
@@ -736,7 +745,7 @@ impl<W: RowWriteServicePort> GraphOutputServicePort for W {
         destinations: Destinations,
     ) -> Result<(), GraphFault> {
         for &PartitionedVertex(partition, origin) in &scratch.edges.start_order {
-            DepthFirst::new(
+            let _reset_work = DepthFirst::new(
                 &scratch.edges,
                 &mut scratch.walk,
                 &columns.destination,

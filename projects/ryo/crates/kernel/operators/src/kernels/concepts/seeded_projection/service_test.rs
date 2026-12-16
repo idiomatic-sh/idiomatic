@@ -44,8 +44,20 @@ fn only_reachable_residuals_preserve_the_driving_value() {
     let output = store.write(&shape, 1.into());
     let other = refused.write(&shape, 1.into());
     check(
-        super::factory::new(&kit, &driver, &columns, &mut graph, &mut store, output),
-        super::factory::new(&kit, &driver, &keyed, &mut partitioned, &mut refused, other),
+        super::factory::new(
+            &kit,
+            &driver,
+            graph_reads::seeds(&mut graph, &columns),
+            &mut store,
+            output,
+        ),
+        super::factory::new(
+            &kit,
+            &driver,
+            graph_reads::seeds(&mut partitioned, &keyed),
+            &mut refused,
+            other,
+        ),
     );
     let snapshot = kit.snapshot().expect("all projections completed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::seeded_projection::service::project_seed"];

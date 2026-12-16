@@ -1,14 +1,14 @@
 //! Verify graph traversal kernels execute on worker buffers.
 use super::interface::TraversalServicePort;
-use super::service as traversal;
 use crate::cases;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
+use crate::kernels::concepts::seeded_projection::interface::SeededWalkServicePort as _;
 use crate::kernels::concepts::storage::schema::{Components, DirectedEdge, Vertex};
-use crate::kernels::schema::Endpoints;
-use crate::kernels::schema::Search;
+use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
@@ -21,7 +21,7 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_table::table::types::RowHit;
+use ryo_table::table::types::CellWord;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::cell::OnceCell;
 use std::ops::Index;
@@ -200,43 +200,77 @@ fn publishes_from_the_bound_physical_readers() {
 fn domain_physical_plan_types_visited_set_value_test_succeeds() {
     const ORIGINAL_SET: &str =
         "crates/ryo/crates/operators/src/domain/physical_plan/types/visited_set/value_test.rs";
-    let mut search = Search::default();
-    let word = |n: u64| Vertex(n.into());
-    let _first = traversal::meet(&mut search, word(7));
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let mut rows = TestWriter::new(&shape);
+    // Distinct origins force fresh walks. All destinations are leaves.
+    for _ in 0_u8..2 {
+        rows.row(&[100_000.into(), 7.into()]);
+    }
+    for n in 0_u64..100_000 {
+        rows.row(&[100_001.into(), n.into()]);
+    }
+    rows.row(&[100_002.into(), 0.into()]);
+    for n in 0_u64..3_000 {
+        rows.row(&[(100_003 + n / 3).into(), n.into()]);
+    }
+    // The next uncached walk resets the final triple.
+    rows.row(&[101_003.into(), 7.into()]);
+    let edges = rows.finish();
+    let reader = edges.reader();
+    let mut graph = GraphScratch::default();
+    let columns = graph_reads::index(&reader, &mut graph)
+        .index_graph(
+            Endpoints {
+                start: &"0".to_owned().into(),
+                end: &"1".to_owned().into(),
+            },
+            &[],
+            &shape,
+            Destinations::Reachable,
+        )
+        .unwrap();
+    let mut reached = Vec::new();
+    let walk = |scratch: &mut GraphScratch, origin: u64, found: &mut Vec<u64>| {
+        found.clear();
+        let mut seeds = graph_reads::seeds(scratch, &columns);
+        let reset = graph_reads::walk(&mut seeds, |word: CellWord| found.push(u64::from(word)))
+            .reachable_from(&[], origin.into())
+            .unwrap();
+        usize::from(reset)
+    };
+    assert_eq!(walk(&mut graph, 100_000, &mut reached), 0);
     cases::check(
         ORIGINAL_SET,
         "an_entity_met_again_in_one_walk_is_in_the_set",
-        &RowHit::Hit,
-        &traversal::meet(&mut search, word(7)),
+        &[7].as_slice(),
+        &reached.as_slice(),
     );
-    let _small = traversal::reset_search(&mut search);
-    for n in 0..100_000 {
-        let _new_vertex = traversal::meet(&mut search, word(n));
-    }
-    let capacity = search.visited.capacity();
-    let _huge = traversal::reset_search(&mut search);
+    let first_capacity = graph.walk.visited.capacity();
+    assert_eq!(walk(&mut graph, 100_001, &mut reached), first_capacity);
+    assert_eq!(reached.len(), 100_000);
+    let capacity = graph.walk.visited.capacity();
+    assert_eq!(walk(&mut graph, 100_002, &mut reached), capacity);
     cases::check(
         ORIGINAL_SET,
         "an_entity_met_before_a_reset_is_out_after_it",
-        &RowHit::Miss,
-        &traversal::meet(&mut search, word(0)),
+        &[0].as_slice(),
+        &reached.as_slice(),
     );
-    let _single = traversal::reset_search(&mut search);
     let mut processed = 0;
-    for walk in 0..1_000 {
-        for n in walk * 3..(walk + 1) * 3 {
-            assert_eq!(
-                traversal::meet(&mut search, word(n)),
-                RowHit::Miss,
-                "old memberships must be gone"
-            );
+    for index in 0_u64..1_000 {
+        let reset = walk(&mut graph, 100_003 + index, &mut reached);
+        if index > 0 {
+            processed += reset;
         }
-        processed += usize::from(traversal::reset_search(&mut search));
+        let n = index * 3;
+        assert_eq!(reached, [n, n + 1, n + 2]);
+        assert_eq!(graph.walk.visited.len(), 3);
     }
+    processed += walk(&mut graph, 101_003, &mut reached);
     cases::check(
         ORIGINAL_SET,
         "small_walks_after_a_huge_walk_reset_at_the_cost_of_what_they_met",
         &(3_000, capacity),
-        &(processed, search.visited.capacity()),
+        &(processed, graph.walk.visited.capacity()),
     );
 }

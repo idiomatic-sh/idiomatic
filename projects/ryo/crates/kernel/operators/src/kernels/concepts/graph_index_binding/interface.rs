@@ -1,6 +1,7 @@
 //! Reader handles scoped to the lifetime of a worker and a physical table.
 use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
+use crate::kernels::concepts::seeded_projection::interface::SeededWalkBindingServicePort;
 use crate::kernels::concepts::storage::schema::{DirectedEdge, GraphFault};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use ryo_table::column_read::interface::ColumnReadServicePort;
@@ -15,6 +16,9 @@ pub(crate) trait GraphIndexBindingServicePort: GraphReadBindingServicePort {
         + From<(&'a Self, &'r T, &'a mut GraphScratch)>
     where
         Self: 'a;
+    /// Retain the indexed columns and scratch across all driver rows.
+    type Seeds<'a, C: ColumnReadServicePort + 'a>: SeededWalkBindingServicePort
+        + From<(&'a mut GraphScratch, &'a GraphColumns<C>)>;
     /// Cycle detection only needs an ordered stream of edges.
     type Edges<'a, T: TableColumnsServicePort + 'a>: ComponentEdgesServicePort
         + From<(&'a Self, &'a T)>
