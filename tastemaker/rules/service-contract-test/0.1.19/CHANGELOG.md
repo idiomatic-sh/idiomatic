@@ -1,6 +1,7 @@
 ## 0.1.19
 
 Limit shared checker obligations to production operations. A unit-only extension needs matching test guards on the port and implementation.
+Verify consuming checks in declared child test modules against the unique implementation of the owning factory return port. Reject redirected modules and mismatched factory, port and error paths.
 
 ## 0.1.18
 
