@@ -7,6 +7,7 @@ use crate::run::concepts::row_groups::schema::AggregateCount;
 use crate::run::concepts::row_groups::schema::{
     Bucket, DistinctRows, DistinctSlot, Group, GroupHash, GroupIndex, Groups, Occurrence,
 };
+use crate::run::constants::SOFT_CAP_DISTINCT_SLOTS;
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHasher;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
@@ -14,19 +15,15 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellWord, DirectSlice, RowHit, RowNumber};
 use std::hash::Hasher as _;
 
-/// Maximum distinct-row slot capacity retained between calls (16384 × 16B = 256 KiB).
-const MAX_RETAINED_DISTINCT_SLOTS: usize = 16_384;
-
 impl DistinctRows {
     /// Start a new projection within the worker's retained table capacity without memsetting slots.
-    pub(in crate::run) fn clear(&mut self) {
+    fn clear(&mut self) {
         if self.len == 0 {
             return;
         }
         self.len = 0;
-        if self.slots.len() > MAX_RETAINED_DISTINCT_SLOTS {
-            self.slots = Vec::new();
-            self.epoch = 1;
+        if self.slots.len() > SOFT_CAP_DISTINCT_SLOTS {
+            *self = Self::default();
             return;
         }
         self.epoch = self.epoch.wrapping_add(1);

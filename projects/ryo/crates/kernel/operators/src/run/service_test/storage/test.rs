@@ -425,3 +425,35 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
     assert!(state.projected.slots.is_empty());
     assert_eq!(state.projected.len, 0_usize);
 }
+
+#[test]
+fn retained_projection_starts_fresh_in_the_next_file() {
+    let mut worker = FileBuffers::from(Store::<false>::default());
+    let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let shape = test_dispatch::numeric_shape(1);
+    let table = TestTable::from_rows(&shape, &[&[5], &[5], &[6]]);
+    let reader = table.reader();
+    let columns = [reader.column(0.into())];
+    let projection = grouping::project_keys(&groups, &columns);
+    let mut rows = Vec::new();
+    let [first, second, third] = [0, 1, 2].map(RowNumber::from);
+    assert_eq!(
+        projection.first_rows(
+            &mut worker.scratch.projected,
+            [first, second, third].into_iter(),
+            &mut rows
+        ),
+        [first, third]
+    );
+    let capacity = worker.scratch.projected.slots.capacity();
+    worker.ended();
+    assert_eq!(worker.scratch.projected.slots.capacity(), capacity);
+    assert_eq!(
+        projection.first_rows(
+            &mut worker.scratch.projected,
+            [third, second, first].into_iter(),
+            &mut rows
+        ),
+        [third, second]
+    );
+}

@@ -23,8 +23,9 @@ use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort;
 use crate::run::concepts::request_seed::interface::RequestSeedServicePort;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::constants::{
-    SOFT_CAP_FRAME_DIRTY, SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ, SOFT_CAP_GRAPH_EDGES, SOFT_CAP_LINES,
-    SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES, SOFT_CAP_TEMPORARIES,
+    SOFT_CAP_DISTINCT_SLOTS, SOFT_CAP_FRAME_DIRTY, SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ,
+    SOFT_CAP_GRAPH_EDGES, SOFT_CAP_LINES, SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES,
+    SOFT_CAP_TEMPORARIES,
 };
 use crate::run::types::FrameSlot;
 use crate::run::types::FrameSlotEntry;
@@ -251,7 +252,11 @@ where
         shrink_vec(&mut state.numbers, Count::from(SOFT_CAP_NUMBERS));
         shrink_vec(&mut state.frame_dirty, Count::from(SOFT_CAP_FRAME_DIRTY));
         shrink_vec(&mut state.temporaries, Count::from(SOFT_CAP_TEMPORARIES));
-        state.projected.clear();
+        // Each projection starts a fresh epoch before reading the table.
+        // At file end only the allocation limit matters.
+        if state.projected.slots.len() > SOFT_CAP_DISTINCT_SLOTS {
+            state.projected = DistinctRows::default();
+        }
         shrink_graph_scratch(&mut state.graph);
         let graph_cap = Count::from(SOFT_CAP_GRAPH);
         shrink_worklist(&mut state.worklist, graph_cap);
