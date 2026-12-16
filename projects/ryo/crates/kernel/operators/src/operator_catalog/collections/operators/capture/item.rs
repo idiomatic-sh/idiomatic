@@ -1,14 +1,20 @@
 //! Catalog and execution behavior for the capture operator.
-use super::types::{CapturedGroups, PathFragment, PatternFragment, SlotOrdinal, SlotRange};
-use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::{CaptureSeparator, StepInputs};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
+use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryServicePort as CaptureDictionary;
+use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionarySessionServicePort as _;
+use crate::operator_catalog::concepts::capture_dictionary::types::{
+    CaptureLookup, CapturedGroups, SlotOrdinal,
+};
+use crate::operator_catalog::concepts::capture_walk::types::{PathFragment, PatternFragment};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, ExtendedFields};
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    DeclaredFieldIndex, ExtendedFields,
+};
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
@@ -16,12 +22,11 @@ use crate::operator_catalog::types::CaptureArguments;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
 use rustc_hash::FxHashMap;
-use ryo_symbols::lookup::types::{TextBytes, TextCount};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, CellWord, Count, ShapeColumn};
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use std::collections::VecDeque;
 
@@ -39,91 +44,6 @@ fn shape(arguments: &CaptureArguments, shapes: &[&Shape]) -> Result<Shape, Opera
             kind: CellKind::Symbol,
         }),
     )))
-}
-
-/// Enumerate all valid nonempty UTF-8 slot splits in source order.
-pub(super) fn walk<F>(
-    pattern: PatternFragment<'_>,
-    separators: PathFragment<'_>,
-    path: PathFragment<'_>,
-    remainder: PathFragment<'_>,
-    slots: &mut Vec<SlotRange>,
-    each: &mut F,
-) where
-    F: FnMut(&[SlotRange]),
-{
-    let (pattern, sep, whole, tail) = (pattern.0, separators.0, path.0, remainder.0);
-    let Some(open) = pattern.find('{') else {
-        if pattern == tail {
-            each(slots);
-        }
-        return;
-    };
-    let (literal, after_open) = pattern.split_at(open);
-    let crosses = after_open
-        .strip_prefix('{')
-        .is_some_and(|body| body.starts_with('*'));
-    let Some(from) = tail.strip_prefix(literal) else {
-        return;
-    };
-    // An open-ended final slot consumes the remaining text.
-    let rest = after_open
-        .split_once('}')
-        .map_or(super::constants::EMPTY_CAPTURE, |(_, after)| after);
-    let start = whole.len() - from.len();
-    if !rest.contains('{') {
-        let Some(end) = from.len().checked_sub(rest.len()) else {
-            return;
-        };
-        if end >= 1
-            && let (Some(slot), Some(after)) = (from.get(..end), from.get(end..))
-            && after == rest
-            && (crosses || !slot.chars().any(|ch| sep.contains(ch)))
-        {
-            slots.push(SlotRange(start..start + end));
-            each(slots);
-            let _slot = slots.pop();
-        }
-        return;
-    }
-    // Each split must be followed by the next literal. Test its first
-    // character so overlapping literals and every valid UTF-8 split survive.
-    let limit = if crosses || sep.is_empty() {
-        from.len()
-    } else {
-        from.char_indices()
-            .find(|(_, character)| sep.contains(*character))
-            .map_or(from.len(), |(offset, _)| offset)
-    };
-    let mut visit = |offset: Count| {
-        let end = usize::from(offset);
-        let Some(next_path) = from.get(end..) else {
-            return;
-        };
-        slots.push(SlotRange(start..start + end));
-        walk(
-            PatternFragment(rest),
-            separators,
-            path,
-            PathFragment(next_path),
-            slots,
-            each,
-        );
-        let _slot = slots.pop();
-    };
-    if rest.starts_with('{') {
-        for (end, _) in from.char_indices().skip(1).take_while(|(i, _)| *i <= limit) {
-            visit(end.into());
-        }
-        return;
-    }
-    if let Some(first) = rest.chars().next() {
-        for (end, _) in from.match_indices(first).take_while(|(i, _)| *i <= limit) {
-            if end > 0 {
-                visit(end.into());
-            }
-        }
-    }
 }
 
 /// Locate the requested capture columns once while preparing the step.
@@ -148,41 +68,6 @@ fn columns(arguments: &CaptureArguments) -> Vec<Option<SlotOrdinal>> {
         .collect()
 }
 
-/// Intern each selected group while its source spelling is still borrowed.
-fn match_groups(
-    arguments: &CaptureArguments,
-    separators: PathFragment<'_>,
-    text: PathFragment<'_>,
-    captures: &[Option<SlotOrdinal>],
-    slots: &mut Vec<SlotRange>,
-    resources: &mut impl FileResourcesServicePort,
-) -> CapturedGroups {
-    let mut ids = Vec::new();
-    let mut count = 0;
-    walk(
-        PatternFragment(arguments.pattern.as_ref()),
-        separators,
-        text,
-        text,
-        slots,
-        &mut |spans| {
-            count += 1;
-            for capture in captures {
-                // A requested name absent from this match contributes an empty symbol.
-                let bytes = capture
-                    .and_then(|slot| spans.get(slot.0))
-                    .and_then(|range| text.0.as_bytes().get(range.0.clone()))
-                    .unwrap_or(super::constants::EMPTY_CAPTURE.as_bytes());
-                ids.push(resources.intern_word(bytes.into()));
-            }
-        },
-    );
-    CapturedGroups {
-        matches: count.into(),
-        ids,
-    }
-}
-
 item!(CaptureItem, Capture, CaptureArguments);
 
 impl<'scan, Session> CaptureKernelServicePort for Session
@@ -201,7 +86,8 @@ where
         let owner = self.worker();
         let io = self.active_io();
         let source = io.source;
-        owner.operation_observer().measure(
+        let observer = owner.operation_observer();
+        observer.measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let captures = columns(arguments);
@@ -211,15 +97,22 @@ where
                 };
                 let project = matches!(phase, RunPhase::AfterLastFile(_));
                 let path_column =
-                    ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.path))?;
-                let file = source.kind(path_column) == CellKind::File;
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.path))?);
+                let kind = source.kind(path_column);
                 let path = source.column(path_column);
-                let access = column_access::new(source);
-                let output_columns = access.all_columns()?;
+
+                let output_columns = source.all_columns()?;
                 let mut cache = FxHashMap::<CellWord, CapturedGroups>::default();
                 let mut recent = VecDeque::with_capacity(2);
-                let mut slots = Vec::new();
-                let mut spelling = Vec::new();
+                let scan = (
+                    owner.capture_dictionary(),
+                    io.resources,
+                    PatternFragment(arguments.pattern.as_ref()),
+                    sep,
+                    captures.as_slice(),
+                );
+                let mut dictionary =
+                    <<Session::Worker as UnaryBindingServicePort>::Dictionary as CaptureDictionary>::Session::from(scan);
                 for at in RowNumbers::try_from(source.rows())? {
                     let key = path.at(at);
                     if u64::from(key) == u64::MAX {
@@ -229,35 +122,13 @@ where
                         recent.swap(0, 1);
                     }
                     if !cache.contains_key(&key) {
-                        spelling.clear();
-                        if file {
-                            let frozen = io.resources.capture_path(key)?;
-                            spelling.extend_from_slice(TextBytes::from(&frozen).into());
-                        } else {
-                            let identifier = u32::try_from(u64::from(key))
-                                .map_err(|_cause| OperatorFault::UnboundCaptureText)?;
-                            if identifier == u32::from(io.resources.absent_word()) {
-                                continue;
-                            }
-                            let symbols = io.resources.symbols();
-                            if u64::from(identifier) >= u64::from(TextCount::from(&*symbols)) {
-                                return Err(OperatorFault::UnboundCaptureText);
-                            }
-                            spelling.extend_from_slice(
-                                TextBytes::from(&symbols[identifier.into()]).into(),
-                            );
-                        }
-                        let Ok(text) = std::str::from_utf8(&spelling) else {
+                        let lookup = observer.measure_leaf(
+                            concat!(module_path!(), stringify!(::match_groups)).into(),
+                            || dictionary.match_groups(key, kind),
+                        )?;
+                        let CaptureLookup::Examined(groups) = lookup else {
                             continue;
                         };
-                        let groups = match_groups(
-                            arguments,
-                            sep,
-                            PathFragment(text),
-                            &captures,
-                            &mut slots,
-                            io.resources,
-                        );
                         if !project {
                             if recent.len() == 2
                                 && let Some(old) = recent.pop_front()
@@ -271,22 +142,21 @@ where
                     if let Some(captured) = cache.get(&key) {
                         if captures.is_empty() {
                             for _ in 0..usize::from(captured.matches) {
-                                io.writer.project_row(access.selected(&output_columns, at));
+                                io.writer
+                                    .project_row(ProjectedRow::from((&output_columns, at)));
                             }
                         } else {
                             for capture in captured.ids.chunks_exact(captures.len()) {
-                                io.writer.project_row(
-                                    access.with_fields(
-                                        &output_columns,
-                                        at,
-                                        ProjectedRow {
-                                            kinds: capture.iter().map(|_| CellKind::Symbol),
-                                            values: capture
-                                                .iter()
-                                                .map(|id| u64::from(u32::from(*id)).into()),
-                                        },
-                                    ),
-                                );
+                                io.writer.project_row(ProjectedRow::from((
+                                    &output_columns,
+                                    at,
+                                    ProjectedRow {
+                                        kinds: capture.iter().map(|_| CellKind::Symbol),
+                                        values: capture
+                                            .iter()
+                                            .map(|id| u64::from(u32::from(*id)).into()),
+                                    },
+                                )));
                             }
                         }
                     }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 /// An original column identified by its source in the recipe.
 #[derive(Clone, Copy)]
-pub(crate) struct ProjectedColumn {
+pub struct ProjectedColumn {
     /// Input in the authored source list.
     pub source: SourceOrdinal,
     /// Column in that input.
@@ -16,8 +16,8 @@ pub(crate) struct ProjectedColumn {
 }
 
 /// The positive equality or membership whose postings can be read before evaluating the rest of the condition.
-#[derive(Clone, Debug)]
-pub(crate) enum Candidates {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Candidates {
     /// Scan the source candidates in encounter order.
     All,
     /// Probe one source column for a fixed word.

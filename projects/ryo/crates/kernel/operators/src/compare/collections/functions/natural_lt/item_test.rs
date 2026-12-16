@@ -1,7 +1,6 @@
 //! Historical natural-order boundaries and corpus laws at the shipped expression boundary.
 use crate::compare::service_test::registration::test::ScalarCase;
 use crate::compare::types::Function;
-use crate::compare::types::FunctionItems;
 use crate::compare::types::NaturalKey;
 use instrumentation::recording::Recorder;
 use std::cmp::Ordering;
@@ -109,7 +108,7 @@ fn function_contract() {
     let kit = Recorder::default();
     crate::cases::check_function(
         &super::factory::new(kit.clone()),
-        &crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &kit), kit.clone()),
+        &crate::compare::factory::new(crate::builder::native_evaluation(&kit), kit.clone()),
         &kit,
         Function::NaturalLess,
         &ScalarCase::Predicate {

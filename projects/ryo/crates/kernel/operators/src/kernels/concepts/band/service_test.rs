@@ -1,7 +1,7 @@
 //! Verify sorted-band join/semi-join and pushdown exact parity against brute-force evaluation.
 #![cfg(test)]
 use super::interface::BandServicePort;
-use super::schema::{BandHandled, BandRequest, PairContext, PairPhase};
+use super::schema::{BandHandled, BandRequest, PairPhase};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanExpression, PlanNumber, RowComparison,
@@ -9,19 +9,22 @@ use crate::compare::types::{
 };
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
-use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
+use crate::kernels::concepts::band_paths::types::PairContext;
+use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
+use crate::kernels::concepts::flat_eval::service_test as flat_tests;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort as _;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::types::PlanInput;
+use crate::run::service_test::Calls;
 use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
 use crate::test_worker;
@@ -47,7 +50,7 @@ where
 fn open_pair<'scan, 'cols, 'read, O, S, E, F, P>(
     owner: &'scan O,
     compiler: &'scan P,
-    inputs: Option<[&'scan S; 2]>,
+    inputs: &[&'scan S],
     ctx: PairContext<'read, S::Cursor<'cols>>,
     eval: E,
     emit: F,
@@ -56,14 +59,19 @@ where
     'cols: 'read,
     'read: 'scan,
     O: SelectionWorkerServicePort + ObservationServicePort,
-    P: FlatEvalServicePort<'read, S::Cursor<'cols>>,
+    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
     S: TableReadServicePort + 'cols,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
-    let kit = owner.operation_observer();
-    let paths =
-        crate::kernels::concepts::band_paths::factory::new(kit, inputs, ctx, compiler, eval, emit);
+    let paths = crate::kernels::concepts::band_path_binding::interface_test::open(
+        owner.selection().pair_paths(),
+        inputs,
+        ctx,
+        compiler,
+        eval,
+        emit,
+    );
     dispatch(owner.selection().bands(), paths)
 }
 
@@ -560,6 +568,7 @@ fn run_no_rows_of_join(
     probe: &ProbeMark,
     reaches: [KeyReach; 2],
 ) -> Vec<(u32, u32)> {
+    let flat = crate::kernels::concepts::flat_eval::factory::new(Off);
     let select = Selection {
         admission: None,
         candidates: Candidates::Pair {
@@ -595,11 +604,8 @@ fn run_no_rows_of_join(
     assert_eq!(
         open_pair(
             &kernels,
-            &crate::kernels::concepts::flat_eval::factory::new(
-                kernels.operation_observer(),
-                &columns
-            ),
-            Some([lhs, rhs]),
+            &flat_tests::open_compiler(&flat, &columns),
+            &[lhs, rhs],
             ctx,
             eval,
             |pair, _| {
@@ -718,6 +724,7 @@ fn cross_file_asymmetric_everypiece_equijoin_scans_large_partner_without_rows_of
 #[test]
 fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
     let kit = Recorder::default();
+    let flat = crate::kernels::concepts::flat_eval::factory::new(kit.clone());
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let shape = schema(&[("n", CellKind::Number)]);
     let table = TestTable::from_rows(&shape, &[&[3]]);
@@ -739,16 +746,10 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
             phase: PairPhase::CrossFile,
             reaches: [KeyReach::EveryPiece; 2],
         };
-        let pair = match &readers[..count] {
-            [left, right] => Some([left, right]),
-            _ => None,
-        };
+        let pair = &readers.each_ref()[..count];
         open_pair(
             &kernels,
-            &crate::kernels::concepts::flat_eval::factory::new(
-                kernels.operation_observer(),
-                &columns,
-            ),
+            &flat_tests::open_compiler(&flat, &columns),
             pair,
             ctx,
             |term, _| {
@@ -814,6 +815,7 @@ fn check_retry(worker: &mut impl BandServicePort) {
 #[test]
 fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced() {
     let kit = Recorder::default();
+    let flat = crate::kernels::concepts::flat_eval::factory::new(kit.clone());
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let shape = schema(&[("n", CellKind::Number)]);
     let left = TestTable::from_rows(&shape, &[&[8]]);
@@ -831,14 +833,11 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
     let mut evaluated = 0_usize;
     let mut observed = Vec::new();
     {
-        let compiler = crate::kernels::concepts::flat_eval::factory::new(
-            kernels.operation_observer(),
-            &columns,
-        );
+        let compiler = flat_tests::open_compiler(&flat, &columns);
         let mut worker = open_pair(
             &kernels,
             &compiler,
-            Some(readers.each_ref()),
+            &readers.each_ref(),
             ctx,
             |_, _| {
                 evaluated += 1;
@@ -865,6 +864,7 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
 }
 
 fn check(binding: &impl BandBindingServicePort<Kit = Recorder>, paths: impl BandPathsServicePort) {
+    const RUN_PAIR: &str = "ryo_operators::kernels::concepts::band::service::run_pair";
     assert!(
         binding
             .observer()
@@ -873,7 +873,9 @@ fn check(binding: &impl BandBindingServicePort<Kit = Recorder>, paths: impl Band
             .threads
             .is_empty()
     );
+    assert_eq!(binding.observer(), &Calls(RUN_PAIR, 0));
     check_retry(&mut dispatch(binding, paths));
+    assert_eq!(binding.observer(), &Calls(RUN_PAIR, 2));
     let snapshot = binding.observer().snapshot().expect("both calls closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::band::service::run_pair"];
     assert_eq!(point.calls, 2);
@@ -883,6 +885,7 @@ fn check(binding: &impl BandBindingServicePort<Kit = Recorder>, paths: impl Band
 
 #[test]
 fn factory_retries_the_failed_row_before_advancing() {
+    let flat = crate::kernels::concepts::flat_eval::factory::new(Off);
     let shape = schema(&[("n", CellKind::Number)]);
     let left = TestTable::from_rows(&shape, &[&[5], &[6]]);
     let right = TestTable::from_rows(&shape, &[&[9]]);
@@ -899,11 +902,11 @@ fn factory_retries_the_failed_row_before_advancing() {
     let mut observed = Vec::new();
     check(
         &super::factory::new(Recorder::default()),
-        crate::kernels::concepts::band_paths::factory::new(
-            &Off,
-            Some(readers.each_ref()),
+        crate::kernels::concepts::band_path_binding::interface_test::open(
+            &crate::kernels::concepts::band_paths::factory::new(Off),
+            &readers.each_ref(),
             ctx,
-            &crate::kernels::concepts::flat_eval::factory::new(&Off, ctx.columns),
+            &flat_tests::open_compiler(&flat, ctx.columns),
             |_, _| Ok(ScalarCell(CellKind::Flag, 1_u64.into())),
             |pair, _| {
                 observed.push(pair.map(u32::from));

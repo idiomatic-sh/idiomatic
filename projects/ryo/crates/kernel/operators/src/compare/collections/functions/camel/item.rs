@@ -1,7 +1,7 @@
 //! Camel text construction for query expressions.
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
 use crate::compare::types::{Function, LiteralText, ScalarText};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use heck::ToLowerCamelCase as _;
 use instrumentation::Instruments as _;

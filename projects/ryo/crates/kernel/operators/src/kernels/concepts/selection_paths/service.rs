@@ -4,40 +4,47 @@ use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServ
 use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
-use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairContext, PairPhase};
+use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
-use crate::kernels::concepts::band_paths::factory as band_paths;
-use crate::kernels::concepts::flat_eval::factory as flat_compiler;
-use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
-use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
-use crate::kernels::concepts::flat_eval::service as flat_eval;
+use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServicePort;
+use crate::kernels::concepts::band_paths::types::PairContext;
+use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort as _;
+use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
+use crate::kernels::concepts::flat_eval::schema::{FlatVerdict, ScanFilter};
+use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
-use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
-use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
-use crate::kernels::schema::SelectScratch;
+use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
+use crate::kernels::types::SelectScratch;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
-use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort as _;
-use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort as _;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
+use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
+use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateRowsServicePort as _;
+use crate::operator_catalog::concepts::candidate_cursor::schema::{CandidatePlan, CandidateStep};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
-use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
+use crate::run::concepts::row_groups::schema::Occurrence;
 use instrumentation::Instruments;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, Count, RowHit, RowNumber};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use std::cell::OnceCell;
 
-/// Pair policy configured for the worker owning this scan.
-type PairPolicy<O> =
-    <<O as SelectionWorkerServicePort>::Binding as SelectionBindingServicePort>::Band;
+/// Scan-scoped compiler borrowing the selected binding and the current columns.
+type Compiler<'a, B, C> =
+    <<B as SelectionBindingServicePort>::Flat as FlatEvalServicePort>::Compiler<'a, C>;
+/// Scan-scoped cursor over the validated candidate path.
+type SelectedCursor<'a, B, S> =
+    <<B as SelectionBindingServicePort>::Candidates as CandidateCursorServicePort>::CandidateCursor<
+        'a,
+        S,
+    >;
 
 /// Whether an empty-width distinct select has already emitted its single empty row.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,34 +119,19 @@ impl ActiveDedupCols {
     }
 }
 
-/// Tracks whether the reusable `DistinctRows` scratch has been cleared for the current `Select`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SeenState {
-    /// Scratch still holds entries from an earlier step.
-    Dirty,
-    /// Scratch has already been cleared for this step.
-    Cleared,
-}
-
-impl SeenState {
-    /// Clear `seen` at most once per `Select` evaluation.
-    fn ensure_clear(&mut self, seen: &mut DistinctRows) {
-        if *self == Self::Dirty {
-            *self = Self::Cleared;
-            seen.clear();
-        }
-    }
-}
-
 /// A single scan borrows all tables and the file's reusable projection buffers.
-pub(crate) struct SelectionPathsService<'scan, I, O, S, W, R>
+pub(super) struct SelectionPathsService<'scan, I, O, B, S, W, R>
 where
+    O: EvaluationBindingServicePort + GroupWorkerServicePort,
+    B: SelectionBindingServicePort,
     W: ProjectionWriterServicePort,
 {
     /// Worker recorder used for individual path attempts.
     kit: &'scan I,
     /// Selected projection compiler and scalar evaluator.
     owner: &'scan O,
+    /// The same selection used to open this scan.
+    policies: &'scan B,
     /// Readers in authored order.
     inputs: &'scan [S],
     /// Active file and dictionary state.
@@ -150,17 +142,19 @@ where
     scratch: SelectScratch<'scan>,
 }
 
-impl<'scan, I: Instruments, O, S, W, R> SelectionPathsService<'scan, I, O, S, W, R>
+impl<'scan, I: Instruments, O, B, S, W, R> SelectionPathsService<'scan, I, O, B, S, W, R>
 where
-    O: EvaluationBindingServicePort + SelectionWorkerServicePort + GroupWorkerServicePort,
+    O: EvaluationBindingServicePort + GroupWorkerServicePort,
+    B: SelectionBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
 {
-    /// Bind dependencies before candidate selection.
-    pub(super) fn new(
+    /// Borrow the selected worker for the lifetime of its active projection.
+    pub(super) const fn new(
         kit: &'scan I,
         owner: &'scan O,
+        policies: &'scan B,
         inputs: &'scan [S],
         resources: &'scan mut R,
         writer: &'scan mut W,
@@ -169,12 +163,29 @@ where
         Self {
             kit,
             owner,
+            policies,
             inputs,
             resources,
             writer,
             scratch,
         }
     }
+    /// Pair pushdown requires exactly two readers and a reorderable predicate.
+    fn pair_inputs(&self, condition: &Scalar) -> Option<[&'scan S; 2]> {
+        let [left, right] = self.inputs else {
+            return None;
+        };
+        (Fallibility::from(condition) == Fallibility::Pure).then_some([left, right])
+    }
+
+    /// Open each source's cursors in the same order for both selection paths.
+    fn input_columns(&self) -> Result<Vec<Vec<S::Cursor<'scan>>>, OperatorFault> {
+        self.inputs
+            .iter()
+            .map(|reader| reader.all_columns().map(Vec::from))
+            .collect()
+    }
+
     /// Return single-source distinct columns when `select` does not need multi-source deduplication.
     fn unique_columns_for_select(
         &self,
@@ -212,185 +223,112 @@ where
             PairPhase::SingleFile | PairPhase::CrossFile => FileDomain::General,
         }
     }
-
-    /// Execute a distinct two-source select using sorted-band or pushdown equijoin.
-    #[inline(never)]
-    fn run_select_pair_distinct(
-        &mut self,
-        spec: SelectSpec<'_>,
-    ) -> Result<BandHandled, OperatorFault> {
-        let select = spec.select;
-        let inputs = self.inputs;
-        let (resources, writer, scratch) =
-            (&mut *self.resources, &mut *self.writer, &mut self.scratch);
-        let columns = inputs
-            .iter()
-            .map(|input| column_access::new(input).all_columns())
-            .collect::<Result<Vec<_>, _>>()?;
-        let width = select.values.len();
-        let mut projections = None;
-        let mut fields = Vec::new();
-        let mut active_dedup_cols: Option<ActiveDedupCols> = None;
-        let mut seen_cleared = false;
-        let mut empty_emit = EmptyEmit::NoneYet;
-        let seen = &mut *scratch.seen;
-        let answers = &mut *scratch.answers;
-        let mut evaluator = self.owner.evaluation(resources);
-        let groups = self.owner.row_groups();
-        let eval = |term: &Scalar, rows: &[RowNumber]| {
-            evaluator.evaluate_row(term, &columns, rows, answers)
-        };
-        let ctx = PairContext {
-            columns: &columns,
-            bucketed: spec.bucketed,
-            phase: spec.phase,
-            reaches: spec.reaches,
-        };
-        let pair = match inputs {
-            [left, right] => Some([left, right]),
-            _ => None,
-        };
-        let compiler = flat_compiler::new(self.kit, &columns);
-        let paths = band_paths::new(self.kit, pair, ctx, &compiler, eval, |pair, eval_fn| {
-            if width == 0 {
-                if empty_emit == EmptyEmit::Emitted {
-                    return Ok(());
-                }
-                empty_emit = EmptyEmit::Emitted;
-                writer.row(&[]);
-                return Ok(());
-            }
-            if !seen_cleared {
-                seen_cleared = true;
-                seen.clear();
-            }
-            let projs =
-                projections.get_or_insert_with(|| compiler.compile_projections(&select.values));
-            if fields.is_empty() {
-                let out = writer.projection();
-                fields
-                    .extend(std::iter::repeat_with(|| TableFillServicePort::take(out)).take(width));
-            }
-            let active = active_dedup_cols
-                .get_or_insert_with(|| ActiveDedupCols::collect(&select.values, spec.phase));
-            let row_index = fields.first().map_or(0_usize, Vec::len);
-            for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                let word = flat_eval::eval_proj(proj, &pair, eval_fn)?;
-                field.push(word);
-            }
-            let next_row = RowNumber::from(
-                u32::try_from(row_index).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
-            );
-            let dup = groups.first_output_fields(seen, &fields, active.as_slice(), next_row);
-            if dup == Occurrence::Repeated {
-                for field in &mut fields {
-                    let _discarded = field.pop();
-                }
-            }
-            Ok(())
-        });
-        let binding = self.owner.selection().bands();
-        let outcome = <PairPolicy<O> as BandBindingServicePort>::Pair::from((binding, paths))
-            .run_pair(BandRequest {
-                select,
-                probe: &spec.args.probe,
-            });
-        if !fields.is_empty() {
-            let out = writer.projection();
-            for mut field in fields {
-                if outcome.is_err() {
-                    field.clear();
-                }
-                TableFillServicePort::column(out, field);
-            }
-        }
-        outcome
-    }
 }
 
-impl<I: Instruments, O, S, W, R> SelectionPathsServicePort
-    for SelectionPathsService<'_, I, O, S, W, R>
+impl<I: Instruments, O, B, S, W, R> SelectionPathsServicePort
+    for SelectionPathsService<'_, I, O, B, S, W, R>
 where
-    O: EvaluationBindingServicePort + SelectionWorkerServicePort + GroupWorkerServicePort,
+    O: EvaluationBindingServicePort + GroupWorkerServicePort,
+    B: SelectionBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
 {
-    fn empty_input(&self) -> ScanInputs {
+    fn empty_input(&self) -> ScanReadiness {
         self.inputs
             .iter()
             .position(|reader| usize::from(reader.rows()) == 0)
-            .map_or(ScanInputs::Ready, |ordinal| {
-                ScanInputs::Empty(ordinal.into())
+            .map_or(ScanReadiness::Ready, |ordinal| {
+                ScanReadiness::Empty(ordinal.into())
             })
     }
     /// Execute a two-source select using sorted-band or pushdown equijoin when eligible.
     fn run_select_pair(&mut self, spec: SelectSpec<'_>) -> Result<BandHandled, OperatorFault> {
-        self.kit
-            .measure_result(concat!(module_path!(), "::run_select_pair").into(), || {
+        self.kit.measure_result(
+            concat!(module_path!(), stringify!(::), stringify!(run_select_pair)).into(),
+            || {
                 let select = spec.select;
-                let inputs = self.inputs;
-                if inputs.len() != 2
-                    || Fallibility::from(&select.condition) == Fallibility::Fallible
-                {
+                let Some(pair) = self.pair_inputs(&select.condition) else {
                     return Ok(BandHandled::Fallback);
-                }
-                if select.multiplicity == Multiplicity::Distinct {
-                    return self.run_select_pair_distinct(spec);
-                }
-                let (resources, writer, scratch) =
-                    (&mut *self.resources, &mut *self.writer, &mut self.scratch);
-                let columns = inputs
-                    .iter()
-                    .map(|input| column_access::new(input).all_columns())
-                    .collect::<Result<Vec<_>, _>>()?;
+                };
+                let columns = self.input_columns()?;
                 let width = select.values.len();
-                let mut projections = None;
-                let mut fields = Vec::new();
-                let answers = &mut *scratch.answers;
-                let mut evaluator = self.owner.evaluation(resources);
-                let eval = |term: &Scalar, rows: &[RowNumber]| {
-                    evaluator.evaluate_row(term, &columns, rows, answers)
+                let (mut projections, mut fields) = (None, Vec::new());
+                let writer = &mut *self.writer;
+                let mut evaluator = self.owner.evaluation()(self.resources);
+                let distinct = (select.multiplicity == Multiplicity::Distinct)
+                    .then(|| self.owner.row_groups());
+                let eval = evaluator.row_evaluator()(&columns, self.scratch.answers);
+                let ctx = PairContext::from((columns.as_slice(), spec));
+                let compiler = Compiler::<B, _>::from((self.policies.flat(), columns.as_slice()));
+                let binding = self.policies.bands();
+                let algorithms = self.policies.pair_paths();
+                let request = BandRequest {
+                    select,
+                    probe: &spec.args.probe,
                 };
-                let ctx = PairContext {
-                    columns: &columns,
-                    bucketed: spec.bucketed,
-                    phase: spec.phase,
-                    reaches: spec.reaches,
+                let mut append = |rows: [RowNumber; 2], eval_fn: &mut _, output: &mut Vec<_>| {
+                    if width == 0 {
+                        writer.row(&[]);
+                        return Ok(());
+                    }
+                    let projs = projections
+                        .get_or_insert_with(|| compiler.compile_projections(&select.values));
+                    if output.is_empty() {
+                        let out = writer.projection();
+                        output.resize_with(width, || TableFillServicePort::take(out));
+                    }
+                    for (field, proj) in output.iter_mut().zip(projs.iter()) {
+                        field.push(compiler.projection()(proj, eval_fn).evaluate(&rows)?);
+                    }
+                    Ok(())
                 };
-                let pair = match inputs {
-                    [left, right] => Some([left, right]),
-                    _ => None,
-                };
-                let compiler = flat_compiler::new(self.kit, &columns);
-                let paths =
-                    band_paths::new(self.kit, pair, ctx, &compiler, eval, |pair, eval_fn| {
-                        if width == 0 {
-                            writer.row(&[]);
-                            return Ok(());
-                        }
-                        let projs = projections
-                            .get_or_insert_with(|| compiler.compile_projections(&select.values));
-                        if fields.is_empty() {
-                            let out = writer.projection();
-                            fields.extend(
-                                std::iter::repeat_with(|| TableFillServicePort::take(out))
-                                    .take(width),
+                // Dispatch once so scans retaining every row have no per-pair deduplication branch.
+                let outcome = match distinct {
+                    None => {
+                        let emit = |rows, eval_fn: &mut _| append(rows, eval_fn, &mut fields);
+                        let loan = (algorithms, pair.as_slice(), ctx, &compiler, eval, emit);
+                        let paths = <B::PairPaths as BandPathBindingServicePort>::Paths::from(loan);
+                        <B::Band as BandBindingServicePort>::Pair::from((binding, paths))
+                            .run_pair(request)
+                    }
+                    Some(groups) => {
+                        let seen = &mut *self.scratch.seen;
+                        let mut active_dedup_cols = None;
+                        let mut empty_emit = EmptyEmit::NoneYet;
+                        let emit = |rows, eval_fn: &mut _| {
+                            if width == 0 {
+                                if empty_emit == EmptyEmit::Emitted {
+                                    return Ok(());
+                                }
+                                empty_emit = EmptyEmit::Emitted;
+                                return append(rows, eval_fn, &mut fields);
+                            }
+                            let active = active_dedup_cols.get_or_insert_with(|| {
+                                groups.reset_distinct(seen);
+                                ActiveDedupCols::collect(&select.values, spec.phase)
+                            });
+                            let row_index = fields.first().map_or(0_usize, Vec::len);
+                            append(rows, eval_fn, &mut fields)?;
+                            let next = RowNumber::from(
+                                u32::try_from(row_index)
+                                    .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
                             );
-                        }
-                        for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                            let word = flat_eval::eval_proj(proj, &pair, eval_fn)?;
-                            field.push(word);
-                        }
-                        Ok(())
-                    });
-                let binding = self.owner.selection().bands();
-                let outcome =
-                    <PairPolicy<O> as BandBindingServicePort>::Pair::from((binding, paths))
-                        .run_pair(BandRequest {
-                            select,
-                            probe: &spec.args.probe,
-                        });
+                            if groups.first_output_fields(seen, &fields, active.as_slice(), next)
+                                == Occurrence::Repeated
+                            {
+                                for field in &mut fields {
+                                    let _discarded = field.pop();
+                                }
+                            }
+                            Ok(())
+                        };
+                        let loan = (algorithms, pair.as_slice(), ctx, &compiler, eval, emit);
+                        let paths = <B::PairPaths as BandPathBindingServicePort>::Paths::from(loan);
+                        <B::Band as BandBindingServicePort>::Pair::from((binding, paths))
+                            .run_pair(request)
+                    }
+                };
                 if !fields.is_empty() {
                     let out = writer.projection();
                     for mut field in fields {
@@ -401,7 +339,8 @@ where
                     }
                 }
                 outcome
-            })
+            },
+        )
     }
 
     /// General candidate-scan `Select` loop used when pair fast paths are ineligible.
@@ -409,10 +348,7 @@ where
         let select = spec.select;
         let inputs = self.inputs;
 
-        let columns = inputs
-            .iter()
-            .map(|input| column_access::new(input).all_columns())
-            .collect::<Result<Vec<_>, _>>()?;
+        let columns = self.input_columns()?;
         let unique = self.unique_columns_for_select(select, spec.phase)?;
         let (resources, writer, scratch) =
             (&mut *self.resources, &mut *self.writer, &mut self.scratch);
@@ -420,28 +356,31 @@ where
 
         let width = select.values.len();
         let (mut projections, mut fields, mut active_dedup_cols) = (None, Vec::new(), None);
-        let (mut seen_state, mut empty_emit, mut last_hit) =
-            (SeenState::Dirty, EmptyEmit::NoneYet, RowHit::Miss);
-        let compiler = flat_compiler::new(self.kit, &columns);
-        let plan = compiler.plan_select_scan(select, inputs.len().into(), spec.bucketed[0]);
-        let bound = inputs.open_candidates_with_reach(
-            plan.candidates,
-            &spec.args.probe,
-            spec.reaches,
-            spec.phase,
-        )?;
-        let mut scan =
-            crate::operator_catalog::concepts::candidate_cursor::factory::new(self.kit, bound);
-        let mut evaluator = self.owner.evaluation(resources);
-        let groups = self.owner.row_groups();
-        let projected = unique.as_deref().map(|keys| groups.bind_columns(keys));
-        let mut eval = |term: &Scalar, rows: &[RowNumber]| {
-            evaluator.evaluate_row(term, &columns, rows, scratch.answers)
+        let reset = OnceCell::new();
+        let (mut empty_emit, mut last_hit) = (EmptyEmit::NoneYet, RowHit::Miss);
+        let policies = self.policies;
+        let compiler = Compiler::<B, _>::from((policies.flat(), columns.as_slice()));
+        let filter = ScanFilter::from((select, inputs.len().into(), spec.bucketed[0]));
+        let plan = compiler.plan_select_scan(filter);
+        let request = CandidatePlan {
+            candidates: plan.candidates,
+            probe: &spec.args.probe,
+            reaches: spec.reaches,
+            phase: spec.phase,
         };
+        let bound =
+            <B::Candidates as CandidateCursorServicePort>::Scan::try_from((inputs, request))?;
+        let mut scan = SelectedCursor::<B, _>::from((policies.candidates(), bound));
+        let mut evaluator = self.owner.evaluation()(resources);
+        let groups = self.owner.row_groups();
+        let projected = unique
+            .as_deref()
+            .map(|keys| <O::Groups as RowGroupsServicePort>::Keys::from((groups, keys)));
+        let mut eval = evaluator.row_evaluator()(&columns, scratch.answers);
         let outcome = (|| -> Result<(), OperatorFault> {
-            while let Some(current) = scan.next_candidate(last_hit)? {
+            while let CandidateStep::Tuple(current) = scan.next_candidate(last_hit) {
                 if !plan.checks.is_empty()
-                    && flat_eval::eval_checks(&plan.checks, current, &mut eval)?
+                    && compiler.predicate()(&plan.checks, &mut eval).evaluate(current)?
                         == FlatVerdict::Fails
                 {
                     last_hit = RowHit::Miss;
@@ -449,7 +388,7 @@ where
                 }
                 last_hit = RowHit::Hit;
                 if let Some(keys) = projected.as_ref() {
-                    seen_state.ensure_clear(scratch.seen);
+                    let &() = reset.get_or_init(|| groups.reset_distinct(scratch.seen));
                     let [row] = current else {
                         return Err(OperatorFault::ShapeMismatch);
                     };
@@ -474,10 +413,10 @@ where
                 }
                 let row_index = fields.first().map_or(0_usize, Vec::len);
                 for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                    field.push(flat_eval::eval_proj(proj, current, &mut eval)?);
+                    field.push(compiler.projection()(proj, &mut eval).evaluate(current)?);
                 }
                 if multi_distinct {
-                    seen_state.ensure_clear(scratch.seen);
+                    let &() = reset.get_or_init(|| groups.reset_distinct(scratch.seen));
                     let active = active_dedup_cols.get_or_insert_with(|| {
                         ActiveDedupCols::collect(&select.values, spec.phase)
                     });

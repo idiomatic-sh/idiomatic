@@ -4,15 +4,15 @@ use crate::compare::types::PlanConstant;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::rank_kernel::interface::RankKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{
+use crate::operator_catalog::concepts::paired_columns::schema::{
     DeclaredFieldIndex, ExtendedFields, NamedField,
 };
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::RankArguments;
 use instrumentation::Instruments as _;
@@ -64,9 +64,9 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let access = column_access::new(input);
-                let output_columns = access.all_columns()?;
-                let id = ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.column))?;
+                let output_columns = input.all_columns()?;
+                let id =
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.column))?);
                 let column = input.column(id);
                 let kind = input.kind(id);
                 for at in RowNumbers::try_from(input.rows())? {
@@ -87,12 +87,12 @@ where
                         }
                     };
                     if let Some(&rank) = ranks.0.get(<&[u8]>::from(bytes)) {
-                        writer.project_row(access.with_field(
+                        writer.project_row(ProjectedRow::from((
                             &output_columns,
                             at,
                             CellKind::Number,
                             rank,
-                        ));
+                        )));
                     }
                 }
                 Ok(())

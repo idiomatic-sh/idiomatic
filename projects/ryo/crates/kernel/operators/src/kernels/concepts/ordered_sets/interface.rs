@@ -1,7 +1,6 @@
 //! Ordered-pair and set operations over materialized inputs.
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
-use crate::kernels::types::PreparedStep;
-use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::AsOfArguments;
@@ -11,16 +10,6 @@ use ryo_table::table::types::RowHit;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Run set operators against the current row store.
 pub trait OrderedSetsServicePort<'scope, 'frame, S: Tables> {
-    /// Combine two or more non-empty inputs with aligned column names in a single deduplicating pass.
-    ///
-    /// # Errors
-    /// Returns a fault if the recipe or prepared output does not match the union.
-    fn union_many(
-        &mut self,
-        node: &BoundNode,
-        step: &PreparedStep,
-        sources: &[UnionSource<S::Reader<'_>>],
-    ) -> Result<(), OperatorFault>;
     /// Finish an antijoin once both left and right readers are available.
     ///
     /// # Errors

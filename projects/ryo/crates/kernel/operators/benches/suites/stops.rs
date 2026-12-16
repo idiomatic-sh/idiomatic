@@ -1,5 +1,29 @@
 //! Construct the observer-backed stop service.
-use crate::builder::Work;
+use super::compare;
+use crate::builder::{Context, Work};
+use ryo_operators::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use ryo_operators::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
+use ryo_operators::compare::interface::CompareServicePort;
+use ryo_operators::compare::schema::FileDecision;
+use ryo_operators::compare::types::Scalar;
+use ryo_operators::compare::types::{AnswerBank, AnswerScope, Function, PredicateOutcome};
+use ryo_operators::file_resources::interface::FileResourcesServicePort;
+use ryo_operators::frame_owner::interface::FrameOwnerServicePort;
+use ryo_operators::frame_owner::types::FrameLoan;
+use ryo_operators::operands::types::FileDomain;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::prepare::types::{BoundNode, PreparedProgram};
+use ryo_operators::stops::concepts::sets::interface::SetsServicePort;
+use ryo_operators::stops::concepts::sets_binding::interface::SetsBindingServicePort;
+use ryo_operators::stops::types::FactPredicate;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::types::CellKind;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::collections::BTreeMap;
+
 use crate::fixtures::Services;
 use crate::tables::{Store, TestTable};
 use divan::Bencher;
@@ -10,13 +34,12 @@ use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgram
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::FileBuffers;
-use ryo_operators::stops::concepts::decision::factory as decision;
-use ryo_operators::stops::interface::StopDecisionServicePort as _;
+use ryo_operators::stop_file::interface::StopFileServicePort as _;
 use ryo_operators::stops::interface::StopsServicePort;
-use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
-    compare::types::FunctionItems, operator_catalog::types::OperatorCall,
-    operator_catalog::types::ProjectArguments, prepare::types::PlanInput, stops::types::StopAnswer,
+    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
+    prepare::types::PlanInput, scalar_selection,
+    scalar_selection::interface::ScalarSelectionServicePort, stops::types::StopAnswer,
 };
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -37,18 +60,27 @@ pub(crate) fn stops_new(bencher: Bencher<'_, '_>, size: u32) {
         .bench_local_refs(|prefixes| {
             for scan in prefixes.drain(..) {
                 drop(std::hint::black_box(ryo_operators::stops::factory::new::<
+                    _,
                     Store,
                     _,
                     _,
-                    _,
                 >(
-                    ryo_operators::compare::concepts::evaluation_binding::factory::new(
-                        FunctionItems,
-                        crate::builder::globs(&Off),
+                    ryo_operators::stops::concepts::decision::factory::new(
+                        ryo_operators::compare::concepts::evaluation_binding::factory::new(
+                            ryo_operators::compare::concepts::scalar_evaluation::factory::new(
+                                std::hint::black_box(Off),
+                                scalar_selection::factory::new(Off),
+                            ),
+                            crate::builder::globs(&Off),
+                            std::hint::black_box(Off),
+                        ),
+                        ryo_operators::stops::concepts::sets::factory::new(std::hint::black_box(
+                            Off,
+                        )),
                         std::hint::black_box(Off),
                     ),
                     scan,
-                    std::hint::black_box(Off),
+                    &std::hint::black_box(Off),
                 )));
             }
         });
@@ -180,10 +212,30 @@ impl Counterexample<StopsReplay> for StopAnswer {
     }
 }
 
-/// A derived empty result is installed before binding. Only the selected frame
-/// contains that result. An unbound frame would admit the nonempty original.
-pub(crate) struct StopBindingReplay;
+/// One fresh input per sample. Cloning the selected policies would time
+/// an operation that the production constructor never performs.
+pub(crate) enum StopStage<F, P> {
+    /// Worker construction remains to be measured.
+    Construct(Option<F>),
+    /// The worker is ready before the binding measurement starts.
+    Bind(P),
+}
+
+/// Keep admission checks for newly constructed workers outside the sample.
+pub(crate) enum StopSample<'a, P, W> {
+    /// The constructed worker and the file used to observe its behavior.
+    Worker(Option<P>, &'a mut W, FrameLoan<&'a mut FileBuffers<Store>>),
+    /// Admission on the file with an existing empty projection.
+    Bound(StopAnswer),
+}
+
+/// Exercise worker construction on the original projection, and file binding
+/// on a derived empty result. Each replay measures only its own production point.
+pub(crate) struct StopBindingReplay<const POLICY: bool>;
 impl<
+    const POLICY: bool,
+    Create: FnOnce() -> Policy + 'static,
+    Frame: FrameOwnerServicePort<Store = Store> + 'static,
     Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
     G: LogicalProgramServicePort + 'static,
@@ -192,20 +244,24 @@ impl<
     Words: InternServicePort,
     I: Instruments,
     Policy: StopsServicePort<Store> + 'static,
-> ReplayCase<I, (I, Words, (Tree, Bind), Policy)> for StopBindingReplay
+> ReplayCase<I, (I, Words, (Tree, Bind), (Create, Frame))> for StopBindingReplay<POLICY>
 {
-    const OPERATION: OperationId = OperationId::new("stop-bind-project");
-    type Prepared = (Work<Tree, Words, D>, Policy, FileBuffers<Store>);
+    const OPERATION: OperationId = OperationId::new(if POLICY {
+        "stop-policy-project"
+    } else {
+        "stop-bind-project"
+    });
+    type Prepared = (Work<Tree, Words, D>, StopStage<Create, Policy>, Frame);
     type Expected = StopAnswer;
     type Output<'a>
-        = StopAnswer
+        = StopSample<'a, Policy, Work<Tree, Words, D>>
     where
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words, (Tree, Bind), Policy),
+        kit: (I, Words, (Tree, Bind), (Create, Frame)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, (tree, bind), policy) = kit;
+        let (kit, dictionaries, (tree, bind), (policy, mut frame)) = kit;
         let services = bind(kit.clone(), &tree, dictionaries.clone());
         let file_tree = (tree, services);
         let result = crate::fixtures::prepare(
@@ -214,7 +270,7 @@ impl<
             capture,
             kit,
             true,
-            <Self as ReplayCase<I, (I, Words, (Tree, Bind), Policy)>>::OPERATION,
+            <Self as ReplayCase<I, (I, Words, (Tree, Bind), (Create, Frame))>>::OPERATION,
         )?;
         if result.expected.rows == 0 {
             return Err(crate::fixtures::err(
@@ -222,42 +278,314 @@ impl<
             ));
         }
         let work = result.prepared;
-        let shape = PreparedNode::from((&work.plan, work.node)).shape;
-        let mut buffers = FileBuffers::from(Store::default());
-        buffers.seed(work.node, TestTable::from_rows(shape, &[]));
+        let (selected, expected) = if POLICY {
+            (StopStage::Construct(Some(policy)), StopAnswer::Proceed)
+        } else {
+            let shape = PreparedNode::from((&work.plan, work.node)).shape;
+            frame.seed(work.node, TestTable::from_rows(shape, &[]));
+            (StopStage::Bind(policy()), StopAnswer::Empty)
+        };
         Ok(Preparation {
-            prepared: (work, policy, buffers),
-            expected: StopAnswer::Empty,
+            prepared: (work, selected, frame),
+            expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let (work, policy, buffers) = state;
-        decision::new(&*policy, buffers, &work.input, &mut work.context)
-            .stopped(&work.plan, work.node)
+        let (work, action, frame) = state;
+        match action {
+            StopStage::Construct(create) => {
+                StopSample::Worker(create.take().map(|build| build()), work, frame.lend())
+            }
+            StopStage::Bind(policy) => StopSample::Bound(
+                crate::file_loans::stop_file(
+                    &*policy,
+                    frame.lend(),
+                    &work.input,
+                    &mut work.context,
+                )
+                .stopped(&work.plan, work.node),
+            ),
+        }
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
+        let actual = match actual {
+            StopSample::Worker(None, ..) => {
+                checks.check(
+                    "selected-policy-admits-original",
+                    Err(crate::fixtures::err("worker setup needs a fresh sample")),
+                );
+                return;
+            }
+            StopSample::Worker(Some(policy), work, loan) => {
+                crate::file_loans::stop_file(&policy, loan, &work.input, &mut work.context)
+                    .stopped(&work.plan, work.node)
+            }
+            StopSample::Bound(answer) => answer,
+        };
         checks.check(
-            "bound-frame-seeded-empty-stops",
+            if POLICY {
+                "selected-policy-admits-original"
+            } else {
+                "bound-frame-seeded-empty-stops"
+            },
             if &actual == expected {
                 Ok(())
             } else {
-                Err(crate::fixtures::err(
-                    "binding lost the installed empty projection",
-                ))
+                Err(crate::fixtures::err(if POLICY {
+                    "selected policy rejected the nonempty projection"
+                } else {
+                    "binding lost the installed empty projection"
+                }))
             },
         );
     }
 }
 
-impl Counterexample<StopBindingReplay> for StopAnswer {
+impl<const POLICY: bool> Counterexample<StopBindingReplay<POLICY>> for StopAnswer {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = match self {
             Self::Empty => Self::Proceed,
             Self::Proceed => Self::Empty,
         };
         Ok(())
+    }
+}
+
+/// Track worker policy dispatch separately from the isolated production stop clocks.
+#[derive(Clone)]
+struct Admission<T>(T, RecordingKit);
+/// Share the syntax worker while observing the decision and exclusion checks.
+pub(super) fn observed<F>(
+    prefix: impl PrefixServicePort,
+    selection: F,
+    kit: RecordingKit,
+) -> impl StopsServicePort<Store, Selection = F>
+where
+    F: ScalarSelectionServicePort + Clone + Send + Sync,
+{
+    let sets = Admission(
+        ryo_operators::stops::concepts::sets::factory::new(Off),
+        kit.clone(),
+    );
+    let check = ryo_operators::stops::concepts::decision::factory::new(
+        crate::builder::evaluation(selection, &Off),
+        sets,
+        Off,
+    );
+    Admission(ryo_operators::stops::factory::new(check, prefix, &Off), kit)
+}
+impl<T: StopsServicePort<Store>> StopsServicePort<Store> for Admission<T> {
+    type Prefix = T::Prefix;
+    type Selection = T::Selection;
+    type Decision = T::Decision;
+    type File<'a, P, R>
+        = T::File<'a, P, R>
+    where
+        Self: 'a,
+        Store: 'a,
+        P: PlanInputsServicePort<Store> + 'a,
+        R: FileResourcesServicePort + 'a;
+    fn prefix(&self) -> &Self::Prefix {
+        self.0.prefix()
+    }
+    fn decision(&self) -> &Self::Decision {
+        self.1
+            .measure("operators.admission.decision".into(), || self.0.decision())
+    }
+}
+impl<T: SetsBindingServicePort> SetsBindingServicePort for Admission<T> {
+    type Policy = Self;
+    fn probe_policy(&self) -> &Self {
+        self
+    }
+    type Probe<'a, S, P>
+        = Admission<T::Probe<'a, S, P>>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        P: PlanInputsServicePort<S> + 'a;
+}
+impl<'a, T: SetsBindingServicePort, S: Tables + 'a, P: PlanInputsServicePort<S> + 'a>
+    From<(&'a Admission<T>, &'a FileBuffers<S>, &'a P)> for Admission<T::Probe<'a, S, P>>
+{
+    fn from((worker, buffers, inputs): (&'a Admission<T>, &'a FileBuffers<S>, &'a P)) -> Self {
+        Self(
+            (worker.0.probe_policy(), buffers, inputs).into(),
+            worker.1.clone(),
+        )
+    }
+}
+/// Distinguish an attempted exclusion from one that actually drops a file.
+fn exclusion(
+    kit: &RecordingKit,
+    name: &'static str,
+    call: impl FnOnce() -> StopAnswer,
+) -> StopAnswer {
+    let point = name.into();
+    kit.measure(point, || {
+        let answer = call();
+        let outcome = match answer {
+            StopAnswer::Proceed => "Proceed",
+            StopAnswer::Empty => "Empty",
+        };
+        kit.outcome(point, outcome.into());
+        answer
+    })
+}
+impl<T: SetsServicePort> SetsServicePort for Admission<T> {
+    fn excludes_kinds(
+        &self,
+        program: &PreparedProgram,
+        bound: &BoundNode,
+        test: &Scalar,
+    ) -> StopAnswer {
+        exclusion(&self.1, "operators.admission.kinds", || {
+            self.0.excludes_kinds(program, bound, test)
+        })
+    }
+    fn excludes_facts(
+        &self,
+        program: &PreparedProgram,
+        bound: &BoundNode,
+        predicate: FactPredicate<'_>,
+    ) -> StopAnswer {
+        exclusion(&self.1, "operators.admission.facts", || {
+            self.0.excludes_facts(program, bound, predicate)
+        })
+    }
+}
+
+/// Reference decisions for row-dependent and constant subjects, respectively.
+#[derive(serde::Deserialize, Eq, PartialEq)]
+pub(crate) enum Gate {
+    /// The file may still contain a matching row.
+    Proceed,
+    /// This term rules out the entire file.
+    Rejected,
+}
+impl<Owner: ?Sized> Counterexample<Owner> for Gate {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = match self {
+            Self::Proceed => Self::Rejected,
+            Self::Rejected => Self::Proceed,
+        };
+        Ok(())
+    }
+}
+
+/// Direct scalar component replay. No admission or worker dispatch is timed.
+pub(crate) struct FileGateReplay;
+impl<C: CompareServicePort + EvaluationBindingServicePort + 'static, W: InternServicePort>
+    ReplayCase<RecordingKit, (C, W, RecordingKit)> for FileGateReplay
+{
+    const OPERATION: OperationId = OperationId::new("compare.file-rejection");
+    type Prepared = (C, Context<W>, Vec<(String, [Scalar; 2])>, RecordingKit);
+    type Expected = BTreeMap<String, [Gate; 2]>;
+    type Output<'a>
+        = Result<BTreeMap<String, [Gate; 2]>, OperatorFault>
+    where
+        Self::Prepared: 'a;
+    fn prepare(
+        capture: &Capture,
+        (service, dictionaries, kit): (C, W, RecordingKit),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (rows, answers) = compare::affix_rows(capture)?;
+        let expected: Self::Expected =
+            serde_json::from_slice(capture.file("file-decisions.capture")?)
+                .map_err(crate::fixtures::err)?;
+        let operation = <Self as ReplayCase<RecordingKit, (C, W, RecordingKit)>>::OPERATION;
+        if expected.len() != rows.len()
+            || u64::try_from(rows.len() * 2).map_err(crate::fixtures::err)?
+                != capture.operation_count(operation)?
+        {
+            return Err(crate::fixtures::err(
+                "each affix requires two file decisions",
+            ));
+        }
+        let dictionary = dictionaries.layer(&FrozenDictionary::default());
+        let mut context = Context {
+            dictionaries,
+            dictionary,
+            rendered: BTreeMap::new(),
+            bytes: Vec::new(),
+        };
+        let mut cases = Vec::new();
+        for ([name, left, right], answer) in rows.into_iter().zip(answers) {
+            let id = context
+                .dictionaries
+                .intern(&mut context.dictionary, left.as_bytes().into());
+            let word = u64::from(u32::from(id));
+            let bind = |subject| {
+                service
+                    .bind(Function::StartsWith, right.as_bytes().into())
+                    .map(|bound| Scalar::Test(bound, Box::new(subject), AnswerScope::Shared))
+                    .map_err(crate::fixtures::err)
+            };
+            let row = bind(Scalar::Column(0.into(), 0.into(), CellKind::Symbol))?;
+            let constant = bind(Scalar::Value(CellKind::Symbol, word.into()))?;
+            // Validate the row independently of the gate, including the false row that must proceed.
+            let (_, table) =
+                crate::fixtures::source(&[vec![word]], &["text".into()], &["Symbol".into()], 1)?;
+            let reader = table.reader();
+            let value = service.evaluation()(&mut context).row_evaluator()(
+                &[vec![reader.column(0.into())]],
+                &mut AnswerBank::default(),
+            )(&row, &[0.into()])
+            .map_err(crate::fixtures::err)?;
+            if name != answer.name
+                || (PredicateOutcome::from(value) == PredicateOutcome::Holds) != answer.holds
+            {
+                return Err(crate::fixtures::err(
+                    "row-dependent operand differs from captured predicate",
+                ));
+            }
+            cases.push((name, [row, constant]));
+        }
+        Ok(Preparation {
+            prepared: (service, context, cases, kit),
+            expected,
+        })
+    }
+    fn run((service, context, cases, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        let mut evaluator = service.evaluation()(context);
+        let point = "operators.compare.file_rejection".into();
+        let mut decide = |term: &Scalar| {
+            kit.measure(point, || {
+                let decision = evaluator.file_rejection(term, 1_u64.into(), FileDomain::General);
+                match decision {
+                    FileDecision::Proceed => {
+                        kit.outcome(point, "Proceed".into());
+                        Ok(Gate::Proceed)
+                    }
+                    FileDecision::Rejected(cause) if std::ptr::eq(cause, term) => {
+                        kit.outcome(point, "Rejected".into());
+                        Ok(Gate::Rejected)
+                    }
+                    FileDecision::Rejected(_) => Err(OperatorFault::WrongBinding),
+                }
+            })
+        };
+        cases
+            .iter()
+            .map(|(name, [row, constant])| Ok((name.clone(), [decide(row)?, decide(constant)?])))
+            .collect()
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "file-decisions",
+            if actual.as_ref() == Ok(expected) {
+                Ok(())
+            } else {
+                Err(crate::fixtures::err(
+                    "row-dependent or constant file decision differs",
+                ))
+            },
+        );
     }
 }

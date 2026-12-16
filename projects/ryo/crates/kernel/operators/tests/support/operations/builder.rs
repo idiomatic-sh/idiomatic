@@ -6,6 +6,7 @@ use crate::tables::TestTable;
 use instrumentation::{Instruments, Off};
 use ops::operator_catalog::types::OperatorCall as Call;
 use ryo_operators as ops;
+use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     compare::types::LiteralText, compare::types::PlanConstant, operands::types::AsOfBound,
@@ -21,17 +22,17 @@ use ryo_operators::{
     operator_catalog::types::ExtendArguments, operator_catalog::types::FitsRenderedArguments,
     operator_catalog::types::GroupCountArguments, operator_catalog::types::GroupDigestArguments,
     operator_catalog::types::GroupOrderArguments, operator_catalog::types::GroupOrdinalArguments,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
-    operator_catalog::types::OperatorName, operator_catalog::types::OrderArguments,
-    operator_catalog::types::OrderedDfsArguments, operator_catalog::types::OrderedMatchArguments,
-    operator_catalog::types::PrefixesArguments, operator_catalog::types::ProjectArguments,
-    operator_catalog::types::RankArguments, operator_catalog::types::RenderSyntaxArguments,
-    operator_catalog::types::ReplaceArguments, operator_catalog::types::RowsArguments,
-    operator_catalog::types::SelectArguments, operator_catalog::types::SetArguments,
-    operator_catalog::types::SourceMatchesArguments, operator_catalog::types::SpanBetweenArguments,
-    operator_catalog::types::SpanBoundsArguments, operator_catalog::types::SubtreeClassArguments,
-    operator_catalog::types::UnionArguments, operator_catalog::types::WordsArguments,
-    operator_catalog::types::WorklistArguments, prepare::types::PlanInput,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::OrderArguments, operator_catalog::types::OrderedDfsArguments,
+    operator_catalog::types::OrderedMatchArguments, operator_catalog::types::PrefixesArguments,
+    operator_catalog::types::ProjectArguments, operator_catalog::types::RankArguments,
+    operator_catalog::types::RenderSyntaxArguments, operator_catalog::types::ReplaceArguments,
+    operator_catalog::types::RowsArguments, operator_catalog::types::SelectArguments,
+    operator_catalog::types::SetArguments, operator_catalog::types::SourceMatchesArguments,
+    operator_catalog::types::SpanBetweenArguments, operator_catalog::types::SpanBoundsArguments,
+    operator_catalog::types::SubtreeClassArguments, operator_catalog::types::UnionArguments,
+    operator_catalog::types::WordsArguments, operator_catalog::types::WorklistArguments,
+    prepare::types::PlanInput,
 };
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -377,7 +378,7 @@ where
     I: Instruments,
 {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let mut call = calls()
         .into_iter()
         .find(|call| catalog.name(call) == kind)

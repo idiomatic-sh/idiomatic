@@ -1,10 +1,17 @@
 //! Verify keyed antijoin probes and restricted as-of evaluation.
-use super::interface::KeyedServicePort;
-use super::schema::ProbeEligibility;
+use super::interface::{KeyedProbeServicePort, KeyedServicePort};
+use super::schema::{Form, PairEquijoinColumns, ProbeEligibility, ProbePlan};
+use crate::compare::types::Scalar;
+use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
+use crate::prepare::schema::PartitionRoot;
+use crate::prepare::types::StaticPartitionEntry;
+use crate::run::service_test::Calls;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns, SharedItems,
 };
+use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::LogicalProgram;
@@ -15,8 +22,8 @@ use crate::run::types::{AdmittedSubjects, RunPhase};
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs, Work};
 use crate::{
-    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionItems,
-    compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanExpression,
+    compare::types::RowComparison, compare::types::SourceAlias,
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
     operator_catalog::types::SelectArguments, prepare::types::PreparedProgram,
@@ -38,27 +45,6 @@ use std::sync::Arc;
 
 #[test]
 fn evaluates_antijoin_and_as_of_keyed_paths() {
-    let anti =
-        test_operations::workload(OperatorName::Antijoin, 3, Off).expect("antijoin workload");
-    let bound = Index::index(anti.plan.as_ref(), anti.node);
-    let OperatorCall::Antijoin(args) = &bound.call else {
-        panic!("expected antijoin")
-    };
-    let buffers = FileBuffers::from(Store::<false>::default());
-    let service = super::factory::new(&Off, &buffers);
-    // The fixture's right side is a supplied input, not a private producer.
-    assert!(
-        service
-            .probe_target(
-                &anti.plan,
-                &RunPhase::File(0.into()),
-                anti.node,
-                args,
-                &anti.input.tables[0]
-            )
-            .unwrap()
-            .is_none()
-    );
     for name in [OperatorName::Antijoin, OperatorName::AsOf] {
         let mut work = test_operations::workload(name, 3, Off).expect("keyed workload");
         let output = test_worker::execute(&mut work).expect("keyed path executes");
@@ -185,20 +171,25 @@ fn open_probed_work(
 ) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let tree = crate::builder::empty_tree();
+    let functions = kernels.selected_functions().clone();
     Work {
         worker: crate::run::factory::new(
             crate::run_driver::factory::new(
                 kernels,
                 crate::stops::factory::new(
-                    crate::builder::evaluation(FunctionItems, &Off),
+                    crate::stops::concepts::decision::factory::new(
+                        crate::builder::evaluation(functions, &Off),
+                        crate::stops::concepts::sets::factory::new(Off),
+                        Off,
+                    ),
                     crate::builder::prefix(Off, &tree),
-                    Off,
+                    &Off,
                 ),
-                crate::run::concepts::evaluate::factory::new(Off),
+                crate::builder::evaluator(Off),
+                crate::fact_selection::factory::new(Off),
                 Off,
             ),
-            Store::<false>::default(),
-            Off,
+            crate::frame_owner::factory::new(Store::<false>::default(), Off),
         ),
         plan,
         input: Inputs {
@@ -243,18 +234,26 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), Oper
         name: "k".to_owned().into(),
         kind: CellKind::Number,
     }]);
-    let (unmarked_plan, unmarked_inner, _, _) =
+    let (unmarked_plan, unmarked_inner, unmarked_outer, _) =
         prepare_probed_antijoin_plan(ProbeMark::Unmarked, &shape_a, &shape_b, &shape_driver)?;
     assert!(
-        crate::prepare::concepts::subgraph::service::compute_static_partition_entry(
+        Option::<StaticPartitionEntry>::from(PartitionRoot(
             &unmarked_plan,
             unmarked_inner,
-            1.into(),
-        )
+            1.into()
+        ))
         .is_some(),
         "control: unmarked SingleFileClean select must admit static partition entry"
     );
 
+    let worker = super::factory::new(Off);
+    check_targets(
+        &worker,
+        &unmarked_plan,
+        unmarked_inner,
+        unmarked_outer,
+        &shape_driver,
+    )?;
     let (plan, inner_id, outer_id, dictionary) = prepare_probed_antijoin_plan(
         ProbeMark::Probed(0.into()),
         &shape_a,
@@ -262,12 +261,7 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), Oper
         &shape_driver,
     )?;
     assert!(
-        crate::prepare::concepts::subgraph::service::compute_static_partition_entry(
-            &plan,
-            inner_id,
-            1.into(),
-        )
-        .is_none(),
+        Option::<StaticPartitionEntry>::from(PartitionRoot(&plan, inner_id, 1.into())).is_none(),
         "Probed(0) select must not allow partition pushdown on non-equijoined column of source 0"
     );
     let table_a = TestTable::from_rows(
@@ -285,19 +279,118 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), Oper
     Ok(())
 }
 
+fn check_targets<W>(
+    worker: &W,
+    plan: &PreparedProgram,
+    inner: PlanNodeId,
+    outer: PlanNodeId,
+    shape: &Shape,
+) -> Result<(), OperatorFault>
+where
+    W: KeyedServicePort,
+{
+    let buffers = FileBuffers::from(Store::<false>::default());
+    let partition = crate::kernels::concepts::partition_binding::factory::new(
+        Off,
+        crate::run::concepts::writers::factory::new(Off),
+    );
+    let service = W::Probe::from((worker, &buffers, &partition));
+    let file = RunPhase::File(0.into());
+    let OperatorCall::Antijoin(args) = &Index::index(plan.as_ref(), outer).call else {
+        panic!("expected antijoin")
+    };
+    let left = TestTable::from_rows(shape, &[&[7_u64], &[2_u64], &[7_u64]]);
+    let ProbePlan::Keyed(target) = service.probe_target(plan, &file, outer, args, &left)? else {
+        panic!("unmarked select must admit an antijoin probe");
+    };
+    assert_eq!(target.id, inner);
+    assert_eq!(target.column, 1.into());
+    assert_eq!(
+        target.keys.collect::<Vec<_>>(),
+        [2_u64.into(), 7_u64.into()]
+    );
+    assert!(
+        matches!(target.form, Form::Select(key) if key.term.source == 0.into() && key.term.column == 1.into())
+    );
+    let ProbePlan::Keyed(pair) =
+        service.pair_probe_target(plan, &file, inner, 1.into(), 3.into())?
+    else {
+        panic!("unmarked select must admit a pair probe");
+    };
+    assert_eq!(pair.id, inner);
+    assert!(std::ptr::eq(pair.node, target.node));
+    assert!(
+        matches!(pair.form, Form::Select(key) if key.term.source == 0.into() && key.term.column == 1.into())
+    );
+    Ok(())
+}
+
+const ELIGIBILITY: &str =
+    "ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility";
+
 #[test]
 fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
     let kit = Recorder::default();
-    let buffers = FileBuffers::from(Store::<false>::default());
-    check(&super::factory::new(&kit, &buffers));
+    check(&super::factory::new(kit.clone()));
     let snapshot = kit.snapshot().expect("both eligibility checks complete");
-    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility"];
+    let point = &snapshot.threads[&std::thread::current().id()].points[ELIGIBILITY];
     assert_eq!(point.calls, 2);
     assert_eq!(point.outcomes["Failed"], 1);
     assert_eq!(point.outcomes["Skip"], 1);
 }
 
-fn check(service: &impl KeyedServicePort<Store>) {
+fn check<W>(worker: &W)
+where
+    W: KeyedServicePort<Kit = Recorder>,
+{
+    assert_eq!(worker.observer(), &Calls(ELIGIBILITY, 0));
+    let buffers = FileBuffers::from(Store::<false>::default());
+    let partition = crate::kernels::concepts::partition_binding::factory::new(
+        Off,
+        crate::run::concepts::writers::factory::new(Off),
+    );
+    let service = W::Probe::from((worker, &buffers, &partition));
+    let numeric = [
+        crate::test_dispatch::numeric_shape(3),
+        crate::test_dispatch::numeric_shape(4),
+    ];
+    let planner = crate::operator_catalog::concepts::select_execution::factory::new(Off);
+    let bind = |condition| Selection {
+        admission: None,
+        candidates: planner.plan_candidates(&condition, 2.into()),
+        multiplicity: Multiplicity::All,
+        condition,
+        values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Number)],
+    };
+    let selection = bind(Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 2.into(), CellKind::Number)),
+        Box::new(Scalar::Column(1.into(), 3.into(), CellKind::Number)),
+    ));
+    // The ordinal names the probed partner. The opposite source drives the join.
+    assert_eq!(
+        service.pair_equijoin_columns(&selection.candidates, 0.into(), &numeric),
+        ProbePlan::Keyed(PairEquijoinColumns {
+            kept: 3.into(),
+            partner: 2.into()
+        })
+    );
+    assert_eq!(
+        service.pair_equijoin_columns(&selection.candidates, 1.into(), &numeric),
+        ProbePlan::Keyed(PairEquijoinColumns {
+            kept: 2.into(),
+            partner: 3.into()
+        })
+    );
+    assert_eq!(
+        service.pair_equijoin_columns(&selection.candidates, 1.into(), &numeric[..1]),
+        ProbePlan::Fallback
+    );
+    let no_key = bind(Scalar::Value(CellKind::Flag, 1_u64.into()));
+    assert_eq!(
+        service.pair_equijoin_columns(&no_key.candidates, 0.into(), &numeric),
+        ProbePlan::Fallback
+    );
     let plan = PreparedProgram::default();
     let file = RunPhase::File(0.into());
     let after = RunPhase::AfterLastFile(AdmittedSubjects(&[]));
@@ -318,6 +411,22 @@ fn check(service: &impl KeyedServicePort<Store>) {
     ));
     assert!(matches!(
         service.pair_probe_target(&plan, &after, node, column, 1.into()),
-        Ok(None)
+        Ok(ProbePlan::Fallback)
     ));
+    let anti =
+        test_operations::workload(OperatorName::Antijoin, 3, Off).expect("antijoin workload");
+    let bound = Index::index(anti.plan.as_ref(), anti.node);
+    let OperatorCall::Antijoin(args) = &bound.call else {
+        panic!("expected antijoin")
+    };
+    let left = &anti.input.tables[0];
+    assert!(matches!(
+        service.probe_target(&anti.plan, &file, anti.node, args, left),
+        Ok(ProbePlan::Fallback)
+    ));
+    assert!(matches!(
+        service.probe_target(&plan, &file, node, args, left),
+        Err(OperatorFault::MissingInput)
+    ));
+    assert_eq!(worker.observer(), &Calls(ELIGIBILITY, 2));
 }

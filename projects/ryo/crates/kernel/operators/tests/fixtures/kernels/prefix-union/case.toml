@@ -16,10 +16,12 @@ roles = ["expected"]
 sha256 = "6022b140e12b8ec63ecaef6101e094589f2bff8df6b8cffd50953c7610b995e9"
 
 [components]
+"run.probe-union" = "src/run/concepts/prefix_union/service.rs"
 "prepare.register-union" = "src/prepare/concepts/prefix_expand/service.rs"
 "run.prefix-union" = "src/run/concepts/prefix_union/service.rs"
 
 [operations]
+"run.probe-union" = 1
 "prepare.register-union" = 1
 "run.prefix-union" = 1
 
@@ -37,6 +39,14 @@ calls = 1
 counts = {}
 outcomes = { Registered = 1 }
 
+[[points]]
+operation = "run.probe-union"
+point = "ryo_operators::run::concepts::prefix_union::service::eval_pending_union"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
+"run.probe-union" = ["known-empty", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.prefix-union" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "prepare.register-union" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

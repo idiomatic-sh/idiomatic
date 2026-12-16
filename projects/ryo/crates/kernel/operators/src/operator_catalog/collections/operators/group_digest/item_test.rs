@@ -1,6 +1,5 @@
 //! Read complete digest/count rows in encounter order through a hosted source.
 use crate::cases::Recipe;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::test_tables::{TestCursor, TestTable, TestWriter};
@@ -242,7 +241,7 @@ fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(GroupDigest, super::factory::new),
+        operator_sample!(GroupDigest, super::factory::new),
         OperatorName::GroupDigest,
         &[0],
         crate::cases::projected(&[
@@ -261,7 +260,7 @@ pub(crate) fn check_digest_order(source_path: &str) {
     let keys: &[TestCursor<'_>] = &[];
     RowWriteServicePort::project_row(
         &mut writer,
-        column_access::new(&source.reader()).with_count(
+        source.reader().with_count(
             0.into(),
             &[],
             keys,

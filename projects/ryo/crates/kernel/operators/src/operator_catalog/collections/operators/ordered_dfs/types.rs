@@ -25,7 +25,7 @@ pub(crate) struct EdgeRun {
 
 /// Row ordinals and the active depth-first walk reused across files by this worker.
 #[derive(Default, Debug)]
-pub(crate) struct Walk {
+pub struct Walk {
     /// Edge row ordinals in traversal order.
     pub(crate) ordered: Vec<RowNumber>,
     /// One contiguous block per partition and source; points back to the original edge rows.

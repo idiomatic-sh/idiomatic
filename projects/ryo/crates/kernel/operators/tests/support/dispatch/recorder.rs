@@ -1,6 +1,6 @@
 //! Run and observe the physical operator selected for historical inputs.
-use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::operands::types::CountedRows;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupCountArguments;
@@ -12,7 +12,7 @@ use crate::prepare::types::PreparedProgram;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::steps::types::PlanNodeId;
-use crate::stops::interface::StopDecisionServicePort;
+use crate::stop_file::interface::StopFileServicePort;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
@@ -22,6 +22,8 @@ use instrumentation::{Instruments, Off};
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::scalar_bindings::interface::ScalarBindingsServicePort as _;
+use ryo_operators::scalar_selection::interface::ScalarSelectionServicePort;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::schema::Shape;
@@ -235,30 +237,58 @@ pub(crate) fn execute_with_driver_cursors(
 }
 
 /// Default-independent policy for measuring the decisions made within the frame.
-pub(crate) struct Proceed<P>(pub(crate) P);
-impl<S: WorkerTablesServicePort, Prefix: PrefixServicePort> StopsServicePort<S>
-    for Proceed<Prefix>
+pub(crate) struct Proceed<P, F>(pub(crate) P, pub(crate) F);
+impl<
+    S: WorkerTablesServicePort,
+    Prefix: PrefixServicePort,
+    F: ScalarSelectionServicePort + Send + Sync,
+> StopsServicePort<S> for Proceed<Prefix, F>
 {
-    type Selection = FunctionItems;
+    type Selection = F;
     type Prefix = Prefix;
     fn prefix(&self) -> &Self::Prefix {
         &self.0
     }
-    fn bind<'a, P, R>(
-        policy: &'a Self,
-        _buffers: &'a mut FileBuffers<S>,
-        _inputs: &'a P,
-        _resources: &'a mut R,
-    ) -> impl StopDecisionServicePort + 'a
+    type Decision = Self;
+    fn decision(&self) -> &Self {
+        self
+    }
+    type File<'a, P, R>
+        = AlwaysProceed<'a, F>
     where
+        Self: 'a,
         S: 'a,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        policy
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+pub(crate) struct AlwaysProceed<'a, F> {
+    _selection: &'a F,
+}
+impl<'a, F, Prefix, M, S: WorkerTablesServicePort, P, R>
+    From<(
+        &'a Proceed<Prefix, F>,
+        &'a M,
+        FrameLoan<&'a mut FileBuffers<S>>,
+        &'a P,
+        &'a mut R,
+    )> for AlwaysProceed<'a, F>
+{
+    fn from(
+        (policy, _, _, _, _): (
+            &'a Proceed<Prefix, F>,
+            &'a M,
+            FrameLoan<&'a mut FileBuffers<S>>,
+            &'a P,
+            &'a mut R,
+        ),
+    ) -> Self {
+        Self {
+            _selection: &policy.1,
+        }
     }
 }
-impl<Prefix> StopDecisionServicePort for &Proceed<Prefix> {
+impl<F> StopFileServicePort for AlwaysProceed<'_, F> {
+    type Selection = F;
     fn stopped(&mut self, _: &PreparedProgram, _: PlanNodeId) -> StopAnswer {
         StopAnswer::Proceed
     }
@@ -274,18 +304,28 @@ where
 {
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let stops = ryo_operators::stops::factory::new(
-        crate::builder::evaluation(FunctionItems, &kit),
+        ryo_operators::stops::concepts::decision::factory::new(
+            crate::builder::evaluation(kernels.selected_functions().clone(), &kit),
+            ryo_operators::stops::concepts::sets::factory::new(kit.clone()),
+            kit.clone(),
+        ),
         worker.prefix().clone(),
-        kit.clone(),
+        &kit,
     );
     crate::run::factory::new(
         crate::run_driver::factory::new(
             kernels,
             stops,
-            crate::run::concepts::evaluate::factory::new(kit.clone()),
+            crate::run::concepts::node_publication::factory::new(
+                kit.clone(),
+                crate::run::concepts::worker_recipe::factory::new(
+                    kit.clone(),
+                    crate::run::concepts::writers::factory::new(kit.clone()),
+                ),
+            ),
+            crate::fact_selection::factory::new(kit.clone()),
             kit.clone(),
         ),
-        Store::<true>::default(),
-        kit,
+        crate::frame_owner::factory::new(Store::<true>::default(), kit),
     )
 }

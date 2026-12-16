@@ -1,7 +1,3 @@
-//! Execute ordered-pair and set-algebra kernels on worker buffers.
-pub(crate) mod factory;
+//! Runtime contracts for an ordered-set session on a borrowed worker frame.
 pub mod interface;
-mod service;
-#[cfg(test)]
-mod service_test;
 pub mod types;

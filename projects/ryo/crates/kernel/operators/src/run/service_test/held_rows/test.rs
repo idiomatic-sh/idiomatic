@@ -16,12 +16,12 @@ use crate::prepare::types::PlanInput;
 use crate::prepare::types::PreparedNode;
 use crate::relation_fill::interface::RelationFillServicePort;
 use crate::run::types::FactRows;
-use crate::run::types::FieldWords;
 use crate::run::types::HeldRows;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::RunPhase;
 use crate::run::types::TextCarriage;
+use crate::run::types::TraversalFieldWords;
 use crate::steps::types::RelationInput;
 use crate::test_observed::{Observed, Supply};
 use crate::test_streams;
@@ -100,7 +100,7 @@ impl<Tree: TreeReadServicePort, const COUNTED: bool> PlanInputsServicePort<Store
     fn kind_words(&self) -> &[CellWord] {
         self.original.kind_words()
     }
-    fn field_words(&self) -> FieldWords<'_> {
+    fn field_words(&self) -> TraversalFieldWords<'_> {
         self.original.field_words()
     }
     fn native_extent(&self, relation: RelationInput) -> NativeExtent {

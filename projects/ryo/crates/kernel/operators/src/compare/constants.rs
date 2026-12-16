@@ -1,4 +1,4 @@
-//! Scalar spellings and compiled text-glob syntax.
+//! Scalar spellings, compiled text-glob syntax and worker cache limits.
 use super::types::ScalarText;
 use crate::compare::concepts::glob_pattern::types::{GlobPiece, RegexFragment};
 /// Native spelling of a raised flag when compared as text.
@@ -17,3 +17,12 @@ pub(crate) const REGEX_GROUP: RegexFragment = RegexFragment("(?:");
 
 /// Maximum number of dynamically compiled patterns cached per tier (`base` / `local`) in one worker.
 pub(super) const DYNAMIC_PATTERN_CACHE_CAP: usize = 4096;
+
+/// Page indices retained after clearing an answer slab.
+pub(crate) const SOFT_CAP_PAGE_SLOTS: usize = 32;
+/// Populated pages retained after clearing an answer slab.
+pub(crate) const SOFT_CAP_TESTED_PAGES: usize = 16;
+/// Exception bitmaps retained after clearing an answer slab.
+pub(crate) const SOFT_CAP_PAGE_EXCEPTIONS: usize = 8;
+/// File-local dynamic matchers retained across worker resets.
+pub(crate) const SOFT_CAP_DYNAMIC_LOCAL: usize = 64;

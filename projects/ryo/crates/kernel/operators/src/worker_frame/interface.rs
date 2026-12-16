@@ -1,5 +1,5 @@
 //! Worker frame operations that do not expose mutable store access.
-use crate::run::types::{FrameColoring, NodeRows, NodeTable, RunCounts};
+use crate::run::types::{FrameColoring, NodeRows, NodeTable, RunCounts, WordBindingSlot};
 use crate::steps::types::PlanNodeId;
 use crate::worker_write::interface::WorkerWriteServicePort;
 use ryo_table::table::types::WordMap;
@@ -11,41 +11,45 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     ///
     /// ```
     /// use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
-    /// use ryo_operators::run::types::FileBuffers;
+    /// use ryo_operators::frame_owner::factory;
     /// use ryo_operators::worker_write::interface::WorkerWriteServicePort;
     /// use ryo_table::{worker_tables::interface::WorkerTablesServicePort, table::schema::Shape};
-    /// fn prepare<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, shape: &Shape) -> S::Prepared {
-    ///     worker.writes().prepare(shape)
+    /// fn prepare<S: WorkerTablesServicePort>(store: S, shape: &Shape) -> S::Prepared {
+    ///     let mut owner = factory::new(store, instrumentation::Off);
+    ///     owner.writes().prepare(shape)
     /// }
     /// ```
     ///
     /// The worker never exposes a mutable store reference.
     /// ```compile_fail,E0599
-    /// use ryo_operators::run::types::FileBuffers;
+    /// use ryo_operators::frame_owner::factory;
     /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-    /// fn replace<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, other: &mut S) {
-    ///     std::mem::swap(worker.as_mut(), other);
+    /// fn replace<S: WorkerTablesServicePort>(store: S, other: &mut S) {
+    ///     let mut owner = factory::new(store, instrumentation::Off);
+    ///     std::mem::swap(owner.as_mut(), other);
     /// }
     /// ```
     ///
     /// A different store cannot be substituted under live worker tables.
     /// ```compile_fail,E0308
     /// use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
-    /// use ryo_operators::run::types::FileBuffers;
+    /// use ryo_operators::frame_owner::factory;
     /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-    /// fn replace<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, other: &mut S) {
-    ///     std::mem::swap(worker.writes(), other);
+    /// fn replace<S: WorkerTablesServicePort>(store: S, other: &mut S) {
+    ///     let mut owner = factory::new(store, instrumentation::Off);
+    ///     std::mem::swap(owner.writes(), other);
     /// }
     /// ```
     ///
     /// Even with the write port in scope callers cannot rebind a validated fill.
     /// ```compile_fail,E0599
     /// use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
-    /// use ryo_operators::run::types::FileBuffers;
+    /// use ryo_operators::frame_owner::factory;
     /// use ryo_operators::worker_write::interface::WorkerWriteServicePort;
     /// use ryo_table::{worker_tables::interface::WorkerTablesServicePort, table::types::WordMap};
-    /// fn rebind<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, slot: &S::Validated, map: WordMap) {
-    ///     worker.writes().bind_words(slot, map);
+    /// fn rebind<S: WorkerTablesServicePort>(store: S, slot: &S::Validated, map: WordMap) {
+    ///     let mut owner = factory::new(store, instrumentation::Off);
+    ///     owner.writes().bind_words(slot, map);
     /// }
     /// ```
     fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan
@@ -74,8 +78,12 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     /// Release file-local node slots whose static final consumer turn has finished.
     /// Protected nodes and request-wide constants are preserved.
     fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]);
-    /// Temporarily isolate restricted results; release temporary tables before restoring the normal frame.
-    fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut Self) -> R) -> R;
-    /// Install the worker's word map only on the first whole bind.
-    fn bind_words(&mut self, slot: &S::Validated, make: impl FnOnce() -> WordMap);
+    /// Offer a one-shot write only if this slot still needs its word map.
+    /// Build the map after receiving the write so a bound slot needs no work.
+    fn word_slot<'a>(
+        &'a mut self,
+        slot: &'a S::Validated,
+    ) -> WordBindingSlot<impl FnOnce(WordMap) + 'a>
+    where
+        S: 'a;
 }

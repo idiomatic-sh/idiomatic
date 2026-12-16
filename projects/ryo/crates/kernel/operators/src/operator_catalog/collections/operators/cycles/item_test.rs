@@ -1,7 +1,8 @@
 //! Original graph behavior through borrowed table columns and a real table writer.
 use crate::cases::Recipe;
-use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
@@ -55,8 +56,7 @@ fn a_ring_and_a_self_loop_are_cycles_and_a_node_only_reached_is_not() {
     let mut scratch = GraphScratch::default();
     let args = arguments();
     assert_eq!(
-        edges
-            .reader()
+        graph_reads::edges(&graph_reads::worker(), &edges.reader())
             .component_edges(
                 crate::kernels::schema::Endpoints {
                     start: &args.source,
@@ -75,8 +75,7 @@ fn a_ring_and_a_self_loop_are_cycles_and_a_node_only_reached_is_not() {
     let empty = TestTable::from_rows(&input, &[]);
     let mut reused = TestWriter::new(&input);
     assert_eq!(
-        empty
-            .reader()
+        graph_reads::edges(&graph_reads::worker(), &empty.reader())
             .component_edges(
                 crate::kernels::schema::Endpoints {
                     start: &args.source,
@@ -108,8 +107,7 @@ fn mismatched_endpoints_refuse_before_output() {
     let mut output = TestWriter::new(&input);
     let args = arguments();
     assert_eq!(
-        edges
-            .reader()
+        graph_reads::edges(&graph_reads::worker(), &edges.reader())
             .component_edges(
                 crate::kernels::schema::Endpoints {
                     start: &args.source,
@@ -239,7 +237,7 @@ fn domain_physical_plan_collections_kernels_components_item_test_succeeds() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Cycles, super::factory::new),
+        operator_sample!(Cycles, super::factory::new),
         OperatorName::Cycles,
         &[0],
         crate::cases::projected(&[("parent", CellKind::Node), ("child", CellKind::Node)]),

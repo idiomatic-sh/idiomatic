@@ -2,12 +2,15 @@
 use super::errors::OperatorFault;
 use super::interface::OperatorCatalogServicePort;
 use super::types::{OperatorWord, ProjectArguments};
+use crate::operator_catalog::concepts::operator_bindings;
+use crate::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
+use crate::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
 use crate::{
     operands::types::StepInputs, operator_catalog::errors::InvalidPatternFault,
     operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::UnsupportedRenderFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
-    operator_catalog::types::OperatorLookup, operator_catalog::types::OperatorName,
-    operator_catalog::types::SetArguments, operator_catalog::types::WorklistArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorLookup,
+    operator_catalog::types::OperatorName, operator_catalog::types::SetArguments,
+    operator_catalog::types::WorklistArguments,
 };
 use CellKind::{File, Node, Number};
 use instrumentation::Off;
@@ -29,11 +32,39 @@ fn schema(names: &[(&str, CellKind)]) -> Shape {
 }
 
 #[test]
-fn catalog_contract() {
-    check(&super::factory::new(OperatorItems, Off));
+fn typed_call_tags_match_the_selected_items_for_every_physical_operator() {
+    let catalog = super::factory::new(operator_bindings::factory::new(Off), Off);
+    let mut observed = Vec::new();
+    for call in crate::test_operations::calls() {
+        let name = OperatorName::from(&call);
+        assert_eq!(catalog.name(&call), name);
+        observed.push(name);
+    }
+    for &name in catalog.operators() {
+        // Join is an authored alias of Select with no independent physical call.
+        if name != OperatorName::Join {
+            assert!(
+                observed.contains(&name),
+                "missing physical call for {name:?}"
+            );
+        }
+    }
 }
 
-fn check(catalog: &impl OperatorCatalogServicePort) {
+#[test]
+fn catalog_contract() {
+    check(&super::factory::new(
+        operator_bindings::factory::new(Off),
+        Off,
+    ));
+}
+
+fn check(
+    catalog: &(
+         impl OperatorCatalogServicePort
+         + OperatorSelectionServicePort<Items: OperatorBindingsServicePort>
+     ),
+) {
     let authored = [
         OperatorName::SpanBetween,
         OperatorName::SpanBounds,
@@ -87,6 +118,10 @@ fn check(catalog: &impl OperatorCatalogServicePort) {
     });
     let input = schema(&[("file", File), ("id", Node), ("line", Number)]);
     let expected = schema(&[("line", Number), ("file", File)]);
+    assert_eq!(
+        catalog.selected_operators().sources(&project),
+        StepInputs(vec![7.into()])
+    );
     assert_eq!(catalog.name(&project), OperatorName::Project);
     assert_eq!(catalog.inputs(&project), StepInputs(vec![7.into()]));
     assert_eq!(catalog.shape(&project, &[&input]), Ok(expected));
@@ -98,7 +133,7 @@ fn check(catalog: &impl OperatorCatalogServicePort) {
 
 #[test]
 fn every_name_round_trips() {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let names = catalog.operators();
     assert_eq!(names.len(), 34);
     assert_eq!(names.first(), Some(&OperatorName::SpanBetween));
@@ -119,7 +154,7 @@ fn every_name_round_trips() {
 }
 #[test]
 fn inputs_in_written_order() {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let left = 1.into();
     let right = 2.into();
     let call = OperatorCall::Difference(SetArguments {
@@ -141,7 +176,7 @@ fn inputs_in_written_order() {
 
 #[test]
 fn shape_from_inputs_only() {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let roots = schema(&[("root", Node), ("file", File), ("state", Number)]);
     let edges = schema(&[
         ("source", Node),
@@ -269,3 +304,4 @@ fn fault_messages_preserve_external_diagnostics() {
 }
 
 mod schema;
+mod selection;

@@ -1,5 +1,15 @@
 //! Match all original native query forms and run projected joins against physical tree data.
-use crate::test_tables::TestTable;
+use super::interface::NativeKeyedServicePort;
+use super::schema::BucketedScan;
+use crate::compare::types::Scalar;
+use crate::kernels::types::Evaluation;
+use crate::prepare::types_test as prepared;
+use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
+use crate::run::interface::RunServicePort;
+use crate::run::service_test::Recording;
+use crate::run::types::TestFrame;
+use crate::test_tables::{Store, TestTable};
+use crate::test_worker::Work;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::ExpressionPair,
@@ -13,18 +23,176 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use instrumentation::recording::{PointSnapshot, Snapshot, ThreadSnapshot};
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, HashMap};
 #[cfg(test)]
 mod recognition;
 
 const TREE_PROBE: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/tree_probe/item_test.rs";
+
+fn bucket_worker()
+-> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
+    let shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
+    let source = PlanInput::Tree(TreeInput {
+        catalog: Relation::SyntaxTree,
+        form: TreeForm::Elements,
+        columns: &[],
+        slot: 0.into(),
+        relation: 0.into(),
+    });
+    builder::restore_graph(
+        builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[(&OperatorCall::Base(0.into()), &[source])],
+        std::slice::from_ref(&shape),
+        Vec::new(),
+        Off,
+    )
+    .unwrap()
+}
+
+#[test]
+fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_failures() {
+    let kit = Recorder::default();
+    check(
+        &super::factory::new(
+            kit.clone(),
+            // Isolate the keyed operation from its nested materializer in this snapshot.
+            crate::run::concepts::native_tables::factory::new(
+                Off,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
+        ),
+        &kit,
+    );
+}
+fn check<N>(native_keyed: &N, kit: &Recorder)
+where
+    N: NativeKeyedServicePort<Kit = Recorder>,
+{
+    assert_eq!(native_keyed.observer(), &Recording(Snapshot::default()));
+    let mut work = bucket_worker();
+    {
+        let tree = work.input.tree.writer(1.into());
+        tree.enter_node(0.into(), 0.into(), 0.into());
+        tree.leave_node(1.into());
+        let _root = tree.finished();
+    }
+    let kind = |word: u64| {
+        Scalar::Compare(
+            Comparator::Equal,
+            Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
+            Box::new(Scalar::Value(CellKind::Symbol, word.into())),
+        )
+    };
+    let TestFrame { driver, buffers } = work.worker.split_frame();
+    let mut run = Evaluation {
+        driver,
+        program: &work.plan,
+        node: work.node,
+        buffers,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &[const { OnceCell::new() }; 2],
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let slot = OnceCell::new();
+    run.node = u32::MAX.into();
+    assert_eq!(
+        N::Probe::from((native_keyed, &mut run))
+            .select_bucket(0.into(), (&kind(1)).into(), &slot)
+            .err(),
+        Some(OperatorFault::NotRun)
+    );
+    // A missing plan refuses the partner before any bucket selection is recorded.
+    let partner = OnceCell::new();
+    let driving = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[0]]);
+    assert_eq!(
+        N::Probe::from((native_keyed, &mut run))
+            .partner((&kind(1)).into(), 0.into(), &driving.reader(), &partner)
+            .err(),
+        Some(OperatorFault::NotRun)
+    );
+    assert!(partner.get().is_none());
+    run.node = work.node;
+    run.inputs.extent = NativeExtent::Filled;
+    assert!(matches!(
+        N::Probe::from((native_keyed, &mut run)).select_bucket(0.into(), (&kind(1)).into(), &slot),
+        Ok(BucketedScan::Declined)
+    ));
+    run.inputs.extent = NativeExtent::Whole;
+    run.inputs.grammar_kinds = TestTable::vocabulary([]);
+    assert_eq!(
+        N::Probe::from((native_keyed, &mut run))
+            .select_bucket(0.into(), (&kind(1)).into(), &slot)
+            .err(),
+        Some(OperatorFault::Unbound)
+    );
+    run.inputs.grammar_kinds = TestTable::vocabulary([1.into()]);
+    assert!(matches!(
+        N::Probe::from((native_keyed, &mut run)).select_bucket(0.into(), (&kind(2)).into(), &slot),
+        Ok(BucketedScan::Empty)
+    ));
+    assert!(slot.get().is_none());
+    assert!(matches!(
+        N::Probe::from((native_keyed, &mut run)).select_bucket(0.into(), (&kind(1)).into(), &slot),
+        Ok(BucketedScan::Matched(_))
+    ));
+    assert_eq!(
+        N::Probe::from((native_keyed, &mut run))
+            .select_bucket(0.into(), (&kind(1)).into(), &slot)
+            .err(),
+        Some(OperatorFault::WrongBinding)
+    );
+    assert_eq!(
+        slot.get().expect("one native row").rows_as_words(),
+        [[0, 1]]
+    );
+    assert_eq!(u64::from(run.rows_in), 1);
+    let mut damaged = bucket_worker().plan;
+    prepared::edit_graph(&mut damaged).nodes[0]
+        .source_shapes
+        .clear();
+    run.program = &damaged;
+    assert_eq!(
+        N::Probe::from((native_keyed, &mut run))
+            .select_bucket(0.into(), (&kind(1)).into(), &slot)
+            .err(),
+        Some(OperatorFault::ShapeMismatch)
+    );
+    let expected = expected_bucket_calls();
+    assert_eq!(native_keyed.observer(), &expected);
+    assert_eq!(kit.snapshot(), Ok(expected.0));
+}
+
+fn expected_bucket_calls() -> Recording {
+    let point = PointSnapshot {
+        calls: 7,
+        counts: BTreeMap::new(),
+        outcomes: BTreeMap::from([("Declined", 1), ("Matched", 1), ("Empty", 1), ("Failed", 4)]),
+    };
+    let thread = ThreadSnapshot {
+        points: BTreeMap::from([(
+            "ryo_operators::run::concepts::native_keyed::service::select_bucket",
+            point,
+        )]),
+    };
+    Recording(Snapshot {
+        threads: HashMap::from([(std::thread::current().id(), thread)]),
+    })
+}
 
 fn shape(columns: &[(&str, CellKind)]) -> Shape {
     columns

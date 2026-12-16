@@ -29,7 +29,7 @@ counts = {}
 
 [[points]]
 operation = "item.intersection"
-point = "ryo_operators::operator_catalog::concepts::columns::service::copy_matching"
+point = "ryo_operators::operator_catalog::concepts::paired_columns::service::copy_matching"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }

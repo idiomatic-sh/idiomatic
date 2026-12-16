@@ -2,7 +2,7 @@
 #![cfg(test)]
 use crate::{
     compare::interface::CompareServicePort as _, compare::types::Function,
-    compare::types::FunctionItems, compare::types::PredicateOutcome,
+    compare::types::PredicateOutcome,
 };
 use instrumentation::Off;
 
@@ -10,8 +10,7 @@ const ORIGINAL: &str = "crates/ryo/crates/operators/src/domain/numeric_values/se
 
 #[test]
 fn integer_float_and_wide_mixed_ordering_is_exact() {
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let evaluate = |left: &str, right: &str| {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
@@ -97,8 +96,7 @@ fn integer_float_and_wide_mixed_ordering_is_exact() {
 }
 #[test]
 fn a_wider_integer_than_binary64_orders_against_its_extremes() {
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let evaluate = |left: &str, right: &str| {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
@@ -131,8 +129,7 @@ fn a_wider_integer_than_binary64_orders_against_its_extremes() {
 }
 #[test]
 fn nan_never_forms_an_ordered_pair() {
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let evaluate = |left: &str, right: &str| {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
@@ -158,8 +155,7 @@ fn nan_never_forms_an_ordered_pair() {
 }
 #[test]
 fn existing_whole_numbers_do_not_round_through_float() {
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let evaluate = |left: &str, right: &str| {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
@@ -188,8 +184,7 @@ fn existing_whole_numbers_do_not_round_through_float() {
 }
 #[test]
 fn integer_successor_preserves_sign_and_precision() {
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let evaluate = |left: &str, right: &str| {
         service
             .bind(Function::IntegerSuccessor, right.as_bytes().into())
@@ -236,8 +231,7 @@ fn integer_successor_preserves_sign_and_precision() {
 }
 #[test]
 fn integer_successor_refuses_floats_and_gaps() {
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let evaluate = |left: &str, right: &str| {
         service
             .bind(Function::IntegerSuccessor, right.as_bytes().into())
@@ -269,8 +263,7 @@ fn integer_successor_refuses_floats_and_gaps() {
 }
 #[test]
 fn malformed_source_spellings_never_read() {
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let evaluate = |left: &str, right: &str| {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())

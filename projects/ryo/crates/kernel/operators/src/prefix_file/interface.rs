@@ -10,14 +10,14 @@ use ryo_tree::tree_read::types::Presence;
 pub trait PrefixFileServicePort {
     /// Physical table of the bound worker.
     type Table;
-    /// Probe pending matchers within the configured speculative budget.
-    fn is_known_empty(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence;
+    /// Report whether the active matcher is provably empty within the speculative budget.
+    fn probe_active_matcher(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence;
 
     /// Return the resolved table, or decline to the ordinary kernel.
     ///
     /// # Errors
     /// Returns the projection fault if a selected hit cannot be represented.
-    fn try_materialize(
+    fn materialize_active_matcher(
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,

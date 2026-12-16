@@ -23,7 +23,7 @@ pub struct SelectSpec<'a> {
 
 /// Admission of the current sources before a selection is executed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScanInputs {
+pub enum ScanReadiness {
     /// Every reader has rows.
     Ready,
     /// The first reader without rows, in authored order.

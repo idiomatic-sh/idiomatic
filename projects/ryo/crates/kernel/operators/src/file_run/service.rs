@@ -1,5 +1,5 @@
 //! Requests on a worker whose input and resource ports have already been chosen.
-use crate::file_run::interface::FileRunServicePort;
+use super::interface::FileRunServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixResolution;
 use crate::prepare::types::PreparedProgram;
@@ -11,7 +11,7 @@ use instrumentation::Instruments;
 use ryo_table::table::types::CellWord;
 use ryo_tree::tree_read::types::Presence;
 /// One outer worker recorder and one driver session, both selected before any file operation.
-pub(crate) struct FileRunService<'a, I, D> {
+pub(super) struct FileRunService<'a, I, D> {
     /// The worker's entry recorder, distinct from the driver's nested operation recorder.
     instruments: &'a I,
     /// Holds the exclusive frame and both file providers across requests.
@@ -19,7 +19,7 @@ pub(crate) struct FileRunService<'a, I, D> {
 }
 impl<'a, I: Instruments, D> FileRunService<'a, I, D> {
     /// Keep the original recorder for the outer run span.
-    pub(crate) const fn new(instruments: &'a I, demand: D) -> Self {
+    pub(super) const fn new(instruments: &'a I, demand: D) -> Self {
         Self {
             instruments,
             demand,

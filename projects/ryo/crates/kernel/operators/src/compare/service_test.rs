@@ -1,40 +1,46 @@
 //! Literal binding across original scalar domains.
 use self::comparators::fixtures::PureComparison;
-use super::collections::functions::interface::{FunctionInput, FunctionResult, PredicateInput};
-use super::concepts::expression_binding::interface::ExpressionBindingServicePort;
-use super::concepts::glob_compiler::interface::GlobCompilerServicePort;
-use super::concepts::glob_matching::interface::GlobMatchingServicePort as _;
-use super::concepts::glob_pattern::types::GlobText;
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
+use super::collections::functions::interface::{FunctionInput, PredicateInput};
+use crate::compare::concepts::evaluation_binding::interface::{
+    EvaluationBindingServicePort, EvaluatorConstructorServicePort,
+};
+use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
+use crate::kernels::types::SelectionPolicies;
+use crate::operator_catalog::concepts::operator_bindings;
+use crate::scalar_selection::service_test::Remap;
 
-use super::constants::DYNAMIC_PATTERN_CACHE_CAP;
+use super::constants::{DYNAMIC_PATTERN_CACHE_CAP, SOFT_CAP_DYNAMIC_LOCAL};
 use super::schema::MembershipHit;
 use super::schema::ScalarCell;
-use super::service;
-use super::types::{AnswerBank, BoundComparison, PredicateOutcome};
-use super::types::{BoundPredicate, MadeText};
+use super::types::BoundPredicate;
 use crate::compare::concepts::binding::interface::BindingServicePort as _;
 use crate::compare::concepts::binding::schema::{SelectBindStep, SelectBinder};
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::interface::CompareServicePort;
+use crate::compare::types::{AnswerBank, BoundComparison, PredicateOutcome};
 use crate::compare::types::{
     ExpressionColumn, ExpressionPair, FunctionCall, LiteralText, LiteralWord, PlanConstant,
     PlanExpression, PlanNumber, Scalar, SourceAlias, SymbolSet, WholeNumber,
 };
-use crate::kernels::service::KernelsService;
+use crate::match_binding::interface::MatchBindingServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
+use crate::run::service_test::Calls;
+use crate::scalar_match::interface::ScalarMatchServicePort as _;
+use crate::test_tables::Store;
+use crate::test_worker::Context;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
-    compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort,
-    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
-    compare::types::Function, compare::types::FunctionItems,
-    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorItems,
+    compare::types::Function, operator_catalog::errors::OperatorFault,
+    scalar_bindings::interface::ScalarBindingsServicePort,
+    scalar_selection::interface::ScalarSelectionServicePort,
 };
 use PredicateOutcome::{Fails, Holds};
 use instrumentation::Off;
@@ -46,6 +52,7 @@ use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -65,31 +72,54 @@ impl From<&BoundComparison> for Function {
     }
 }
 
-#[test]
-fn the_text_writer_rejects_glob_any_with_valid_text_operands() {
-    check(&super::factory::new(
-        crate::builder::evaluation(FunctionItems, &Off),
-        Off,
-    ));
+/// Change only the implementation chosen for list predicates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GlobChoice<'a>(&'a Cell<Function>);
+
+impl ScalarSelectionServicePort for GlobChoice<'_> {
+    fn select(&self, function: Function) -> Function {
+        if function == Function::GlobAny {
+            self.0.get()
+        } else {
+            function
+        }
+    }
 }
 
-fn check(
+#[test]
+fn comparison_checks_the_selected_predicate_and_writer_contracts() {
+    let choice = Cell::new(Function::GlobAny);
+    let kit = Recorder::default();
+    check(
+        &super::factory::new(
+            crate::builder::evaluation(GlobChoice(&choice), &kit),
+            kit.clone(),
+        ),
+        &choice,
+    );
+}
+
+fn check<'a>(
     service: &(
          impl CompareServicePort
          + ScalarDispatchServicePort
-         + GlobCompilerServicePort
-         + ExpressionBindingServicePort
+         + EvaluationBindingServicePort
+         + MatchBindingServicePort
+         + ScalarBindingsServicePort<Selection = GlobChoice<'a>>
+         + ObservationServicePort<Kit = Recorder>
      ),
+    choice: &Cell<Function>,
 ) {
+    assert_eq!(
+        service.selected_functions(),
+        &GlobChoice(&Cell::new(Function::GlobAny))
+    );
+    // Borrowed dispatch must use the very same recorder as the owner.
+    assert!(std::ptr::eq(
+        <&_ as ObservationServicePort>::operation_observer(&service),
+        service.operation_observer()
+    ));
     let inputs = [b"alpha".as_slice().into(), b"a*".as_slice().into()];
-    assert_eq!(
-        service.write(Function::GlobAny, &inputs),
-        Err(OperatorFault::WrongBinding)
-    );
-    assert_eq!(
-        service.write(Function::Concat, &inputs),
-        Ok(MadeText(b"alphaa*".to_vec()))
-    );
     let bound = service
         .bind(Function::GlobAny, inputs[1])
         .expect("the same glob is valid as a predicate");
@@ -108,118 +138,89 @@ fn check(
         Err(OperatorFault::WrongTest)
     );
     let patterns = ["a*".to_owned().into(), "b*".to_owned().into()];
+    assert_eq!(
+        service
+            .bind_globs(&patterns)
+            .map(|value| Function::from(&value)),
+        Ok(Function::GlobAny)
+    );
     let list = service.bind_globs(&patterns).expect("two alternatives");
+    assert_eq!(
+        service.operation_observer(),
+        &Calls("operators.compare.bind.glob_any", 3)
+    );
     assert_eq!(service.holds(&list, b"beta".as_slice().into()), Holds);
     assert_eq!(service.holds(&list, b"delta".as_slice().into()), Fails);
-    let compiler = service.glob_compiler();
-    let prepared = compiler.compile_globs([GlobText("a*")]);
-    assert_eq!(PredicateOutcome::from((&prepared, inputs[0])), Holds);
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionary = dictionaries.layer(&FrozenDictionary::default());
+    let mut words = Context {
+        dictionaries,
+        dictionary,
+        rendered: BTreeMap::new(),
+        bytes: vec![],
+    };
+    let prefix = service
+        .bind(Function::StartsWith, b"django/".as_slice().into())
+        .unwrap();
+    let file_id = 1_u64.into();
     assert_eq!(
-        PredicateOutcome::from((&prepared, b"beta".as_slice().into())),
-        Fails
-    );
-    assert_eq!(
-        service.scalar_function(Function::GlobAny),
-        Ok(Function::GlobAny)
-    );
-    assert_eq!(
-        service.scalar_function(Function::Concat),
-        Ok(Function::Concat)
-    );
-    let alternatives = PredicateInput::Alternatives(&patterns);
-    assert_eq!(
-        service
-            .prepare_predicate(Function::GlobAny, alternatives)
-            .map(|value| Function::from(&value)),
-        Ok(Function::GlobAny)
-    );
-    assert_eq!(
-        service
-            .prepare_predicate(
-                Function::StartsWith,
-                PredicateInput::Alternatives(&patterns)
-            )
-            .map(|value| Function::from(&value)),
-        Err(OperatorFault::WrongBinding)
-    );
-    assert_eq!(
-        service
-            .bind_literal(Function::EndsWith, inputs[0])
-            .map(|value| Function::from(&value)),
-        Ok(Function::EndsWith)
-    );
-    assert_eq!(
-        service
-            .bind_literal(Function::Concat, inputs[0])
-            .map(|value| Function::from(&value)),
-        Err(OperatorFault::WrongTest)
-    );
-    assert_eq!(
-        service
-            .bind_expression(Function::Matches, inputs[0])
-            .map(|value| Function::from(&value)),
-        Ok(Function::Matches)
-    );
-    assert_eq!(
-        service
-            .bind_expression(Function::Concat, inputs[0])
-            .map(|value| Function::from(&value)),
-        Err(OperatorFault::WrongTest)
-    );
-    assert_eq!(
-        service.evaluate_bound(&list, b"beta".as_slice().into()),
+        service.matcher()(&mut words).matched(CellKind::File, file_id, &prefix),
         Holds
     );
     assert_eq!(
-        service.evaluate_bound(&list, b"delta".as_slice().into()),
+        service.matcher()(&mut words).matched(CellKind::Number, file_id, &prefix),
         Fails
     );
-}
-
-#[test]
-fn rejected_calls_preserve_the_output_buffer_for_the_next_writer() {
-    let service = super::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
-    let inputs = [b"alpha".as_slice().into(), b"a*".as_slice().into()];
-    let mut output = MadeText(b"stale".to_vec());
-    assert!(matches!(
-        service.apply(Function::Concat, FunctionInput::Write(&inputs, &mut output)),
-        Ok(FunctionResult::Written)
-    ));
-    assert_eq!(output.0, b"alphaa*");
-    assert!(matches!(
-        service.apply(
-            Function::GlobAny,
-            FunctionInput::Write(&inputs, &mut output)
-        ),
+    let number = Scalar::Value(CellKind::Number, 42.into());
+    assert_eq!(
+        service.evaluation()(&mut words).evaluate_file(&number, file_id),
+        Ok(ScalarCell(CellKind::Number, 42.into()))
+    );
+    let invalid = Scalar::Call(Function::StartsWith, vec![]);
+    assert_eq!(
+        service.evaluation()(&mut words).evaluate_file(&invalid, file_id),
         Err(OperatorFault::WrongBinding)
-    ));
-    assert_eq!(output.0, b"alphaa*");
-    assert!(matches!(
-        service.apply(Function::Lower, FunctionInput::Write(&inputs, &mut output)),
-        Err(OperatorFault::WrongBinding)
-    ));
-    assert_eq!(output.0, b"alphaa*");
-    let valid = [b"NEW".as_slice().into()];
-    assert!(matches!(
-        service.apply(Function::Lower, FunctionInput::Write(&valid, &mut output)),
-        Ok(FunctionResult::Written)
-    ));
-    assert_eq!(output.0, b"new");
-}
+    );
+    assert_eq!(
+        service.evaluation()(&mut words).evaluate_file(&number, file_id),
+        Ok(ScalarCell(CellKind::Number, 42.into()))
+    );
 
-/// Select an ordinary predicate where a list binder is required.
-#[derive(Clone)]
-struct SinglePattern;
-
-impl ScalarSelectionServicePort for SinglePattern {
-    fn select(&self, _: Function) -> Function {
+    choice.set(Function::StartsWith);
+    assert_eq!(
+        service.selected_functions(),
+        &GlobChoice(&Cell::new(Function::StartsWith))
+    );
+    assert_eq!(
+        service.selected_functions().select(Function::GlobAny),
         Function::StartsWith
-    }
+    );
+    assert_eq!(
+        service.scalar_function(Function::GlobAny),
+        Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(
+        service
+            .bind_globs(&patterns)
+            .map(|value| Function::from(&value)),
+        Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(
+        service.operation_observer(),
+        &Calls("operators.compare.bind.glob_any", 3)
+    );
+    // A new selection cannot change an already compiled program.
+    assert_eq!(service.holds(&list, b"beta".as_slice().into()), Holds);
 }
 
 #[test]
 fn a_single_pattern_selection_cannot_bind_a_glob_list() {
-    let service = super::factory::new(crate::builder::evaluation(SinglePattern, &Off), Off);
+    let choice = Cell::new(Function::StartsWith);
+    let kit = Recorder::default();
+    let service = super::factory::new(
+        crate::builder::evaluation(GlobChoice(&choice), &kit),
+        kit.clone(),
+    );
     let patterns = ["a*".to_owned().into(), "b*".to_owned().into()];
     assert_eq!(
         service.scalar_function(Function::GlobAny),
@@ -231,12 +232,12 @@ fn a_single_pattern_selection_cannot_bind_a_glob_list() {
             .map(|value| Function::from(&value)),
         Err(OperatorFault::WrongBinding)
     );
+    assert_eq!(kit, Calls("operators.compare.bind.glob_any", 0));
 }
 
 #[test]
 fn text_maker_refused_as_a_test() {
-    let compare =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     for function in [
         Function::Camel,
         Function::Concat,
@@ -263,8 +264,7 @@ fn text_maker_refused_as_a_test() {
 }
 #[test]
 fn comparison_laws() {
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     for (function, left, right, expected) in [
         (Function::Matches, "planet", "an", Holds),
         (Function::EndsWith, "abc", "b", Fails),
@@ -286,8 +286,7 @@ fn comparison_laws() {
 
 #[test]
 fn affixes_distinguish_invalid_utf8_bytes_and_match_only_at_the_requested_end() {
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     for (function, matching, different_byte, wrong_end) in [
         (Function::StartsWith, b"\xffx!", b"\xfex!", b"!\xffx"),
         (Function::EndsWith, b"!\xffx", b"!\xfex", b"\xffx!"),
@@ -306,8 +305,7 @@ fn affixes_distinguish_invalid_utf8_bytes_and_match_only_at_the_requested_end() 
 
 #[test]
 fn successor_does_not_wrap_from_maximum_to_a_valid_minimum_operand() {
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let minimum = i128::MIN.to_string();
     let bound = service
         .bind(Function::IntegerSuccessor, minimum.as_bytes().into())
@@ -321,8 +319,7 @@ fn successor_does_not_wrap_from_maximum_to_a_valid_minimum_operand() {
 /// Unbounded addition supplies an independent oracle at the signed carry boundary.
 #[test]
 fn integer_successor_case_table() {
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     for left in [i128::MIN, 0, i128::MAX - 1, i128::MAX] {
         let one = BigInt::from(1_u8);
         let successor = (BigInt::from(left) + one).to_string();
@@ -336,8 +333,7 @@ fn integer_successor_case_table() {
 /// The prepared regex is read twice from a single binding, as the original caller did.
 #[test]
 fn domain_patterns_service_test_succeeds() {
-    let compare =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let pattern = compare
         .bind(
             Function::Matches,
@@ -363,8 +359,7 @@ fn domain_patterns_service_test_succeeds() {
 }
 #[test]
 fn domain_patterns_service_test_refuses() {
-    let compare =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let actual = matches!(
         compare.bind(Function::Matches, b"[".as_slice().into()),
         Err(OperatorFault::InvalidPattern(_))
@@ -384,20 +379,18 @@ struct CountingCompare<C> {
     glob_calls: Arc<AtomicUsize>,
 }
 
-impl<C: ScalarBindingsServicePort<Selection = FunctionItems>> ScalarBindingsServicePort
-    for CountingCompare<C>
-{
-    type Selection = FunctionItems;
+impl<C: ScalarBindingsServicePort> ScalarBindingsServicePort for CountingCompare<C> {
+    type Selection = C::Selection;
     fn selected_functions(&self) -> &Self::Selection {
         ScalarBindingsServicePort::selected_functions(&self.inner)
     }
 }
 impl<C: EvaluationBindingServicePort> EvaluationBindingServicePort for CountingCompare<C> {
-    fn evaluation<'a>(
-        &'a self,
-        words: &'a mut impl ScalarWordsServicePort,
-    ) -> impl ScalarEvaluationServicePort + 'a {
-        self.inner.evaluation(words)
+    fn evaluation<'a, W>(&'a self) -> impl EvaluatorConstructorServicePort<'a, W>
+    where
+        W: ScalarWordsServicePort + 'a,
+    {
+        self.inner.evaluation()
     }
 }
 impl<C: CompareServicePort> CompareServicePort for CountingCompare<C> {
@@ -424,18 +417,21 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
     let bind_calls = Arc::new(AtomicUsize::new(0));
     let glob_calls = Arc::new(AtomicUsize::new(0));
     let counting = CountingCompare {
-        inner: crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+        inner: crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
         bind_calls: Arc::clone(&bind_calls),
         glob_calls: Arc::clone(&glob_calls),
     };
     let kernel_words = ryo_symbols::factory::new(Off);
     let prepare = crate::builder::planner(
-        KernelsService::new(
-            &crate::operator_catalog::factory::new(OperatorItems, Off),
+        crate::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
+            &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
             counting,
             crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
             Off,
-            crate::kernels::concepts::select::factory::new(Off),
+            SelectionPolicies {
+                planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: crate::kernels::concepts::selection_access::factory::new(Off),
+            },
             crate::kernels::concepts::select_uniqueness::factory::new(Off),
             crate::builder::execution(Off, kernel_words),
         ),
@@ -581,8 +577,7 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     };
-    let compare =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kit = Recorder::default();
     let resolver = crate::compare::concepts::binding::factory::new(
@@ -643,7 +638,7 @@ impl<Words: InternServicePort> ScalarWordsServicePort for DynamicTestWords<Words
 fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
     let fixture_words = ryo_symbols::factory::new(Off);
     let compare = PureComparison(crate::compare::factory::new(
-        crate::builder::evaluation(FunctionItems, &Off),
+        crate::builder::native_evaluation(&Off),
         Off,
     ));
     let mut base_builder = fixture_words.layer(&FrozenDictionary::default());
@@ -655,7 +650,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
         dict: fixture_words.layer(&frozen),
         path: b"crates/kernel/lib.rs".to_vec(),
     };
-    let mut bank = AnswerBank::default();
+    let mut frame = crate::frame_owner::factory::new(Store::<false>::default(), Off);
     let base_glob_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(base_glob)).into());
     let file_zero = ScalarCell(CellKind::File, CellWord::from(0_u64));
 
@@ -665,13 +660,16 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
                 Function::GlobAny,
                 file_zero,
                 base_glob_cell,
-                &mut bank,
+                &mut frame.lend().0.scratch.answers,
                 &mut words,
             )
             .expect("glob matches");
         assert_eq!(PredicateOutcome::from(hit), Holds);
     }
-    assert_eq!(bank.dynamic_compilations.0, 1_usize);
+    assert_eq!(
+        frame.view().0.scratch.answers.dynamic_compilations.0,
+        1_usize
+    );
 
     let local_pat_a = words
         .dictionaries
@@ -687,16 +685,22 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
                 Function::GlobAny,
                 rs_cell,
                 local_cell,
-                &mut bank,
+                &mut frame.lend().0.scratch.answers,
                 &mut words,
             )
             .expect("local glob a");
         assert_eq!(PredicateOutcome::from(ok), Holds);
     }
-    assert_eq!(bank.dynamic_compilations.0, 2_usize);
+    assert_eq!(
+        frame.view().0.scratch.answers.dynamic_compilations.0,
+        2_usize
+    );
 
+    assert_eq!(frame.view().0.scratch.answers.dynamic_local.len(), 1);
     words.dictionaries.clear(&mut words.dict);
-    service::clear_local(&mut bank);
+    frame.ended();
+    assert!(frame.view().0.scratch.answers.dynamic_local.is_empty());
+    assert_eq!(frame.view().0.scratch.answers.dynamic_base.len(), 1);
     words.path = b"docs/readme.md".to_vec();
     let local_pat_b = words
         .dictionaries
@@ -713,31 +717,37 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
             Function::GlobAny,
             file_zero,
             base_glob_cell,
-            &mut bank,
+            &mut frame.lend().0.scratch.answers,
             &mut words,
         )
         .expect("base glob refreshed file");
     assert_eq!(PredicateOutcome::from(miss_file), Fails);
-    assert_eq!(bank.dynamic_compilations.0, 2_usize);
+    assert_eq!(
+        frame.view().0.scratch.answers.dynamic_compilations.0,
+        2_usize
+    );
 
     let miss_local = compare
         .evaluate_dynamic_pattern(
             Function::GlobAny,
             rs_cell_2,
             local_cell_b,
-            &mut bank,
+            &mut frame.lend().0.scratch.answers,
             &mut words,
         )
         .expect("local glob b");
     assert_eq!(PredicateOutcome::from(miss_local), Fails);
-    assert_eq!(bank.dynamic_compilations.0, 3_usize);
+    assert_eq!(
+        frame.view().0.scratch.answers.dynamic_compilations.0,
+        3_usize
+    );
 }
 
 #[test]
 fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
     let fixture_words = ryo_symbols::factory::new(Off);
     let compare = PureComparison(crate::compare::factory::new(
-        crate::builder::evaluation(FunctionItems, &Off),
+        crate::builder::native_evaluation(&Off),
         Off,
     ));
     let mut base_builder = fixture_words.layer(&FrozenDictionary::default());
@@ -787,28 +797,15 @@ fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
 }
 
 pub(crate) mod comparators;
+mod dispatch;
 mod matching;
 mod numbers;
 pub(crate) mod registration;
 
-/// Keep the same pattern spelling but give it two different matching semantics.
-#[derive(Clone)]
-struct DynamicSelection(FunctionItems);
-
-impl ScalarSelectionServicePort for DynamicSelection {
-    fn select(&self, function: Function) -> Function {
-        self.0.select(if function == Function::StartsWith {
-            Function::Matches
-        } else {
-            function
-        })
-    }
-}
-
 #[test]
 fn remapped_regex_and_glob_do_not_share_dynamic_pattern_answers() {
     let compare = PureComparison(crate::compare::factory::new(
-        crate::builder::evaluation(DynamicSelection(FunctionItems), &Off),
+        crate::builder::evaluation(Remap(Function::StartsWith, Function::Matches), &Off),
         Off,
     ));
     let mut words = DynamicTestWords {
@@ -867,8 +864,7 @@ fn glob_list_enters_the_selected_member_once_and_scalar_binders_reject_lists() {
         assert_eq!(compare.holds(&bound, text.as_bytes().into()), expected);
     }
 
-    let functions =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let functions = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     assert!(matches!(
         functions.apply(
             Function::StartsWith,
@@ -898,6 +894,53 @@ fn sparse_membership_deduplicates_literals_and_excludes_missing_cells() {
 }
 
 #[test]
+fn a_changed_dictionary_cannot_leave_an_oversized_empty_pattern_cache_after_file_end() {
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let mut words = DynamicTestWords {
+        dict: dictionaries.layer(&FrozenDictionary::default()),
+        dictionaries,
+        path: b"target/file".to_vec(),
+    };
+    let compare = PureComparison(crate::compare::factory::new(
+        crate::builder::native_evaluation(&Off),
+        Off,
+    ));
+    let mut frame = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let bank = &mut frame.lend().0.scratch.answers;
+    let file = ScalarCell(CellKind::File, 0_u64.into());
+    for i in 0..256_usize {
+        let id = words.intern_word(format!("other/{i}").as_bytes().into());
+        let local = ScalarCell(CellKind::Symbol, u64::from(u32::from(id)).into());
+        let found = compare
+            .evaluate_dynamic_pattern(Function::StartsWith, file, local, bank, &mut words)
+            .expect("local prefix");
+        assert_eq!(PredicateOutcome::from(found), Fails);
+    }
+    let peak = bank.dynamic_local.capacity();
+    assert_eq!(bank.dynamic_local.len(), 256);
+    assert!(peak > SOFT_CAP_DYNAMIC_LOCAL);
+    let mut base = words.dictionaries.layer(&FrozenDictionary::default());
+    let id = words
+        .dictionaries
+        .intern(&mut base, b"target/".as_slice().into());
+    words.dict = words.dictionaries.layer(&words.dictionaries.freeze(base));
+    let shared = ScalarCell(CellKind::Symbol, u64::from(u32::from(id)).into());
+    let found = compare
+        .evaluate_dynamic_pattern(Function::StartsWith, file, shared, bank, &mut words)
+        .expect("new base prefix");
+    assert_eq!(PredicateOutcome::from(found), Holds);
+    assert!(bank.dynamic_local.is_empty());
+    frame.ended();
+    let retained = frame.view().0.scratch.answers.dynamic_local.capacity();
+    assert!(retained >= SOFT_CAP_DYNAMIC_LOCAL);
+    assert!(
+        retained < peak,
+        "empty cache retained {retained} of {peak} slots"
+    );
+    assert_eq!(frame.view().0.scratch.answers.dynamic_base.len(), 1);
+}
+
+#[test]
 fn a_full_local_pattern_cache_retains_the_new_key_without_rebinding() {
     let dictionaries = ryo_symbols::factory::new(Off);
     let mut words = DynamicTestWords {
@@ -906,7 +949,7 @@ fn a_full_local_pattern_cache_retains_the_new_key_without_rebinding() {
         path: b"target/file".to_vec(),
     };
     let compare = PureComparison(crate::compare::factory::new(
-        crate::builder::evaluation(FunctionItems, &Off),
+        crate::builder::native_evaluation(&Off),
         Off,
     ));
     let mut bank = AnswerBank::default();

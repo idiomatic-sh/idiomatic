@@ -1,5 +1,7 @@
 //! Signed group order with stable ties, repeated rows and independent partitions.
+use super::super::interface::OperatorsItem as _;
 use crate::cases::Recipe;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::{
     operator_catalog::types::GroupOrdinalArguments, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorName,
@@ -15,6 +17,10 @@ fn ordinal_counts_strictly_lower_distinct_rows() {
         order: "1".to_owned().into(),
         output: "ordinal".to_owned().into(),
     };
+    assert_eq!(
+        super::factory::new(&arguments).shape(&[]),
+        Err(OperatorFault::MissingInput)
+    );
     let call = OperatorCall::GroupOrdinal(arguments);
     let rows: &[&[u64]] = &[
         &[1, 5, 50],
@@ -49,7 +55,7 @@ fn ordinal_counts_strictly_lower_distinct_rows() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(GroupOrdinal, super::factory::new),
+        operator_sample!(GroupOrdinal, super::factory::new),
         OperatorName::GroupOrdinal,
         &[0],
         crate::cases::appended(&[("output", CellKind::Number)]),

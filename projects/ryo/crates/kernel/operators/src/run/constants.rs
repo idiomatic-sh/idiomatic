@@ -17,6 +17,9 @@ pub(crate) const ROWS_IN: OperatorsCount = OperatorsCount::RowsIn;
 /// Rows returned by a kernel or a provider.
 pub(crate) const ROWS_OUT: OperatorsCount = OperatorsCount::RowsOut;
 
+/// Maximum distinct-row slot capacity retained between calls (16384 × 16B = 256 KiB).
+pub(crate) const SOFT_CAP_DISTINCT_SLOTS: usize = 16_384;
+
 /// Soft capacity retained in `WorkerStorage::lines` between files (`4096 × 8 B = 32 KiB`).
 pub(crate) const SOFT_CAP_LINES: usize = 4_096;
 
@@ -278,8 +281,18 @@ impl From<OperatorsPoint> for PointName {
             OperatorsPoint::Install => {
                 const { timing::point_literal(b"ryo_operators::run::service::install") }
             }
+            OperatorsPoint::WorkerFrame => {
+                const { timing::point_literal(b"operators.worker.frame") }
+            }
+            OperatorsPoint::WorkerWords => {
+                const { timing::point_literal(b"operators.worker.bind_words") }
+            }
+            OperatorsPoint::WorkerRestrict => {
+                const { timing::point_literal(b"operators.worker.restrict") }
+            }
             OperatorsPoint::WorkerRun => const { timing::point_literal(b"operators.worker.run") },
             OperatorsPoint::Run => const { timing::point_literal(b"operators.run") },
+            OperatorsPoint::StopPolicy => const { timing::point_literal(b"operators.stop.policy") },
             OperatorsPoint::StopBinding => const { timing::point_literal(b"operators.stop.bind") },
             OperatorsPoint::Stop => const { timing::point_literal(b"operators.stop") },
             OperatorsPoint::Fill => const { timing::point_literal(b"operators.fill") },

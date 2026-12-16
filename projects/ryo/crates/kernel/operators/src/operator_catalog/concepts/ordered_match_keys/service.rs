@@ -1,97 +1,50 @@
-//! Semantic cell ordering and validation helpers for ordered-match and as-of keys.
+//! Merge ordered keys, rejecting duplicates before yielding the first pair.
 use super::interface::OrderedMatchKeysServicePort;
-use super::schema::{KeyCell, KeyFields, SemanticKey};
+use super::schema::MergeOutcome;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
-    OrderedKey, OrderedMatchRows, Part, SignedWord, Spelling,
+    OrderedKey, OrderedMatchRows,
 };
-use crate::operator_catalog::concepts::columns::schema::LowOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
-use instrumentation::{Instruments, outcome_literal};
-use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{TextBytes, TextCount};
-use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
-use ryo_table::table::types::{CellKind, CellWord};
-use std::cmp::Ordering;
+use instrumentation::{Instruments, PointName};
 
-/// Borrow the semantic value of an already validated cell.
-fn part(dictionary: &Dictionary, kind: CellKind, word: CellWord) -> Part<'_> {
-    match kind {
-        CellKind::Symbol => Part::Text(Spelling(
-            TextBytes::from(&dictionary[LowOrdinal::from(word).0.into()]).into(),
-        )),
-        CellKind::Number => Part::Number(SignedWord(u64::from(word).cast_signed())),
-        CellKind::File | CellKind::Node | CellKind::Span | CellKind::Flag => Part::Word(word),
-    }
+/// Keep the measurement open while the caller projects each matched pair.
+struct MeasuredMatches<'a, I, Rows, Span> {
+    /// Recorder selected by this worker.
+    kit: &'a I,
+    /// Original merge point shared with rejection reporting.
+    point: PointName,
+    /// Remaining pairs in key and row order.
+    rows: Rows,
+    /// Taken on first exhaustion or closed on early drop.
+    span: Option<Span>,
 }
 
-impl<'a> TryFrom<KeyCell<'a>> for Part<'a> {
-    type Error = OperatorFault;
-    fn try_from(KeyCell(dictionary, kind, word): KeyCell<'a>) -> Result<Self, Self::Error> {
-        if kind == CellKind::Symbol && u64::from(word) >= u64::from(TextCount::from(dictionary)) {
-            return Err(OperatorFault::ShapeMismatch);
+impl<'a, I: Instruments, Rows, Span> MeasuredMatches<'a, I, Rows, Span> {
+    /// Start forwarding the sequence without consuming or closing its span.
+    pub(super) const fn new(kit: &'a I, point: PointName, rows: Rows, span: Span) -> Self {
+        Self {
+            kit,
+            point,
+            rows,
+            span: Some(span),
         }
-        Ok(part(dictionary, kind, word))
     }
 }
 
-/// Every input symbol must be valid, even when no other key requires comparison.
-impl<'a, C: ColumnRead> TryFrom<KeyFields<'a, C>> for SemanticKey<'a, C> {
-    type Error = OperatorFault;
-    fn try_from(
-        KeyFields {
-            key,
-            symbols,
-            kinds,
-        }: KeyFields<'a, C>,
-    ) -> Result<Self, Self::Error> {
-        if kinds.len() != key.columns.len() {
-            return Err(OperatorFault::ShapeMismatch);
+impl<I: Instruments, Rows: Iterator<Item = OrderedMatchRows>, Span> Iterator
+    for MeasuredMatches<'_, I, Rows, Span>
+{
+    type Item = OrderedMatchRows;
+    fn next(&mut self) -> Option<Self::Item> {
+        let pair = self.rows.next();
+        if pair.is_none()
+            && let Some(_span) = self.span.take()
+        {
+            self.kit.outcome(self.point, MergeOutcome::Succeeded.into());
         }
-        for (&column, &kind) in key.columns.iter().zip(kinds) {
-            if kind == CellKind::Symbol
-                && u64::from(column.at(key.row)) >= u64::from(TextCount::from(symbols))
-            {
-                return Err(OperatorFault::ShapeMismatch);
-            }
-        }
-        Ok(Self {
-            key,
-            symbols,
-            kinds,
-        })
+        pair
     }
 }
-impl<Cursor: ColumnRead> Ord for SemanticKey<'_, Cursor> {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let left = self
-            .key
-            .columns
-            .iter()
-            .zip(self.kinds)
-            .map(|(&column, &kind)| part(self.symbols, kind, column.at(self.key.row)));
-        let right = other
-            .key
-            .columns
-            .iter()
-            .zip(other.kinds)
-            .map(|(&column, &kind)| part(other.symbols, kind, column.at(other.key.row)));
-        left.cmp(right)
-    }
-}
-
-impl<Cursor: ColumnRead> PartialOrd for SemanticKey<'_, Cursor> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl<Cursor: ColumnRead> PartialEq for SemanticKey<'_, Cursor> {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other).is_eq()
-    }
-}
-
-impl<Cursor: ColumnRead> Eq for SemanticKey<'_, Cursor> {}
 
 /// Worker-selected merger with one measurement per complete merge.
 #[derive(Clone)]
@@ -121,12 +74,12 @@ impl<I: Instruments> OrderedMatchKeysServicePort for OrderedMatchKeysService<I> 
                 matches!(pair, [first, second] if first.key == second.key
                     && first.point.order == second.point.order)
             }) {
-                self.kit.outcome(point, outcome_literal(b"Failed"));
+                self.kit.outcome(point, MergeOutcome::Failed.into());
                 return Err(OperatorFault::DuplicateOrder);
             }
         }
         let mut remaining = right.iter().peekable();
-        let mut matches = left.iter().filter_map(move |entry| {
+        let matches = left.iter().filter_map(move |entry| {
             while remaining
                 .next_if(|candidate| {
                     candidate.key < entry.key
@@ -142,17 +95,6 @@ impl<I: Instruments> OrderedMatchKeysServicePort for OrderedMatchKeysService<I> 
                     right: matched.point.row,
                 })
         });
-        // As with the original emitting loop, include the last projection in the span.
-        // A caller that stops early closes the span without claiming a complete merge.
-        let mut active = Some(span);
-        Ok(std::iter::from_fn(move || {
-            let pair = matches.next();
-            if pair.is_none()
-                && let Some(_span) = active.take()
-            {
-                self.kit.outcome(point, outcome_literal(b"Succeeded"));
-            }
-            pair
-        }))
+        Ok(MeasuredMatches::new(&self.kit, point, matches, span))
     }
 }

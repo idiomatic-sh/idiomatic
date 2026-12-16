@@ -7,10 +7,10 @@ use ryo_operators::compare::concepts::{
     glob_pattern::interface::GlobPatternServicePort,
     glob_pattern::types::{GlobText, OwnedGlobText, TextGlobProgram},
 };
+use ryo_operators::scalar_selection;
 use ryo_operators::{
-    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::interface::CompareServicePort, compare::types::Function,
-    compare::types::FunctionItems, compare::types::PredicateOutcome,
+    compare::types::PredicateOutcome, scalar_selection::interface::ScalarSelectionServicePort,
 };
 
 /// Use the suffix implementation when an authored query asks for a prefix.
@@ -28,8 +28,10 @@ impl ScalarSelectionServicePort for Suffix {
 
 #[test]
 fn independent_workers_keep_their_selection_across_failed_binding() {
-    let prefix =
-        ryo_operators::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let prefix = ryo_operators::compare::factory::new(
+        crate::builder::evaluation(scalar_selection::factory::new(Off), &Off),
+        Off,
+    );
     let suffix =
         ryo_operators::compare::factory::new(crate::builder::evaluation(Suffix, &Off), Off);
     check(&prefix, PredicateOutcome::Holds, PredicateOutcome::Fails);
@@ -105,7 +107,10 @@ fn single_and_list_bindings_use_both_selected_glob_services() {
     let aliases = Aliases(glob_matching::factory::new(Off, paths));
     let worker = ryo_operators::compare::factory::new(
         ryo_operators::compare::concepts::evaluation_binding::factory::new(
-            FunctionItems,
+            ryo_operators::compare::concepts::scalar_evaluation::factory::new(
+                Off,
+                scalar_selection::factory::new(Off),
+            ),
             aliases,
             Off,
         ),

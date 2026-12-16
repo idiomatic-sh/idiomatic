@@ -1,4 +1,5 @@
 //! Data contracts for keyed antijoin probe targets and pending nested frames.
+use crate::operands::types::NullKeyPolicy;
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 use crate::operator_catalog::types::{AntijoinArguments, SelectArguments};
 use crate::prepare::types::BoundNode;
@@ -6,9 +7,18 @@ use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
+/// Choose between restricted evaluation and the normal execution path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProbePlan<T> {
+    /// Use these keys or this producer for restricted evaluation.
+    Keyed(T),
+    /// Evaluate normally because keyed restriction cannot be applied.
+    Fallback,
+}
+
 /// A supported way to evaluate a producer for the requested keys.
 #[derive(Clone, Copy)]
-pub(crate) enum Form<'a> {
+pub enum Form<'a> {
     /// Evaluate a mapped projection over one restricted source.
     Select(SelectedKey<'a>),
     /// Restrict corresponding columns of both inputs.
@@ -19,7 +29,7 @@ pub(crate) enum Form<'a> {
 
 /// A key read pushed through the original projection into a single input column.
 #[derive(Clone, Copy)]
-pub(crate) struct SelectedKey<'a> {
+pub struct SelectedKey<'a> {
     /// The primary selection, still responsible for its complete predicate and emitted rows.
     pub arguments: &'a SelectArguments,
     /// Which source supplies the requested result column.
@@ -27,7 +37,7 @@ pub(crate) struct SelectedKey<'a> {
 }
 
 /// Eligible single-consumer right producer for a keyed antijoin probe.
-pub(crate) struct ProbeTarget<'a, S>
+pub struct ProbeTarget<'a, S>
 where
     S: Tables,
 {
@@ -88,18 +98,9 @@ where
     pub keys: S::DistinctKeys,
 }
 
-/// Whether `u64::MAX` (`NULL`) key words are discarded when extracting driving join keys.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NullKeyPolicy {
-    /// Exclude `u64::MAX` (SQL/RyoQL equijoin `Select` semantics where null never equals null).
-    SkipNull,
-    /// Retain `u64::MAX` (`Antijoin` key-equality semantics where null matches null).
-    KeepNull,
-}
-
 /// Oriented equijoin column pair `(kept, partner)` extracted from a two-source `Select`.
-#[derive(Clone, Copy)]
-pub(crate) struct PairEquijoinColumns {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PairEquijoinColumns {
     /// Join key column on the driving (`kept`) input.
     pub kept: ColumnNumber,
     /// Join key column on the partner input.
@@ -108,7 +109,7 @@ pub(crate) struct PairEquijoinColumns {
 
 /// Whether a derived partner node merits keyed restriction pushdown before extracting keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProbeEligibility {
+pub enum ProbeEligibility {
     /// Proceed with keyed restriction pushdown.
     Eligible,
     /// Skip keyed restriction and evaluate normally.
@@ -116,7 +117,7 @@ pub(crate) enum ProbeEligibility {
 }
 
 /// Eligible single-consumer derived node targeted by two-source `Select` keyed pushdown.
-pub(crate) struct PairTarget<'a> {
+pub struct PairTarget<'a> {
     /// Plan node of the eligible derived producer.
     pub id: PlanNodeId,
     /// Bound node of the eligible derived producer.

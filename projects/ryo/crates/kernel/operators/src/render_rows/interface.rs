@@ -5,13 +5,11 @@ use crate::render_rows::types::RenderRequest;
 
 /// Renders syntax with the caller’s per-file resources.
 pub trait RenderRowsServicePort {
-    /// Supply each request’s outcome in the submitted order.
-    ///
-    /// # Errors
-    /// Returns an error if rendering fails or the row consumer rejects a result.
+    /// Yield exactly one outcome or error per request in submission order.
+    /// Render on demand so a rejected row leaves later requests untouched.
+    /// The operator stops at the first error and discards the batch.
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
-        each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault>;
+    ) -> impl Iterator<Item = Result<RenderOutcome, OperatorFault>>;
 }

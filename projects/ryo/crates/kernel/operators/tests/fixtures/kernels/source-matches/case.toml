@@ -16,9 +16,21 @@ roles = ["expected"]
 sha256 = "da4c4e8b907236d32f5bf1d83ba70080d2250e285b46ab9f55aa94cf0b11b2c2"
 
 [components]
+"provider.read-fact" = "src/fact_selection/service.rs"
+"source-matches.occurrences" = "src/operator_catalog/collections/operators/source_matches/item.rs"
+"source-matches.scan" = "src/operator_catalog/concepts/occurrence_sink/service.rs"
+"run.store-recipe" = "src/run/concepts/worker_recipe/service.rs"
 "item.source-matches" = "src/operator_catalog/collections/operators/source_matches/item.rs"
 
+[batch_clocks]
+"source-matches.occurrences" = "ryo_operators::operator_catalog::collections::operators::source_matches::item::occurrences"
+"source-matches.scan" = "ryo_operators::operator_catalog::concepts::occurrence_sink::service::occurrences"
+
 [operations]
+"provider.read-fact" = 1
+"source-matches.occurrences" = 6
+"source-matches.scan" = 6
+"run.store-recipe" = 1
 "item.source-matches" = 1
 
 [[points]]
@@ -27,5 +39,34 @@ point = "ryo_operators::operator_catalog::collections::operators::source_matches
 calls = 1
 counts = {}
 
+[[points]]
+operation = "run.store-recipe"
+point = "ryo_operators::run::concepts::worker_recipe::service::store_recipe"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "source-matches.occurrences"
+point = "ryo_operators::operator_catalog::collections::operators::source_matches::item::occurrences"
+calls = 6
+counts = {}
+outcomes = { Completed = 6 }
+
+[[points]]
+operation = "provider.read-fact"
+point = "operators.fill"
+calls = 1
+counts = { rows_out = 6 }
+
+[[points]]
+operation = "source-matches.scan"
+point = "ryo_operators::operator_catalog::concepts::occurrence_sink::service::occurrences"
+calls = 6
+counts = {}
+
 [expected_outputs]
+"provider.read-fact" = ["ordered-source-words"]
+"source-matches.occurrences" = ["ordered-table-and-dictionary"]
+"source-matches.scan" = ["ordered-table-and-dictionary"]
+"run.store-recipe" = ["ordered-table-and-dictionary"]
 "item.source-matches" = ["ordered-table-and-dictionary"]

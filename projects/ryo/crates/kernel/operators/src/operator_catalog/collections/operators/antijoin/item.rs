@@ -1,18 +1,21 @@
 //! Arguments and execution kernels of the antijoin operator.
 use super::types::{
-    AntijoinContext, AntijoinKey, AntijoinKeys, KeyGroup, KeyHash, KeyMatch, KeyPair, LeftKeyEntry,
-    PairKind, ProbePolicy, RightKeyEntry, ScanDecision, SelectivityRank,
+    AntijoinContext, AntijoinKey, KeyGroup, KeyHash, KeyMatch, KeyPair, LeftKeyEntry, PairKind,
+    ProbePolicy, RightKeyEntry, ScanDecision, SelectivityRank,
 };
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
+use crate::kernels::concepts::composite_probe::interface::CompositeProbeServicePort;
+use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
+use crate::kernels::concepts::composite_probe_binding::interface::CompositeProbeBindingServicePort;
 use crate::operands::types::{FileDomain, StepInputs};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
-use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndices;
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
+use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndices;
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use hashbrown::HashTable;
@@ -21,7 +24,9 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, CellWord, DirectSlice, KeyReach, RowCount, RowNumber};
+use ryo_table::table::types::{
+    CellKind, CellWord, DirectSlice, KeyReach, RowCount, RowHit, RowNumber,
+};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
@@ -51,108 +56,157 @@ const fn pair_selectivity_rank(kind: PairKind, file_domain: FileDomain) -> Selec
     }
 }
 
-/// Index the right-hand composite keys and stream the unmatched left suffix.
-fn unmatched_against_right<L, R>(
-    left: AntijoinKeys<'_, L>,
-    right: AntijoinKeys<'_, R>,
-    start: usize,
-) -> impl Iterator<Item = RowNumber>
-where
-    L: ColumnRead,
-    R: ColumnRead,
-{
-    let mut table: HashTable<RightKeyEntry> = HashTable::with_capacity(right.len());
-    let fields = right.0;
-    for key in right {
-        let hash = KeyHash::from(key);
-        let _entry = table
-            .entry(
-                hash.0,
-                |entry| entry.hash == hash && AntijoinKey(fields, entry.row) == key,
-                |entry| entry.hash.0,
-            )
-            .or_insert(RightKeyEntry { hash, row: key.1 });
-    }
-    left.skip(start).filter_map(move |key| {
-        let hash = KeyHash::from(key);
-        table
-            .find(hash.0, |entry| {
-                entry.hash == hash && key == AntijoinKey(fields, entry.row)
-            })
-            .is_none()
-            .then_some(key.1)
-    })
-}
-
-/// Index distinct keys from the left suffix, and stop scanning as soon as every group matched.
-fn unmatched_left_groups<L, R>(
-    left: AntijoinKeys<'_, L>,
-    right: AntijoinKeys<'_, R>,
-    start_row: RowNumber,
-) -> Result<impl Iterator<Item = RowNumber>, OperatorFault>
-where
-    L: ColumnRead,
-    R: ColumnRead,
-{
-    let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(usize::MAX);
-    let fields = left.0;
-    let suffix = left.skip(start_idx);
-    let remaining_left = suffix.len();
-    let mut table: HashTable<LeftKeyEntry> = HashTable::with_capacity(remaining_left);
-    let mut row_groups: Vec<KeyGroup> = Vec::with_capacity(remaining_left);
-    let mut distinct_count = 0_u32;
-    for key in suffix {
-        let hash = KeyHash::from(key);
-        let entry = table
-            .entry(
-                hash.0,
-                |existing| existing.hash == hash && AntijoinKey(fields, existing.row) == key,
-                |existing| existing.hash.0,
-            )
-            .or_insert_with(|| {
-                let group = KeyGroup(distinct_count);
-                distinct_count = distinct_count.saturating_add(1);
-                LeftKeyEntry {
-                    hash,
-                    row: key.1,
-                    group,
-                }
-            });
-        row_groups.push(entry.get().group);
-    }
-    let group_total =
-        usize::try_from(distinct_count).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
-    let mut matched = vec![KeyMatch::Unmatched; group_total];
-    let mut remaining = group_total;
-    for key in right {
-        let hash = KeyHash::from(key);
-        if let Some(entry) = table.find(hash.0, |existing| {
-            existing.hash == hash && AntijoinKey(fields, existing.row) == key
-        }) && let Some(slot) =
-            matched.get_mut(usize::try_from(entry.group.0).unwrap_or(usize::MAX))
-            && *slot == KeyMatch::Unmatched
-        {
-            *slot = KeyMatch::Matched;
-            remaining = remaining.saturating_sub(1);
-            if remaining == 0 {
-                break;
-            }
+impl CompositeProbeBindingServicePort for CompositeProbeReader<()> {
+    type Reader<'a, L, R>
+        = CompositeProbeReader<(&'a Self, &'a [L], &'a [R])>
+    where
+        L: ColumnRead + 'a,
+        R: ColumnRead + 'a;
+    #[inline]
+    fn word_match(&self, left: CellWord, right: CellWord) -> RowHit {
+        if left == right {
+            RowHit::Hit
+        } else {
+            RowHit::Miss
         }
     }
-    if remaining == 0 {
-        row_groups.clear();
+}
+impl<P: CompositeProbeBindingServicePort, L: ColumnRead, R: ColumnRead> CompositeProbeServicePort
+    for CompositeProbeReader<(&P, &[L], &[R])>
+{
+    #[inline]
+    fn key_match(&self, left_row: RowNumber, right_row: RowNumber) -> RowHit {
+        let Self((policy, left, right)) = *self;
+        let matches =
+            |lhs: CellWord, rhs: CellWord| lhs == rhs && policy.word_match(lhs, rhs) == RowHit::Hit;
+        let equal = match (left, right) {
+            ([l0, l1], [r0, r1]) => {
+                matches(l0.at(left_row), r0.at(right_row))
+                    && matches(l1.at(left_row), r1.at(right_row))
+            }
+            ([l0, l1, l2], [r0, r1, r2]) => {
+                matches(l0.at(left_row), r0.at(right_row))
+                    && matches(l1.at(left_row), r1.at(right_row))
+                    && matches(l2.at(left_row), r2.at(right_row))
+            }
+            _ => {
+                left.len() == right.len()
+                    && left.iter().zip(right).all(|(left_col, right_col)| {
+                        matches(left_col.at(left_row), right_col.at(right_row))
+                    })
+            }
+        };
+        if equal { RowHit::Hit } else { RowHit::Miss }
     }
-    // The groups correspond exactly to the checked suffix and retain all duplicates.
-    Ok((u32::from(start_row)..=u32::MAX)
-        .map(RowNumber::from)
-        .zip(row_groups)
-        .filter_map(move |(number, group)| {
-            usize::try_from(group.0)
-                .is_ok_and(|index| matched.get(index) == Some(&KeyMatch::Unmatched))
-                .then_some(number)
+
+    fn unmatched_against_right(
+        self,
+        left: RowCount,
+        right: RowCount,
+        start_row: RowNumber,
+    ) -> Result<impl Iterator<Item = RowNumber>, OperatorFault> {
+        let Self((policy, lhs, rhs)) = self;
+        let left = RowNumbers::try_from(left)?;
+        let right = RowNumbers::try_from(right)?;
+        let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(left.len());
+        let right_keys = P::Reader::from((policy, rhs, rhs));
+        let mut table: HashTable<RightKeyEntry> = HashTable::with_capacity(right.len());
+        for row in right {
+            let hash = KeyHash::from(AntijoinKey(rhs, row));
+            let _entry = table
+                .entry(
+                    hash.0,
+                    |entry| {
+                        entry.hash == hash && right_keys.key_match(entry.row, row) == RowHit::Hit
+                    },
+                    |entry| entry.hash.0,
+                )
+                .or_insert(RightKeyEntry { hash, row });
+        }
+        Ok(left.skip(start_idx).filter(move |&row| {
+            let hash = KeyHash::from(AntijoinKey(lhs, row));
+            table
+                .find(hash.0, |entry| {
+                    entry.hash == hash && self.key_match(row, entry.row) == RowHit::Hit
+                })
+                .is_none()
         }))
+    }
+
+    fn unmatched_left_groups(
+        self,
+        left: RowCount,
+        right: RowCount,
+        start_row: RowNumber,
+    ) -> Result<impl Iterator<Item = RowNumber>, OperatorFault> {
+        let Self((policy, lhs, rhs)) = self;
+        let left = RowNumbers::try_from(left)?;
+        let right = RowNumbers::try_from(right)?;
+        let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(usize::MAX);
+        let suffix = left.skip(start_idx);
+        let remaining_left = suffix.len();
+        let left_keys = P::Reader::from((policy, lhs, lhs));
+        let mut table: HashTable<LeftKeyEntry> = HashTable::with_capacity(remaining_left);
+        let mut row_groups: Vec<KeyGroup> = Vec::with_capacity(remaining_left);
+        let mut distinct_count = 0_u32;
+        for row in suffix {
+            let hash = KeyHash::from(AntijoinKey(lhs, row));
+            let entry = table
+                .entry(
+                    hash.0,
+                    |existing| {
+                        existing.hash == hash
+                            && left_keys.key_match(existing.row, row) == RowHit::Hit
+                    },
+                    |existing| existing.hash.0,
+                )
+                .or_insert_with(|| {
+                    let group = KeyGroup(distinct_count);
+                    distinct_count = distinct_count.saturating_add(1);
+                    LeftKeyEntry { hash, row, group }
+                });
+            row_groups.push(entry.get().group);
+        }
+        let group_total =
+            usize::try_from(distinct_count).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
+        let mut matched = vec![KeyMatch::Unmatched; group_total];
+        let mut remaining = group_total;
+        for row in right {
+            let hash = KeyHash::from(AntijoinKey(rhs, row));
+            if let Some(entry) = table.find(hash.0, |existing| {
+                existing.hash == hash && self.key_match(existing.row, row) == RowHit::Hit
+            }) && let Some(slot) =
+                matched.get_mut(usize::try_from(entry.group.0).unwrap_or(usize::MAX))
+                && *slot == KeyMatch::Unmatched
+            {
+                *slot = KeyMatch::Matched;
+                remaining = remaining.saturating_sub(1);
+                if remaining == 0 {
+                    break;
+                }
+            }
+        }
+        if remaining == 0 {
+            row_groups.clear();
+        }
+        // The groups correspond exactly to the checked suffix and retain all duplicates.
+        Ok((u32::from(start_row)..=u32::MAX)
+            .map(RowNumber::from)
+            .zip(row_groups)
+            .filter_map(move |(number, group)| {
+                usize::try_from(group.0)
+                    .is_ok_and(|index| matched.get(index) == Some(&KeyMatch::Unmatched))
+                    .then_some(number)
+            }))
+    }
 }
 
+/// Stop evaluating a skewed bucket when enough input remains for a hash scan.
+const BUCKET_SKEW_LIMIT: usize = 64;
+/// A small suffix is cheaper to finish via postings.
+const MIN_REMAINING_FOR_FALLBACK: usize = 16;
+/// Bound excess candidate checks across otherwise moderate buckets.
+const EXTRA_PROBES_LIMIT: usize = 1_024;
 /// Maximum right-side row count scanned linearly before building a postings index via `right.find`.
 const SMALL_SCAN_RIGHT_LIMIT: usize = 4;
 
@@ -235,7 +289,7 @@ item!(AntijoinItem, Antijoin, AntijoinArguments);
 
 impl<'scan, Session> AntijoinKernelServicePort for Session
 where
-    Session: ColumnsServicePort<'scan, 0>,
+    Session: PairedColumnsServicePort<'scan, 0>,
     Session::Right: TableRead,
 {
     type Arguments = AntijoinArguments;
@@ -250,26 +304,30 @@ where
         self.recorder().measure(
             concat!(module_path!(), stringify!(::run_with_context)).into(),
             || {
+                let probes = self.probes();
                 let io = self.active_pair();
                 let left = io.left;
                 let right = io.right;
                 if arguments.left_on.len() != arguments.right_on.len() {
                     return Err(OperatorFault::ShapeMismatch);
                 }
-                let left_ords =
-                    Vec::try_from(DeclaredFieldIndices(shapes.left, &arguments.left_on))?;
-                let right_ords =
-                    Vec::try_from(DeclaredFieldIndices(shapes.right, &arguments.right_on))?;
+                let left_ords = Vec::from(DeclaredFieldIndices::try_from((
+                    shapes.left,
+                    arguments.left_on.as_slice(),
+                ))?);
+                let right_ords = Vec::from(DeclaredFieldIndices::try_from((
+                    shapes.right,
+                    arguments.right_on.as_slice(),
+                ))?);
                 if usize::from(left.rows()) == 0 {
                     return Ok(());
                 }
                 if usize::from(right.rows()) == 0 {
-                    let access = column_access::new(left);
-                    let output_columns = access.all_columns()?;
+                    let output_columns = left.all_columns()?;
                     for number in RowNumbers::try_from(left.rows())? {
                         RowWriteServicePort::project_row(
                             io.writer,
-                            access.selected(&output_columns, number),
+                            ProjectedRow::from((&output_columns, number)),
                         );
                     }
                     return Ok(());
@@ -286,7 +344,22 @@ where
                     };
                     return self.probe_single(*left_ord, *right_ord, policy);
                 }
-                let pairs = order_key_pairs(left_ords, right_ords, shapes.left, shapes.right, ctx);
+                // A clean file has one constant file word on both sides. It is redundant
+                // only if the selected policy permits that word to match itself.
+                let mut ordering = ctx;
+                if ctx.file_domain == FileDomain::SingleFileClean
+                    && left_ords
+                        .iter()
+                        .find(|&&ord| left.kind(ord) == CellKind::File)
+                        .is_some_and(|&file| {
+                            let word = left.column(file).at(0.into());
+                            probes.word_match(word, word) == RowHit::Miss
+                        })
+                {
+                    ordering.file_domain = FileDomain::General;
+                }
+                let pairs =
+                    order_key_pairs(left_ords, right_ords, shapes.left, shapes.right, ordering);
                 let policy = ProbePolicy {
                     kind: pairs.first().map_or(PairKind::Mismatched, |pair| pair.kind),
                     reach: pairs
@@ -300,7 +373,7 @@ where
                     .unzip();
                 match (ordered_left.as_slice(), ordered_right.as_slice()) {
                     // Even when every key was elided the source width must still be addressable.
-                    ([], []) => column_access::new(left).all_columns().map(drop),
+                    ([], []) => left.all_columns().map(drop),
                     ([left_col], [right_col]) => self.probe_single(*left_col, *right_col, policy),
                     _ => self.probe_multiple(&ordered_left, &ordered_right, policy),
                 }
@@ -314,11 +387,11 @@ where
         right_ord: ColumnNumber,
         policy: ProbePolicy,
     ) -> Result<(), OperatorFault> {
+        let probes = self.probes();
         let io = self.active_pair();
         let (left, right, writer) = (io.left, io.right, io.writer);
-        let access = column_access::new(left);
-        let output_columns = access.all_columns()?;
-        let output_columns = output_columns.as_slice();
+
+        let output_columns = left.all_columns()?;
         let left_col = left.column(left_ord);
         let (left_len, right_len) = (usize::from(left.rows()), usize::from(right.rows()));
         if right_len <= SMALL_SCAN_RIGHT_LIMIT
@@ -332,12 +405,13 @@ where
                     if right_len > SMALL_SCAN_RIGHT_LIMIT {
                         for number in RowNumbers::try_from(left.rows())? {
                             let key = left_col.at(number);
-                            if !RowNumbers::try_from(right.rows())?
-                                .any(|row| right_col.at(row) == key)
+                            if probes.word_match(key, key) == RowHit::Miss
+                                || !RowNumbers::try_from(right.rows())?
+                                    .any(|row| right_col.at(row) == key)
                             {
                                 RowWriteServicePort::project_row(
                                     writer,
-                                    access.selected(output_columns, number),
+                                    ProjectedRow::from((&output_columns, number)),
                                 );
                             }
                         }
@@ -352,8 +426,9 @@ where
             };
             if let Some(slice) = contiguous {
                 for number in RowNumbers::try_from(left.rows())? {
-                    if !slice.contains(&left_col.at(number)) {
-                        writer.project_row(access.selected(output_columns, number));
+                    let key = left_col.at(number);
+                    if probes.word_match(key, key) == RowHit::Miss || !slice.contains(&key) {
+                        writer.project_row(ProjectedRow::from((&output_columns, number)));
                     }
                 }
                 return Ok(());
@@ -370,8 +445,10 @@ where
             }
             let mut remaining = keys.len();
             for right_row in RowNumbers::try_from(right.rows())? {
-                if let Some(slot) = keys.get_mut(&right_col.at(right_row))
+                let key = right_col.at(right_row);
+                if let Some(slot) = keys.get_mut(&key)
                     && *slot == KeyMatch::Unmatched
+                    && probes.word_match(key, key) == RowHit::Hit
                 {
                     *slot = KeyMatch::Matched;
                     remaining = remaining.saturating_sub(1);
@@ -385,13 +462,16 @@ where
                 .take(pending)
                 .filter(|&number| keys.get(&left_col.at(number)) == Some(&KeyMatch::Unmatched))
             {
-                writer.project_row(access.selected(output_columns, number));
+                writer.project_row(ProjectedRow::from((&output_columns, number)));
             }
             return Ok(());
         }
         for number in RowNumbers::try_from(left.rows())? {
-            if right.find(right_ord, left_col.at(number)).next().is_none() {
-                writer.project_row(access.selected(output_columns, number));
+            let key = left_col.at(number);
+            if probes.word_match(key, key) == RowHit::Miss
+                || right.find(right_ord, key).next().is_none()
+            {
+                writer.project_row(ProjectedRow::from((&output_columns, number)));
             }
         }
         Ok(())
@@ -403,18 +483,17 @@ where
         ordered_right: &[ColumnNumber],
         policy: ProbePolicy,
     ) -> Result<(), OperatorFault> {
-        const BUCKET_SKEW_LIMIT: usize = 64;
-        const MIN_REMAINING_FOR_FALLBACK: usize = 16;
-        const EXTRA_PROBES_LIMIT: usize = 1_024;
+        let probes = self.probes();
         let io = self.active_pair();
         let (left, right, writer) = (io.left, io.right, io.writer);
-        let access = column_access::new(left);
-        let output_columns = access.all_columns()?;
-        let output_columns = output_columns.as_slice();
-        let lhs = access.cursors(ordered_left);
-        let lhs = lhs.as_slice();
+
+        let output_columns = left.all_columns()?;
+        let lhs = left.cursors(ordered_left);
         let (left_len, right_len) = (usize::from(left.rows()), usize::from(right.rows()));
-        let rhs = column_access::new(right).cursors(ordered_right);
+        let rhs = right.cursors(ordered_right);
+        let (lhs, rhs) = (lhs.as_slice(), rhs.as_slice());
+        let probe =
+            <Session::Probes as CompositeProbeBindingServicePort>::Reader::from((probes, lhs, rhs));
         if (right_len <= SMALL_SCAN_RIGHT_LIMIT
             || left_len.saturating_mul(right_len) <= SMALL_SCAN_PRODUCT_LIMIT)
             && (policy.phase == PairPhase::CrossFile
@@ -424,9 +503,9 @@ where
         {
             for number in RowNumbers::try_from(left.rows())? {
                 let matched = RowNumbers::try_from(right.rows())?
-                    .any(|row| AntijoinKey(lhs, number) == AntijoinKey(&rhs, row));
+                    .any(|row| probe.key_match(number, row) == RowHit::Hit);
                 if !matched {
-                    writer.project_row(access.selected(output_columns, number));
+                    writer.project_row(ProjectedRow::from((&output_columns, number)));
                 }
             }
             return Ok(());
@@ -446,6 +525,10 @@ where
             ) else {
                 return Ok(());
             };
+            let remaining_keys =
+                <Session::Probes as CompositeProbeBindingServicePort>::Reader::from((
+                    probes, rest_left, rest_right,
+                ));
             let mut fallback_start: Option<RowNumber> = None;
             let mut checked = 0_usize;
             let mut extra_probes = 0_usize;
@@ -453,11 +536,13 @@ where
                 let remaining_left = left_len.saturating_sub(idx);
                 let mut bucket_visits = 0_usize;
                 let mut skewed = false;
-                let hit = right
-                    .find(primary_right, primary_left.at(number))
-                    .any(|right_row| {
+                // Postings enforce raw equality on the primary word. Check its eligibility
+                // once per left row before comparing the remaining columns.
+                let primary = primary_left.at(number);
+                let hit = probes.word_match(primary, primary) == RowHit::Hit
+                    && right.find(primary_right, primary).any(|right_row| {
                         bucket_visits += 1;
-                        if AntijoinKey(rest_left, number) == AntijoinKey(rest_right, right_row) {
+                        if remaining_keys.key_match(number, right_row) == RowHit::Hit {
                             true
                         } else if bucket_visits > BUCKET_SKEW_LIMIT
                             && remaining_left > MIN_REMAINING_FOR_FALLBACK
@@ -473,7 +558,7 @@ where
                     break;
                 }
                 if !hit {
-                    writer.project_row(access.selected(output_columns, number));
+                    writer.project_row(ProjectedRow::from((&output_columns, number)));
                 }
                 checked += 1;
                 extra_probes = extra_probes.saturating_add(bucket_visits.saturating_sub(1));
@@ -490,16 +575,14 @@ where
             };
             start
         };
-        let left_keys = AntijoinKeys(lhs, RowNumbers::try_from(left.rows())?);
-        let right_keys = AntijoinKeys(&rhs, RowNumbers::try_from(right.rows())?);
         let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(left_len);
         if right_len <= left_len.saturating_sub(start_idx) {
-            for number in unmatched_against_right(left_keys, right_keys, start_idx) {
-                writer.project_row(access.selected(output_columns, number));
+            for number in probe.unmatched_against_right(left.rows(), right.rows(), start_row)? {
+                writer.project_row(ProjectedRow::from((&output_columns, number)));
             }
         } else {
-            for number in unmatched_left_groups(left_keys, right_keys, start_row)? {
-                writer.project_row(access.selected(output_columns, number));
+            for number in probe.unmatched_left_groups(left.rows(), right.rows(), start_row)? {
+                writer.project_row(ProjectedRow::from((&output_columns, number)));
             }
         }
         Ok(())

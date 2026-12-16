@@ -2,10 +2,10 @@
 use super::super::ordered_match::types::{FileScope, Input, Pairing};
 use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
-use crate::operator_catalog::concepts::columns::schema::SidedOutput;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
+use crate::operator_catalog::concepts::paired_columns::schema::{OutputShape, SidedOutput};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AsOfArguments;
 use instrumentation::Instruments as _;
@@ -19,17 +19,22 @@ fn inputs(arguments: &AsOfArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &AsOfArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Shape::try_from(SidedOutput {
+    OutputShape::try_from(SidedOutput {
         inputs: shapes,
         output: &arguments.output,
     })
+    .map(Shape::from)
 }
 
 item!(AsOfItem, AsOf, AsOfArguments);
 
 impl<'scan, Session> AsOfKernelServicePort for Session
 where
-    Session: ColumnsServicePort<'scan, 0, Right = <Session as ColumnsServicePort<'scan, 0>>::Left>,
+    Session: PairedColumnsServicePort<
+            'scan,
+            0,
+            Right = <Session as PairedColumnsServicePort<'scan, 0>>::Left,
+        >,
     Session::Matcher: OrderedMatchGroupsServicePort,
 {
     type Arguments = AsOfArguments;
@@ -43,7 +48,11 @@ where
     ) -> Result<(), OperatorFault> {
         self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                self.matcher().bind(self).pair_rows(
+                let mut pair = <Session::Matcher as OrderedMatchGroupsServicePort>::Pair::from((
+                    self.matcher().group_policy(),
+                    &mut *self,
+                ));
+                pair.pair_rows(
                     &Input {
                         shape: left_shape,
                         keys: &arguments.left_on,

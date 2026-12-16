@@ -1,13 +1,12 @@
 //! Scan bound linear, indexed, piece-routed and Cartesian candidates.
-use super::interface::CandidateCursorServicePort;
-use super::schema::{BoundScan, MembershipCandidates, Path};
+use super::interface::{CandidateCursorServicePort, CandidateRowsServicePort};
+use super::schema::{BoundScan, CandidateScanPath, CandidateStep, MembershipCandidates};
 use super::types::{JoinCandidates, KeyRows, Partner};
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operator_catalog::concepts::select_execution::schema::{
     PairDirection, ProbeMode, ScanPhase,
 };
-use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::types::{CellWord, Count, DirectSlice, KeyReach, RowHit, RowNumber};
@@ -257,6 +256,8 @@ impl<S: TableRead> JoinCandidates<'_, S> {
 
 /// Per-path positions and source loans. The cursor owns the probe policy and output tuple.
 enum Scan<'a, S: TableRead> {
+    /// The source product contains no tuples.
+    Empty,
     /// One or several equality postings in source order.
     Postings {
         /// Borrowed for one posting list and owned for a merged result.
@@ -277,8 +278,8 @@ enum Scan<'a, S: TableRead> {
     All {
         /// Input readers in source order.
         inputs: &'a [S],
-        /// Iteration order with the probed partner last.
-        order: Vec<Count>,
+        /// Advance the probed partner first without reordering the output tuple.
+        direction: PairDirection,
         /// Current tuple, indexed by source.
         current: Vec<RowNumber>,
         /// Odometer lifecycle.
@@ -286,8 +287,34 @@ enum Scan<'a, S: TableRead> {
     },
 }
 
+/// The selected worker records each open. Only the active cursor holds scan state.
+#[derive(Clone)]
+pub(super) struct CandidateCursorService<State> {
+    /// The worker's instruments before binding, or the validated cursor position during a scan.
+    state: State,
+}
+impl<I: Instruments> CandidateCursorService<I> {
+    /// Retain the recorder without retaining a scan.
+    pub(super) const fn new(kit: I) -> Self {
+        Self { state: kit }
+    }
+}
+impl<I: Instruments> CandidateCursorServicePort for CandidateCursorService<I> {
+    type Kit = I;
+    fn observer(&self) -> &Self::Kit {
+        &self.state
+    }
+    type Scan<'a, 'q, S: TableRead + 'a>
+        = BoundScan<'a, 'q, S>
+    where
+        Self: 'a;
+    type CandidateCursor<'a, S: TableRead + 'a>
+        = CandidateCursorService<CursorPosition<'a, S>>
+    where
+        Self: 'a;
+}
 /// One cursor retains the chosen readers, hit policy and reusable output tuple.
-pub(super) struct CandidateCursorService<'a, S: TableRead> {
+pub(super) struct CursorPosition<'a, S: TableRead> {
     /// Physical access path for these inputs.
     scan: Scan<'a, S>,
     /// Whether the previous hit ends the current driver row.
@@ -296,15 +323,16 @@ pub(super) struct CandidateCursorService<'a, S: TableRead> {
     current: [RowNumber; 2],
 }
 
-impl<'a, S: TableRead> CandidateCursorService<'a, S> {
-    /// Bind all columns and choose the access path before the first row.
-    pub(super) fn new<I>(kit: &I, bound: BoundScan<'a, '_, S>) -> Self
-    where
-        I: Instruments,
-    {
+impl<'a, 'q, W: CandidateCursorServicePort, S: TableRead> From<(&'a W, BoundScan<'a, 'q, S>)>
+    for CandidateCursorService<CursorPosition<'a, S>>
+{
+    /// Bind the selected columns once. The cursor then needs only the input readers.
+    fn from((worker, bound): (&'a W, BoundScan<'a, 'q, S>)) -> Self {
+        let kit = worker.observer();
         let BoundScan { path, mode } = bound;
-        let scan = kit.measure(concat!(module_path!(), "::open").into(), || match path {
-            Path::Literal {
+        let point = concat!(module_path!(), stringify!(::open)).into();
+        let scan = kit.measure(point, || match path {
+            CandidateScanPath::Literal {
                 source,
                 column,
                 key,
@@ -341,11 +369,11 @@ impl<'a, S: TableRead> CandidateCursorService<'a, S> {
                 }
             }
 
-            Path::Membership(member) => Scan::Postings {
+            CandidateScanPath::Membership(member) => Scan::Postings {
                 rows: member.postings(),
                 index: 0_usize.into(),
             },
-            Path::Pair {
+            CandidateScanPath::Pair {
                 source,
                 key,
                 partner,
@@ -359,98 +387,87 @@ impl<'a, S: TableRead> CandidateCursorService<'a, S> {
                 partner,
                 direction: driving,
             }),
-            Path::All(inputs, direction) => {
-                let mut order = (0..inputs.len()).map(Count::from).collect::<Vec<_>>();
-                if direction == PairDirection::Reversed
-                    && let [first, second] = order.as_mut_slice()
-                {
-                    std::mem::swap(first, second);
-                }
-                Scan::All {
-                    inputs,
-                    order,
-                    current: vec![RowNumber::from(0); inputs.len()],
-                    phase: ScanPhase::Initial,
-                }
-            }
+            CandidateScanPath::All(inputs, direction) => Scan::All {
+                inputs,
+                direction,
+                current: vec![RowNumber::from(0); inputs.len()],
+                phase: ScanPhase::Initial,
+            },
+            CandidateScanPath::Empty => Scan::Empty,
         });
         Self {
-            scan,
-            mode,
-            current: [0.into(); 2],
+            state: CursorPosition {
+                scan,
+                mode,
+                current: [0.into(); 2],
+            },
         }
     }
 }
-impl<S: TableRead> CandidateCursorServicePort for CandidateCursorService<'_, S> {
+impl<S: TableRead> CandidateRowsServicePort for CandidateCursorService<CursorPosition<'_, S>> {
     #[inline]
-    fn next_candidate(
-        &mut self,
-        previous_hit: RowHit,
-    ) -> Result<Option<&[RowNumber]>, OperatorFault> {
-        let skip = self.mode == ProbeMode::StopOnFirst && previous_hit == RowHit::Hit;
-        match &mut self.scan {
+    fn next_candidate(&mut self, previous_hit: RowHit) -> CandidateStep<'_> {
+        let cursor = &mut self.state;
+        let skip = cursor.mode == ProbeMode::StopOnFirst && previous_hit == RowHit::Hit;
+        match &mut cursor.scan {
+            Scan::Empty => CandidateStep::Exhausted,
             Scan::Postings { rows, index } => {
                 let Some(&row) = rows.get(usize::from(*index)) else {
-                    return Ok(None);
+                    return CandidateStep::Exhausted;
                 };
                 *index = (usize::from(*index) + 1).into();
-                self.current[0] = row;
-                Ok(Some(&self.current[..1]))
+                cursor.current[0] = row;
+                CandidateStep::Tuple(&cursor.current[..1])
             }
             Scan::Literal { rows, key } => {
                 let Some(row) = rows.next_literal(*key) else {
-                    return Ok(None);
+                    return CandidateStep::Exhausted;
                 };
-                self.current[0] = row;
-                Ok(Some(&self.current[..1]))
+                cursor.current[0] = row;
+                CandidateStep::Tuple(&cursor.current[..1])
             }
             Scan::Pair(join) => {
-                let Some(tuple) = join.next_pair(self.mode, previous_hit) else {
-                    return Ok(None);
+                let Some(tuple) = join.next_pair(cursor.mode, previous_hit) else {
+                    return CandidateStep::Exhausted;
                 };
-                self.current = tuple;
-                Ok(Some(&self.current))
+                cursor.current = tuple;
+                CandidateStep::Tuple(&cursor.current)
             }
             Scan::All {
                 inputs,
-                order,
+                direction,
                 current,
                 phase,
             } => {
                 match *phase {
-                    ScanPhase::Exhausted => return Ok(None),
+                    ScanPhase::Exhausted => return CandidateStep::Exhausted,
                     ScanPhase::Initial => {
                         *phase = ScanPhase::Advancing;
-                        return Ok(Some(current.as_slice()));
+                        return CandidateStep::Tuple(current.as_slice());
                     }
                     ScanPhase::Advancing => {}
                 }
 
-                let mut advanced = false;
-                for (depth, index) in order.iter().enumerate().rev() {
-                    let slot = usize::from(*index);
-                    let Some(position) = current.get_mut(slot) else {
-                        return Err(OperatorFault::MissingInput);
-                    };
-                    let Some(source) = inputs.get(slot) else {
-                        return Err(OperatorFault::MissingInput);
-                    };
-                    if !(skip && depth == 1)
+                let mut columns = current.iter_mut().zip(inputs.iter());
+                // Only a two-source probe can reverse direction or skip its partner.
+                let mut skip_partner = skip;
+                while let Some((position, source)) = match direction {
+                    PairDirection::Forward => columns.next_back(),
+                    PairDirection::Reversed => columns.next(),
+                } {
+                    if !skip_partner
                         && let Some(following) = u32::from(*position).checked_add(1)
                         && usize::try_from(following)
                             .is_ok_and(|offset| offset < usize::from(source.rows()))
                     {
                         *position = following.into();
-                        advanced = true;
-                        break;
+                        return CandidateStep::Tuple(current.as_slice());
                     }
+                    skip_partner = false;
                     *position = 0.into();
                 }
-                if !advanced {
-                    *phase = ScanPhase::Exhausted;
-                    return Ok(None);
-                }
-                Ok(Some(current.as_slice()))
+                *phase = ScanPhase::Exhausted;
+                CandidateStep::Exhausted
             }
         }
     }

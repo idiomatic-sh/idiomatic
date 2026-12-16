@@ -6,7 +6,6 @@ use crate::compare::interface::CompareServicePort as _;
 use crate::compare::service_test::comparators::fixtures::PureComparison;
 use crate::compare::types::Comparator;
 use crate::compare::types::Function;
-use crate::compare::types::FunctionItems;
 use crate::compare::types::PlanConstant;
 use crate::compare::types::PlanExpression;
 use crate::compare::types::PlanNumber;
@@ -42,7 +41,7 @@ pub(super) fn operand(cell: Cell<'_>, worker: &mut Worker<impl InternServicePort
 }
 pub(super) fn verdict(expr: &Scalar, worker: &mut Worker<impl InternServicePort>) -> bool {
     PureComparison(crate::compare::factory::new(
-        crate::builder::evaluation(FunctionItems, &Off),
+        crate::builder::native_evaluation(&Off),
         Off,
     ))
     .selected_pure::<Unread>(expr, &[], &[], worker)
@@ -245,7 +244,7 @@ fn compares_with_the_current_rows_pattern() {
     let rows = [vec![Words(&names), Words(&patterns)]];
     let verdicts = [0_u32, 1].map(|row| {
         PureComparison(crate::compare::factory::new(
-            crate::builder::evaluation(FunctionItems, &Off),
+            crate::builder::native_evaluation(&Off),
             Off,
         ))
         .selected_pure(&dynamic, &rows, &[row.into()], &mut worker)
@@ -262,7 +261,7 @@ fn compares_with_the_current_rows_pattern() {
     let invalid_column = [bracket];
     let refused = matches!(
         PureComparison(crate::compare::factory::new(
-            crate::builder::evaluation(FunctionItems, &Off),
+            crate::builder::native_evaluation(&Off),
             Off
         ))
         .selected_pure(
@@ -301,7 +300,7 @@ fn compares_a_fixed_name_to_the_original_three_rows() {
         (0..3_u32)
             .filter(|row| {
                 PureComparison(crate::compare::factory::new(
-                    crate::builder::evaluation(FunctionItems, &Off),
+                    crate::builder::native_evaluation(&Off),
                     Off,
                 ))
                 .selected_pure(&expr, &rows, &[(*row).into()], &mut worker)
@@ -324,7 +323,7 @@ fn a_number_the_query_wrote_is_that_number() {
     let authored = PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(7.into())));
     let bound = PureBinder::new(
         ryo_symbols::factory::new(Off),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
     )
     .bind_pure(
         &authored,
@@ -335,7 +334,7 @@ fn a_number_the_query_wrote_is_that_number() {
     )
     .expect("literal number binds");
     let value = PureComparison(crate::compare::factory::new(
-        crate::builder::evaluation(FunctionItems, &Off),
+        crate::builder::native_evaluation(&Off),
         Off,
     ))
     .projected_pure::<Unread>(&bound, &[], &[], &mut worker)
@@ -352,8 +351,7 @@ fn a_number_the_query_wrote_is_that_number() {
 #[test]
 fn finite_text_keeps_the_original_cell_domains() {
     let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
-    let compare =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     for (left, right, expected) in [
         (Text("2"), Text("1"), true),
         (Whole(2), Text("1"), false),

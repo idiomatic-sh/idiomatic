@@ -10,15 +10,6 @@ use instrumentation::Instruments;
 use regex::bytes::RegexSet;
 use ryo_symbols::lookup::types::TextBytes;
 
-impl<M: GlobMatchingServicePort> GlobMatchingServicePort for &M {
-    fn compile_globs<'a>(
-        &self,
-        patterns: impl IntoIterator<Item = GlobText<'a>>,
-    ) -> TextGlobProgram {
-        (**self).compile_globs(patterns)
-    }
-}
-
 /// Translate a complete ASCII glob when its semantics can be represented by the set.
 fn translate(pattern: GlobText<'_>) -> Option<GlobRegex> {
     let pattern = pattern.0;

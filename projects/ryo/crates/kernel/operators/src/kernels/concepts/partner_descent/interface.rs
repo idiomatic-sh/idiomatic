@@ -1,8 +1,9 @@
 //! Bind the restricted pair descent and its unwind frames.
-use crate::kernels::concepts::execute::schema::PairProbeState;
+use crate::kernels::concepts::execute::schema::{
+    PairDescent, PairProbeOutcome, PairProbeState, RestrictedSelectFrame,
+};
 use crate::kernels::concepts::keyed::schema::SelectedKey;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
-use crate::kernels::schema::{PairDescent, PairProbeOutcome, RestrictedSelectFrame};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::types::BoundNode;

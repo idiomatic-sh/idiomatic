@@ -1,8 +1,8 @@
 //! Catalog and execution behavior for the ordered-dfs operator.
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::schema::{NamedField, SelectedFields};
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort;
-use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
+use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelSessionServicePort;
+use crate::operator_catalog::concepts::paired_columns::schema::{NamedField, SelectedFields};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use instrumentation::Instruments as _;
@@ -19,7 +19,10 @@ fn shape(arguments: &OrderedDfsArguments, shapes: &[&Shape]) -> Result<Shape, Op
     let [roots, edges] = shapes else {
         return Err(OperatorFault::MissingInput);
     };
-    let mut output = Vec::try_from(SelectedFields(roots, &arguments.keys))?;
+    let mut output = Vec::from(SelectedFields::try_from((
+        *roots,
+        arguments.keys.as_slice(),
+    ))?);
     output.push(<&ShapeColumn>::try_from(NamedField(roots, &arguments.root))?.clone());
     for column in [&arguments.source, &arguments.destination, &arguments.edge] {
         output.push(<&ShapeColumn>::try_from(NamedField(edges, column))?.clone());
@@ -33,7 +36,9 @@ fn shape(arguments: &OrderedDfsArguments, shapes: &[&Shape]) -> Result<Shape, Op
 
 item!(OrderedDfsItem, OrderedDfs, OrderedDfsArguments);
 
-impl<'scan, Kernel: OrderedDfsKernelServicePort<'scan>> OrderedDfsExecutionServicePort for Kernel {
+impl<'scan, Kernel: OrderedDfsKernelSessionServicePort<'scan>> OrderedDfsExecutionServicePort
+    for Kernel
+{
     fn run_ordered_dfs(
         &mut self,
         arguments: &OrderedDfsArguments,

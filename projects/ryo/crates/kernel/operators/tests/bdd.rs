@@ -23,7 +23,6 @@ use ryo_operators::{
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use tables::TestTable;
 #[path = "support/run/builder.rs"]
@@ -273,10 +272,11 @@ fn plan(input: &str) -> String {
 }
 /// Run a real equality filter over the held input or its refusal.
 fn observe(input: &str) -> String {
-    let shape = Shape::from(vec![ShapeColumn {
+    let shape = vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Number,
-    }]);
+    }]
+    .into();
     let column = PlanExpression::Column(ExpressionColumn {
         alias: SourceAlias::Unwritten,
         column: "id".to_owned().into(),

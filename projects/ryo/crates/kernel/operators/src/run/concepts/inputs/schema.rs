@@ -1,13 +1,14 @@
 //! The structure of the domain data and operations on that structure.
 
-use super::types::FactSource;
+use crate::fact_reader::types::FactSource;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{BoundSource, Demand, PreparedOverview, PreparedProgram, Producer};
 use crate::run::types::{
     FrameColoring, FrameSlot, FrameSlotEntry, NodeTable, RunPhase, SlotDirty, TableHandle,
     WorkerStorage,
 };
-use crate::steps::types::{NodeAddress, PlanNodeId};
+use crate::steps::schema::NodeAddress;
+use crate::steps::types::PlanNodeId;
 use instrumentation::CountAmount;
 use rustc_hash::FxHashSet;
 use ryo_table::table::types::RowCount;
@@ -80,7 +81,7 @@ impl<'p, T, P>
         PlanNodeId,
         &WorkerStorage<T, P>,
         &RunPhase<'_>,
-    )> for RelationSource<'p>
+    )> for ProducerLoan<'p>
 {
     fn from(
         (program, id, buffers, phase): (
@@ -124,7 +125,7 @@ impl<'p> From<FactSource<'p>> for &'p Demand {
 /// Input row count after a saturating addition to the measured total.
 pub(crate) struct InputCount(pub(crate) CountAmount);
 /// Whether the current phase can lend an unmaterialized provider table directly.
-pub(crate) enum RelationSource<'a> {
+pub(crate) enum ProducerLoan<'a> {
     /// An unmaterialized relation is available for file-local evaluation.
     Lent(FactSource<'a>),
     /// Evaluate the normal node path instead.

@@ -1,5 +1,4 @@
 //! Retained and borrowed file contents.
-use ryo_symbols::lookup::types::TextBytes;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -28,17 +27,7 @@ use std::sync::Arc;
 /// shared::<ryo_operators::file_resources::types::CapturePath>();
 /// ```
 #[derive(Clone, Debug)]
-pub struct CapturePath(Arc<Path>);
-impl From<Arc<Path>> for CapturePath {
-    fn from(value: Arc<Path>) -> Self {
-        Self(value)
-    }
-}
-impl<'a> From<&'a CapturePath> for TextBytes<'a> {
-    fn from(value: &'a CapturePath) -> Self {
-        value.0.as_os_str().as_encoded_bytes().into()
-    }
-}
+pub struct CapturePath(pub(super) Arc<Path>);
 
 /// The bytes of the open file.
 #[derive(Clone, Copy, Debug)]

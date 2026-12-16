@@ -1,8 +1,13 @@
-//! Direct proof of worker graph reuse on disjoint tables.
+//! Worker graph reuse on disjoint tables.
 use super::schema::{Destinations, Endpoints, GraphScratch};
-use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphPublishServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::SeededWalkServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
-use crate::kernels::concepts::traversal::service as traversal;
+use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
+
+use crate::kernels::concepts::storage::schema::GraphFault;
 use crate::kernels::schema::Destinations as KernelsDestinations;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
@@ -40,8 +45,7 @@ fn repeated_worker_discards_prior_memberships() {
     for (input, expected) in cases {
         let table = TestTable::from_rows(&shape, input);
         let mut writer = TestWriter::new(&shape);
-        table
-            .reader()
+        graph_reads::edges(&graph_reads::worker(), &table.reader())
             .component_edges(
                 Endpoints {
                     start: &start,
@@ -88,9 +92,8 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
         (&end, &start, 5, vec![]),
     ] {
         let _old = PORTS.replace(Some(Vec::new()));
-        let column = reader
+        let column = graph_reads::index(&graph_reads::worker(), &reader, &mut worker)
             .index_graph(
-                &mut worker,
                 Endpoints {
                     start: source,
                     end: destination,
@@ -102,21 +105,20 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
             .unwrap();
         for _ in 0_i32..2_i32 {
             let mut words = Vec::new();
-            traversal::reachable_from(
-                &mut worker,
-                &column,
-                &[CellWord::from(9_u64)],
-                CellWord::from(asked),
-                |w| words.push(u64::from(w)),
-            )
+            graph_reads::walk(&graph_reads::worker(), &mut worker, &column, |w| {
+                words.push(u64::from(w));
+            })
+            .reachable_from(&[CellWord::from(9_u64)], CellWord::from(asked))
             .unwrap();
             assert_eq!(words, expected);
         }
         let wrong_partition_err =
-            traversal::reachable_from(&mut worker, &column, &[], CellWord::from(asked), |_| {
+            graph_reads::walk(&graph_reads::worker(), &mut worker, &column, |_| {
                 panic!("wrong partition produced a row")
             })
+            .reachable_from(&[], CellWord::from(asked))
             .expect_err("wrong partition must fail");
+        assert!(matches!(wrong_partition_err, GraphFault::ShapeMismatch));
         assert!(
             !format!("{wrong_partition_err:?}").is_empty(),
             "partition failure must report a diagnostic"
@@ -150,9 +152,8 @@ fn reindexing_the_same_origin_discards_prior_destination_positions() {
     ] {
         let table = TestTable::from_rows(&shape, &rows);
         let reader = table.reader();
-        let destination = reader
+        let destination = graph_reads::index(&graph_reads::worker(), &reader, &mut worker)
             .index_graph(
-                &mut worker,
                 Endpoints {
                     start: &names[0],
                     end: &names[1],
@@ -164,9 +165,10 @@ fn reindexing_the_same_origin_discards_prior_destination_positions() {
             .unwrap();
         for _ in 0_u8..2 {
             let mut actual = Vec::new();
-            traversal::reachable_from(&mut worker, &destination, &[], 1_u64.into(), |word| {
+            graph_reads::walk(&graph_reads::worker(), &mut worker, &destination, |word| {
                 actual.push(u64::from(word));
             })
+            .reachable_from(&[], 1_u64.into())
             .unwrap();
             assert_eq!(actual, expected);
         }
@@ -222,9 +224,8 @@ fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
     let rows = TestTable::from_rows(&shape, &[&first, &second, &first]);
     let reader = rows.reader();
     let mut scratch = GraphScratch::default();
-    let bound = reader
+    let bound = graph_reads::index(&graph_reads::worker(), &reader, &mut scratch)
         .index_graph(
-            &mut scratch,
             Endpoints {
                 start: &start,
                 end: &end,
@@ -236,13 +237,10 @@ fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
         .unwrap();
     for (key, expected) in [(left, 2_u64), (right, 3_u64)] {
         let mut found = Vec::new();
-        traversal::reachable_from(
-            &mut scratch,
-            &bound,
-            &key.map(Into::into),
-            1.into(),
-            |word| found.push(u64::from(word)),
-        )
+        graph_reads::walk(&graph_reads::worker(), &mut scratch, &bound, |word| {
+            found.push(u64::from(word));
+        })
+        .reachable_from(&key.map(Into::into), 1.into())
         .unwrap();
         assert_eq!(found, [expected]);
     }
@@ -278,10 +276,8 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
 
     let _old = PORTS.replace(Some(Vec::new()));
     let mut writer = TestWriter::new(&output_shape);
-    store
-        .read(&empty)
+    graph_reads::index(&graph_reads::worker(), &store.read(&empty), &mut scratch)
         .index_graph(
-            &mut scratch,
             Endpoints {
                 start: &start,
                 end: &end,
@@ -290,7 +286,10 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
             &shape,
             Destinations::Reachable,
         )
-        .and_then(|columns| writer.write_graph(&mut scratch, &columns, Destinations::Reachable))
+        .and_then(|columns| {
+            graph_reads::publish(&graph_reads::worker(), &mut scratch, &columns, &mut writer)
+                .write_graph(Destinations::Reachable)
+        })
         .expect("empty traverse succeeds");
     let opened_columns = |calls: &[PortCall]| {
         let mut columns = calls
@@ -315,9 +314,8 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
 
     let _prior = PORTS.replace(Some(Vec::new()));
     let reader = store.read(&empty);
-    let bound = reader
+    let bound = graph_reads::index(&graph_reads::worker(), &reader, &mut scratch)
         .index_graph(
-            &mut scratch,
             Endpoints {
                 start: &start,
                 end: &end,
@@ -328,13 +326,10 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
         )
         .expect("empty index succeeds");
     let mut reached = Vec::new();
-    traversal::reachable_from(
-        &mut scratch,
-        &bound,
-        &[1.into(), 1.into()],
-        1.into(),
-        |word| reached.push(u64::from(word)),
-    )
+    graph_reads::walk(&graph_reads::worker(), &mut scratch, &bound, |word| {
+        reached.push(u64::from(word));
+    })
+    .reachable_from(&[1.into(), 1.into()], 1.into())
     .expect("empty lookup succeeds");
     let index_calls = PORTS.take().expect("trace started");
     assert_eq!(reached, Vec::<u64>::new());

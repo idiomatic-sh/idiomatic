@@ -2,37 +2,39 @@
 use super::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use super::interface::KernelsServicePort;
 use super::service::KernelsService;
+use super::types::SelectionPolicies;
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
-use crate::kernels::concepts::select::interface::SelectServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
+
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
-use crate::operator_catalog::collections::operators::interface::{
-    OperatorBindings, OperatorSelection,
-};
-use crate::operator_catalog::types::OperatorCall;
+use crate::kernels::concepts::selection_access::interface::SelectionAccessServicePort;
+use crate::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
+use crate::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
+use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
 use instrumentation::Instruments;
 
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Select the worker's catalog, scalar implementation, dictionary and projection policies.
-pub fn new<S, C, I, Binder, Select, Uniqueness, Ops, Fns, Catalog, Policies>(
+pub fn new<S, C, I, Binder, Select, Uniqueness, Ops, Fns, Catalog, Policies, Planner>(
     catalog: &Catalog,
     compare: C,
     binder: Binder,
     instruments: I,
-    select: Select,
+    select: SelectionPolicies<Planner, Select>,
     uniqueness: Uniqueness,
     policies: Policies,
 ) -> impl KernelsServicePort<S, Selection = Fns>
-+ use<S, C, I, Binder, Select, Uniqueness, Ops, Fns, Catalog, Policies>
++ use<S, C, I, Binder, Select, Uniqueness, Ops, Fns, Catalog, Policies, Planner>
 where
     S: WorkerTablesServicePort,
     Policies: ExecutionPoliciesServicePort,
-    Catalog: OperatorSelection<Items = Ops>,
-    Select: SelectServicePort,
+    Catalog: OperatorSelectionServicePort<Items = Ops>,
+    Planner: SelectExecutionServicePort,
+    Select: SelectionAccessServicePort,
     Uniqueness: SelectUniquenessServicePort,
     C: CompareServicePort
         + EvaluationBindingServicePort
@@ -42,7 +44,7 @@ where
         + ScalarBindingsServicePort<Selection = Fns>,
     I: Instruments,
     Binder: BindingServicePort,
-    Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
+    Ops: OperatorBindingsServicePort + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 {
     KernelsService::new(

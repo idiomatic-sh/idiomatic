@@ -6,7 +6,7 @@ use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{
@@ -245,7 +245,7 @@ fn pair_unique_output_key(
 }
 
 /// Report whether input `input_ord` of `node` produces distinct rows (no duplicate tuples).
-pub(super) fn source_is_distinct(
+fn source_is_distinct(
     program: &PreparedProgram,
     node: &BoundNode,
     input_ord: SourceOrdinal,
@@ -333,7 +333,7 @@ fn keeps_all_columns(
 }
 
 /// Report whether a two-source projection preserves row uniqueness through a 1-to-at-most-1 equijoin.
-pub(super) fn preserves_pair_unique_key(
+fn preserves_pair_unique_key(
     program: &PreparedProgram,
     node_id: PlanNodeId,
     condition: &Scalar,

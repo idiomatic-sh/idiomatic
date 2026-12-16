@@ -10,6 +10,7 @@ use crate::compare::types::PlanExpression;
 use crate::compare::types::RowComparison;
 use crate::compare::types::SourceAlias;
 use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::operands::types::CountMark;
 use crate::operands::types::ProbeMark;
 use crate::operands::types::RowCondition;
@@ -25,8 +26,7 @@ use crate::run::interface::RunServicePort;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::TextCarriage;
-use crate::stops::concepts::decision::factory as decision;
-use crate::stops::interface::StopDecisionServicePort as _;
+use crate::stop_file::interface::StopFileServicePort as _;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -358,13 +358,17 @@ fn kind_name_checks_observe_only_supported_native_columns() {
         let mut work = prepared(compared(field, test, "word"), &["id"]);
         file(&mut work, &["", "file", "other"], &[2]);
         recognized.push(matches!(
-            decision::new(
+            crate::file_loans::stop_file(
                 &crate::stops::factory::new(
-                    crate::builder::evaluation(crate::compare::types::FunctionItems, &Off),
+                    crate::stops::concepts::decision::factory::new(
+                        crate::builder::native_evaluation(&Off),
+                        crate::stops::concepts::sets::factory::new(Off),
+                        Off
+                    ),
                     crate::builder::prefix(Off, &work.input.tree),
-                    Off
+                    &Off
                 ),
-                work.worker.frame_mut(),
+                work.worker.frame_owner().lend(),
                 &work.input,
                 &mut work.context
             )

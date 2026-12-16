@@ -1,7 +1,9 @@
 //! Schema and execution point for the catalog worklist operator.
-use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
+use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelSessionServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::schema::{NamedField, SelectedFields, StepShape};
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    NamedField, SelectedFields, StepShape,
+};
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::WorklistArguments;
@@ -29,7 +31,10 @@ fn shape(arguments: &WorklistArguments, shapes: &[&Shape]) -> Result<Shape, Oper
     if arguments.root_keys.len() != arguments.edge_keys.len() {
         return Err(OperatorFault::ShapeMismatch);
     }
-    let mut output = Vec::try_from(SelectedFields(source, &arguments.root_keys))?;
+    let mut output = Vec::from(SelectedFields::try_from((
+        source,
+        arguments.root_keys.as_slice(),
+    ))?);
     for (key, other) in output.iter().zip(&arguments.edge_keys) {
         if key.kind != <&ShapeColumn>::try_from(NamedField(edges, other))?.kind {
             return Err(OperatorFault::ShapeMismatch);
@@ -81,7 +86,9 @@ fn shape(arguments: &WorklistArguments, shapes: &[&Shape]) -> Result<Shape, Oper
 
 item!(WorklistItem, Worklist, WorklistArguments);
 
-impl<'scan, Kernel: WorklistKernelServicePort<'scan>> WorklistExecutionServicePort for Kernel {
+impl<'scan, Kernel: WorklistKernelSessionServicePort<'scan>> WorklistExecutionServicePort
+    for Kernel
+{
     fn run_worklist(
         &mut self,
         arguments: &WorklistArguments,
