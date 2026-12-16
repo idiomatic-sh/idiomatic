@@ -35,22 +35,36 @@ use ryo_table::table::types::CellKind;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
-use crate::compare::types::FunctionItems;
+use crate::compare::types::{FunctionItems, Scalar};
+use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
+use crate::kernels::concepts::partition_binding::schema::SlotAvailability;
+use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort as _;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use crate::operator_catalog::concepts::columns::service_test::ScanRecorder;
 use crate::operator_catalog::types::OperatorName;
+use crate::prepare::types::{Producer, StepScope};
+use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
+use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
+use crate::run::concepts::inputs::interface::InputsServicePort;
+use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
 use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writers::interface::WritersServicePort;
+use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
+use crate::run::types::{FileBuffers, Publication, TableHandle};
+use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::{builder, test_operations};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellWord, RowCount};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 mod pairs;
 
 #[derive(Clone)]
@@ -662,29 +676,128 @@ fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
         inner.partner_ordinal(&ProbeMark::Unmarked),
         SourceOrdinal::from(1)
     );
-    let scans = builder::execution(Off, ryo_symbols::factory::new(Off));
+    let evaluation = Recorder::default();
+    let inputs = Recorder::default();
+    let scanning = Recorder::default();
+    let native = Arc::new(AtomicUsize::default());
+    let outputs = Arc::new(AtomicUsize::default());
+    let scans = builder::execution(
+        ScanRecorder {
+            scope: "scanning",
+            events: scanning.clone(),
+        },
+        ryo_symbols::factory::new(Off),
+    );
     check(&super::factory::new(
         Off,
-        crate::run::concepts::evaluate::factory::new(Off),
+        crate::run::concepts::evaluate::factory::new(evaluation.clone()),
         crate::run::concepts::inputs::factory::new(
-            Off,
+            inputs.clone(),
             crate::run::concepts::native_tables::factory::new(Off),
         ),
-        crate::run::concepts::native_keyed::factory::new(
-            Off,
-            crate::run::concepts::native_tables::factory::new(Off),
-        ),
+        EmptyNative(Arc::clone(&native), Off),
         LeftDefault {
             inner,
             calls: Arc::clone(&calls),
         },
         scans.scans().clone(),
-        crate::run::concepts::writers::factory::new(Off),
+        CountingOutputs {
+            inner: crate::run::concepts::writers::factory::new(Off),
+            calls: Arc::clone(&outputs),
+        },
     ));
     assert_eq!(calls.load(Ordering::Relaxed), 3);
+    assert_eq!(native.load(Ordering::Relaxed), 1);
+    assert_eq!(outputs.load(Ordering::Relaxed), 1);
+    let id = thread::current().id();
+    assert_eq!(
+        evaluation.snapshot().unwrap().threads[&id].points["ryo_operators::run::service::install"]
+            .calls,
+        1
+    );
+    let reading = inputs.snapshot().unwrap();
+    let point = &reading.threads[&id].points["ryo_operators::run::concepts::inputs::service::resolve_input"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.outcomes["Succeeded"], 1);
+    assert_eq!(point.outcomes["Failed"], 1);
+    let probes = scanning.snapshot().unwrap();
+    let slots = &probes.threads[&id].points["ryo_operators::kernels::concepts::partition_binding::service::slots"];
+    assert_eq!(slots.calls, 2);
 }
 
-fn check(service: &impl ExecutionPoliciesServicePort) {
+fn availability<B>(binding: &B, buffers: &FileBuffers<Store>, node: PlanNodeId) -> SlotAvailability
+where
+    B: PartitionBindingServicePort,
+{
+    B::Probe::from((binding, buffers)).slots(&[node])
+}
+
+fn check<S>(service: &S)
+where
+    S: ExecutionPoliciesServicePort,
+{
+    let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
+    work.plan.0.nodes.last_mut().unwrap().producers[0] = Producer::Supplied(0.into());
+    let (driver, buffers) = work.worker.split_frame();
+    let mut run = Evaluation {
+        driver,
+        program: &work.plan,
+        node: work.node,
+        buffers,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &[const { OnceCell::new() }; 2],
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let slot = OnceCell::new();
+    assert!(matches!(
+        <S::Resolver as InputsServicePort>::Reader::from((service.resolver(), &mut run))
+            .resolve_input(work.node, 1.into(), &slot),
+        Err(OperatorFault::MissingInput)
+    ));
+    assert!(matches!(
+        <S::Resolver as InputsServicePort>::Reader::from((service.resolver(), &mut run))
+            .resolve_input(work.node, 0.into(), &slot),
+        Ok(ResolvedInput::Ready(_))
+    ));
+    assert_eq!(u64::from(run.rows_in), 2);
+    let condition = Scalar::Value(CellKind::Flag, 1_u64.into());
+    assert!(matches!(
+        <S::Native as NativeKeyedServicePort>::Probe::from((service.native(), &mut run))
+            .select_bucket(0.into(), BoundCondition(&condition), &OnceCell::new()),
+        Ok(BucketedScan::Empty)
+    ));
+
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let mut writer = <S::Writers as WritersServicePort>::Writer::from((
+        service.writers(),
+        &mut run.buffers.store,
+        &shape,
+        2.into(),
+    ));
+    writer.row(&[13.into(), 17.into()]);
+    writer.row(&[23.into(), 29.into()]);
+    let table = writer.finish_lazy_table(Ok(())).unwrap();
+    assert_eq!(table.rows_as_words(), [[13, 17], [23, 29]]);
+    let publication = Publication(NodeTable::Materialized(TableHandle::Owned(table)));
+    assert_eq!(
+        availability(service.scans().partitions(), run.buffers, work.node),
+        SlotAvailability::Vacant
+    );
+    service
+        .evaluator()
+        .install(run.buffers, work.node, publication, StepScope::PerFile);
+    assert_eq!(
+        availability(service.scans().partitions(), run.buffers, work.node),
+        SlotAvailability::Occupied
+    );
+    let NodeTable::Materialized(result) = work.worker.table(work.node) else {
+        panic!("expected the installed rows")
+    };
+    assert_eq!(result.rows_as_words(), [[13, 17], [23, 29]]);
     assert_eq!(
         service
             .order()
