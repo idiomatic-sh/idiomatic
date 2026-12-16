@@ -2066,9 +2066,9 @@ let session-bound-slots = select b.path as path,b.port as worker,b.member as mem
 let session-declared-tuples = select p.impl as owner,e.id as id from from-payloads as p join edges as e on p.id=e.parent where e.kind="tuple-type";
 let session-blocks = select s.impl as impl,e.id as list from session-for as s join edges as e on s.impl=e.parent where e.kind="assoc-item-list";
 let session-block-methods = select s.impl as impl,m.id as id from session-blocks as s join methods as m on s.list=m.owner;
-let session-froms = select b.impl as impl,b.id as id from session-block-methods as b join "function" as f on b.id=f.id where f.name="from";
-let session-incomplete = axis(from=session-froms,relation="syntax-child",direction=descendant,domain=incomplete-markers);
-let session-complete = antijoin(left=session-froms,right=session-incomplete,left-on=["id"],right-on=["id"]);
+let session-from-methods = select b.impl as impl,b.id as id from session-block-methods as b join "function" as f on b.id=f.id where f.name="from";
+let session-incomplete = axis(from=session-from-methods,relation="syntax-child",direction=descendant,domain=incomplete-markers);
+let session-complete = antijoin(left=session-from-methods,right=session-incomplete,left-on=["id"],right-on=["id"]);
 let session-enabled = antijoin(left=session-complete,right=guarded,left-on=["id"],right-on=["id"]);
 let session-parameter-lists = select s.id as owner,e.id as id from session-enabled as s join edges as e on s.id=e.parent where e.kind="param-list";
 let session-inputs = select s.owner as owner,e.id as id from session-parameter-lists as s join edges as e on s.id=e.parent where e.kind="param";
