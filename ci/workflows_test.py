@@ -19,11 +19,14 @@ from ci.changes.use_case import DECIDED, ROOT_ONLY, SHARED
 from ci.changes.use_case import Plan as ChangesPlan
 from ci.changes.use_case import Request as ChangesRequest
 from ci.groups import composition as groups_composition
+from ci.groups.use_case import RELEASE_ROWS
 from ci.tag.use_case import PRODUCTS
 
 ROOT = Path(__file__).resolve().parents[1]
 DIRECTORY = ROOT / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
+
+RELEASE_CHECK = 'asymptote check --format github --root "$ROOT" --groups "$GROUP" ${TOOL:+--tool "$TOOL"}'
 
 # The one command a job's checks are, with optional format, root, groups, and --diff <rev>.
 CHECK = re.compile(
@@ -143,7 +146,7 @@ def problems(workflow: dict) -> list[str]:
         elif positions:
             for pos in positions:
                 run = re.sub(r"\$\{\{.*?\}\}", "value", job["steps"][pos]["run"].strip())
-                if not CHECK.fullmatch(run):
+                if run != RELEASE_CHECK and not CHECK.fullmatch(run):
                     found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>] [--diff <rev>]`")
             following = enumerate(job["steps"][positions[-1] + 1 :], start=positions[-1] + 1)
             seeding = set(seeds(job))
@@ -576,9 +579,16 @@ def test_release_yml_uses_hexagonal_dispatch_and_publish_with_zero_bash_loops() 
 def test_a_hand_release_asks_each_product_only_the_groups_it_declares() -> None:
     workflow = yaml.safe_load(read(DIRECTORY / "release.yml"))
     assert workflow["jobs"]["check"]["strategy"]["matrix"]["include"] == HAND_ROWS
-    assert [step["run"] for step in workflow["jobs"]["check"]["steps"] if "asymptote check" in step.get("run", "")] == [
-        "asymptote check --format github --root ${{ matrix.root || format('projects/{0}', inputs.product) }} --groups ${{ matrix.group }}"
-    ]
+    assert workflow["jobs"]["check"]["defaults"]["run"]["shell"] == "bash"
+    steps = workflow["jobs"]["check"]["steps"]
+    assert [step for step in steps if "asymptote check" in step.get("run", "")] == [{
+        "run": RELEASE_CHECK,
+        "env": {
+            "ROOT": "${{ matrix.root || format('projects/{0}', inputs.product) }}",
+            "GROUP": "${{ matrix.group }}",
+            "TOOL": "${{ matrix.tool }}",
+        },
+    }]
     assert [step["run"] for step in workflow["jobs"]["groups"]["steps"] if "run" in step] == [
         "uv run ci/groups/command.py --product ${{ inputs.product }} --rows"
     ]
@@ -590,6 +600,45 @@ def test_a_hand_release_asks_each_product_only_the_groups_it_declares() -> None:
                 assert row["group"] in declared, (product, row)
             if row["group"] == "api":
                 assert built.manifest.has_api_package(product), (product, row)
+
+
+def test_release_test_jobs_partition_the_local_group_once_per_platform() -> None:
+    built = groups_composition.build()
+    for product in PRODUCTS:
+        tools = tomllib.loads(read(ROOT / "projects" / product / "asymptote.toml"))["tools"]
+        expected = [tool["id"] for tool in tools if "release-tests" in tool["groups"]]
+        assert {"smoke", "test-default"} <= set(expected)
+        rows = built.rows(product)
+        runners = {row["runner"] for row in RELEASE_ROWS if row["group"] == "check"}
+        assert {"ubuntu-26.04", "ubuntu-26.04-arm", "macos-26", "windows-2025"} <= runners
+        assert {row["runner"] for row in rows if row["group"] == "release-tests"} == runners
+        for runner in runners:
+            selected = [row for row in rows if row["runner"] == runner and row["group"] == "release-tests"]
+            assert [row["tool"] for row in selected] == expected
+        assert all("tool" not in row for row in rows if row["group"] != "release-tests")
+
+
+def test_release_checks_restore_the_main_and_nightly_rust_cache_without_tag_uploads() -> None:
+    def cache(name: str, job: str) -> dict:
+        steps = yaml.safe_load(read(DIRECTORY / name))["jobs"][job]["steps"]
+        return next(step["with"] for step in steps if step.get("uses", "").startswith("Swatinem/rust-cache@"))
+
+    release = cache("release.yml", "check")
+    main = cache("check.yml", "check-linux")
+    nightly = cache("nightly.yml", "check")
+    assert release["save-if"] is False
+    assert release["shared-key"] == main["shared-key"].replace("matrix.product", "inputs.product")
+    assert nightly["shared-key"] == main["shared-key"].replace(
+        "matrix.product", "contains(format(',{0},', matrix.group), ',release-tests,') && matrix.product || format('nightly-{0}', matrix.label)"
+    )
+    def tool_cache(name: str, action: str) -> dict:
+        steps = yaml.safe_load(read(DIRECTORY / name))["jobs"]["check"]["steps"]
+        return next(step["with"] for step in steps if step.get("uses", "").startswith(action))
+
+    assert tool_cache("release.yml", "actions/cache/restore@") == tool_cache("nightly.yml", "actions/cache@")
+    for settings in (main, nightly, release):
+        assert settings["add-job-id-key"] is False
+        assert settings["workspaces"].endswith(" -> ../../target")
 
 
 def test_the_release_builds_every_target_in_one_matrix_whose_rows_run_the_same_steps() -> None:

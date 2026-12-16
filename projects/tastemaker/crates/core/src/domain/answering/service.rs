@@ -4,21 +4,21 @@
 
 use std::collections::BTreeMap;
 
-use super::constants::{DOC, RAISED, SPAN, TESTS, TEXT};
+use super::constants::{DOC, EMPTY_INSTRUCTION, RAISED, SPAN, TESTS, TEXT};
 use super::types::{Heading, Owned};
 use tastemaker_values::domain::applications::constants::{PATH_SEPARATOR, SPAN_SEPARATOR};
 use tastemaker_values::domain::applications::types::{
     AnswerCell, Answered, CellText, CellValue, FoundAt, Judged, LintAnswer, LintUnknown, Plan,
     Purpose, Rendering, SpannedFinding,
 };
-use tastemaker_values::domain::comments::service::comment;
-use tastemaker_values::domain::comments::types::{ByteSpan, Comment, CommentText, Documentation};
+use tastemaker_values::domain::comments::service::{comment, deletion};
+use tastemaker_values::domain::comments::types::{ByteSpan, CommentText, Documentation};
 use tastemaker_values::domain::contracts::constants::RENDERED;
 use tastemaker_values::domain::contracts::types::{
     ColumnText, DataRow, RowKey, RowNode, RowPlace, Syntax, SyntaxKind, WrittenValue,
 };
 use tastemaker_values::domain::entries::types::ConditionName;
-use tastemaker_values::domain::findings::constants::UNKNOWN;
+use tastemaker_values::domain::findings::constants::{DELETE, TASTEMAKER, UNKNOWN};
 use tastemaker_values::domain::findings::service::{check_id, error, finding, render, said};
 use tastemaker_values::domain::findings::types::{
     Finding, MessageText, Place, Placeholder, PlaceholderValue, RuleId,
@@ -196,11 +196,7 @@ pub fn judge(plan: &Plan, answers: Vec<LintAnswer>, unknowns: Vec<LintUnknown>) 
                     place,
                 );
             }
-            Some(Purpose::Comments) => {
-                if let Some(read) = comment_row(&found) {
-                    judged.comments.entry(found.path).or_default().push(read);
-                }
-            }
+            Some(Purpose::Comments) => comment_row(&mut judged, found),
             // A condition's answers are judged by the count query, never here.
             Some(Purpose::Condition { .. }) | None => {}
         }
@@ -225,17 +221,33 @@ pub fn judge(plan: &Plan, answers: Vec<LintAnswer>, unknowns: Vec<LintUnknown>) 
 }
 
 /// The comment a row of the built-in comments rule answers: its span, whether it is documentation, and its text.
-fn comment_row(found: &LintAnswer) -> Option<Comment> {
-    let documentation = if owned(found, Heading(DOC)).0.as_ref() == RAISED {
+fn comment_row(judged: &mut Judged, found: LintAnswer) {
+    let Some(span) = spanned(&found, Heading(SPAN)) else {
+        return;
+    };
+    let documentation = if owned(&found, Heading(DOC)).0.as_ref() == RAISED {
         Documentation::Documents
     } else {
         Documentation::Plain
     };
-    Some(comment(
-        spanned(found, Heading(SPAN))?,
-        documentation,
-        CommentText(&owned(found, Heading(TEXT)).0),
-    ))
+    let text = owned(&found, Heading(TEXT));
+    let body = CommentText(&text.0);
+    if let Some(CommentText(instruction)) = deletion(body) {
+        let message = if instruction.is_empty() {
+            EMPTY_INSTRUCTION.to_owned()
+        } else {
+            format!("Complete this scaffold instruction and remove the comment: {instruction}")
+        };
+        judged.spans.push(SpannedFinding {
+            finding: error(check_id(TASTEMAKER, DELETE), found.path.clone(), message),
+            span,
+        });
+    }
+    judged
+        .comments
+        .entry(found.path)
+        .or_default()
+        .push(comment(span, documentation, body));
 }
 
 /// A rule's `#unknown`: what it could not decide.

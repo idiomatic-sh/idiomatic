@@ -22,6 +22,8 @@ pub const QUERY: &str = "query";
 pub const TASTEMAKER: &str = "tastemaker";
 /// The check every in-source ignore answers to: `tastemaker#ignore`.
 pub const IGNORE: &str = "ignore";
+/// An instruction from scaffolding still present in a checked file.
+pub const DELETE: &str = "delete";
 /// The check a definition's format answers to, a key Tastemaker folds or a variable problem: `tastemaker#format`.
 pub const FORMAT: &str = "format";
 

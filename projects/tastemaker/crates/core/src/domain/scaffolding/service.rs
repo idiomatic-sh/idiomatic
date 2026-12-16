@@ -26,8 +26,8 @@ use tastemaker_values::domain::definitions::types::{
 };
 use tastemaker_values::domain::entries::service::{interpolate, minimum};
 use tastemaker_values::domain::entries::types::{
-    Amount, Composition, Count, ParamDeclarations, ParamSource, ParamValue, ParamValues, Setting,
-    SpecEntry, TemplateEntry, Value,
+    Amount, Bound, Composition, Count, ParamDeclarations, ParamSource, ParamValue, ParamValues,
+    Setting, SpecEntry, TemplateEntry, Value,
 };
 use tastemaker_values::domain::paths::service::{containment, join, name};
 use tastemaker_values::domain::paths::types::{Containment, PathText, RepoPath};
@@ -273,8 +273,46 @@ pub fn optionality(count: &Count) -> Optionality {
     }
 }
 
-/// Whether `template` says what a first writing of its file starts it with: its content reads the scaffold flag. An optional
-/// file is written only when it does.
+/// An explicit name for an optional file or directory. Naming a parent directory does not select every optional file inside it.
+/// Directory names and inherited parameters alone never select an optional child.
+#[must_use]
+pub fn selected_capture(
+    pattern: &PathPattern,
+    count: &Count,
+    selected: &Captures,
+) -> Option<CaptureName> {
+    match count {
+        Count::Range {
+            min: Amount(0),
+            max,
+        } if *max != Bound::AtMost(Amount(0)) => {
+            let leaf = pattern.0.rsplit('/').next()?;
+            braced(Template(leaf)).find(|name| selected.0.contains_key(name))
+        }
+        Count::Range { .. } | Count::Exactly(_) | Count::When { .. } => None,
+    }
+}
+
+/// Names consumed by an ancestor or rebound by a child no longer select descendants.
+/// Other explicit names can still request a deeper part of the same scaffold.
+#[must_use]
+pub fn remaining_selections(
+    selected: &Captures,
+    pattern: &PathPattern,
+    named: &Captures,
+    literals: &Captures,
+) -> Captures {
+    let mut remaining = selected.clone();
+    for name in braced(Template(&pattern.0)) {
+        drop(remaining.0.remove(&name));
+    }
+    remaining
+        .0
+        .retain(|name, _| !named.0.contains_key(name) && !literals.0.contains_key(name));
+    remaining
+}
+
+/// Whether the template asks for an initial file even without an explicit selection.
 #[must_use]
 pub fn first_writing(template: Option<&TemplateFile>) -> FirstWriting {
     if template.is_some_and(|template| content(template).0.contains(SCAFFOLD)) {

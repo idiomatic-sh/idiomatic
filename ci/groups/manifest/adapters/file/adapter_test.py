@@ -20,7 +20,11 @@ def test_the_groups_are_the_ones_the_product_s_tools_declare(tmp_path) -> None:
         '[[tools]]\nid = "taplo"\ngroups = ["lint"]\n\n'
         '[[tools]]\nid = "heap"\ngroups = ["memory"]\n'
     )
-    assert FileManifest(tmp_path).groups("ryo") == frozenset({"lint", "pr", "memory"})
+    product = FileManifest(tmp_path)
+    assert product.groups("ryo") == frozenset({"lint", "pr", "memory"})
+    assert product.tools("ryo", "lint") == ("fmt", "taplo")
+    assert product.tools("ryo", "pr") == ("fmt",)
+    assert product.tools("ryo", "missing") == ()
 
 
 def test_a_product_without_the_manifest_has_none(tmp_path) -> None:

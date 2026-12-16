@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use super::errors::ScaffoldError;
 use super::fixtures::{
-    CYCLING_TEMPLATE, GENERATED_TEMPLATE, HEX_PACKAGE, HEX_WORKSPACE, LANGUAGE_PACKAGE,
-    LANGUAGE_WORKSPACE, NAMED_SPEC, NAMED_TEMPLATE, NAMED_WORKSPACE, UNBOUND_WORKSPACE,
-    UNREADABLE_WORKSPACE, UNRENDERABLE_TEMPLATE,
+    COMPETING_SPEC, CYCLING_TEMPLATE, GENERATED_TEMPLATE, HEX_PACKAGE, HEX_WORKSPACE,
+    INACTIVE_SPEC, LANGUAGE_PACKAGE, LANGUAGE_WORKSPACE, NAMED_SPEC, NAMED_TEMPLATE,
+    NAMED_WORKSPACE, NESTED_SPEC, REPEATED_SPEC, UNBOUND_WORKSPACE, UNREADABLE_WORKSPACE,
+    UNRENDERABLE_TEMPLATE,
 };
 use super::interface::ScaffoldUseCase as _;
 use super::types::ScaffoldRequest;
@@ -34,6 +35,84 @@ type Value = String;
 type Failure = ScaffoldError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("two_active_templates_refuse_the_entire_write_even_with_equal_output"),
+        word: Word::Refuses,
+        input: || ("competing", "write"),
+        expect: Expect::Refusal(competing_templates),
+    },
+    Case {
+        name: CaseName("dry_run_rejects_the_same_two_active_owners"),
+        word: Word::Refuses,
+        input: || ("competing", "dry"),
+        expect: Expect::Refusal(competing_templates),
+    },
+    Case {
+        name: CaseName("an_inactive_owner_does_not_discard_an_active_draft"),
+        word: Word::Succeeds,
+        input: || ("competing", "inactive"),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("empty_outer_rendering_leaves_the_child_as_the_only_writer"),
+        word: Word::Succeeds,
+        input: || ("competing", "empty-first"),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("empty_child_rendering_leaves_the_parent_as_the_only_writer"),
+        word: Word::Succeeds,
+        input: || ("competing", "empty-last"),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("overlapping_selectors_reach_the_same_draft_only_once"),
+        word: Word::Succeeds,
+        input: || ("competing", "overlap"),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("multiple_candidates_keep_an_authored_file_once"),
+        word: Word::Succeeds,
+        input: || ("competing", "authored"),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("a_conditional_writer_is_checked_when_its_branch_is_active"),
+        word: Word::Refuses,
+        input: || ("competing", "active"),
+        expect: Expect::Refusal(competing_templates),
+    },
+    Case {
+        name: CaseName("a_conflict_triggered_by_the_prospective_file_names_both_owners"),
+        word: Word::Refuses,
+        input: || ("competing", "cycle"),
+        expect: Expect::Refusal(competing_templates),
+    },
+    Case {
+        name: CaseName("different_outputs_from_two_bindings_of_one_template_conflict"),
+        word: Word::Refuses,
+        input: || ("competing", "bindings"),
+        expect: Expect::Refusal(repeated_template),
+    },
+    Case {
+        name: CaseName("dry_run_also_rejects_distinct_bindings_with_different_outputs"),
+        word: Word::Refuses,
+        input: || ("competing", "bindings-dry"),
+        expect: Expect::Refusal(repeated_template),
+    },
+    Case {
+        name: CaseName("a_capture_not_read_by_the_repeated_template_is_immaterial"),
+        word: Word::Succeeds,
+        input: || ("competing", "unused"),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("a_sibling_match_cannot_replace_the_captures_of_competing_placements"),
+        word: Word::Refuses,
+        input: || ("competing", "sibling"),
+        expect: Expect::Refusal(repeated_template),
+    },
     Case {
         name: CaseName("a_target_outside_the_repository_is_refused"),
         word: Word::Refuses,
@@ -215,6 +294,36 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_language_is_written_whole_from_its_directory_and_what_is_set"),
         word: Word::Succeeds,
         input: || ("lang-part", "langs/go"),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("a_child_in_an_empty_group_writes_only_its_own_files"),
+        word: Word::Succeeds,
+        input: || ("extension", "langs/new/extensions/widget"),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("an_excluded_child_cannot_start_an_empty_group"),
+        word: Word::Refuses,
+        input: || ("extension", "langs/new/extensions/reserved"),
+        expect: Expect::Refusal(missing_extension),
+    },
+    Case {
+        name: CaseName("a_child_under_an_unrelated_group_is_refused"),
+        word: Word::Refuses,
+        input: || ("extension", "other/new/extensions/widget"),
+        expect: Expect::Refusal(missing_extension),
+    },
+    Case {
+        name: CaseName("an_explicit_capture_writes_the_optional_child_and_its_declaration"),
+        word: Word::Succeeds,
+        input: || ("lang-part", "langs/selected"),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("a_selected_child_still_obeys_its_exclusion"),
+        word: Word::Succeeds,
+        input: || ("lang-part", "langs/excluded"),
         expect: Expect::Value(String::new()),
     },
     Case {
@@ -458,14 +567,31 @@ fn over(
 
 /// The language scene: one spec placed by a capture of its directory, a required file for each library given with `--set`, a
 /// nested part whose param has the capture in it, a file that waits on a condition, and the files read back.
-fn language(at: &str) -> Result<Value, Failure> {
+fn language(entry: &str, at: &str) -> Result<Value, Failure> {
     let (scaffold, repository) = over(LANGUAGE_WORKSPACE, "q", LANGUAGE_PACKAGE);
     let files = repository.files;
     let report = scaffold.scaffold(ScaffoldRequest {
         start: MachinePath("/fake".into()),
-        entry: DefinitionName("lang-part".into()),
+        entry: DefinitionName(entry.into()),
         at: RepoPath(at.into()),
         set: match at {
+            "langs/selected" | "langs/excluded" => BTreeMap::from([
+                (Setting("lang".into()), Setting("explicit".into())),
+                (Setting("trait".into()), Setting("outer".into())),
+                (
+                    Setting("extension".into()),
+                    Setting(
+                        if at == "langs/selected" {
+                            "widget"
+                        } else {
+                            "reserved"
+                        }
+                        .into(),
+                    ),
+                ),
+                (Setting("lib".into()), Setting("x".into())),
+                (Setting("kind".into()), Setting("core".into())),
+            ]),
             "langs/go" => BTreeMap::from([
                 (Setting("lib".into()), Setting("x".into())),
                 (Setting("kind".into()), Setting("core".into())),
@@ -487,6 +613,33 @@ fn language(at: &str) -> Result<Value, Failure> {
             .map(|found| found.0.to_string())
             .unwrap_or_default()
     };
+    if entry == "extension" {
+        return Ok(against(
+            format!(
+                "{} ; {}",
+                listed(&report.written),
+                text("langs/new/extensions/widget/body.txt")
+            ),
+            "langs/new/extensions/widget/body.txt ; trait=extra::widget",
+        ));
+    }
+    if at == "langs/selected" || at == "langs/excluded" {
+        let said = format!(
+            "{} ; {}",
+            listed(&report.written).replace(at, "root"),
+            text(if at == "langs/selected" {
+                "langs/selected/extensions/widget/body.txt"
+            } else {
+                "langs/excluded/extensions/reserved/body.txt"
+            }),
+        );
+        let expected = if at == "langs/selected" {
+            "root/extensions/widget.txt,root/root.txt,root/items/x.txt,root/marker.txt,root/needs.txt,root/extensions/widget/body.txt,root/inner/body.txt ; trait=extra::widget"
+        } else {
+            "root/root.txt,root/items/x.txt,root/marker.txt,root/needs.txt,root/inner/body.txt ; "
+        };
+        return Ok(against(said, expected));
+    }
     let said = format!(
         "{} ; {} ; {} ; {}",
         listed(&report.written),
@@ -533,12 +686,167 @@ fn listed(paths: &[RepoPath]) -> String {
         .join(",")
 }
 
+fn missing_extension(error: &ScaffoldError) -> crate::cases::Selection {
+    if matches!(error, ScaffoldError::NoEntry { entry } if entry == "extension") {
+        crate::cases::Selection::Matches
+    } else {
+        crate::cases::Selection::Differs
+    }
+}
+
+fn competing_templates(error: &ScaffoldError) -> crate::cases::Selection {
+    if matches!(error, ScaffoldError::CompetingTemplates { file, first, second }
+        if file == "src/b/nested/content.txt" && first == "p/named/outer" && second == "p/nested/inner")
+    {
+        crate::cases::Selection::Matches
+    } else {
+        crate::cases::Selection::Differs
+    }
+}
+
+fn repeated_template(error: &ScaffoldError) -> crate::cases::Selection {
+    if matches!(error, ScaffoldError::CompetingTemplates { file, first, second }
+        if file == "src/b/nested/content.txt" && first == "p/nested/inner" && first == second)
+        && error.to_string().contains("two placements")
+    {
+        crate::cases::Selection::Matches
+    } else {
+        crate::cases::Selection::Differs
+    }
+}
+
+fn competing(mode: &str) -> Result<Value, Failure> {
+    let active = INACTIVE_SPEC.replace("then = 1, else = 0", "then = 0, else = 1");
+    let bound = format!(
+        "{NESTED_SPEC}params = {{ label = {{ type = \"text\", description = \"A label.\" }} }}\n"
+    );
+    let sibling = bound.replace("templates = [", r#"templates = [{ template = "inner", alias = "sibling", file = "{label}.other", count = { min = 0 }, description = "A named sibling." }, "#);
+    let child = match mode {
+        "sibling" => &sibling,
+        "bindings" | "bindings-dry" | "unused" => &bound,
+        "inactive" => INACTIVE_SPEC,
+        "active" => &active,
+        _ => NESTED_SPEC,
+    };
+    let parent = if ["bindings", "bindings-dry", "unused", "sibling"].contains(&mode) {
+        REPEATED_SPEC.to_owned()
+    } else if mode == "overlap" {
+        COMPETING_SPEC.replace(
+            r#"include = ["nested"]"#,
+            r#"include = ["nested", "nested"]"#,
+        )
+    } else {
+        COMPETING_SPEC.to_owned()
+    };
+    let template = r#"description = "Content."
+why = "Prove ownership independently of text equality."
+content = "contents"
+"#;
+    let empty = template.replace("contents", "   ");
+    let outer = if ["overlap", "empty-first"].contains(&mode) {
+        &empty
+    } else {
+        template
+    };
+    let dependent = template.replace(
+        "contents",
+        "{% if present.inner | default(false) %}child{% endif %}",
+    );
+    let with_label = template.replace("contents", "{{ label }}");
+    let captured = template.replace("contents", "{{ captures.label | first }}");
+    let inner = match mode {
+        "sibling" => &captured,
+        "bindings" | "bindings-dry" => &with_label,
+        "empty-last" => &empty,
+        "cycle" => &dependent,
+        _ => template,
+    };
+    let (scaffold, repository) = over(
+        r#"workspace = { name = "w", dependencies = [{ package = "p", path = "p" }] }
+specs = [{ spec = "p/named", include = ["src/{domain}"] }]"#,
+        "p",
+        &[
+            ("package.toml", PACKAGE),
+            ("specs/named/0.1.0/spec.toml", &parent),
+            ("specs/named/0.1.0/templates/first/template.toml", template),
+            ("specs/named/0.1.0/templates/outer/template.toml", outer),
+            ("specs/nested/0.1.0/spec.toml", child),
+            ("specs/nested/0.1.0/rules/present/rule.toml", RULE),
+            ("specs/nested/0.1.0/templates/inner/template.toml", inner),
+        ],
+    );
+    let files = || {
+        repository
+            .files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let path = RepoPath("src/b/nested/content.txt".into());
+    if mode == "sibling" {
+        drop(files().insert(
+            RepoPath("src/b/nested/third.other".into()),
+            tastemaker_values::domain::files::types::FileText("user".into()),
+        ));
+    }
+    if mode == "authored" {
+        drop(files().insert(
+            path.clone(),
+            tastemaker_values::domain::files::types::FileText("user".into()),
+        ));
+    }
+    let before = files().clone();
+    let result = scaffold.scaffold(ScaffoldRequest {
+        start: MachinePath("/fake".into()),
+        entry: DefinitionName("named".into()),
+        at: RepoPath("src/b".into()),
+        set: BTreeMap::new(),
+        writing: if mode.ends_with("dry") {
+            Writing::DryRun
+        } else {
+            Writing::Write
+        },
+    });
+    if [
+        "write",
+        "dry",
+        "active",
+        "cycle",
+        "bindings",
+        "bindings-dry",
+        "sibling",
+    ]
+    .contains(&mode)
+    {
+        assert_eq!(*files(), before);
+    }
+    let report = result?;
+    let content = files().get(&path).cloned().unwrap_or_default();
+    if mode == "authored" {
+        return Ok(against(
+            format!(
+                "{} ; {} ; {}",
+                listed(&report.written),
+                listed(&report.kept),
+                content.0
+            ),
+            "src/b/first.txt ; src/b/nested/content.txt ; user",
+        ));
+    }
+    Ok(against(
+        format!("{} ; {}", listed(&report.written), content.0),
+        "src/b/first.txt,src/b/nested/content.txt ; contents",
+    ))
+}
+
 fn subject((entry, at): Input) -> Result<Value, Failure> {
+    if entry == "competing" {
+        return competing(at);
+    }
     if ["named", "manifest", "generated", "unrenderable", "cycling"].contains(&entry) {
         return named(entry, at);
     }
-    if entry == "lang-part" {
-        return language(at);
+    if matches!(entry, "lang-part" | "extension") {
+        return language(entry, at);
     }
     if entry == "hexish" {
         return hex(at);

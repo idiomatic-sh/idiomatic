@@ -12,6 +12,10 @@ class Manifest(typing.Protocol):
         """The groups the tools of `projects/<product>/asymptote.toml` declare, or None when the product has no such file."""
         ...
 
+    def tools(self, product: str, group: str) -> tuple[str, ...]:
+        """The tool ids of one group in manifest order."""
+        ...
+
     def has_api_package(self, product: str) -> bool:
         """Whether `projects/<product>/Cargo.toml` declares `[workspace.metadata.api] package`."""
         ...

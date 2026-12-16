@@ -24,6 +24,11 @@ class FileManifest(Manifest):
             for group in tool.get("groups", ())
         )
 
+    def tools(self, product: str, group: str) -> tuple[str, ...]:
+        manifest = self.root / "projects" / product / "asymptote.toml"
+        tools = tomllib.loads(manifest.read_text(encoding="utf-8"))["tools"]
+        return tuple(tool["id"] for tool in tools if group in tool.get("groups", ()))
+
     def has_api_package(self, product: str) -> bool:
         cargo = self.root / "projects" / product / "Cargo.toml"
         if not cargo.is_file():

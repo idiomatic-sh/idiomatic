@@ -234,7 +234,7 @@ pub struct StoreFake {
 /// When the fixture package cannot be validated.
 pub fn use_case(
     repository: RepositoryFake,
-    analysis: AnalysisFake,
+    analysis: impl crate::outbound::analysis::interface::AnalysisPort + 'static,
     store: &StoreFake,
 ) -> Result<CheckUseCaseImpl, super::errors::CheckError> {
     use_case_of(package, self::repository, repository, analysis, store)
@@ -248,7 +248,7 @@ pub fn use_case_of(
     package: fn() -> PackagesFake,
     validation: fn() -> RepositoryFake,
     repository: RepositoryFake,
-    analysis: AnalysisFake,
+    analysis: impl crate::outbound::analysis::interface::AnalysisPort + 'static,
     store: &StoreFake,
 ) -> Result<CheckUseCaseImpl, super::errors::CheckError> {
     let scheduler: Arc<dyn crate::outbound::scheduler::interface::SchedulerPort> =
@@ -269,7 +269,7 @@ type Proven = (fn() -> PackagesFake, fn() -> RepositoryFake);
 fn scheduled_use_case(
     proven: Proven,
     repository: RepositoryFake,
-    analysis: AnalysisFake,
+    analysis: impl crate::outbound::analysis::interface::AnalysisPort + 'static,
     store: &StoreFake,
     scheduler: &Arc<dyn crate::outbound::scheduler::interface::SchedulerPort>,
 ) -> Result<CheckUseCaseImpl, super::errors::CheckError> {

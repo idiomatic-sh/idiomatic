@@ -107,7 +107,21 @@ class UseCase:
         kept = set(self.run(Request(product, asked)))
         if not self.manifest.has_api_package(product):
             kept.discard("api")
-        return tuple(row for row in RELEASE_ROWS if "root" in row or row["group"] in kept)
+        rows = tuple(row for row in RELEASE_ROWS if "root" in row or row["group"] in kept)
+        if "release-tests" not in kept:
+            return rows
+        # The source install and the default tests otherwise contend for one Cargo target lock.
+        # Derive the shards from the same group local and nightly checks run in full.
+        tools = self.manifest.tools(product, "release-tests")
+        if not tools or not all(tools) or len(tools) != len(set(tools)):
+            raise Refused(f"{product} needs distinct tool ids in release-tests")
+        jobs = []
+        for row in rows:
+            if row["group"] == "release-tests":
+                jobs.extend(dict(row, tool=tool) for tool in tools)
+            else:
+                jobs.append(row)
+        return tuple(jobs)
 
     def nightly_rows(self, product: str = "") -> tuple[dict[str, str], ...]:
         """The full nightly matrix for `nightly.yml`: the root's full groups plus every slow/cross-OS/release check for all
