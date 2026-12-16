@@ -606,6 +606,8 @@ fn transfer_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayErr
     suite.run_corpus_matrix_with::<WorkerFrameReplay, _>(directory, bind_union)?;
     suite.run_corpus_matrix_with::<WorkerWriteReplay, _>(directory, bind_union)?;
     suite.run_corpus_matrix_with::<OutputReplay, _>(directory, |kit| {
+        // Time the complete transfer once. The independent run.finish-lazy case
+        // records the production writer span without timing the column handoff.
         (bind_union(kit), writers::factory::new(Off))
     })?;
     Ok(())

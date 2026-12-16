@@ -518,3 +518,14 @@ fn projection_and_selection_use_the_injected_output_policy() {
         assert_eq!(calls.load(Ordering::Relaxed), before + 1);
     }
 }
+
+#[test]
+fn counted_outputs_preserve_the_writer_contract_and_count_every_loan() {
+    let writers = CountingOutputs {
+        inner: crate::run::concepts::writers::factory::new(Off),
+        calls: Arc::new(AtomicUsize::new(0)),
+    };
+    crate::run::concepts::writers::service_test::check(&writers);
+    // Empty, row, gather, append, projection, partial failure, unopened failure.
+    assert_eq!(writers.calls.load(Ordering::Relaxed), 7);
+}

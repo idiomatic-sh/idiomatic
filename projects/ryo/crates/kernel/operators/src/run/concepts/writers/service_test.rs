@@ -291,7 +291,7 @@ fn selected_writer_preserves_independent_publications_and_faults() {
     check(&service);
 }
 
-fn check<W>(service: &W)
+pub(crate) fn check<W>(service: &W)
 where
     W: WritersServicePort,
 {
@@ -353,5 +353,24 @@ where
             .finish_lazy(Err(OperatorFault::NotRun))
             .map(|table| Option::<TestTable>::from(table).map(|table| table.rows_as_words())),
         Err(OperatorFault::NotRun)
+    );
+}
+
+#[test]
+fn empty_append_retains_the_schema_for_physical_publication() {
+    let writers = super::factory::new(Off);
+    let mut store = Store::<false>::default();
+    let shape = test_dispatch::numeric_shape(2);
+    let empty = TestTable::from_rows(&shape, &[]);
+    let mut rows = output(&writers, &mut store, &shape, empty.rows());
+    rows.append(&empty.reader());
+    assert!(matches!(rows.finish_lazy(Ok(())), Ok(WrittenTable::Empty)));
+    let batch = output(&writers, &mut store, &shape, empty.rows());
+    let physical = batch.finish_lazy_table(Ok(())).unwrap();
+    assert_eq!(usize::from(physical.rows()), 0);
+    assert_eq!(usize::from(physical.width()), 2);
+    assert_eq!(
+        physical.names().collect::<Vec<_>>(),
+        empty.names().collect::<Vec<_>>()
     );
 }

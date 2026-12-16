@@ -1141,7 +1141,8 @@ pub(crate) fn worker_write_answers(bencher: Bencher<'_, '_>, size: u32) {
 /// Publish the archived union through the two supported output protocols.
 pub(crate) struct OutputReplay;
 
-/// A restored union and the selected sink for its row and column batches.
+/// A fresh store per sample. The first table yields its owned columns, and verification
+/// consumes the second table. No reusable table handles survive the sample.
 pub(crate) struct Publication<W> {
     /// Policy selected by the benchmark root.
     policy: W,
@@ -1222,16 +1223,20 @@ impl<
                 let mut rows =
                     W::Writer::from((&state.policy, &mut state.store, &state.layout, room));
                 rows.append(&state.source.reader());
-                let WrittenTable::Materialized(table) = rows.finish_lazy(Ok(()))? else {
-                    return Err(OperatorFault::NotRun);
-                };
-                let columns =
-                    Vec::try_from(table).map_err(|_shared| OperatorFault::WrongBinding)?;
+                let written = rows.finish_lazy(Ok(()))?;
                 let mut batch =
                     W::Writer::from((&state.policy, &mut state.store, &state.layout, room));
-                let projection = batch.projection();
-                for column in columns {
-                    projection.column(column);
+                match written {
+                    WrittenTable::Empty if usize::from(room) == 0 => {}
+                    WrittenTable::Empty => return Err(OperatorFault::NotRun),
+                    WrittenTable::Materialized(table) => {
+                        let columns =
+                            Vec::try_from(table).map_err(|_shared| OperatorFault::WrongBinding)?;
+                        let projection = batch.projection();
+                        for column in columns {
+                            projection.column(column);
+                        }
+                    }
                 }
                 batch.finish_lazy_table(Ok(())).map(NodeTable::Materialized)
             },
