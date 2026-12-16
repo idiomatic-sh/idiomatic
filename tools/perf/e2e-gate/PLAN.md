@@ -55,6 +55,13 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · standard dispatch and frame lifecycle checks** · 2026-12-16
+
+- [Standard dispatch and worker tests](https://github.com/idiomatic-sh/idiomatic/commit/ed84fad13) used `tm scaffold idiomatic.arch/subconcept --at src/kernels/concepts/execute` and the corresponding binding scaffold in a disposable copy. Six operations moved off a blanket implementation onto a private service. Its binding still applies to every kernel invocation and takes the active worker observer. The current borrow ends before a new reader opens or a producer suspends. No other crates changed.
+- Four parallel work areas exercised primary and secondary pull order, probe rollback, refused partition access, worker frame and epoch lifecycles, duplicate probes, stale shape slots and recycling after failed writes. Opus review prompted restoring the repeated key, checking both the release address and its reuse, and checking counts after refusals. The recorder rejects a dropped start as an open span. No result or replay expectation changed.
+- Local verification on ed84fad13 passed strict Clippy, rustdoc, Asymptote formatting, 936 unit tests, 20 allocation tests, 35 contracts and 6 positive doc tests. All 41 expected compile failures matched their diagnostics. The replay audit matched all 3,603 judgments including 233 negative controls. Independent selection passed for 139 component operations and 22 workflows.
+- Focused TM on #1122 fell from 482 to 469. Seven fewer contract findings and six corrected service shape and construction findings account for the change. Of the remaining 244 contract findings, tests on generic worker and store extensions need an enforceable proof linking them to the actual receiver. Keep those findings open. Before this batch the full scan at 28de2a446 had 6,118 findings, 499 in Operators, and 24 workspace suppressions. The next full scan and remote CI are pending.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · safe stop probes and worker binding contracts** · 2026-12-16
 
 - [Two early-stop panics](https://github.com/idiomatic-sh/idiomatic/commit/63ed1e3c9) reproduced before the fix. A missing node and a missing upstream producer now decline speculative emptiness without demanding a fill. Normal execution retains responsibility for validating plan addresses. A third test checks the cached answer and current epoch for an unfilled base.
