@@ -56,9 +56,12 @@ use std::sync::Arc;
 pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
     let stops = ryo_operators::stops::factory::new(
-        builder::evaluation(FunctionItems, &Off),
+        ryo_operators::stops::concepts::decision::factory::new(
+            builder::evaluation(FunctionItems, &Off),
+            ryo_operators::stops::concepts::sets::factory::new(Off),
+            Off,
+        ),
         builder::prefix(Off, &builder::empty_tree()),
-        Off,
     );
     bencher
         .with_inputs(|| {

@@ -1,22 +1,29 @@
-//! Unit tests for `SymbolSet` bitmask lookup and physical column projection mapping.
-use super::interface::SetsServicePort;
-use super::schema::Projection;
+//! Unit tests for `SymbolSet` bitmask lookup.
+use super::interface::{SetsBindingServicePort, SetsServicePort};
 use crate::compare::schema::MembershipHit;
 use crate::compare::types::{
     BitMask, BlockIndex, LiteralWord, Membership, Scalar, SymbolSet, SymbolSetBlock,
 };
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::FileBuffers;
 use crate::test_tables::TestTable;
 use crate::{
-    compare::types::Comparator, operator_catalog::types::OperatorCall, prepare::types::PlanInput,
-    prepare::types::TreeForm, prepare::types::TreeInput, run::types::NativeExtent,
-    stops::types::StopAnswer,
+    compare::types::Comparator,
+    operator_catalog::types::OperatorCall,
+    prepare::types::PlanInput,
+    prepare::types::TreeForm,
+    prepare::types::TreeInput,
+    run::types::NativeExtent,
+    stops::types::{FactPredicate, StopAnswer},
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::Relation;
-use ryo_table::table::schema::ColumnNumber;
+use ryo_symbols::lookup::types::TextLookup;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+
 use ryo_table::table::types::{CellKind, CellWord};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
@@ -59,23 +66,6 @@ fn symbol_set_contains_handles_linear_and_binary_search_paths() {
 }
 
 #[test]
-fn physical_column_maps_projected_and_identity_columns() {
-    assert_eq!(
-        Option::<ColumnNumber>::from(Projection(&[], ColumnNumber::from(3_u32))),
-        Some(ColumnNumber::from(3_u32))
-    );
-    let projected = [ColumnNumber::from(1_u32), ColumnNumber::from(3_u32)];
-    assert_eq!(
-        Option::<ColumnNumber>::from(Projection(&projected, ColumnNumber::from(1_u32))),
-        Some(ColumnNumber::from(3_u32))
-    );
-    assert_eq!(
-        Option::<ColumnNumber>::from(Projection(&projected, ColumnNumber::from(2_u32))),
-        None
-    );
-}
-
-#[test]
 fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     let source = PlanInput::Tree(TreeInput {
         catalog: Relation::SyntaxTree,
@@ -102,23 +92,20 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
     work.input.extent = NativeExtent::Whole;
     let kit = Recorder::default();
+    let policy = super::factory::new(kit.clone());
     let node = Index::index(work.plan.as_ref(), work.node);
     let buffers = work.worker.frame();
-    check(
-        &super::factory::new(&kit, buffers, &work.input),
-        &work.plan,
-        node,
-    );
+    check(&probe(&policy, buffers, &work.input), &work.plan, node);
     work.input.grammar_kinds = TestTable::vocabulary([]);
     let missing = kind(8);
     assert_eq!(
-        super::factory::new(&kit, buffers, &work.input).excludes_kinds(&work.plan, node, &missing),
+        probe(&policy, buffers, &work.input).excludes_kinds(&work.plan, node, &missing),
         StopAnswer::Proceed
     );
     work.input.extent = NativeExtent::Filled;
     work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
     assert_eq!(
-        super::factory::new(&kit, buffers, &work.input).excludes_kinds(&work.plan, node, &missing),
+        probe(&policy, buffers, &work.input).excludes_kinds(&work.plan, node, &missing),
         StopAnswer::Proceed
     );
     let snapshot = kit.snapshot().expect("each decision closes");
@@ -163,7 +150,11 @@ fn check(service: &impl SetsServicePort, plan: &PreparedProgram, node: &BoundNod
     );
     // A native element source is not an indexed field or a filled provider relation.
     assert_eq!(
-        service.excludes_facts(plan, node, Some(&kind(8)), None),
+        service.excludes_facts(
+            plan,
+            node,
+            FactPredicate::Select(&kind(8), TextLookup::Missing)
+        ),
         StopAnswer::Proceed
     );
     let empty = Scalar::Member(
@@ -172,7 +163,24 @@ fn check(service: &impl SetsServicePort, plan: &PreparedProgram, node: &BoundNod
         Membership::Inside,
     );
     assert_eq!(
-        service.excludes_facts(plan, node, Some(&empty), None),
+        service.excludes_facts(
+            plan,
+            node,
+            FactPredicate::Select(&empty, TextLookup::Missing)
+        ),
         StopAnswer::Empty
     );
+}
+
+fn probe<'a, B, S, P>(
+    policy: &'a B,
+    buffers: &'a FileBuffers<S>,
+    inputs: &'a P,
+) -> B::Probe<'a, S, P>
+where
+    B: SetsBindingServicePort,
+    S: WorkerTablesServicePort,
+    P: PlanInputsServicePort<S>,
+{
+    B::Probe::from((policy, buffers, inputs))
 }

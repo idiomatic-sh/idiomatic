@@ -1,6 +1,5 @@
 //! Compare file-decided stops with the actual prepared worker execution.
 use super::interface::StopsServicePort;
-use super::service::StopsService;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::schema::ScalarCell;
@@ -20,7 +19,6 @@ use crate::operands::types::ProbeMark;
 use crate::operands::types::RowCondition;
 use crate::operands::types::SelectSource;
 use crate::operands::types::SelectedColumns;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::operator_catalog::types::SelectArguments;
@@ -38,11 +36,11 @@ use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::Publication;
 use crate::run::types::TableHandle;
-use crate::stops::concepts::decision::factory as decision;
+use crate::stop_file::factory as decision;
+use crate::stops::concepts::decision::interface::DecisionServicePort as _;
+use crate::stops::concepts::sets::interface::SetsBindingServicePort;
 use crate::stops::concepts::sets::interface::SetsServicePort as _;
-use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
-use crate::stops::interface::StopDecisionServicePort as _;
-use crate::stops::types::StopAnswer;
+use crate::stops::types::{FactPredicate, StopAnswer};
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker as worker;
@@ -124,7 +122,7 @@ fn stops_no_rows_leaf_only_after_relation_is_already_filled() {
     assert_eq!(
         stop(&mut work),
         StopAnswer::Proceed,
-        "unfilled base relation must not be eagerly filled by StopDecisionServicePort::stopped"
+        "unfilled base relation must not be eagerly filled by DecisionServicePort::stopped"
     );
     assert!(
         work.input.fail_next_fill,
@@ -774,22 +772,31 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
 fn selected_policy_evaluates_scalars_and_records_file_stops() {
     let tree = crate::builder::empty_tree();
     let kit = Recorder::default();
-    let service = StopsService::new(
-        crate::builder::evaluation(FunctionItems, &kit),
-        crate::builder::prefix(kit.clone(), &tree),
-        kit,
+    let evaluation = crate::builder::evaluation(FunctionItems, &kit);
+    let sets = crate::stops::concepts::sets::factory::new(kit.clone());
+    check(
+        &super::factory::new(
+            crate::stops::concepts::decision::factory::new(
+                evaluation.clone(),
+                sets.clone(),
+                kit.clone(),
+            ),
+            crate::builder::prefix(kit.clone(), &tree),
+        ),
+        &evaluation,
+        &sets,
+        &kit,
     );
-    check(&service);
 }
 
-fn check(
-    service: &(
-         impl StopsServicePort<Store>
-         + SetsBindingServicePort<Store>
-         + EvaluationBindingServicePort
-         + ObservationServicePort<Kit = Recorder>
-     ),
-) {
+fn check<B>(
+    service: &impl StopsServicePort<Store>,
+    evaluation: &impl EvaluationBindingServicePort,
+    sets: &B,
+    kit: &Recorder,
+) where
+    B: SetsBindingServicePort,
+{
     let mut work = worker::restore(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
@@ -807,7 +814,7 @@ fn check(
     assert_eq!(service.prefix().has_matchers(&work.plan), Presence::Absent);
     let value = Scalar::Value(CellKind::Number, 7.into());
     assert_eq!(
-        service
+        evaluation
             .evaluation(&mut work.context)
             .evaluate_file(&value, 1.into()),
         Ok(ScalarCell(CellKind::Number, 7.into()))
@@ -815,9 +822,11 @@ fn check(
     work.input.fail_next_fill = true;
     let node = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(
-        service
-            .sets(work.worker.frame(), &work.input)
-            .excludes_facts(&work.plan, node, None, None),
+        B::Probe::from((sets, work.worker.frame(), &work.input)).excludes_facts(
+            &work.plan,
+            node,
+            FactPredicate::Base
+        ),
         StopAnswer::Proceed
     );
     let mut probe = decision::new(
@@ -840,10 +849,7 @@ fn check(
         StopAnswer::Proceed
     );
     assert!(work.input.fail_next_fill);
-    let snapshot = service
-        .operation_observer()
-        .snapshot()
-        .expect("stops close");
+    let snapshot = kit.snapshot().expect("stops close");
     let point = &snapshot.threads[&std::thread::current().id()].points["operators.stop"];
     assert_eq!(point.calls, 2);
     assert_eq!(point.outcomes["Empty"], 1);

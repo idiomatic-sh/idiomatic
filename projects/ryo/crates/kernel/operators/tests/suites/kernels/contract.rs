@@ -32,9 +32,12 @@ fn project(kernels: impl KernelsServicePort<Store, Selection = FunctionItems>) {
         ryo_operators::run_driver::factory::new(
             kernels.clone(),
             ryo_operators::stops::factory::new(
-                builder::evaluation(FunctionItems, &Off),
+                ryo_operators::stops::concepts::decision::factory::new(
+                    builder::evaluation(FunctionItems, &Off),
+                    ryo_operators::stops::concepts::sets::factory::new(Off),
+                    Off,
+                ),
                 builder::prefix(Off, &tree),
-                Off,
             ),
             ryo_operators::run::concepts::evaluate::factory::new(Off),
             Off,

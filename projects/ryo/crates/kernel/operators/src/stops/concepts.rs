@@ -1,6 +1,3 @@
-//! Internal sub-concepts supporting static stop evaluation.
-
-/// Check a requested node before demanding upstream rows.
+//! Policies selected for early emptiness checks.
 pub mod decision;
-pub(super) mod sets;
-pub(super) mod sets_binding;
+pub mod sets;

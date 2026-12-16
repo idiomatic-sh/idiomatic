@@ -52,6 +52,8 @@ pub mod scalar_match;
 pub mod snapshot;
 /// Ordinals and relation inputs in an authored or prepared plan.
 pub mod steps;
+/// Borrow a selected stop policy for the active file.
+pub mod stop_file;
 /// File-local reasons for an early empty result.
 pub mod stops;
 /// Bind plan codecs or syntax execution to their worker inputs.

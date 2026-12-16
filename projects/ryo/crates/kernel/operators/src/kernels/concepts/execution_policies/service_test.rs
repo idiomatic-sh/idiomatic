@@ -391,9 +391,12 @@ fn run_configured(
         crate::run_driver::factory::new(
             kernels,
             crate::stops::factory::new(
-                builder::evaluation(FunctionItems, &Off),
+                crate::stops::concepts::decision::factory::new(
+                    builder::evaluation(FunctionItems, &Off),
+                    crate::stops::concepts::sets::factory::new(Off),
+                    Off,
+                ),
                 builder::prefix(Off, &work.input.tree),
-                Off,
             ),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,

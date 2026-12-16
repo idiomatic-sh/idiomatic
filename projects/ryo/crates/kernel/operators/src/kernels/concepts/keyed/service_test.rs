@@ -190,9 +190,12 @@ fn open_probed_work(
             crate::run_driver::factory::new(
                 kernels,
                 crate::stops::factory::new(
-                    crate::builder::evaluation(FunctionItems, &Off),
+                    crate::stops::concepts::decision::factory::new(
+                        crate::builder::evaluation(FunctionItems, &Off),
+                        crate::stops::concepts::sets::factory::new(Off),
+                        Off,
+                    ),
                     crate::builder::prefix(Off, &tree),
-                    Off,
                 ),
                 crate::run::concepts::evaluate::factory::new(Off),
                 Off,

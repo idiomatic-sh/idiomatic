@@ -540,7 +540,14 @@ where
     let driver = ops::run::factory::new(
         ops::run_driver::factory::new(
             kernels.clone(),
-            ryo_operators::stops::factory::new(evaluation, prefix, kit.clone()),
+            ryo_operators::stops::factory::new(
+                ryo_operators::stops::concepts::decision::factory::new(
+                    evaluation,
+                    ryo_operators::stops::concepts::sets::factory::new(kit.clone()),
+                    kit.clone(),
+                ),
+                prefix,
+            ),
             ops::run::concepts::evaluate::factory::new(kit.clone()),
             kit.clone(),
         ),

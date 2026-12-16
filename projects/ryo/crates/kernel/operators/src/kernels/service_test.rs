@@ -265,9 +265,12 @@ fn swapped_kernel_answers_its_operator() {
         crate::run_driver::factory::new(
             swapped,
             crate::stops::factory::new(
-                crate::builder::evaluation(FunctionItems, &Off),
+                crate::stops::concepts::decision::factory::new(
+                    crate::builder::evaluation(FunctionItems, &Off),
+                    crate::stops::concepts::sets::factory::new(Off),
+                    Off,
+                ),
                 crate::builder::prefix(Off, &work.input.tree),
-                Off,
             ),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
@@ -306,9 +309,12 @@ fn refused_kernel_returns_only_its_owned_output_to_the_pool() {
             crate::run_driver::factory::new(
                 selected,
                 crate::stops::factory::new(
-                    crate::builder::evaluation(FunctionItems, &Off),
+                    crate::stops::concepts::decision::factory::new(
+                        crate::builder::evaluation(FunctionItems, &Off),
+                        crate::stops::concepts::sets::factory::new(Off),
+                        Off,
+                    ),
                     crate::builder::prefix(Off, &work.input.tree),
-                    Off,
                 ),
                 crate::run::concepts::evaluate::factory::new(Off),
                 Off,
@@ -350,9 +356,12 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
         crate::run_driver::factory::new(
             selected,
             crate::stops::factory::new(
-                crate::builder::evaluation(FunctionItems, &Off),
+                crate::stops::concepts::decision::factory::new(
+                    crate::builder::evaluation(FunctionItems, &Off),
+                    crate::stops::concepts::sets::factory::new(Off),
+                    Off,
+                ),
                 crate::builder::prefix(Off, &work.input.tree),
-                Off,
             ),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,

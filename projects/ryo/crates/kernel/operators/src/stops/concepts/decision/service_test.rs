@@ -1,12 +1,12 @@
 //! Verify the scoped stop decision against a real prepared plan.
-use super::factory as decision;
 use crate::compare::types::FunctionItems;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{PlanInput, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
 use crate::steps::types::PlanNodeId;
-use crate::stops::interface::StopDecisionServicePort;
+use crate::stop_file::factory as decision;
+use crate::stops::concepts::decision::interface::DecisionServicePort;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::TestTable;
 use crate::test_worker;
@@ -27,9 +27,12 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
     )
     .unwrap();
     let policy = crate::stops::factory::new(
-        crate::builder::evaluation(FunctionItems, &Off),
+        crate::stops::concepts::decision::factory::new(
+            crate::builder::evaluation(FunctionItems, &Off),
+            crate::stops::concepts::sets::factory::new(Off),
+            Off,
+        ),
         crate::builder::prefix(Off, &work.input.tree),
-        Off,
     );
     work.input.fail_next_fill = true;
     check(
@@ -63,7 +66,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
 }
 
 fn check(
-    service: &mut impl StopDecisionServicePort,
+    service: &mut impl DecisionServicePort,
     plan: &PreparedProgram,
     node: PlanNodeId,
     expected: StopAnswer,

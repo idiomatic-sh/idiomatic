@@ -25,8 +25,8 @@ use crate::run::interface::RunServicePort;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::TextCarriage;
-use crate::stops::concepts::decision::factory as decision;
-use crate::stops::interface::StopDecisionServicePort as _;
+use crate::stop_file::factory as decision;
+use crate::stops::concepts::decision::interface::DecisionServicePort as _;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -360,9 +360,12 @@ fn kind_name_checks_observe_only_supported_native_columns() {
         recognized.push(matches!(
             decision::new(
                 &crate::stops::factory::new(
-                    crate::builder::evaluation(crate::compare::types::FunctionItems, &Off),
-                    crate::builder::prefix(Off, &work.input.tree),
-                    Off
+                    crate::stops::concepts::decision::factory::new(
+                        crate::builder::evaluation(crate::compare::types::FunctionItems, &Off),
+                        crate::stops::concepts::sets::factory::new(Off),
+                        Off
+                    ),
+                    crate::builder::prefix(Off, &work.input.tree)
                 ),
                 work.worker.frame_mut(),
                 &work.input,

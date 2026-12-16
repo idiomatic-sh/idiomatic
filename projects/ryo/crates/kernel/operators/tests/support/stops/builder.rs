@@ -12,9 +12,9 @@ use ryo_operators::operands::types::{
 use ryo_operators::operator_catalog::types::{OperatorCall, SelectArguments};
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::run::types::FileBuffers;
-use ryo_operators::stops::concepts::decision::factory as decision;
-use ryo_operators::stops::interface::StopDecisionServicePort as _;
-use ryo_operators::stops::{factory, types::StopAnswer};
+use ryo_operators::stop_file::factory as decision;
+use ryo_operators::stops::concepts::decision::interface::DecisionServicePort as _;
+use ryo_operators::stops::types::StopAnswer;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
@@ -22,10 +22,13 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 /// Probe a single-file catalog relation before or after the file stream closes.
 pub(crate) fn file_equals(path: &str) -> impl FnMut(bool) -> StopAnswer + use<> {
     let tree = builder::empty_tree();
-    let stops = factory::new(
-        builder::evaluation(FunctionItems, &Off),
+    let stops = ryo_operators::stops::factory::new(
+        ryo_operators::stops::concepts::decision::factory::new(
+            builder::evaluation(FunctionItems, &Off),
+            ryo_operators::stops::concepts::sets::factory::new(Off),
+            Off,
+        ),
         builder::prefix(Off, &tree),
-        Off,
     );
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let predicate = PlanExpression::Compare(RowComparison {

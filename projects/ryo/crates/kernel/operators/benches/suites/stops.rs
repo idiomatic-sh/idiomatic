@@ -10,8 +10,8 @@ use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgram
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::FileBuffers;
-use ryo_operators::stops::concepts::decision::factory as decision;
-use ryo_operators::stops::interface::StopDecisionServicePort as _;
+use ryo_operators::stop_file::factory as decision;
+use ryo_operators::stops::concepts::decision::interface::DecisionServicePort as _;
 use ryo_operators::stops::interface::StopsServicePort;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
@@ -40,15 +40,19 @@ pub(crate) fn stops_new(bencher: Bencher<'_, '_>, size: u32) {
                     Store,
                     _,
                     _,
-                    _,
                 >(
-                    ryo_operators::compare::concepts::evaluation_binding::factory::new(
-                        FunctionItems,
-                        crate::builder::globs(&Off),
+                    ryo_operators::stops::concepts::decision::factory::new(
+                        ryo_operators::compare::concepts::evaluation_binding::factory::new(
+                            FunctionItems,
+                            crate::builder::globs(&Off),
+                            std::hint::black_box(Off),
+                        ),
+                        ryo_operators::stops::concepts::sets::factory::new(std::hint::black_box(
+                            Off,
+                        )),
                         std::hint::black_box(Off),
                     ),
                     scan,
-                    std::hint::black_box(Off),
                 )));
             }
         });

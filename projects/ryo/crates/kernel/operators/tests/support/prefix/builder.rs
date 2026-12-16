@@ -156,9 +156,12 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
         ops::run_driver::factory::new(
             builder::kernels(context.dictionaries.clone(), Off),
             ryo_operators::stops::factory::new(
-                builder::evaluation(FunctionItems, &Off),
+                ryo_operators::stops::concepts::decision::factory::new(
+                    builder::evaluation(FunctionItems, &Off),
+                    ryo_operators::stops::concepts::sets::factory::new(Off),
+                    Off,
+                ),
                 prefix,
-                Off,
             ),
             ops::run::concepts::evaluate::factory::new(Off),
             Off,

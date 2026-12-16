@@ -380,9 +380,12 @@ pub(crate) fn configured(
 > {
     let builder = ryo_operators::prepare::concepts::logical_program::factory::new(kit.clone());
     let stops = ryo_operators::stops::factory::new(
-        builder::evaluation(FunctionItems, &kit),
+        ryo_operators::stops::concepts::decision::factory::new(
+            builder::evaluation(FunctionItems, &kit),
+            ryo_operators::stops::concepts::sets::factory::new(kit.clone()),
+            kit.clone(),
+        ),
         prefix,
-        kit.clone(),
     );
     let worker = op::run::factory::new(
         op::run_driver::factory::new(

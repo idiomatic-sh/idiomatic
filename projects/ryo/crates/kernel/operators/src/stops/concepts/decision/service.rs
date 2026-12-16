@@ -1,6 +1,7 @@
 //! Recursive emptiness decisions for one active file.
 use super::interface::DecisionServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::schema::FileDecision;
 use crate::compare::types::Scalar;
@@ -8,7 +9,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
-use crate::prefix_file::{factory as prefix_file, interface::PrefixFileServicePort as _};
+use crate::prefix_file::interface::PrefixFileServicePort as _;
 use crate::prepare::concepts::stop_meta::service as stop_meta;
 use crate::prepare::constants::{
     STOP_FLAG_BASE_FACT, STOP_FLAG_FACT_WORDS, STOP_FLAG_FILE, STOP_FLAG_KIND,
@@ -22,26 +23,63 @@ use crate::run::types::{
 };
 use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
+use crate::stop_file::interface::StopFileServicePort;
+use crate::stops::concepts::sets::interface::SetsBindingServicePort;
 use crate::stops::concepts::sets::interface::SetsServicePort as _;
-use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
-use crate::stops::interface::StopDecisionServicePort;
-use crate::stops::types::StopAnswer;
+use crate::stops::types::{FactPredicate, StopAnswer};
 use instrumentation::Instruments;
-use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
 use std::ops::Index;
 
-/// Holds one exclusive frame borrow throughout a recursive stop check.
-pub(in crate::stops) struct DecisionService<'a, I, Prefix, Owner, S: Tables, P, R> {
-    /// Record the worker's decision.
+/// The selected evaluator and read-only probe policy.
+#[derive(Clone)]
+pub(super) struct DecisionFactory<I, E, B> {
+    /// Record stop outcomes.
+    instruments: I,
+    /// Evaluate file predicates.
+    evaluation: E,
+    /// Inspect previously established facts.
+    sets: B,
+}
+impl<I: Instruments, E: EvaluationBindingServicePort, B: SetsBindingServicePort>
+    DecisionFactory<I, E, B>
+{
+    /// Retain the worker policies across file borrows.
+    pub(super) const fn new(evaluation: E, sets: B, instruments: I) -> Self {
+        Self {
+            instruments,
+            evaluation,
+            sets,
+        }
+    }
+}
+impl<
+    I: Instruments,
+    E: EvaluationBindingServicePort + ScalarBindingsServicePort + Send + Sync,
+    B: SetsBindingServicePort,
+> StopFileServicePort for DecisionFactory<I, E, B>
+{
+    type Selection = E::Selection;
+    type File<'a, Prefix, S, P, R>
+        = DecisionService<'a, I, Prefix, E, B, S, P, R>
+    where
+        Self: 'a,
+        Prefix: PrefixServicePort + 'a,
+        S: Tables + 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+/// One exclusive frame borrow throughout a recursive stop check.
+pub(super) struct DecisionService<'a, I, Prefix, E, B, S: Tables, P, R> {
+    /// The policies retained by the worker.
+    owner: &'a DecisionFactory<I, E, B>,
+    /// Recorder shared with the policy.
     instruments: &'a I,
     /// Match lazy file prefixes.
     prefix: &'a Prefix,
-    /// The worker that binds file comparisons and read-only predicate probes.
-    owner: &'a Owner,
     /// Active memo and table storage.
     buffers: &'a mut FileBuffers<S>,
     /// Provider of already-known facts.
@@ -49,34 +87,69 @@ pub(in crate::stops) struct DecisionService<'a, I, Prefix, Owner, S: Tables, P, 
     /// File path and symbol dictionary.
     resources: &'a mut R,
 }
-impl<
-    'a,
-    I: Instruments,
-    Prefix: PrefixServicePort,
-    Owner: EvaluationBindingServicePort + SetsBindingServicePort<S>,
-    S: Tables,
-    P: PlanInputsServicePort<S>,
-    R: FileResourcesServicePort,
-> DecisionService<'a, I, Prefix, Owner, S, P, R>
+impl<'a, I: Instruments, Prefix, E, B, S: Tables, P, R>
+    From<(
+        &'a DecisionFactory<I, E, B>,
+        &'a Prefix,
+        &'a mut FileBuffers<S>,
+        &'a P,
+        &'a mut R,
+    )> for DecisionService<'a, I, Prefix, E, B, S, P, R>
 {
-    /// Bind the active file before descending through the producer DAG.
-    pub(in crate::stops) const fn new(
+    fn from(
+        (owner, prefix, buffers, inputs, resources): (
+            &'a DecisionFactory<I, E, B>,
+            &'a Prefix,
+            &'a mut FileBuffers<S>,
+            &'a P,
+            &'a mut R,
+        ),
+    ) -> Self {
+        Self::new(
+            owner,
+            &owner.instruments,
+            prefix,
+            buffers,
+            inputs,
+            resources,
+        )
+    }
+}
+impl<'a, I: Instruments, Prefix, E, B, S: Tables, P, R>
+    DecisionService<'a, I, Prefix, E, B, S, P, R>
+{
+    /// Borrow one worker frame for the selected policies.
+    pub(super) fn new(
+        owner: &'a DecisionFactory<I, E, B>,
         instruments: &'a I,
         prefix: &'a Prefix,
-        owner: &'a Owner,
         buffers: &'a mut FileBuffers<S>,
         inputs: &'a P,
         resources: &'a mut R,
     ) -> Self {
-        Self {
+        let start = instruments.enter(crate::stops::constants::BIND.into());
+        let file = Self {
+            owner,
             instruments,
             prefix,
-            owner,
             buffers,
             inputs,
             resources,
-        }
+        };
+        instruments.leave(start, &[]);
+        file
     }
+}
+impl<
+    I: Instruments,
+    Prefix: PrefixServicePort,
+    E: EvaluationBindingServicePort,
+    B: SetsBindingServicePort,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+> DecisionService<'_, I, Prefix, E, B, S, P, R>
+{
     /// Stop only when an existing result is logically or physically empty.
     fn stored_stop(&self, node: PlanNodeId) -> StopAnswer {
         match <&NodeTable<_>>::from((&self.buffers.scratch, node)) {
@@ -89,16 +162,6 @@ impl<
             NodeTable::Absent | NodeTable::Materialized(_) => StopAnswer::Proceed,
         }
     }
-}
-impl<
-    I: Instruments,
-    Prefix: PrefixServicePort,
-    Owner: EvaluationBindingServicePort + SetsBindingServicePort<S>,
-    S: Tables,
-    P: PlanInputsServicePort<S>,
-    R: FileResourcesServicePort,
-> DecisionServicePort for DecisionService<'_, I, Prefix, Owner, S, P, R>
-{
     /// Preceding producers form a DAG. Cache per-file stop answers in O(1); any overwrite of a
     /// previously populated slot (`replace_frame` / `replace` / `seed`) advances `known_epoch`.
     fn known(&mut self, program: &PreparedProgram, node: PlanNodeId, file: CellWord) -> StopAnswer {
@@ -143,8 +206,13 @@ impl<
             return StopAnswer::Empty;
         }
         if try_prefix
-            && prefix_file::new(self.prefix, self.buffers, self.inputs, self.resources)
-                .probe_active_matcher(program, node)
+            && Prefix::File::from((
+                self.prefix,
+                &mut *self.buffers,
+                self.inputs,
+                &mut *self.resources,
+            ))
+            .probe_active_matcher(program, node)
                 == Presence::Present
         {
             return StopAnswer::Empty;
@@ -182,32 +250,30 @@ impl<
         let fact_mask = StopFlags(STOP_FLAG_BASE_FACT.0 | STOP_FLAG_FACT_WORDS.0);
         let known_empty = (stop_meta::has_stop_flag(flags, STOP_FLAG_KIND) == Presence::Present
             && select.is_some_and(|test| {
-                self.owner
-                    .sets(self.buffers, self.inputs)
+                B::Probe::from((&self.owner.sets, &*self.buffers, self.inputs))
                     .excludes_kinds(program, bound, test)
                     == StopAnswer::Empty
             }))
             || (stop_meta::has_stop_flag(flags, STOP_FLAG_FILE) == Presence::Present
                 && select.is_some_and(|test| {
                     matches!(
-                        self.owner.evaluation(self.resources).file_rejection(
-                            test,
-                            file,
-                            bound.profile.file_domain
-                        ),
+                        self.owner
+                            .evaluation
+                            .evaluation(self.resources)
+                            .file_rejection(test, file, bound.profile.file_domain),
                         FileDecision::Rejected(_)
                     )
                 }))
             || self.needs_known(program, bound, file) == StopAnswer::Empty
             || (stop_meta::has_stop_flag(flags, fact_mask) == Presence::Present && {
-                let empty_word =
-                    select.and_then(|_| match self.resources.find_word([].as_slice().into()) {
-                        TextLookup::Found(id) => Some(CellWord::from(u64::from(u32::from(id)))),
-                        TextLookup::Missing => None,
-                    });
-                self.owner
-                    .sets(self.buffers, self.inputs)
-                    .excludes_facts(program, bound, select, empty_word)
+                let predicate = match select {
+                    Some(test) => {
+                        FactPredicate::Select(test, self.resources.find_word([].as_slice().into()))
+                    }
+                    None => FactPredicate::Base,
+                };
+                B::Probe::from((&self.owner.sets, &*self.buffers, self.inputs))
+                    .excludes_facts(program, bound, predicate)
                     == StopAnswer::Empty
             });
         if known_empty {
@@ -314,11 +380,12 @@ impl<
 impl<
     I: Instruments,
     Prefix: PrefixServicePort,
-    Owner: EvaluationBindingServicePort + SetsBindingServicePort<S>,
+    E: EvaluationBindingServicePort,
+    B: SetsBindingServicePort,
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> StopDecisionServicePort for DecisionService<'_, I, Prefix, Owner, S, P, R>
+> DecisionServicePort for DecisionService<'_, I, Prefix, E, B, S, P, R>
 {
     fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
         let start = self.instruments.enter(crate::stops::constants::STOP.into());

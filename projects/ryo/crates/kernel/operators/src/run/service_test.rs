@@ -751,9 +751,12 @@ fn executes_only_the_requested_operation_in_the_requested_frame() {
     let tree = builder::empty_tree();
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
     let stops = crate::stops::factory::new(
-        builder::evaluation(FunctionItems, &Off),
+        crate::stops::concepts::decision::factory::new(
+            builder::evaluation(FunctionItems, &Off),
+            crate::stops::concepts::sets::factory::new(Off),
+            Off,
+        ),
         builder::prefix(Off, &tree),
-        Off,
     );
     check_run(&mut super::factory::new(
         crate::run_driver::factory::new(

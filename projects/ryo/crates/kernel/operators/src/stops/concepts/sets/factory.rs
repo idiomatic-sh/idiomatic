@@ -1,19 +1,9 @@
-//! Borrow the active tree and worker tables for read-only absence probes.
-use super::interface::SetsServicePort;
-use super::service::SetsService;
-use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::types::FileBuffers;
+//! Select absence probes for the tree and filled relations.
+use super::service::SetsFactory;
+use crate::stops::concepts::sets::interface::SetsBindingServicePort;
 use instrumentation::Instruments;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
-/// Bind probes to the worker's recorder and existing file state.
-pub(crate) fn new<'a, S>(
-    instruments: &'a impl Instruments,
-    buffers: &'a FileBuffers<S>,
-    inputs: &'a impl PlanInputsServicePort<S>,
-) -> impl SetsServicePort + 'a
-where
-    S: WorkerTablesServicePort,
-{
-    SetsService::new(instruments, buffers, inputs)
+/// Select read-only probes with the worker's recorder.
+pub fn new(instruments: impl Instruments) -> impl SetsBindingServicePort + Clone {
+    SetsFactory::new(instruments)
 }

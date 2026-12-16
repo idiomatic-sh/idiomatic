@@ -31,8 +31,8 @@ use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, TableHandle};
 use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
-use crate::stops::concepts::decision::factory as decision;
-use crate::stops::interface::StopDecisionServicePort as _;
+use crate::stop_file::interface::StopFileServicePort;
+use crate::stops::concepts::decision::interface::DecisionServicePort as _;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -157,12 +157,13 @@ where
         self.demand(program, node, Some(excluded_files))
     }
     fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
-        decision::new(
-            &self.driver.stops,
-            self.buffers,
-            self.inputs,
-            self.resources,
-        )
+        <T::Decision as StopFileServicePort>::File::from((
+            self.driver.stops.decision(),
+            self.driver.stops.prefix(),
+            &mut *self.buffers,
+            &*self.inputs,
+            &mut *self.resources,
+        ))
         .stopped(program, node)
     }
 

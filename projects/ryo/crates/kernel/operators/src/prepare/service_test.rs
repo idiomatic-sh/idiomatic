@@ -139,9 +139,12 @@ fn graph_specific_shared_recipes() {
                 crate::run_driver::factory::new(
                     test_worker::kernels(work.context.dictionaries.clone(), recorder.clone()),
                     crate::stops::factory::new(
-                        crate::builder::evaluation(FunctionItems, &recorder),
+                        crate::stops::concepts::decision::factory::new(
+                            crate::builder::evaluation(FunctionItems, &recorder),
+                            crate::stops::concepts::sets::factory::new(recorder.clone()),
+                            recorder.clone(),
+                        ),
                         test_worker::prefix(recorder.clone(), &work.input.tree),
-                        recorder.clone(),
                     ),
                     crate::run::concepts::evaluate::factory::new(recorder.clone()),
                     recorder.clone(),

@@ -74,10 +74,13 @@ fn stop_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
         let recorder = kit.at_point("operators.stop.bind");
         let (kit, words) = fixtures::bind_words(kit);
         let tree = builder::empty_tree();
-        let policy = ryo_operators::stops::factory::new::<Store, _, _, _>(
-            builder::evaluation(FunctionItems, &recorder),
+        let policy = ryo_operators::stops::factory::new::<Store, _, _>(
+            ryo_operators::stops::concepts::decision::factory::new(
+                builder::evaluation(FunctionItems, &recorder),
+                ryo_operators::stops::concepts::sets::factory::new(recorder.clone()),
+                recorder.clone(),
+            ),
             builder::prefix(recorder.clone(), &tree),
-            recorder,
         );
         (
             kit,

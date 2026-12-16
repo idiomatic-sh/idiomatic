@@ -1,22 +1,19 @@
-//! Borrow the file through the policy chosen by the caller.
-use crate::file_resources::interface::FileResourcesServicePort;
-use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::types::FileBuffers;
-use crate::stops::interface::{StopDecisionServicePort, StopsServicePort};
-use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+//! Choose the predicates and scalar vocabulary used for early emptiness.
+use super::service::DecisionFactory;
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::stop_file::interface::StopFileServicePort;
+use crate::stops::concepts::sets::interface::SetsBindingServicePort;
+use instrumentation::Instruments;
 
-/// Bind the policy to inputs and state for the lifetime of one file.
-pub fn new<'a, S, W, P, R>(
-    owner: &'a W,
-    buffers: &'a mut FileBuffers<S>,
-    inputs: &'a P,
-    resources: &'a mut R,
-) -> impl StopDecisionServicePort + 'a
+/// Retain the evaluator, read-only probes and observer across files.
+pub fn new<E>(
+    evaluation: E,
+    sets: impl SetsBindingServicePort + Clone,
+    instruments: impl Instruments,
+) -> impl StopFileServicePort<Selection = E::Selection> + Clone
 where
-    S: WorkerTablesServicePort + 'a,
-    W: StopsServicePort<S>,
-    P: PlanInputsServicePort<S>,
-    R: FileResourcesServicePort,
+    E: EvaluationBindingServicePort + ScalarBindingsServicePort + Clone + Send + Sync,
 {
-    W::bind(owner, buffers, inputs, resources)
+    DecisionFactory::new(evaluation, sets, instruments)
 }

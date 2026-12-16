@@ -12,7 +12,8 @@ use crate::prepare::types::PreparedProgram;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::steps::types::PlanNodeId;
-use crate::stops::interface::StopDecisionServicePort;
+use crate::stop_file::interface::StopFileServicePort;
+use crate::stops::concepts::decision::interface::DecisionServicePort;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
@@ -244,21 +245,45 @@ impl<S: WorkerTablesServicePort, Prefix: PrefixServicePort> StopsServicePort<S>
     fn prefix(&self) -> &Self::Prefix {
         &self.0
     }
-    fn bind<'a, P, R>(
-        policy: &'a Self,
-        _buffers: &'a mut FileBuffers<S>,
-        _inputs: &'a P,
-        _resources: &'a mut R,
-    ) -> impl StopDecisionServicePort + 'a
-    where
-        S: 'a,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        policy
+    type Decision = Self;
+    fn decision(&self) -> &Self {
+        self
     }
 }
-impl<Prefix> StopDecisionServicePort for &Proceed<Prefix> {
+impl<Prefix: PrefixServicePort> StopFileServicePort for Proceed<Prefix> {
+    type Selection = FunctionItems;
+    type File<'a, M, S, P, R>
+        = AlwaysProceed
+    where
+        Self: 'a,
+        M: PrefixServicePort + 'a,
+        S: WorkerTablesServicePort + 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+pub(crate) struct AlwaysProceed;
+impl<'a, Prefix, M, S: WorkerTablesServicePort, P, R>
+    From<(
+        &'a Proceed<Prefix>,
+        &'a M,
+        &'a mut FileBuffers<S>,
+        &'a P,
+        &'a mut R,
+    )> for AlwaysProceed
+{
+    fn from(
+        _: (
+            &'a Proceed<Prefix>,
+            &'a M,
+            &'a mut FileBuffers<S>,
+            &'a P,
+            &'a mut R,
+        ),
+    ) -> Self {
+        Self
+    }
+}
+impl DecisionServicePort for AlwaysProceed {
     fn stopped(&mut self, _: &PreparedProgram, _: PlanNodeId) -> StopAnswer {
         StopAnswer::Proceed
     }
@@ -274,9 +299,12 @@ where
 {
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let stops = ryo_operators::stops::factory::new(
-        crate::builder::evaluation(FunctionItems, &kit),
+        ryo_operators::stops::concepts::decision::factory::new(
+            crate::builder::evaluation(FunctionItems, &kit),
+            ryo_operators::stops::concepts::sets::factory::new(kit.clone()),
+            kit.clone(),
+        ),
         worker.prefix().clone(),
-        kit.clone(),
     );
     crate::run::factory::new(
         crate::run_driver::factory::new(

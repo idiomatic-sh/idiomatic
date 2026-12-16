@@ -1,8 +1,9 @@
 //! Single-pass membership tests against sparse `SymbolSet` bitmaps and open-file tree vocabularies.
-use super::interface::SetsServicePort;
+use super::interface::{SetsBindingServicePort, SetsServicePort};
 use super::schema::Projection;
 use crate::compare::schema::MembershipHit;
 use crate::compare::types::{Comparator, Membership, Scalar, SymbolSet};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -13,8 +14,9 @@ use crate::run::concepts::inputs::types::FactSource;
 use crate::run::concepts::native_keyed::schema::TreeSource;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent};
 use crate::steps::types::SourceOrdinal;
-use crate::stops::types::StopAnswer;
+use crate::stops::types::{FactPredicate, StopAnswer};
 use instrumentation::Instruments;
+use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind::Symbol;
@@ -40,6 +42,39 @@ struct FactProbe<'a> {
     word: CellWord,
 }
 
+/// Select read-only probes for each active frame.
+#[derive(Clone)]
+pub(super) struct SetsFactory<I> {
+    /// Observer shared across probes.
+    instruments: I,
+}
+impl<I: Instruments> SetsFactory<I> {
+    /// Retain the caller's observer.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: Instruments> ObservationServicePort for SetsFactory<I> {
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        &self.instruments
+    }
+}
+impl<I: Instruments> SetsBindingServicePort for SetsFactory<I> {
+    type Probe<'a, S, P>
+        = SetsService<'a, I, S, P>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        P: PlanInputsServicePort<S> + 'a;
+}
+impl<'a, W: ObservationServicePort, S: Tables, P: PlanInputsServicePort<S>>
+    From<(&'a W, &'a FileBuffers<S>, &'a P)> for SetsService<'a, W::Kit, S, P>
+{
+    fn from((policy, buffers, inputs): (&'a W, &'a FileBuffers<S>, &'a P)) -> Self {
+        Self::new(policy.operation_observer(), buffers, inputs)
+    }
+}
 /// Read the worker's tree and already-filled relations without taking a mutable borrow.
 pub(super) struct SetsService<'a, I, S: Tables, P> {
     /// Recorder shared by all decisions for the worker.
@@ -589,8 +624,7 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsServicePort
         &self,
         program: &PreparedProgram,
         bound: &BoundNode,
-        select: Option<&Scalar>,
-        empty_word: Option<CellWord>,
+        predicate: FactPredicate<'_>,
     ) -> StopAnswer {
         let empty = match (&bound.call, bound.producers.as_slice()) {
             (OperatorCall::Base(_), [Producer::Relation(id)])
@@ -610,11 +644,15 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsServicePort
                     Ok(Some(reader)) if usize::from(StoredReadServicePort::rows(&reader)) == 0
                 )
             }
-            _ => match select {
-                Some(test) => {
+            _ => match predicate {
+                FactPredicate::Select(test, empty) => {
+                    let empty_word = match empty {
+                        TextLookup::Found(id) => Some(CellWord::from(u64::from(u32::from(id)))),
+                        TextLookup::Missing => None,
+                    };
                     self.excludes_from_facts(test, program, bound, empty_word) == StopAnswer::Empty
                 }
-                None => false,
+                FactPredicate::Base => false,
             },
         };
         if empty {

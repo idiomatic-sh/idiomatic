@@ -609,9 +609,12 @@ fn assert_prefix_parity(
         crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(
-                builder::evaluation(FunctionItems, &Off),
+                crate::stops::concepts::decision::factory::new(
+                    builder::evaluation(FunctionItems, &Off),
+                    crate::stops::concepts::sets::factory::new(Off),
+                    Off,
+                ),
                 prefix.clone(),
-                Off,
             ),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
@@ -666,9 +669,12 @@ fn assert_prefix_parity(
         crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(
-                builder::evaluation(FunctionItems, &Off),
+                crate::stops::concepts::decision::factory::new(
+                    builder::evaluation(FunctionItems, &Off),
+                    crate::stops::concepts::sets::factory::new(Off),
+                    Off,
+                ),
                 prefix.clone(),
-                Off,
             ),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
@@ -1389,7 +1395,14 @@ fn coloring_worker(tree: &impl TreeReadServicePort) -> impl RunServicePort<Store
     crate::run::factory::new(
         crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
-            crate::stops::factory::new(builder::evaluation(FunctionItems, &Off), prefix, Off),
+            crate::stops::factory::new(
+                crate::stops::concepts::decision::factory::new(
+                    builder::evaluation(FunctionItems, &Off),
+                    crate::stops::concepts::sets::factory::new(Off),
+                    Off,
+                ),
+                prefix,
+            ),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),
