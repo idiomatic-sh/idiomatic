@@ -3,6 +3,7 @@ use super::factory;
 use super::interface::RunDriverServicePort;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
+use crate::run::interface::RunServicePort;
 use crate::test_tables::Store;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{compare::types::FunctionItems, run::types::FileBuffers};
@@ -11,6 +12,8 @@ use crate::{
     run::types::NodeTable, stops::types::StopAnswer, test_operations, test_worker,
 };
 use instrumentation::Off;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::Presence;
 use std::sync::Arc;
 
@@ -18,25 +21,30 @@ use std::sync::Arc;
 #[test]
 fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
 -> Result<(), OperatorFault> {
-    let tree = crate::builder::empty_tree();
+    let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
     let driver = factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         crate::stops::factory::new(
             crate::builder::evaluation(FunctionItems, &Off),
-            crate::builder::prefix(Off, &tree),
+            work.worker.prefix().clone(),
             Off,
         ),
         crate::run::concepts::evaluate::factory::new(Off),
         Off,
     );
-    check(&driver)
+    check(&driver, &mut work)
 }
 
-fn check<D>(driver: &D) -> Result<(), OperatorFault>
+fn check<D, Tree, Words, W>(
+    driver: &D,
+    work: &mut test_worker::Work<Tree, Words, W>,
+) -> Result<(), OperatorFault>
 where
     D: RunDriverServicePort<Store>,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
+    W: RunServicePort<Store>,
 {
-    let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
     assert_eq!(driver.prefix().has_matchers(&work.plan), Presence::Absent);
     let frame = &mut FileBuffers::from(Store::<false>::default());
     crate::file_run::interface_test::check(

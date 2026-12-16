@@ -17,7 +17,7 @@ pub(crate) struct FileRunService<'a, I, D> {
     demand: D,
 }
 impl<'a, I: Instruments, D> FileRunService<'a, I, D> {
-    /// Keep the original recorder through every root request.
+    /// Keep the original recorder for the outer run span.
     pub(crate) const fn new(instruments: &'a I, demand: D) -> Self {
         Self {
             instruments,
@@ -51,7 +51,7 @@ impl<I: Instruments, D: FileRunServicePort> FileRunServicePort for FileRunServic
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
-    ) -> Result<NodeTable<Self::Table>, OperatorFault> {
+    ) -> Result<Option<NodeTable<Self::Table>>, OperatorFault> {
         self.demand.try_materialize(program, node)
     }
 }

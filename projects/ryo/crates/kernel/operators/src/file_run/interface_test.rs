@@ -28,10 +28,7 @@ pub(crate) fn check(
     );
     assert_eq!(service.stopped(plan, node), StopAnswer::Proceed);
     assert_eq!(service.is_known_empty(plan, node), Presence::Absent);
-    assert!(matches!(
-        service.try_materialize(plan, node),
-        Ok(NodeTable::Absent)
-    ));
+    assert!(matches!(service.try_materialize(plan, node), Ok(None)));
     assert_eq!(service.run(plan, node), Ok(()));
     assert_eq!(service.run(plan, node), Ok(()));
 }

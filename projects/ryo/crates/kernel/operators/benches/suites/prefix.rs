@@ -350,12 +350,9 @@ impl<
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        match file_run::new(&mut state.worker, &mut state.input, &mut state.context)
+        file_run::new(&mut state.worker, &mut state.input, &mut state.context)
             .try_materialize(&state.plan, state.node)?
-        {
-            NodeTable::Absent => Err(OperatorFault::NotRun),
-            output @ (NodeTable::Empty | NodeTable::Materialized(_)) => Ok(output),
-        }
+            .ok_or(OperatorFault::NotRun)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

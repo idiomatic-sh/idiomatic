@@ -52,7 +52,7 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
 
 fn attempt<Tree, Words, D>(
     state: &mut Work<Tree, Words, D>,
-) -> Result<NodeTable<TestTable>, OperatorFault>
+) -> Result<Option<NodeTable<TestTable>>, OperatorFault>
 where
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -96,7 +96,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         hit_end: PrefixHitOffset(1),
         ..Default::default()
     });
-    assert!(matches!(attempt(&mut work), Ok(NodeTable::Absent)));
+    assert!(matches!(attempt(&mut work), Ok(None)));
     let prefix = &mut work.plan.0.prefix;
     prefix.node_to_binding = Box::from([Some(PrefixNodeBinding {
         matcher: PrefixMatcherId(0),
@@ -104,7 +104,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         dedup: PrefixDedup::None,
         mode: PrefixMaterializeMode::Direct,
     })]);
-    assert!(matches!(attempt(&mut work), Ok(NodeTable::Absent)));
+    assert!(matches!(attempt(&mut work), Ok(None)));
     work.plan.0.prefix.matchers = Box::from([PrefixMatcher {
         relation: 0.into(),
         edges_relation: None,
@@ -119,9 +119,9 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
     // This binding and epoch are live. Suspension alone must prevent dispatch
     // and leave the same matcher usable once the enclosing scan resumes.
     work.worker.frame_mut().scratch.prefix_mut().suspended_depth = PrefixSuspendDepth(1);
-    assert!(matches!(attempt(&mut work), Ok(NodeTable::Absent)));
+    assert!(matches!(attempt(&mut work), Ok(None)));
     work.worker.frame_mut().scratch.prefix_mut().suspended_depth = PrefixSuspendDepth(0);
-    assert!(matches!(attempt(&mut work), Ok(NodeTable::Empty)));
+    assert!(matches!(attempt(&mut work), Ok(Some(NodeTable::Empty))));
     work.worker.frame_mut().scratch.prefix_mut().states[0].status = MatcherEvalStatus::HitsOwn;
     assert!(matches!(
         attempt(&mut work),

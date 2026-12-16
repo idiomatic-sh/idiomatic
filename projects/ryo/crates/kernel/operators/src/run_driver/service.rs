@@ -464,12 +464,13 @@ where
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
-    ) -> Result<NodeTable<Self::Table>, OperatorFault> {
-        Ok(self
-            .driver
-            .stops
-            .prefix()
-            .try_materialize(program, node, self.buffers, self.inputs, self.resources)?
-            .unwrap_or(NodeTable::Absent))
+    ) -> Result<Option<NodeTable<Self::Table>>, OperatorFault> {
+        self.driver.stops.prefix().try_materialize(
+            program,
+            node,
+            self.buffers,
+            self.inputs,
+            self.resources,
+        )
     }
 }

@@ -42,7 +42,7 @@ pub trait FileRunServicePort {
 
     /// Evaluate any deferred prefix decision and report whether the node is known empty.
     fn is_known_empty(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence;
-    /// Return the prefix table when available. An absent table leaves the physical kernel responsible.
+    /// Return the prefix table when available. A declined prefix (`None`) leaves the physical kernel responsible.
     ///
     /// # Errors
     /// Returns a projection error if a hit cannot be represented.
@@ -50,5 +50,5 @@ pub trait FileRunServicePort {
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
-    ) -> Result<NodeTable<Self::Table>, OperatorFault>;
+    ) -> Result<Option<NodeTable<Self::Table>>, OperatorFault>;
 }
