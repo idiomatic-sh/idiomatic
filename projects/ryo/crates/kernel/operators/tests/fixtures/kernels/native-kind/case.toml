@@ -163,6 +163,13 @@ calls = 1
 counts = {}
 outcomes = { Fallback = 1 }
 
+[[points]]
+operation = "policy.native-axis"
+point = "operators.policy.kernel"
+calls = 2
+counts = {}
+outcomes = { Succeeded = 2 }
+
 [expected_outputs]
 "policy.native-axis" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.materialize-bucket" = ["filtered-kind-column", "logical-row-count", "ordered-output-names", "ordered-cell-words"]

@@ -24,6 +24,7 @@ compare-prefix = "src/compare/service.rs"
 "compare.evaluate-cell" = "ryo_operators::compare::concepts::evaluation_binding::service::evaluation"
 
 [operations]
+"compare.file-rejection" = 2
 compare-prefix = 2
 "compare.match-cell" = 2
 "compare.evaluate-cell" = 2
@@ -52,7 +53,15 @@ point = "ryo_operators::compare::concepts::evaluation_binding::service::evaluati
 calls = 2
 counts = {}
 
+[[points]]
+operation = "compare.file-rejection"
+point = "operators.compare.file_rejection"
+calls = 2
+counts = {}
+outcomes = { Proceed = 1, Rejected = 1 }
+
 [expected_outputs]
 "compare-prefix" = ["original-answer-count", "a_text_starts_with_its_prefix", "a_text_does_not_start_with_another_text"]
 "compare.match-cell" = ["original-answer-count", "a_text_starts_with_its_prefix", "a_text_does_not_start_with_another_text"]
 "compare.evaluate-cell" = ["original-answer-count", "a_text_starts_with_its_prefix", "a_text_does_not_start_with_another_text"]
+"compare.file-rejection" = ["original-answer-count", "a_text_starts_with_its_prefix", "a_text_does_not_start_with_another_text"]

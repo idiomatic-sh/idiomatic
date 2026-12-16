@@ -1,6 +1,5 @@
 //! Run the authenticated single-file operator workloads.
 use divan::Divan;
-use fixtures::DirectKernel;
 use instrumentation::{Instruments, Off};
 use ordered_study::Study;
 use ryo_operators::compare::types::FunctionItems;
@@ -42,6 +41,7 @@ use suites::run::{
     BoundItemReplay, NestedAnti, OutputReplay, PlacesReplay, Probe, Restrict, UnionReplay,
     WorkerFrameReplay, WorkerWriteReplay,
 };
+use suites::run_driver::DirectKernel;
 use suites::run_driver::RunDriverReplay;
 use suites::snapshot::SnapshotReplay;
 use suites::stops::{StopBindingReplay, StopsReplay};
@@ -163,7 +163,7 @@ fn replay() -> Result<(), ReplayError> {
         ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
             kernels.clone(),
             OperatorName::Project,
-            DirectKernel(kernels),
+            DirectKernel(kernels, Off),
             router_kit,
         )
     })?;

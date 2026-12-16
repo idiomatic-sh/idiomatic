@@ -118,6 +118,13 @@ point = "operators.columns.recorder"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
 "policy.nested" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.restricted-anti" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

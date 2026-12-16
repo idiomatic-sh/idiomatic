@@ -19,6 +19,7 @@ sha256 = "840b17874be9dabb96d0e30dd22b9d7ec82c107ab9c07b7e654e1a7ac246b80d"
 "item.render-syntax" = "src/operator_catalog/collections/operators/render_syntax/item.rs"
 
 [operations]
+"policy.render" = 1
 "item.render-syntax" = 1
 
 [[points]]
@@ -27,5 +28,39 @@ point = "ryo_operators::operator_catalog::collections::operators::render_syntax:
 calls = 1
 counts = {}
 
+[[points]]
+operation = "policy.render"
+point = "operators.admission.decision"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.render"
+point = "operators.policy.kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.render"
+point = "operators.policy.resolve_input"
+calls = 1
+counts = {}
+outcomes = { Fact = 1 }
+
+[[points]]
+operation = "policy.render"
+point = "operators.policy.single_source"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.render"
+point = "operators.unary.render"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
+"policy.render" = ["ordered-table-and-dictionary"]
 "item.render-syntax" = ["ordered-table-and-dictionary"]

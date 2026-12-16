@@ -83,6 +83,13 @@ calls = 2
 counts = {}
 outcomes = { Fact = 2 }
 
+[[points]]
+operation = "policy.difference"
+point = "operators.policy.kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
 "policy.difference" = ["ordered-table-and-dictionary"]
 "kernel.copy-matching" = ["ordered-table-and-dictionary"]

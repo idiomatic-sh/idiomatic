@@ -187,6 +187,13 @@ point = "operators.columns.recorder"
 calls = 12
 counts = {}
 
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.kernel"
+calls = 16
+counts = {}
+outcomes = { Succeeded = 16 }
+
 [expected_outputs]
 "policy.ordered" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.partition-probe" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

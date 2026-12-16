@@ -139,6 +139,13 @@ point = "operators.columns.recorder"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "policy.ordered-match"
+point = "operators.policy.kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
 "policy.ordered-match" = ["ordered-table-and-dictionary"]
 "kernel.merge-keys" = ["ordered-table-and-dictionary"]

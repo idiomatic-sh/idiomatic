@@ -116,6 +116,13 @@ point = "operators.columns.recorder"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "policy.as-of"
+point = "operators.policy.kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
 "policy.as-of" = ["ordered-table-and-dictionary"]
 "kernel.paired-order" = ["ordered-table-and-dictionary"]

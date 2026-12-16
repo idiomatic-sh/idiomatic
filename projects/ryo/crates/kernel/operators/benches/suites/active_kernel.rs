@@ -86,7 +86,18 @@ fn kernels(
     );
     let policies = builder::execution_with_scans(
         services.clone(),
-        words.clone(),
+        Scan(
+            op::kernels::concepts::unary_binding::factory::new(
+                services.clone(),
+                words.clone(),
+                op::run::concepts::row_groups::factory::new(services.clone()),
+            ),
+            kit.clone(),
+        ),
+        Scan(
+            op::run::concepts::writers::factory::new(services.clone()),
+            kit.clone(),
+        ),
         worker::paired(services.clone(), kit.clone()),
         Scan(
             op::kernels::concepts::axis::factory::new(services.clone()),
@@ -390,7 +401,7 @@ where
 {
     fixtures::with_stops(
         Off,
-        kernels(dictionaries, Off, kit.clone()),
+        super::run_driver::DirectKernel(kernels(dictionaries, Off, kit.clone()), kit.clone()),
         stops::observed(builder::prefix(Off, tree), kit),
     )
 }
@@ -494,7 +505,7 @@ impl WorkerCase for DifferencePolicy {
         kit
     }
 }
-/// Check both ordered dispatches against the complete archived worker answers.
+/// Check the unary, set and ordered dispatches against the complete archived worker answers.
 pub(crate) fn paired_policies(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
     let bind = |kit| {
         fixtures::bind_scan(
@@ -503,6 +514,14 @@ pub(crate) fn paired_policies(suite: &mut Suite, directory: &Path) -> Result<(),
             policy_services,
         )
     };
+    suite.run_with::<HistoricalWorkerReplay<worker::RenderPolicy>, _>(
+        &Capture::manifest(&directory.join("render-syntax")),
+        bind,
+    )?;
+    suite.run_with::<HistoricalWorkerReplay<worker::GatherPolicy>, _>(
+        &Capture::manifest(&directory.join("group-min")),
+        bind,
+    )?;
     suite.run_with::<HistoricalWorkerReplay<DifferencePolicy>, _>(
         &Capture::manifest(&directory.join("difference")),
         bind,

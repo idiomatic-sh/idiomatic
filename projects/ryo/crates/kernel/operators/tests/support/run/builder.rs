@@ -12,6 +12,7 @@ use ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use ops::kernels::concepts::select::interface::SelectServicePort;
 use ops::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use ops::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use ops::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use ops::operator_catalog::collections::operators::interface::{
     OperatorBindings, OperatorSelection,
 };
@@ -23,6 +24,7 @@ use ops::prepare::concepts::{
     prefix_patterns, prefix_predicates, prefix_probes, prefix_semijoins,
 };
 use ops::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, step_snapshot};
+use ops::run::concepts::writers::interface::WritersServicePort;
 use ops::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
     prefix_union,
@@ -118,7 +120,12 @@ pub(crate) fn execution(
 ) -> impl ExecutionPoliciesServicePort {
     execution_with_scans(
         kit.clone(),
-        words,
+        ops::kernels::concepts::unary_binding::factory::new(
+            kit.clone(),
+            words,
+            ops::run::concepts::row_groups::factory::new(kit.clone()),
+        ),
+        ops::run::concepts::writers::factory::new(kit.clone()),
         paired_columns(kit.clone()),
         ops::kernels::concepts::axis::factory::new(kit.clone()),
         ops::kernels::concepts::selection_scan::factory::new(
@@ -127,16 +134,16 @@ pub(crate) fn execution(
         ),
     )
 }
-/// Bind the same worker with caller-supplied hierarchy and selection monitors.
+/// Bind the same worker with caller-supplied scan and output policies.
 pub(crate) fn execution_with_scans(
     kit: impl Instruments,
-    words: impl InternServicePort,
+    unary: impl UnaryBindingServicePort + Clone + Send + Sync,
+    writers: impl WritersServicePort + Clone + Send + Sync,
     paired: impl PairedBindingServicePort + Clone + Send + Sync,
     axis: impl AxisBindingServicePort + Clone + Send + Sync,
     selection: impl SelectionBindingServicePort + Clone + Send + Sync,
 ) -> impl ExecutionPoliciesServicePort {
     let tables = ops::run::concepts::native_tables::factory::new(kit.clone());
-    let writers = ops::run::concepts::writers::factory::new(kit.clone());
     ops::kernels::concepts::execution_policies::factory::new(
         ops::run::concepts::evaluate::factory::new(kit.clone()),
         ops::run::concepts::inputs::factory::new(kit.clone(), tables.clone()),
@@ -144,11 +151,7 @@ pub(crate) fn execution_with_scans(
         ops::kernels::concepts::select_order::factory::new(kit.clone()),
         ops::kernels::concepts::scan_bindings::factory::new(
             axis,
-            ops::kernels::concepts::unary_binding::factory::new(
-                kit.clone(),
-                words,
-                ops::run::concepts::row_groups::factory::new(kit.clone()),
-            ),
+            unary,
             paired.clone(),
             ops::kernels::concepts::ordered_sets_binding::factory::new(
                 kit,

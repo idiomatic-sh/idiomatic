@@ -19,6 +19,7 @@ sha256 = "5e22ce1191b47f1850305cdb3d2f162087c50874b4d4cd3c5b04dff96d593eae"
 "item.group-min" = "src/operator_catalog/collections/operators/group_min/item.rs"
 
 [operations]
+"policy.gather" = 1
 "item.group-min" = 1
 
 [[points]]
@@ -27,5 +28,44 @@ point = "ryo_operators::operator_catalog::collections::operators::group_min::ite
 calls = 1
 counts = {}
 
+[[points]]
+operation = "policy.gather"
+point = "operators.admission.decision"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.gather"
+point = "operators.output.gather"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.gather"
+point = "operators.policy.kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.gather"
+point = "operators.policy.resolve_input"
+calls = 1
+counts = {}
+outcomes = { Fact = 1 }
+
+[[points]]
+operation = "policy.gather"
+point = "operators.policy.single_source"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.gather"
+point = "operators.policy.writers"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"policy.gather" = ["ordered-table-and-dictionary"]
 "item.group-min" = ["ordered-table-and-dictionary"]

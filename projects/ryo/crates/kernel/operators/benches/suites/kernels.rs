@@ -1,8 +1,9 @@
 //! Price and verify actual relational row kernels.
 use super::file_run::ProjectReplay;
+use super::run_driver::DirectKernel;
 use crate::builder::{Context, Inputs, Work};
 use crate::fixtures::Services;
-use crate::fixtures::{CapturedTable, DirectKernel, Invocation, Oracle, select_item};
+use crate::fixtures::{CapturedTable, Invocation, Oracle, select_item};
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
@@ -830,7 +831,7 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
     work.worker.ended();
     let mut wrapped = ryo_operators::run::factory::new(
         ryo_operators::run_driver::factory::new(
-            DirectKernel(builder::kernels(ryo_symbols::factory::new(Off), Off)),
+            DirectKernel(builder::kernels(ryo_symbols::factory::new(Off), Off), Off),
             ryo_operators::stops::factory::new(
                 ryo_operators::stops::concepts::decision::factory::new(
                     builder::evaluation(FunctionItems, &Off),

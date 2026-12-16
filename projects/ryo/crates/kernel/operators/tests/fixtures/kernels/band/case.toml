@@ -469,6 +469,13 @@ calls = 1
 counts = {}
 outcomes = { Handled = 1 }
 
+[[points]]
+operation = "policy.band"
+point = "operators.policy.kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
 "policy.band" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.sorted-band" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

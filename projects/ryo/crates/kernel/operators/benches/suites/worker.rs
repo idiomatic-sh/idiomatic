@@ -7,6 +7,7 @@ use super::prefix;
 use crate::fixtures::Oracle;
 use crate::tables::TestTable;
 use instrumentation::Instruments;
+use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::kernels::concepts::axis::interface::AxisServicePort;
 use ryo_operators::kernels::concepts::axis::schema::{AxisPlan, TreeDomainCoverage};
 use ryo_operators::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
@@ -16,11 +17,18 @@ use ryo_operators::kernels::concepts::band::interface::BandServicePort;
 use ryo_operators::kernels::concepts::band::schema::{BandHandled, BandRequest};
 use ryo_operators::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use ryo_operators::kernels::concepts::band_paths::interface::BandPathsServicePort;
+use ryo_operators::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use ryo_operators::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use ryo_operators::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use ryo_operators::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use ryo_operators::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use ryo_operators::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use ryo_operators::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
+use ryo_operators::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use ryo_operators::kernels::concepts::unary_binding::types::{
+    UnaryContext, UnaryScratch, UnaryStep,
+};
+use ryo_operators::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use ryo_operators::operands::types::OutputColumn;
 use ryo_operators::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
@@ -29,9 +37,14 @@ use ryo_operators::operator_catalog::concepts::columns::interface::{ColumnsServi
 use ryo_operators::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use ryo_operators::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use ryo_operators::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use ryo_operators::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use ryo_operators::operator_catalog::types::AxisArguments;
+use ryo_operators::operator_catalog::types::{OperatorName, RenderSyntaxArguments};
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::prepare::types::{BoundNode, PreparedProgram};
+use ryo_operators::run::concepts::worker_output::interface::WorkerOutputServicePort;
+use ryo_operators::run::concepts::worker_output::types::WrittenTable;
+use ryo_operators::run::concepts::writers::interface::WritersServicePort;
 use ryo_operators::run::types::NativeExtent;
 use ryo_operators::worker::interface::WorkerServicePort;
 use ryo_operators::{
@@ -46,7 +59,10 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowHit;
+use ryo_table::table::types::{CellKind, CellWord, RowCount};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_read::interface::TableReadServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::marker::PhantomData;
@@ -474,5 +490,159 @@ impl<T: OrderedPairServicePort> OrderedPairServicePort for Scan<T> {
             .measure_result("operators.columns.pair_rows".into(), || {
                 self.0.pair_rows(left, right, output, pairing, excluded)
             })
+    }
+}
+
+/// Exercise rendering with alternating present and absent expression results.
+pub(super) struct RenderPolicy;
+impl super::run::WorkerCase for RenderPolicy {
+    const KIND: OperatorName = OperatorName::RenderSyntax;
+    const OPERATION: OperationId = OperationId::new("policy.render");
+    type Observer = RecordingKit;
+    fn observer(kit: RecordingKit) -> RecordingKit {
+        kit
+    }
+}
+/// Exercise the lazy writer on the rows selected by group minimum.
+pub(super) struct GatherPolicy;
+impl super::run::WorkerCase for GatherPolicy {
+    const KIND: OperatorName = OperatorName::GroupMin;
+    const OPERATION: OperationId = OperationId::new("policy.gather");
+    type Observer = RecordingKit;
+    fn observer(kit: RecordingKit) -> RecordingKit {
+        kit
+    }
+}
+impl<B: GroupWorkerServicePort> GroupWorkerServicePort for Scan<B> {
+    type Groups = B::Groups;
+    fn row_groups(&self) -> &Self::Groups {
+        self.0.row_groups()
+    }
+}
+impl<B: UnaryBindingServicePort> UnaryBindingServicePort for Scan<B> {
+    type Dispatch<'a, S, F, W>
+        = Scan<B::Dispatch<'a, S, F, W>>
+    where
+        Self: 'a,
+        S: TableReadServicePort + 'a,
+        F: FileResourcesServicePort + 'a,
+        W: RowWriteServicePort + 'a;
+}
+impl<
+    'a,
+    B: UnaryBindingServicePort,
+    S: TableReadServicePort + 'a,
+    F: FileResourcesServicePort + 'a,
+    W: RowWriteServicePort + 'a,
+> From<(&'a Scan<B>, &'a S, &'a mut F, &'a mut W, UnaryScratch<'a>)>
+    for Scan<B::Dispatch<'a, S, F, W>>
+{
+    fn from(
+        (binding, source, file, writer, scratch): (
+            &'a Scan<B>,
+            &'a S,
+            &'a mut F,
+            &'a mut W,
+            UnaryScratch<'a>,
+        ),
+    ) -> Self {
+        Scan(
+            B::Dispatch::from((&binding.0, source, file, writer, scratch)),
+            binding.1.clone(),
+        )
+    }
+}
+impl<D: UnaryDispatchServicePort> UnaryDispatchServicePort for Scan<D> {
+    type Writer = D::Writer;
+    fn render(self, args: &RenderSyntaxArguments, shape: &Shape) -> Result<(), OperatorFault>
+    where
+        Self::Writer: TableWriteServicePort,
+    {
+        self.1.measure_result("operators.unary.render".into(), || {
+            self.0.render(args, shape)
+        })
+    }
+    fn columns(self, step: UnaryStep<'_>, shape: &Shape) -> Result<(), OperatorFault>
+    where
+        Self::Writer: TableWriteServicePort,
+    {
+        self.0.columns(step, shape)
+    }
+    fn rows(self, step: UnaryStep<'_>, context: &UnaryContext<'_>) -> Result<(), OperatorFault> {
+        self.0.rows(step, context)
+    }
+}
+impl<B: WritersServicePort> WritersServicePort for Scan<B> {
+    type Kit = B::Kit;
+    fn observer(&self) -> &Self::Kit {
+        self.0.observer()
+    }
+    type Writer<'a, S>
+        = Scan<B::Writer<'a, S>>
+    where
+        Self: 'a,
+        S: Tables + 'a;
+}
+impl<'a, B: WritersServicePort, S: Tables + 'a>
+    From<(&'a Scan<B>, &'a mut S, &'a S::Prepared, RowCount)> for Scan<B::Writer<'a, S>>
+{
+    fn from(
+        (binding, store, shape, room): (&'a Scan<B>, &'a mut S, &'a S::Prepared, RowCount),
+    ) -> Self {
+        Scan(
+            B::Writer::from((&binding.0, store, shape, room)),
+            binding.1.clone(),
+        )
+    }
+}
+impl<W: WorkerOutputServicePort> WorkerOutputServicePort for Scan<W> {
+    type Table = W::Table;
+    fn finish_lazy(
+        self,
+        outcome: Result<(), OperatorFault>,
+    ) -> Result<WrittenTable<Self::Table>, OperatorFault> {
+        self.0.finish_lazy(outcome)
+    }
+    fn finish_lazy_table(
+        self,
+        outcome: Result<(), OperatorFault>,
+    ) -> Result<Self::Table, OperatorFault> {
+        self.0.finish_lazy_table(outcome)
+    }
+}
+impl<W: ProjectionWriterServicePort> ProjectionWriterServicePort for Scan<W> {
+    type Sink = W::Sink;
+    fn projection(&mut self) -> &mut Self::Sink {
+        self.0.projection()
+    }
+}
+impl<W: RowWriteServicePort> RowWriteServicePort for Scan<W> {
+    fn row(&mut self, cells: &[CellWord]) {
+        self.0.row(cells);
+    }
+    fn project_row(
+        &mut self,
+        row: ProjectedRow<
+            impl ExactSizeIterator<Item = CellKind>,
+            impl ExactSizeIterator<Item = CellWord>,
+        >,
+    ) {
+        self.0.project_row(row);
+    }
+    fn gather(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        self.1.measure("operators.output.gather".into(), || {
+            self.0.gather(columns, rows);
+        });
+    }
+    fn append(
+        &mut self,
+        columns: impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>>,
+        rows: RowCount,
+    ) {
+        self.0.append(columns, rows);
     }
 }
