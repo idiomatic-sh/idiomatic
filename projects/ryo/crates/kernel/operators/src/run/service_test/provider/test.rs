@@ -1,7 +1,7 @@
 //! Original two-provider delivery order observed through the running file worker.
 #![cfg(test)]
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
-use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
+use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::stops::types::StopAnswer;
 use crate::test_observed::{Observed, Supply};
@@ -309,15 +309,23 @@ fn empty_loan_after_refusal_invalidates_the_file_memo_without_refilling()
     );
     assert_eq!(work.worker.frame().scratch.empty_fills_mask.0, 0);
     assert_eq!(work.worker.frame().scratch.pending_loans, [relation]);
+    assert_eq!(observed.fills, [0]);
     observed.supply = Supply::All;
     file_run::new(&mut work.worker, &mut observed, &mut work.context).run(&work.plan, work.node)?;
     assert_eq!(observed.fills, [0]);
     assert_eq!(work.worker.frame().scratch.pending_loans.len(), 0);
     assert_eq!(work.worker.frame().scratch.empty_fills_mask.0, 1);
     let frame = work.worker.frame_mut();
+    // Remove only the table. The original Proceed must still be cached so the
+    // stop check can only discover emptiness by invalidating that decision.
     frame
         .store
-        .clear_temporary_subgraph(&mut frame.scratch, &[work.node]);
+        .release_frame_slot(&mut frame.scratch, work.node);
+    let cached = frame.scratch.known[0];
+    assert_eq!(cached.epoch, frame.scratch.known_epoch);
+    assert_eq!(cached.answer, StopAnswer::Proceed);
+    assert_eq!(cached.seen_empty_mask.0, 0);
+    assert!(matches!(work.worker.table(work.node), NodeTable::Absent));
     assert_eq!(
         file_run::new(&mut work.worker, &mut observed, &mut work.context)
             .stopped(&work.plan, work.node),
