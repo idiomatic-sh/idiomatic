@@ -1,11 +1,12 @@
 use super::super::super::interface::PrefixProbesServicePort;
 use crate::prepare::concepts::prefix::schema::ChainLink;
+use crate::prepare::concepts::prefix::schema::ChainState;
 use crate::prepare::concepts::prefix::schema::Chains;
+use crate::prepare::concepts::prefix::schema::TreeProjection;
 use crate::prepare::concepts::prefix::types::NodeCheck;
 use crate::prepare::concepts::prefix::types::{
     AxisPatternDir, Lowering, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::{
     operands::types::Direction, operands::types::ExistsMark,
     operator_catalog::types::AxisArguments, operator_catalog::types::OperatorCall,
@@ -67,7 +68,8 @@ fn check(service: &impl PrefixProbesServicePort) {
     )
     .unwrap();
     let bound = Index::index(work.plan.as_ref(), work.node);
-    let mut expected = prefix_fields::tree_source_chain(0.into(), &[], &nodes).unwrap();
+    let mut expected =
+        ChainState::try_from(TreeProjection::Elements(0.into(), &[], &nodes)).unwrap();
     expected.edges_rel = Some(1.into());
     expected.regs.push(expected.regs[0].clone());
     expected.links.push(ChainLink::Axis {

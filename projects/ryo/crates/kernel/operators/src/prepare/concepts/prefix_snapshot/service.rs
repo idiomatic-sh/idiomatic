@@ -3,13 +3,13 @@ use super::interface::PrefixSnapshotServicePort;
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::constants::MAX_UNION_BRANCHES;
+use crate::prepare::concepts::prefix::schema::{NodeBindings, RestoredPrefix};
 use crate::prepare::concepts::prefix::types::{
-    BytePredicate, ChildCountIdx, MatcherPlan, NodeCheck, PatternKindDispatch, PrefixDedup,
-    PrefixMatcher, PrefixMatcherId, PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol,
-    PrefixPatternBytes, PrefixPhysicalCol, PrefixReg, PrefixTextId, ProbeStep, SyntaxPrefixProgram,
-    TreePattern, UnionBranch,
+    BytePredicate, ChildCountIdx, MatcherPlan, NodeCheck, PrefixDedup, PrefixMatcher,
+    PrefixMatcherId, PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes,
+    PrefixPhysicalCol, PrefixReg, PrefixTextId, ProbeStep, SyntaxPrefixProgram, TreePattern,
+    UnionBranch,
 };
-use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
 use crate::prepare::concepts::prefix_pattern_snapshot::interface::PrefixPatternSnapshotServicePort;
 use crate::prepare::concepts::step_snapshot::interface::StepSnapshotServicePort;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
@@ -580,47 +580,21 @@ impl<S: StepSnapshotServicePort, P: PrefixPatternSnapshotServicePort, I: Instrum
                     })
                     .collect::<Result<Vec<_>, _>>()?;
 
-                let mut kind_offsets = Vec::new();
-                let mut kind_entries = Vec::new();
-                let (kind_words_snapshot, pattern_dispatch) = if snap.kind_words.is_empty() {
-                    (Box::default(), PatternKindDispatch::default())
-                } else {
-                    let literal_words: Box<[LiteralWord]> = snap
+                Ok(SyntaxPrefixProgram::from(RestoredPrefix {
+                    nodes,
+                    kind_words: snap
                         .kind_words
                         .into_iter()
                         .map(|word| LiteralWord(word.0))
-                        .collect();
-                    prefix_anchors::build_kind_dispatch_words(
-                        &matchers,
-                        &literal_words,
-                        &mut kind_offsets,
-                        &mut kind_entries,
-                    );
-                    let pat_disp =
-                        prefix_anchors::build_pattern_dispatch_words(&matchers, &literal_words);
-                    (literal_words, pat_disp)
-                };
-
-                let fingerprint = prefix_anchors::compute_fingerprint_from_parts(
-                    nodes,
-                    &predicates,
-                    &texts,
-                    &matchers,
-                    &node_to_matcher,
-                );
-
-                Ok(SyntaxPrefixProgram {
-                    fingerprint,
-                    kind_words_snapshot,
-                    kind_offsets: kind_offsets.into_boxed_slice(),
-                    kind_entries: kind_entries.into_boxed_slice(),
-                    pattern_dispatch,
+                        .collect(),
                     predicates: predicates.into_boxed_slice(),
                     texts,
                     matchers: matchers.into_boxed_slice(),
-                    node_to_binding: node_to_binding.into_boxed_slice(),
-                    node_to_matcher: node_to_matcher.into_boxed_slice(),
-                })
+                    bindings: NodeBindings {
+                        node_to_binding,
+                        node_to_matcher,
+                    },
+                }))
             },
         )
     }

@@ -1,7 +1,9 @@
 use super::super::super::interface::PrefixSemijoinsServicePort;
+use crate::prepare::concepts::prefix::schema::ChainState;
+use crate::prepare::concepts::prefix::schema::TreeProjection;
 use crate::prepare::concepts::prefix::types::{FieldCondition, Lowering, PrefixReg};
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_patterns;
+use crate::prepare::concepts::prefix_predicates;
 use crate::prepare::concepts::prefix_probes;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;
@@ -13,7 +15,11 @@ fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() 
     let kit = Recorder::default();
     check(&super::super::super::factory::new(
         kit.clone(),
-        prefix_patterns::factory::new(kit.clone(), ryo_symbols::factory::new(kit.clone())),
+        prefix_patterns::factory::new(
+            kit.clone(),
+            ryo_symbols::factory::new(kit.clone()),
+            prefix_predicates::factory::new(kit.clone()),
+        ),
         prefix_probes::factory::new(kit.clone()),
     ));
     let snapshot = kit.snapshot().unwrap();
@@ -28,7 +34,8 @@ fn check(owner: &impl PrefixSemijoinsServicePort) {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
     }]);
-    let chain = prefix_fields::tree_source_chain(0.into(), &[0.into()], &shape).unwrap();
+    let chain =
+        ChainState::try_from(TreeProjection::Elements(0.into(), &[0.into()], &shape)).unwrap();
     let mut missing = chain.clone();
     missing.regs.clear();
     let mut impossible = chain.clone();

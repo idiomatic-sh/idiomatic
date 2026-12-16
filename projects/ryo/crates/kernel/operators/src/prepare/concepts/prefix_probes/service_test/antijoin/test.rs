@@ -1,9 +1,10 @@
 use super::super::super::interface::PrefixProbesServicePort;
+use crate::prepare::concepts::prefix::schema::ChainState;
 use crate::prepare::concepts::prefix::schema::Chains;
+use crate::prepare::concepts::prefix::schema::TreeProjection;
 use crate::prepare::concepts::prefix::types::NodeCheck;
 use crate::prepare::concepts::prefix::types::{AntijoinRegPair, ExistentialCheck};
 use crate::prepare::concepts::prefix::types::{CheckPolarity, Lowering, PrefixReg};
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::{
     operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
     prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
@@ -24,7 +25,7 @@ fn check(service: &impl PrefixProbesServicePort) {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
     }]);
-    let chain = prefix_fields::tree_source_chain(0.into(), &[], &shape).unwrap();
+    let chain = ChainState::try_from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
     let args = AntijoinArguments {
         left: 0.into(),
         right: 1.into(),

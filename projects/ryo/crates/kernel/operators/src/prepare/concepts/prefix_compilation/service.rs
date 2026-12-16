@@ -6,25 +6,20 @@ use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::prefix::constants::MAX_UNION_BRANCHES;
-use crate::prepare::concepts::prefix::schema::{
-    ChainState, KindConstraint, PrefixCompiler, RegState, StepResult,
-};
+use crate::prepare::concepts::prefix::schema::SingleNode;
+use crate::prepare::concepts::prefix::schema::TreeProjection;
+use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler, StepResult};
 use crate::prepare::concepts::prefix::schema::{Chains, NodeBindings, Unions};
-use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
-    PrefixDedup, PrefixMatcherId, PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol,
-    PrefixPhysicalCol, PrefixReg, SyntaxPrefixProgram,
+    PrefixDedup, PrefixMatcherId, PrefixMaterializeMode, PrefixNodeBinding, SyntaxPrefixProgram,
 };
 use crate::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort;
 use crate::prepare::concepts::prefix_expand::interface::PrefixExpandServicePort;
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_joins::interface::PrefixJoinsServicePort;
 use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
 use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
 use crate::prepare::concepts::prefix_patterns::schema::PatternSelection;
-use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
-use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort;
 use crate::prepare::concepts::prefix_semijoins::interface::PrefixSemijoinsServicePort;
 use crate::prepare::types::{
@@ -36,109 +31,6 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellWord;
 use ryo_tree::tree_read::types::Presence;
-
-/// Compile one single-source `Select` step on top of a pure single-node `Elements` chain.
-fn compile_single_node_select(
-    prev: &ChainState,
-    selection: &Selection,
-    symbols: &Dictionary,
-    compiler: &mut PrefixCompiler,
-) -> Option<ChainState> {
-    if selection.admission.is_some() {
-        return None;
-    }
-    let trivial_true = matches!(
-        selection.condition,
-        Scalar::Value(ryo_table::table::types::CellKind::Flag, word) if u64::from(word) == 1
-    );
-    if prev.mode != PrefixMaterializeMode::Direct
-        && !(selection.multiplicity == Multiplicity::Distinct && trivial_true)
-    {
-        return None;
-    }
-    if prev.dedup == PrefixDedup::Distinct && selection.multiplicity == Multiplicity::All {
-        return None;
-    }
-    let reg = prev.regs.first()?;
-    let mut output_cols = Vec::with_capacity(selection.values.len());
-    for value in &selection.values {
-        match value {
-            Scalar::Column(source, col, _) if usize::from(*source) == 0 => {
-                let Ok(idx) = usize::try_from(u32::from(*col)) else {
-                    return None;
-                };
-                output_cols.push(*prev.output_cols.get(idx)?);
-            }
-            Scalar::Value(kind, word) => output_cols.push(PrefixOutCol::Const(*kind, *word)),
-            Scalar::Column(..)
-            | Scalar::Compare(..)
-            | Scalar::And(..)
-            | Scalar::Or(..)
-            | Scalar::Not(_)
-            | Scalar::Member(..)
-            | Scalar::MemberSet(..)
-            | Scalar::Test(..)
-            | Scalar::RejectedPattern(..)
-            | Scalar::Call(..) => return None,
-        }
-    }
-    let step_expr = prefix_predicates::compile_scalar(
-        &selection.condition,
-        &prev.output_cols,
-        symbols,
-        compiler,
-        reg.reads_base_text,
-    )?;
-    let expr = prefix_predicates::and_expr(reg.expr.clone(), step_expr, Presence::Absent);
-    if reg.reads_base_text == Presence::Present {
-        let prev_kinds = prefix_predicates::extract_kinds(&reg.expr, Presence::Present);
-        if matches!(prev_kinds, KindConstraint::Only(_))
-            && prefix_predicates::extract_kinds(&expr, Presence::Present) != prev_kinds
-        {
-            return None;
-        }
-    }
-    let has_finite_kinds = matches!(
-        prefix_predicates::extract_kinds(&expr, reg.reads_base_text),
-        KindConstraint::Only(ks) if !ks.is_empty()
-    );
-    let has_id = output_cols
-        .iter()
-        .any(|col| matches!(col, PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)));
-    let dedup = if selection.multiplicity == Multiplicity::Distinct && !has_id {
-        PrefixDedup::Distinct
-    } else {
-        PrefixDedup::None
-    };
-    Some(ChainState {
-        elements_rel: prev.elements_rel,
-        edges_rel: None,
-        regs: vec![RegState {
-            expr,
-            field: FieldCondition::default(),
-            must_have_parent: Presence::Absent,
-            reads_base_text: reg.reads_base_text,
-            unfiltered_text_source: if has_finite_kinds {
-                Presence::Absent
-            } else {
-                reg.reads_base_text
-            },
-        }],
-        links: Vec::new(),
-        guards: Vec::new(),
-        checks: Vec::new(),
-        child_counts: Vec::new(),
-        upstream_text_kinds: Vec::new(),
-        upstream_text_fields: Vec::new(),
-        rhs_text_kinds: Vec::new(),
-        rhs_text_fields: Vec::new(),
-        upstream_all_spans: Presence::Absent,
-        rhs_all_spans: Presence::Absent,
-        output_cols: output_cols.into_boxed_slice(),
-        dedup,
-        mode: PrefixMaterializeMode::Direct,
-    })
-}
 
 /// Compile a direct `OperatorCall::Base(_)` node over `TreeForm::Elements` or `TreeForm::Edges`.
 fn compile_base_step(bound: &BoundNode) -> Option<ChainState> {
@@ -152,14 +44,14 @@ fn compile_base_step(bound: &BoundNode) -> Option<ChainState> {
                 columns,
                 ..
             },
-        ] => prefix_fields::tree_source_chain(*rel, columns, &bound.shape),
+        ] => ChainState::try_from(TreeProjection::Elements(*rel, columns, &bound.shape)).ok(),
         [
             BoundSource::Tree {
                 form: TreeForm::Edges,
                 columns,
                 ..
             },
-        ] => prefix_patterns::edges_source_chain(*rel, columns, &bound.shape),
+        ] => ChainState::try_from(TreeProjection::Edges(*rel, columns, &bound.shape)).ok(),
         _ => None,
     }
 }
@@ -186,13 +78,7 @@ fn align_union_branch(branch: &ChainState, mapping: Option<&[ColumnNumber]>) -> 
         }
         next.output_cols = aligned.into_boxed_slice();
     }
-    next.dedup = if branch.dedup == PrefixDedup::None
-        && prefix_patterns::output_determines_all_regs(&next) == Presence::Present
-    {
-        PrefixDedup::None
-    } else {
-        PrefixDedup::Distinct
-    };
+    next.dedup = PrefixDedup::from((&next, branch.dedup));
     Some(next)
 }
 
@@ -333,11 +219,15 @@ impl<
                     ..
                 }),
             ) => {
-                let base = bound
-                    .source_shapes
-                    .first()
-                    .and_then(|shape| prefix_fields::tree_source_chain(*rel, columns, shape))?;
-                compile_single_node_select(&base, selection, symbols, compiler)
+                let base = bound.source_shapes.first().and_then(|shape| {
+                    ChainState::try_from(TreeProjection::Elements(*rel, columns, shape)).ok()
+                })?;
+                Option::from(self.patterns.compile_single_reg_select(
+                    &base,
+                    PatternSelection(selection),
+                    symbols,
+                    compiler,
+                ))
             }
             (
                 Some(Producer::Relation(rel)),
@@ -347,10 +237,9 @@ impl<
                     ..
                 }),
             ) => {
-                let base = bound
-                    .source_shapes
-                    .first()
-                    .and_then(|shape| prefix_patterns::edges_source_chain(*rel, columns, shape))?;
+                let base = bound.source_shapes.first().and_then(|shape| {
+                    ChainState::try_from(TreeProjection::Edges(*rel, columns, shape)).ok()
+                })?;
                 Option::from(self.patterns.compile_multi_reg_select(
                     &base,
                     PatternSelection(selection),
@@ -376,8 +265,13 @@ impl<
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
-        if prefix_fields::is_pure_single_node(prev) == Presence::Present
-            && let Some(single) = compile_single_node_select(prev, selection, symbols, compiler)
+        if SingleNode::try_from(prev).is_ok()
+            && let Some(single) = Option::from(self.patterns.compile_single_reg_select(
+                prev,
+                PatternSelection(selection),
+                symbols,
+                compiler,
+            ))
         {
             return Some(single);
         }

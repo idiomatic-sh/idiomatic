@@ -1,5 +1,8 @@
 //! Internal compiler state, deduplication keys, and intermediate prefix pattern graphs.
 
+use super::constants::MAX_PATTERN_REGS;
+use super::types::FieldConstraint;
+use super::types::PrefixPhysicalCol;
 use super::types::{
     AxisPatternDir, BytePredicate, CheckPolarity, ChildCountSpec, ExistentialCheck, FieldCondition,
     Lowering, NodeCheck, PatternGuard, PrefixAtom, PrefixCondition, PrefixDedup, PrefixMatcher,
@@ -7,10 +10,13 @@ use super::types::{
     PrefixPredicateId, PrefixReg, PrefixTextId, TreePattern, UnionBranch,
 };
 use crate::compare::types::LiteralWord;
+use crate::compare::types::Scalar;
 use crate::operands::types::ExistsMark;
+use crate::prepare::types::BoundNode;
 use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
 use rustc_hash::FxHashMap;
+use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_tree::tree_read::types::Presence;
 
 /// Zero-allocation column lookup over either a single-source or two-source `Select` input map.
@@ -268,4 +274,279 @@ impl From<&ExistentialCheck> for (PrefixReg, CheckPolarity) {
     fn from(check: &ExistentialCheck) -> Self {
         (check.host, check.polarity)
     }
+}
+
+/// Physical projection of one supported tree relation, before filters or joins.
+pub(crate) enum TreeProjection<'a> {
+    /// A single node register.
+    Elements(RelationInput, &'a [ColumnNumber], &'a Shape),
+    /// A parent register followed by its child.
+    Edges(RelationInput, &'a [ColumnNumber], &'a Shape),
+}
+
+/// The projected width or column ordinal has no native tree representation.
+#[derive(Debug)]
+pub(crate) struct InvalidProjection;
+
+impl TryFrom<TreeProjection<'_>> for ChainState {
+    type Error = InvalidProjection;
+    fn try_from(projection: TreeProjection<'_>) -> Result<Self, Self::Error> {
+        let (elements_rel, edges_rel, columns, shape) = match projection {
+            TreeProjection::Elements(rel, cols, shape) => (Some(rel), None, cols, shape),
+            TreeProjection::Edges(rel, cols, shape) => (None, Some(rel), cols, shape),
+        };
+        let width = shape.as_ref().len();
+        if !columns.is_empty() && columns.len() != width {
+            return Err(InvalidProjection);
+        }
+        let mut output_cols = Vec::with_capacity(width);
+        let mut reads_base_text = Presence::Absent;
+        for index in 0..width {
+            let ordinal = match columns.get(index) {
+                Some(column) => u32::from(*column),
+                None => u32::try_from(index).map_err(|_overflow| InvalidProjection)?,
+            };
+            let (reg, col) = match (edges_rel, ordinal) {
+                (_, 0) => (PrefixReg(0), PrefixPhysicalCol::Id),
+                (None, 1) => (PrefixReg(0), PrefixPhysicalCol::Kind),
+                (None, 2) => {
+                    reads_base_text = Presence::Present;
+                    (PrefixReg(0), PrefixPhysicalCol::Text)
+                }
+                (None, 3) => (PrefixReg(0), PrefixPhysicalCol::File),
+                (None, 4) => (PrefixReg(0), PrefixPhysicalCol::Span),
+                (Some(_), 1) => (PrefixReg(1), PrefixPhysicalCol::Id),
+                (Some(_), 2) => (PrefixReg(1), PrefixPhysicalCol::Ordinal),
+                (Some(_), 3) => (PrefixReg(1), PrefixPhysicalCol::Field),
+                (Some(_), 4) => (PrefixReg(1), PrefixPhysicalCol::File),
+                _ => return Err(InvalidProjection),
+            };
+            output_cols.push(PrefixOutCol::Tree(reg, col));
+        }
+        let register = |must_have_parent| RegState {
+            expr: CompiledExpr::True,
+            field: FieldCondition::default(),
+            must_have_parent,
+            reads_base_text,
+            unfiltered_text_source: reads_base_text,
+        };
+        let (regs, links) = if edges_rel.is_some() {
+            (
+                vec![register(Presence::Absent), register(Presence::Present)],
+                vec![ChainLink::ParentChild {
+                    parent: PrefixReg(0),
+                    child: PrefixReg(1),
+                }],
+            )
+        } else {
+            (vec![register(Presence::Absent)], Vec::new())
+        };
+        Ok(Self {
+            elements_rel,
+            edges_rel,
+            regs,
+            links,
+            guards: Vec::new(),
+            checks: Vec::new(),
+            child_counts: Vec::new(),
+            upstream_text_kinds: Vec::new(),
+            upstream_text_fields: Vec::new(),
+            rhs_text_kinds: Vec::new(),
+            rhs_text_fields: Vec::new(),
+            upstream_all_spans: Presence::Absent,
+            rhs_all_spans: Presence::Absent,
+            output_cols: output_cols.into_boxed_slice(),
+            dedup: PrefixDedup::None,
+            mode: PrefixMaterializeMode::Direct,
+        })
+    }
+}
+/// A non-column expression or an ordinal outside this side of the projection.
+#[derive(Debug, Clone, Copy)]
+pub struct UnmappedColumn;
+impl TryFrom<(&Scalar, PrefixColMap<'_>)> for PrefixOutCol {
+    type Error = UnmappedColumn;
+    fn try_from((scalar, cols): (&Scalar, PrefixColMap<'_>)) -> Result<Self, Self::Error> {
+        let Scalar::Column(source, column, _) = scalar else {
+            return Err(UnmappedColumn);
+        };
+        let slice = match cols {
+            PrefixColMap::Single(slice) if usize::from(*source) == 0 => slice,
+            PrefixColMap::Pair { left, right } => match usize::from(*source) {
+                0 => left,
+                1 => right,
+                _ => return Err(UnmappedColumn),
+            },
+            PrefixColMap::Side {
+                source: expected,
+                cols: slice,
+            } if *source == expected => slice,
+            PrefixColMap::Single(_) | PrefixColMap::Side { .. } => return Err(UnmappedColumn),
+        };
+        let index = usize::try_from(u32::from(*column)).map_err(|_overflow| UnmappedColumn)?;
+        slice.get(index).copied().ok_or(UnmappedColumn)
+    }
+}
+
+/// No row can satisfy the compiled constraints.
+#[derive(Debug, Clone, Copy)]
+pub struct Unsatisfiable;
+
+/// A projected distinct result can skip deduplication only when the prior plan
+/// retained unique rows and the new output still determines every register.
+impl From<(&ChainState, PrefixDedup)> for PrefixDedup {
+    fn from((chain, prior): (&ChainState, PrefixDedup)) -> Self {
+        if prior == Self::Distinct {
+            return Self::Distinct;
+        }
+        let reg_count = chain.regs.len();
+        let mut known = [false; MAX_PATTERN_REGS];
+        for col in &chain.output_cols {
+            if let PrefixOutCol::Tree(reg, PrefixPhysicalCol::Id) = col
+                && let Some(slot) = known.get_mut(usize::from(reg.0))
+            {
+                *slot = true;
+            }
+        }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for link in &chain.links {
+                match link {
+                    ChainLink::ParentChild { parent, child } => {
+                        if known.get(usize::from(child.0)).copied() == Some(true)
+                            && known.get(usize::from(parent.0)).copied() == Some(false)
+                            && let Some(slot) = known.get_mut(usize::from(parent.0))
+                        {
+                            *slot = true;
+                            changed = true;
+                        }
+                    }
+                    ChainLink::Axis {
+                        from,
+                        related,
+                        direction:
+                            AxisPatternDir::Parent
+                            | AxisPatternDir::NearestAncestor
+                            | AxisPatternDir::NextSibling
+                            | AxisPatternDir::PreviousSibling,
+                        ..
+                    } => {
+                        if known.get(usize::from(from.0)).copied() == Some(true)
+                            && known.get(usize::from(related.0)).copied() == Some(false)
+                            && let Some(slot) = known.get_mut(usize::from(related.0))
+                        {
+                            *slot = true;
+                            changed = true;
+                        }
+                    }
+                    ChainLink::Axis { .. } => {}
+                }
+            }
+        }
+        if known.iter().take(reg_count).all(|&is_known| is_known) {
+            Self::None
+        } else {
+            Self::Distinct
+        }
+    }
+}
+
+/// Check that all registers in `chain` form a single connected component over `chain.links`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Connectivity {
+    /// Each register can be reached from register zero.
+    Connected,
+    /// At least one register cannot be reached.
+    Disconnected,
+}
+impl From<&ChainState> for Connectivity {
+    fn from(chain: &ChainState) -> Self {
+        let reg_count = chain.regs.len();
+        if reg_count <= 1 {
+            return Self::Connected;
+        }
+        let mut visited = 1_u16;
+        loop {
+            let before = visited;
+            for link in &chain.links {
+                let (lhs, rhs) = match link {
+                    ChainLink::ParentChild { parent, child } => (parent.0, child.0),
+                    ChainLink::Axis { from, related, .. } => (from.0, related.0),
+                };
+                let bits = (1_u16 << lhs) | (1_u16 << rhs);
+                if (visited & bits) != 0 {
+                    visited |= bits;
+                }
+            }
+            if visited == before {
+                break;
+            }
+        }
+        let all_mask = (1_u16 << reg_count) - 1;
+        if (visited & all_mask) == all_mask {
+            Self::Connected
+        } else {
+            Self::Disconnected
+        }
+    }
+}
+
+/// A single elements source with no structural constraints or validation buckets.
+pub(crate) struct SingleNode<'a> {
+    /// The base relation.
+    pub relation: RelationInput,
+    /// The only register, whose filter can be evaluated directly.
+    pub reg: &'a RegState,
+}
+impl<'a> TryFrom<&'a ChainState> for SingleNode<'a> {
+    type Error = ();
+    fn try_from(chain: &'a ChainState) -> Result<Self, Self::Error> {
+        let [reg] = chain.regs.as_slice() else {
+            return Err(());
+        };
+        let pure = chain.edges_rel.is_none()
+            && chain.links.is_empty()
+            && chain.guards.is_empty()
+            && chain.checks.is_empty()
+            && chain.child_counts.is_empty()
+            && chain.upstream_text_kinds.is_empty()
+            && chain.upstream_text_fields.is_empty()
+            && chain.rhs_text_kinds.is_empty()
+            && chain.rhs_text_fields.is_empty()
+            && chain.upstream_all_spans == Presence::Absent
+            && chain.rhs_all_spans == Presence::Absent
+            && (FieldConstraint::from(&reg.field) == FieldConstraint::Always
+                && reg.must_have_parent == Presence::Absent)
+            && chain.output_cols.iter().all(|col| {
+                !matches!(
+                    col,
+                    PrefixOutCol::Tree(_, PrefixPhysicalCol::Ordinal | PrefixPhysicalCol::Field)
+                        | PrefixOutCol::ChildCount(..)
+                )
+            });
+        if !pure {
+            return Err(());
+        }
+        Ok(Self {
+            relation: chain.elements_rel.ok_or(())?,
+            reg,
+        })
+    }
+}
+
+/// Validated snapshot payload before rebuilding derived indexes and the fingerprint.
+pub(crate) struct RestoredPrefix<'a> {
+    /// Nodes from the restored program graph.
+    pub nodes: &'a [BoundNode],
+    /// Grammar kind words in code order.
+    pub kind_words: Box<[LiteralWord]>,
+    /// Predicates in the original interning order.
+    pub predicates: Box<[BytePredicate]>,
+    /// Constant text pool.
+    pub texts: Box<[PrefixPatternBytes]>,
+    /// Validated matcher plans.
+    pub matchers: Box<[PrefixMatcher]>,
+    /// Checked node mappings.
+    pub bindings: NodeBindings,
 }

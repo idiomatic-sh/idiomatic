@@ -9,6 +9,14 @@ use ryo_symbols::intern::types::Dictionary;
 
 /// Resolve the sources of a syntax join and bind its predicates to the resulting registers.
 pub trait PrefixPatternsServicePort {
+    /// Compile a direct single-register selection when its projection and conditions are representable.
+    fn compile_single_reg_select(
+        &self,
+        prev: &ChainState,
+        selection: PatternSelection<'_>,
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Lowering<ChainState>;
     /// Decline when either source cannot be lowered to a chain.
     fn resolve_pair_inputs(
         &self,

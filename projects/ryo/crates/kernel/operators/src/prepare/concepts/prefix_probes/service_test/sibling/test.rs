@@ -1,13 +1,14 @@
 use super::super::super::interface::PrefixProbesServicePort;
 use super::super::super::schema::{SiblingPredicates, SiblingSide};
 use crate::compare::types::{Comparator, Scalar};
+use crate::prepare::concepts::prefix::schema::ChainState;
 use crate::prepare::concepts::prefix::schema::PrefixColMap;
+use crate::prepare::concepts::prefix::schema::TreeProjection;
 use crate::prepare::concepts::prefix::types::ExistentialCheck;
 use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::{
     CheckPolarity, Lowering, NodeCheck, PrefixReg, ProbeStep,
 };
-use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
@@ -29,7 +30,7 @@ fn check(owner: &impl PrefixProbesServicePort) {
         name: "ordinal".to_owned().into(),
         kind: CellKind::Number,
     }]);
-    let chain = prefix_patterns::edges_source_chain(0.into(), &[2.into()], &shape).unwrap();
+    let chain = ChainState::try_from(TreeProjection::Edges(0.into(), &[2.into()], &shape)).unwrap();
     let side = |slot: usize| SiblingSide {
         chain: &chain,
         parent: PrefixReg(0),

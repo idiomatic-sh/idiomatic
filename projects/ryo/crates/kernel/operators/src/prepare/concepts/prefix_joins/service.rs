@@ -7,6 +7,7 @@ use crate::operator_catalog::collections::operators::select::types::{Multiplicit
 use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::Chains;
+use crate::prepare::concepts::prefix::schema::Connectivity;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, PrefixColMap, PrefixCompiler, RegState,
 };
@@ -20,9 +21,9 @@ use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
 use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
 use crate::prepare::concepts::prefix_patterns::schema::Conjunct;
+use crate::prepare::concepts::prefix_patterns::schema::MergedRel;
 use crate::prepare::concepts::prefix_patterns::schema::ResolvedInputChain;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
-use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::prepare::concepts::prefix_semijoins::interface::PrefixSemijoinsServicePort;
 use crate::prepare::concepts::prefix_semijoins::schema::ProbedJoinSpec;
 use crate::steps::types::SourceOrdinal;
@@ -105,8 +106,8 @@ fn extract_cross_id_eq(
         cols: right_cols,
     };
     match (
-        prefix_patterns::resolve_out_col(l_expr, left_map),
-        prefix_patterns::resolve_out_col(r_expr, right_map),
+        PrefixOutCol::try_from((l_expr, left_map)).ok(),
+        PrefixOutCol::try_from((r_expr, right_map)).ok(),
     ) {
         (
             Some(PrefixOutCol::Tree(lr, PrefixPhysicalCol::Id)),
@@ -116,8 +117,8 @@ fn extract_cross_id_eq(
             right: RawRegIdx(base + usize::from(rr.0)),
         }),
         _ => match (
-            prefix_patterns::resolve_out_col(r_expr, left_map),
-            prefix_patterns::resolve_out_col(l_expr, right_map),
+            PrefixOutCol::try_from((r_expr, left_map)).ok(),
+            PrefixOutCol::try_from((l_expr, right_map)).ok(),
         ) {
             (
                 Some(PrefixOutCol::Tree(lr, PrefixPhysicalCol::Id)),
@@ -305,8 +306,7 @@ fn build_unified_regs(
             right.regs.get(raw_idx - left_len)?
         };
         let dst = merged_regs.get_mut(usize::from(dense))?;
-        dst.expr =
-            prefix_predicates::and_expr(dst.expr.clone(), src_reg.expr.clone(), Presence::Absent);
+        dst.expr = dst.expr.clone() & src_reg.expr.clone();
         dst.field = dst.field.clone() & src_reg.field.clone();
         if FieldConstraint::from(&dst.field) == FieldConstraint::Never {
             return None;
@@ -434,8 +434,8 @@ fn project_pair_outputs(
     let mut output_cols = Vec::with_capacity(selection.values.len());
     for value in &selection.values {
         match value {
-            Scalar::Column(src, col, _) => {
-                output_cols.push(prefix_predicates::resolve_col_map(pair_map, *src, *col)?);
+            Scalar::Column(..) => {
+                output_cols.push(PrefixOutCol::try_from((value, pair_map)).ok()?);
             }
             Scalar::Value(kind, word) => output_cols.push(PrefixOutCol::Const(*kind, *word)),
             Scalar::Compare(..)
@@ -587,7 +587,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort
         for reg in &mut merged.regs {
             self.semijoins.refresh_unfiltered_text(reg);
         }
-        if prefix_patterns::is_connected(&merged) == Presence::Absent {
+        if Connectivity::from(&merged) == Connectivity::Disconnected {
             return None;
         }
         merged.output_cols = project_pair_outputs(inputs.selection, pair_map)?;
@@ -619,14 +619,9 @@ impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort
         {
             return None;
         }
-        let elements_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
-            left.elements_rel,
-            right.elements_rel,
-        )?);
-        let edges_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
-            left.edges_rel,
-            right.edges_rel,
-        )?);
+        let elements_rel =
+            Option::from(MergedRel::try_from((left.elements_rel, right.elements_rel)).ok()?);
+        let edges_rel = Option::from(MergedRel::try_from((left.edges_rel, right.edges_rel)).ok()?);
 
         let probed_side = match ctx.args.probe {
             ProbeMark::Probed(ord) if usize::from(ord) < 2 => Some(ord),

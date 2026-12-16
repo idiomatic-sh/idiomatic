@@ -10,6 +10,8 @@ use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
 use crate::operator_catalog::types::{OperatorCall, SelectArguments, UnionArguments};
+use crate::prepare::concepts::prefix::schema::ChainState;
+use crate::prepare::concepts::prefix::schema::TreeProjection;
 use crate::prepare::concepts::prefix::schema::Unions;
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, PrefixCompiler, StepResult};
 use crate::prepare::concepts::prefix::types::Lowering;
@@ -97,7 +99,8 @@ fn csr_dispatch_indexes_each_matching_kind() {
 fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
     let kit = Off;
     let words = ryo_symbols::factory::new(kit);
-    let patterns = prefix_patterns::factory::new(kit, words.clone());
+    let patterns =
+        prefix_patterns::factory::new(kit, words.clone(), prefix_predicates::factory::new(kit));
     let anchors = prefix_anchors::factory::new(kit, prefix_fields::factory::new(kit));
     let probes = prefix_probes::factory::new(kit);
     let semijoins = prefix_semijoins::factory::new(kit, patterns.clone(), probes.clone());
@@ -146,7 +149,8 @@ fn check(compiler: &impl PrefixCompilationServicePort) {
     let bound = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(bound.profile.subgraph_may_fault, FaultRisk::Clean);
     let branches = [17_u64, 19].map(|kind| {
-        let mut branch = prefix_fields::service::tree_source_chain(0.into(), &[], &shape).unwrap();
+        let mut branch =
+            ChainState::try_from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
         branch.regs[0].expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(kind)));
         branch
     });

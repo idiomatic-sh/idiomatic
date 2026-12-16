@@ -30,3 +30,25 @@ pub struct Conjunct<'a>(pub(crate) &'a Scalar);
 /// The selected recipe borrowed for multi-register compilation.
 #[derive(Clone, Copy, Debug)]
 pub struct PatternSelection<'a>(pub(crate) &'a Selection);
+
+impl From<MergedRel> for Option<RelationInput> {
+    fn from(rel: MergedRel) -> Self {
+        match rel {
+            MergedRel::Absent => None,
+            MergedRel::Same(input) => Some(input),
+        }
+    }
+}
+impl TryFrom<(Option<RelationInput>, Option<RelationInput>)> for MergedRel {
+    type Error = RelationInput;
+    fn try_from(
+        (left, right): (Option<RelationInput>, Option<RelationInput>),
+    ) -> Result<Self, Self::Error> {
+        match (left, right) {
+            (None, None) => Ok(Self::Absent),
+            (None, Some(rel)) | (Some(rel), None) => Ok(Self::Same(rel)),
+            (Some(lhs), Some(rhs)) if lhs == rhs => Ok(Self::Same(lhs)),
+            (Some(_), Some(conflict)) => Err(conflict),
+        }
+    }
+}

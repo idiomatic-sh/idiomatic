@@ -1,6 +1,8 @@
 //! Unit tests for Wave C3d prefix expansion helpers (`Extend`, `GroupCount`, `Union`).
 use super::interface::PrefixExpandServicePort;
 use crate::compare::types::LiteralWord;
+use crate::prepare::concepts::prefix::schema::ChainState;
+use crate::prepare::concepts::prefix::schema::TreeProjection;
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, PrefixCompiler};
 use crate::prepare::concepts::prefix::types::{
     Lowering, MatcherPlan, PrefixAtom, PrefixDedup, PrefixMatcherId, PrefixMaterializeMode,
@@ -64,14 +66,14 @@ fn check(service: &impl PrefixExpandServicePort) {
     }]);
     let mut compiler = PrefixCompiler::default();
     let unconstrained =
-        prefix_fields::service::tree_source_chain(0.into(), &[0.into()], &shape).unwrap();
+        ChainState::try_from(TreeProjection::Elements(0.into(), &[0.into()], &shape)).unwrap();
     assert_eq!(
         service.register_chain_matcher(&unconstrained, &mut compiler),
         Lowering::Declined
     );
     let branches = [10_u64, 20].map(|kind| {
         let mut chain =
-            prefix_fields::service::tree_source_chain(0.into(), &[0.into()], &shape).unwrap();
+            ChainState::try_from(TreeProjection::Elements(0.into(), &[0.into()], &shape)).unwrap();
         chain.regs[0].expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(kind)));
         chain
     });

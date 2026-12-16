@@ -5,12 +5,14 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountedRows, OptionalColumn};
 use crate::operator_catalog::types::{ExtendArguments, OperatorCall};
 use crate::prepare::concepts::prefix::schema::BuiltPattern;
+use crate::prepare::concepts::prefix::schema::SingleNode;
 use crate::prepare::concepts::prefix::schema::{
-    ChainLink, ChainState, CompiledExpr, KindConstraint, MatcherKey, PredKey, PrefixCompiler,
-    StepResult,
+    ChainLink, ChainState, CompiledExpr, KindConstraint, MatcherKey, PrefixCompiler, StepResult,
 };
 use crate::prepare::concepts::prefix::schema::{Chains, Unions};
+use crate::prepare::concepts::prefix::types::ConditionNeeds;
 use crate::prepare::concepts::prefix::types::Lowering;
+use crate::prepare::concepts::prefix::types::NodeCheck;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, ChildCountIdx, ChildCountSpec, ChildOrdinalGuard, MatcherPlan, PatternCountLit,
     PatternGuard, PrefixAtom, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
@@ -19,9 +21,7 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort;
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
-use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServicePort;
-use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::prepare::types::{BoundNode, FaultRisk};
 use crate::steps::types::NodeAddress;
 use crate::steps::types::{PlanNodeId, RelationInput};
@@ -171,7 +171,7 @@ fn compile_group_count(prev: &ChainState, bound: &BoundNode) -> Option<ChainStat
     let output_cols = collect_group_count_keys(prev, source_shape, &args.keys, parent_reg)?;
     let parent_state = prev.regs.get(usize::from(parent_reg.0))?.clone();
     let child_state = prev.regs.get(usize::from(child_reg.0))?;
-    let child_check = prefix_fields::build_node_check(child_state)?;
+    let child_check = NodeCheck::try_from(child_state).ok()?;
     let mut upstream = prev.clone();
     prefix_fields::promote_rhs_to_upstream(&mut upstream);
     let mut upstream_text_kinds = upstream.upstream_text_kinds;
@@ -236,7 +236,7 @@ fn intern_single_node_matcher(
         return None;
     };
     let id = PrefixMatcherId(raw_id);
-    let needs = prefix_predicates::condition_needs(&condition);
+    let needs = ConditionNeeds::from(&condition);
     compiler.matchers.push(PrefixMatcher {
         relation,
         edges_relation: None,
@@ -280,6 +280,71 @@ impl<
             anchors,
         }
     }
+    /// Compile one span-safe `SourceMatches` step on top of `prev`.
+    fn compile_source_matches(
+        &self,
+        prev: &ChainState,
+        bound: &BoundNode,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<ChainState> {
+        let OperatorCall::SourceMatches(args) = &bound.call else {
+            return None;
+        };
+        if prev.mode != PrefixMaterializeMode::Direct {
+            return None;
+        }
+        if !matches!(args.capture, OptionalColumn::Unwritten)
+            || !matches!(args.capture_output, OptionalColumn::Unwritten)
+            || !matches!(args.capture_text_output, OptionalColumn::Unwritten)
+            || !matches!(args.capture_line_output, OptionalColumn::Unwritten)
+            || !args.capture_texts.is_empty()
+        {
+            return None;
+        }
+        let step = bound.binding.as_ref()?;
+        let BoundOperation::Pattern(Ok(regex)) = &step.as_ref().as_ref().data else {
+            return None;
+        };
+        let source_shape = bound.source_shapes.first()?;
+        let Ok(span_ord) =
+            crate::operator_catalog::concepts::columns::service::ordinal(source_shape, &args.span)
+        else {
+            return None;
+        };
+        let Ok(span_idx) = usize::try_from(u32::from(span_ord)) else {
+            return None;
+        };
+        let Some(PrefixOutCol::Tree(span_reg, PrefixPhysicalCol::Span)) =
+            prev.output_cols.get(span_idx).copied()
+        else {
+            return None;
+        };
+        if prev.regs.iter().enumerate().any(|(reg_idx, reg)| {
+            reg_idx != usize::from(span_reg.0)
+                && expr_has_span_regex(&reg.expr) == Presence::Present
+        }) {
+            return None;
+        }
+        if let OptionalColumn::Written(base_line) = &args.base_line {
+            if !matches!(args.line_output, OptionalColumn::Unwritten) {
+                return None;
+            }
+            let Ok(_ord) = crate::operator_catalog::concepts::columns::service::ordinal(
+                source_shape,
+                base_line,
+            ) else {
+                return None;
+            };
+        }
+        let pred_id = Option::from(self.predicates.intern_span_regex(compiler, regex))?;
+        let mut next = prev.clone();
+        prefix_fields::promote_rhs_to_upstream(&mut next);
+        let reg = next.regs.get_mut(usize::from(span_reg.0))?;
+        reg.expr = reg.expr.clone() & CompiledExpr::Atom(PrefixAtom::SpanRegex(pred_id));
+        next.mode = PrefixMaterializeMode::Fallback;
+        Some(next)
+    }
+
     /// Append the requested constants to a directly materialized chain.
     fn compile_extend(
         &self,
@@ -341,11 +406,9 @@ impl<
         compiler: &mut PrefixCompiler,
     ) -> Lowering<PrefixNodeBinding> {
         let result = (|| {
-            if prefix_fields::is_pure_single_node(chain) == Presence::Present {
-                let relation = chain.elements_rel?;
-                let reg = chain.regs.first()?;
+            if let Ok(SingleNode { relation, reg }) = SingleNode::try_from(chain) {
                 let KindConstraint::Only(required) =
-                    prefix_predicates::extract_kinds(&reg.expr, reg.reads_base_text)
+                    KindConstraint::from((&reg.expr, reg.reads_base_text))
                 else {
                     return None;
                 };
@@ -369,10 +432,8 @@ impl<
             let mut built: BuiltPattern = Option::from(self.anchors.build_tree_pattern(chain))?;
             for node in &mut built.pattern.nodes {
                 if !node.required_kinds.is_empty()
-                    && prefix_fields::is_selective_seed_condition(
-                        &node.condition,
-                        &compiler.predicates,
-                    ) == Presence::Present
+                    && is_selective_seed_condition(&node.condition, &compiler.predicates)
+                        == Presence::Present
                 {
                     node.seed = intern_single_node_matcher(
                         compiler,
@@ -436,13 +497,7 @@ impl<
                 if binding.mode != PrefixMaterializeMode::Direct {
                     return None;
                 }
-                let dedup = if binding.dedup == PrefixDedup::None
-                    && prefix_patterns::output_determines_all_regs(branch) == Presence::Present
-                {
-                    PrefixDedup::None
-                } else {
-                    PrefixDedup::Distinct
-                };
+                let dedup = PrefixDedup::from((branch, binding.dedup));
                 union_branches.push(UnionBranch {
                     matcher: binding.matcher,
                     output: binding.output,
@@ -549,7 +604,7 @@ impl<
                 OperatorCall::SourceMatches(_) => chains
                     .get(src_idx)
                     .and_then(Option::as_ref)
-                    .and_then(|prev| compile_source_matches(prev, bound, compiler))
+                    .and_then(|prev| self.compile_source_matches(prev, bound, compiler))
                     .map(|chain| StepResult::Single(Box::new(chain))),
                 OperatorCall::Project(_) => {
                     let BoundOperation::Columns(col_ordinals) =
@@ -645,76 +700,6 @@ fn expr_has_span_regex(expr: &CompiledExpr) -> Presence {
     }
 }
 
-/// Compile one span-safe `SourceMatches` step on top of `prev`.
-fn compile_source_matches(
-    prev: &ChainState,
-    bound: &BoundNode,
-    compiler: &mut PrefixCompiler,
-) -> Option<ChainState> {
-    let OperatorCall::SourceMatches(args) = &bound.call else {
-        return None;
-    };
-    if prev.mode != PrefixMaterializeMode::Direct {
-        return None;
-    }
-    if !matches!(args.capture, OptionalColumn::Unwritten)
-        || !matches!(args.capture_output, OptionalColumn::Unwritten)
-        || !matches!(args.capture_text_output, OptionalColumn::Unwritten)
-        || !matches!(args.capture_line_output, OptionalColumn::Unwritten)
-        || !args.capture_texts.is_empty()
-    {
-        return None;
-    }
-    let step = bound.binding.as_ref()?;
-    let BoundOperation::Pattern(Ok(regex)) = &step.as_ref().as_ref().data else {
-        return None;
-    };
-    let source_shape = bound.source_shapes.first()?;
-    let Ok(span_ord) =
-        crate::operator_catalog::concepts::columns::service::ordinal(source_shape, &args.span)
-    else {
-        return None;
-    };
-    let Ok(span_idx) = usize::try_from(u32::from(span_ord)) else {
-        return None;
-    };
-    let Some(PrefixOutCol::Tree(span_reg, PrefixPhysicalCol::Span)) =
-        prev.output_cols.get(span_idx).copied()
-    else {
-        return None;
-    };
-    if prev.regs.iter().enumerate().any(|(reg_idx, reg)| {
-        reg_idx != usize::from(span_reg.0) && expr_has_span_regex(&reg.expr) == Presence::Present
-    }) {
-        return None;
-    }
-    if let OptionalColumn::Written(base_line) = &args.base_line {
-        if !matches!(args.line_output, OptionalColumn::Unwritten) {
-            return None;
-        }
-        let Ok(_ord) =
-            crate::operator_catalog::concepts::columns::service::ordinal(source_shape, base_line)
-        else {
-            return None;
-        };
-    }
-    let pred_id = prefix_predicates::intern_predicate(
-        compiler,
-        PredKey::Regex(regex.as_str().into()),
-        BytePredicate::Regex(regex.clone()),
-    )?;
-    let mut next = prev.clone();
-    prefix_fields::promote_rhs_to_upstream(&mut next);
-    let reg = next.regs.get_mut(usize::from(span_reg.0))?;
-    reg.expr = prefix_predicates::and_expr(
-        reg.expr.clone(),
-        CompiledExpr::Atom(PrefixAtom::SpanRegex(pred_id)),
-        Presence::Absent,
-    );
-    next.mode = PrefixMaterializeMode::Fallback;
-    Some(next)
-}
-
 /// Compile one `Project` step on top of `prev` (including existential `SourceMatches`).
 fn compile_project(prev: &ChainState, col_ordinals: &[ColumnNumber]) -> Option<ChainState> {
     let mut output_cols = Vec::with_capacity(col_ordinals.len());
@@ -726,13 +711,44 @@ fn compile_project(prev: &ChainState, col_ordinals: &[ColumnNumber]) -> Option<C
     }
     let mut next = prev.clone();
     next.output_cols = output_cols.into_boxed_slice();
-    next.dedup = if prev.dedup == PrefixDedup::None
-        && prefix_patterns::output_determines_all_regs(&next) == Presence::Present
-    {
-        PrefixDedup::None
-    } else {
-        PrefixDedup::Distinct
-    };
+    next.dedup = PrefixDedup::from((&next, prev.dedup));
     next.mode = PrefixMaterializeMode::Direct;
     Some(next)
+}
+
+/// Whether `condition` contains a positive selective byte/span predicate worth seeding eagerly
+/// as a shared `SingleNode` matcher (skipping negated `!=` / `not in` filters that match ~99%).
+fn is_selective_seed_condition(
+    condition: &PrefixCondition,
+    predicates: &[BytePredicate],
+) -> Presence {
+    let selective = match condition {
+        PrefixCondition::Always | PrefixCondition::Tree(_) => false,
+        PrefixCondition::All(atoms) => atoms.iter().any(|atom| match *atom {
+            PrefixAtom::SpanRegex(_) => true,
+            PrefixAtom::Text(pid) => predicates
+                .get(usize::try_from(pid.0).unwrap_or(usize::MAX))
+                .is_some_and(|pred| {
+                    matches!(
+                        pred,
+                        BytePredicate::Eq(_)
+                            | BytePredicate::InSet(_)
+                            | BytePredicate::StartsWith(_)
+                            | BytePredicate::EndsWith(_)
+                            | BytePredicate::Regex(_)
+                            | BytePredicate::Glob(_)
+                    )
+                }),
+            PrefixAtom::NotText(_)
+            | PrefixAtom::KindEq(_)
+            | PrefixAtom::KindNe(_)
+            | PrefixAtom::KindIn(_)
+            | PrefixAtom::KindNotIn(_) => false,
+        }),
+    };
+    if selective {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
 }

@@ -748,10 +748,10 @@ where
     I: Instruments,
     W: InternServicePort,
 {
-    let patterns = prefix_patterns::factory::new(kit.clone(), words.clone());
+    let predicates = prefix_predicates::factory::new(kit.clone());
+    let patterns = prefix_patterns::factory::new(kit.clone(), words.clone(), predicates.clone());
     let anchors =
         prefix_anchors::factory::new(kit.clone(), prefix_fields::factory::new(kit.clone()));
-    let predicates = prefix_predicates::factory::new(kit.clone());
     let probes = prefix_probes::factory::new(kit.clone());
     let semijoins = prefix_semijoins::factory::new(kit.clone(), patterns.clone(), probes.clone());
     let joins = prefix_joins::factory::new(kit.clone(), patterns.clone(), semijoins.clone());

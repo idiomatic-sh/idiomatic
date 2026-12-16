@@ -22,6 +22,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix::types::{FieldCondition, FieldConstraint, NodeCheck};
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
+use crate::prepare::concepts::prefix_patterns::schema::MergedRel;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
@@ -48,7 +49,7 @@ fn next_linear_probe_step(
             ChainLink::ParentChild { parent, child } if *child == cur => {
                 let p_idx = usize::from(parent.0);
                 if visited.get(p_idx).copied() == Some(Presence::Absent) {
-                    let target = prefix_fields::build_node_check(rhs.regs.get(p_idx)?)?;
+                    let target = NodeCheck::try_from(rhs.regs.get(p_idx)?).ok()?;
                     return Some(LinearProbeStep {
                         link_idx: ProbeLinkIdx(link_idx),
                         next_reg: *parent,
@@ -62,7 +63,7 @@ fn next_linear_probe_step(
             ChainLink::ParentChild { parent, child } if *parent == cur => {
                 let c_idx = usize::from(child.0);
                 if visited.get(c_idx).copied() == Some(Presence::Absent) {
-                    let target = prefix_fields::build_node_check(rhs.regs.get(c_idx)?)?;
+                    let target = NodeCheck::try_from(rhs.regs.get(c_idx)?).ok()?;
                     return Some(LinearProbeStep {
                         link_idx: ProbeLinkIdx(link_idx),
                         next_reg: *child,
@@ -79,7 +80,7 @@ fn next_linear_probe_step(
             } if *from == cur => {
                 let r_idx = usize::from(related.0);
                 if visited.get(r_idx).copied() == Some(Presence::Absent) {
-                    let target = prefix_fields::build_node_check(rhs.regs.get(r_idx)?)?;
+                    let target = NodeCheck::try_from(rhs.regs.get(r_idx)?).ok()?;
                     return Some(LinearProbeStep {
                         link_idx: ProbeLinkIdx(link_idx),
                         next_reg: *related,
@@ -126,7 +127,7 @@ fn try_build_sibling_probe(rhs: &ChainState, anchor: PrefixReg) -> Option<ProbeS
     } else {
         return None;
     };
-    let parent_check = prefix_fields::build_node_check(rhs.regs.get(usize::from(p1.0))?)?;
+    let parent_check = NodeCheck::try_from(rhs.regs.get(usize::from(p1.0))?).ok()?;
     if !parent_check.required_kinds.is_empty()
         || parent_check.condition != PrefixCondition::Always
         || FieldConstraint::from(&parent_check.field) != FieldConstraint::Always
@@ -172,7 +173,7 @@ fn try_build_sibling_probe(rhs: &ChainState, anchor: PrefixReg) -> Option<ProbeS
     if !excludes_self {
         return None;
     }
-    let target = prefix_fields::build_node_check(rhs.regs.get(usize::from(sib.0))?)?;
+    let target = NodeCheck::try_from(rhs.regs.get(usize::from(sib.0))?).ok()?;
     Some(ProbeStep::ToSibling {
         self_field: FieldCondition::default(),
         ordinal_cmp,
@@ -334,10 +335,7 @@ fn resolve_universal_axis_domain(
             })
         }
         (TreeForm::Elements, 0) => {
-            let merged_elem = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
-                elements_rel,
-                Some(rel),
-            )?);
+            let merged_elem = Option::from(MergedRel::try_from((elements_rel, Some(rel))).ok()?);
             Some(UniversalAxisDomain {
                 elements_rel: merged_elem,
                 check: NodeCheck::default(),
@@ -385,11 +383,8 @@ fn resolve_axis_domain(
     ) {
         return None;
     }
-    *elements_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
-        *elements_rel,
-        dom.elements_rel,
-    )?);
-    let check = prefix_fields::build_node_check(dom.regs.first()?)?;
+    *elements_rel = Option::from(MergedRel::try_from((*elements_rel, dom.elements_rel)).ok()?);
+    let check = NodeCheck::try_from(dom.regs.first()?).ok()?;
     let mut text_kinds = Vec::new();
     let mut text_fields = Vec::new();
     let mut all_spans = Presence::Absent;
@@ -441,7 +436,7 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
                 return None;
             }
             let anchor_idx = usize::from(anchor.0);
-            let host_cond = prefix_fields::build_node_check(rhs.regs.get(anchor_idx)?)?;
+            let host_cond = NodeCheck::try_from(rhs.regs.get(anchor_idx)?).ok()?;
             if rhs.regs.len() == 1 {
                 if !rhs.links.is_empty() || !rhs.guards.is_empty() {
                     return None;
@@ -556,53 +551,50 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
         args: &AntijoinArguments,
         Chains(chains): Chains<'_>,
     ) -> Lowering<ChainState> {
-        let result =
-            (|| {
-                if args.left_on.len() != args.right_on.len() || args.left_on.is_empty() {
-                    return None;
-                }
-                let resolve =
-                    |source| prefix_patterns::resolve_input_chain(graph, bound, source, chains);
-                let mut left = resolve(0.into())?.chain;
-                let right_res = resolve(1.into())?;
-                let right = right_res.chain;
-                if left.mode != PrefixMaterializeMode::Direct
-                    || right.mode != PrefixMaterializeMode::Direct
-                {
-                    return None;
-                }
-                left.elements_rel = prefix_patterns::merged_rel_option(
-                    prefix_patterns::merge_opt_rel(left.elements_rel, right.elements_rel)?,
-                );
-                left.edges_rel = prefix_patterns::merged_rel_option(
-                    prefix_patterns::merge_opt_rel(left.edges_rel, right.edges_rel)?,
-                );
-                let pair: AntijoinRegPair = Option::from(self.resolve_antijoin_pair(
-                    &left,
+        let result = (|| {
+            if args.left_on.len() != args.right_on.len() || args.left_on.is_empty() {
+                return None;
+            }
+            let resolve =
+                |source| prefix_patterns::resolve_input_chain(graph, bound, source, chains);
+            let mut left = resolve(0.into())?.chain;
+            let right_res = resolve(1.into())?;
+            let right = right_res.chain;
+            if left.mode != PrefixMaterializeMode::Direct
+                || right.mode != PrefixMaterializeMode::Direct
+            {
+                return None;
+            }
+            left.elements_rel =
+                Option::from(MergedRel::try_from((left.elements_rel, right.elements_rel)).ok()?);
+            left.edges_rel =
+                Option::from(MergedRel::try_from((left.edges_rel, right.edges_rel)).ok()?);
+            let pair: AntijoinRegPair = Option::from(self.resolve_antijoin_pair(
+                &left,
+                &right,
+                bound.source_shapes.first()?,
+                bound.source_shapes.get(1)?,
+                args,
+            ))?;
+            let check = Option::from(self.chain_to_existential_check(
+                &right,
+                pair.rhs,
+                pair.host,
+                CheckPolarity::NotExists,
+            ))?;
+            if right_res.is_direct == Presence::Absent {
+                prefix_fields::collect_chain_text_buckets(
                     &right,
-                    bound.source_shapes.first()?,
-                    bound.source_shapes.get(1)?,
-                    args,
-                ))?;
-                let check = Option::from(self.chain_to_existential_check(
-                    &right,
-                    pair.rhs,
-                    pair.host,
-                    CheckPolarity::NotExists,
-                ))?;
-                if right_res.is_direct == Presence::Absent {
-                    prefix_fields::collect_chain_text_buckets(
-                        &right,
-                        &mut TextBucketSink {
-                            kinds: &mut left.rhs_text_kinds,
-                            fields: &mut left.rhs_text_fields,
-                            all_spans: &mut left.rhs_all_spans,
-                        },
-                    );
-                }
-                left.checks.push(check);
-                Some(left)
-            })();
+                    &mut TextBucketSink {
+                        kinds: &mut left.rhs_text_kinds,
+                        fields: &mut left.rhs_text_fields,
+                        all_spans: &mut left.rhs_all_spans,
+                    },
+                );
+            }
+            left.checks.push(check);
+            Some(left)
+        })();
         result.map_or(Lowering::Declined, Lowering::Compiled)
     }
     fn compile_axis(
@@ -623,10 +615,8 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
                 return None;
             }
             let edges_rel = resolve_axis_edges_rel(graph, bound)?;
-            from.edges_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
-                from.edges_rel,
-                Some(edges_rel),
-            )?);
+            from.edges_rel =
+                Option::from(MergedRel::try_from((from.edges_rel, Some(edges_rel))).ok()?);
 
             let from_shape = bound.source_shapes.first()?;
             let Some(&PrefixOutCol::Tree(origin_reg, PrefixPhysicalCol::Id)) =
@@ -721,7 +711,7 @@ fn try_probed_sibling_check(
     if pp != probed.parent {
         return None;
     }
-    let parent_check = prefix_fields::build_node_check(probed.chain.regs.get(usize::from(pp.0))?)?;
+    let parent_check = NodeCheck::try_from(probed.chain.regs.get(usize::from(pp.0))?).ok()?;
     if !parent_check.required_kinds.is_empty()
         || parent_check.condition != PrefixCondition::Always
         || FieldConstraint::from(&parent_check.field) != FieldConstraint::Always
@@ -738,13 +728,13 @@ fn try_probed_sibling_check(
             return None;
         };
         let (k_col, p_col, norm_op) = if let (Some(kc), Some(pr)) = (
-            prefix_patterns::resolve_out_col(l_expr, kept.columns),
-            prefix_patterns::resolve_out_col(r_expr, probed.columns),
+            PrefixOutCol::try_from((l_expr.as_ref(), kept.columns)).ok(),
+            PrefixOutCol::try_from((r_expr.as_ref(), probed.columns)).ok(),
         ) {
             (kc, pr, prefix_patterns::flip_cmp(*op))
         } else if let (Some(pr), Some(kc)) = (
-            prefix_patterns::resolve_out_col(l_expr, probed.columns),
-            prefix_patterns::resolve_out_col(r_expr, kept.columns),
+            PrefixOutCol::try_from((l_expr.as_ref(), probed.columns)).ok(),
+            PrefixOutCol::try_from((r_expr.as_ref(), kept.columns)).ok(),
         ) {
             (kc, pr, *op)
         } else {
@@ -786,7 +776,7 @@ fn try_probed_sibling_check(
     if !excludes_self || has_parent_child(kept.chain, kept.parent, kc) == Presence::Absent {
         return None;
     }
-    let target = prefix_fields::build_node_check(probed.chain.regs.get(usize::from(pc.0))?)?;
+    let target = NodeCheck::try_from(probed.chain.regs.get(usize::from(pc.0))?).ok()?;
     Some(ExistentialCheck {
         host: kc,
         polarity: CheckPolarity::Exists,

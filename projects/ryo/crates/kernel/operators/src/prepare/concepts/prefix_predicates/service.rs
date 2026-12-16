@@ -3,19 +3,19 @@ use super::interface::PrefixPredicatesServicePort;
 use crate::compare::types::{
     BoundComparison, BoundPredicate, Comparator, LiteralWord, Membership, Scalar,
 };
+use crate::prepare::concepts::prefix::schema::Unsatisfiable;
 use crate::prepare::concepts::prefix::schema::{
     CompiledExpr, KindConstraint, PredKey, PrefixColMap, PrefixCompiler,
 };
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
-    BytePredicate, ConditionNeeds, PrefixAtom, PrefixCondition, PrefixExpr, PrefixOutCol,
-    PrefixPatternBytes, PrefixPhysicalCol, PrefixPredicateId, PrefixReg,
+    BytePredicate, PrefixAtom, PrefixCondition, PrefixExpr, PrefixOutCol, PrefixPatternBytes,
+    PrefixPhysicalCol, PrefixPredicateId, PrefixReg,
 };
-use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
+use regex::bytes::Regex;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
-use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
 
@@ -32,7 +32,7 @@ fn symbol_bytes(word: LiteralWord, symbols: &Dictionary) -> Option<PrefixPattern
 }
 
 /// Intern a [`BytePredicate`] into `compiler`, deduplicating identical predicates.
-pub(crate) fn intern_predicate(
+fn intern_predicate(
     compiler: &mut PrefixCompiler,
     key: PredKey,
     pred: BytePredicate,
@@ -101,7 +101,7 @@ fn negate_expr(expr: CompiledExpr) -> CompiledExpr {
 /// Combine two [`CompiledExpr`] values with logical AND, flattening nested conjunctions.
 /// When `preserve_fault_shape == Present`, `True`/`False` operands are kept inside `And` so an
 /// enclosing `Or` does not collapse to a bare kind atom past `native_tables::materialize_bucket`.
-pub(crate) fn and_expr(
+fn and_expr(
     left: CompiledExpr,
     right: CompiledExpr,
     preserve_fault_shape: Presence,
@@ -130,6 +130,13 @@ pub(crate) fn and_expr(
             CompiledExpr::And(rhs)
         }
         (lhs, rhs) => CompiledExpr::And(vec![lhs, rhs]),
+    }
+}
+
+impl std::ops::BitAnd for CompiledExpr {
+    type Output = Self;
+    fn bitand(self, rhs: Self) -> Self {
+        and_expr(self, rhs, Presence::Absent)
     }
 }
 
@@ -164,36 +171,8 @@ fn or_expr(
     }
 }
 
-/// Look up `(source, col)` in a [`PrefixColMap`] without allocating or cloning scalar AST nodes.
-#[inline]
-pub(crate) fn resolve_col_map(
-    cols: PrefixColMap<'_>,
-    source: SourceOrdinal,
-    col: ColumnNumber,
-) -> Option<PrefixOutCol> {
-    let Ok(idx) = usize::try_from(u32::from(col)) else {
-        return None;
-    };
-    match cols {
-        PrefixColMap::Single(slice) => (usize::from(source) == 0)
-            .then(|| slice.get(idx).copied())
-            .flatten(),
-        PrefixColMap::Pair { left, right } => match usize::from(source) {
-            0 => left.get(idx).copied(),
-            1 => right.get(idx).copied(),
-            _ => None,
-        },
-        PrefixColMap::Side {
-            source: expected,
-            cols: slice,
-        } => (source == expected)
-            .then(|| slice.get(idx).copied())
-            .flatten(),
-    }
-}
-
 /// Register paired with its resolved symbol column (`Kind`, `Text`, or `Field`).
-pub(crate) struct RegSymbolCol {
+struct RegSymbolCol {
     /// Target pattern register.
     pub reg: PrefixReg,
     /// Resolved symbol physical column (`Kind`, `Text`, or `Field`).
@@ -202,10 +181,10 @@ pub(crate) struct RegSymbolCol {
 
 /// Resolve a `Scalar::Column(src, col, Symbol)` against `cols`, returning [`RegSymbolCol`].
 fn resolve_any_symbol_col(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<RegSymbolCol> {
-    let Scalar::Column(source, col, CellKind::Symbol) = scalar else {
+    let Scalar::Column(_, _, CellKind::Symbol) = scalar else {
         return None;
     };
-    match resolve_col_map(cols, *source, *col)? {
+    match PrefixOutCol::try_from((scalar, cols)).ok()? {
         PrefixOutCol::Tree(
             reg,
             col @ (PrefixPhysicalCol::Kind | PrefixPhysicalCol::Text | PrefixPhysicalCol::Field),
@@ -404,7 +383,7 @@ fn compile_compare_scalar(
 /// When `preserve_fault_shape == Present`, `Not(...)` and `Or(False, ...)` keep their exact
 /// syntactic structure so `extract_kinds` matches `native_tables::materialize_bucket`'s span-fault
 /// domain.
-pub(crate) fn compile_reg_scalar(
+fn compile_reg_scalar(
     scalar: &Scalar,
     target_reg: PrefixReg,
     cols: PrefixColMap<'_>,
@@ -501,24 +480,6 @@ pub(crate) fn compile_reg_scalar(
     }
 }
 
-/// Compile a `Select` scalar condition over register `PrefixReg(0)` into a [`CompiledExpr`].
-pub(crate) fn compile_scalar(
-    scalar: &Scalar,
-    cols: &[PrefixOutCol],
-    symbols: &Dictionary,
-    compiler: &mut PrefixCompiler,
-    preserve_fault_shape: Presence,
-) -> Option<CompiledExpr> {
-    compile_reg_scalar(
-        scalar,
-        PrefixReg(0),
-        PrefixColMap::Single(cols),
-        symbols,
-        compiler,
-        preserve_fault_shape,
-    )
-}
-
 /// Whether `expr` is a pure positive kind constraint matching `native_tables::materialize_bucket`.
 fn is_pure_positive_kind(expr: &CompiledExpr) -> Presence {
     let matched = match expr {
@@ -575,64 +536,67 @@ fn subtract_negated_kinds(items: &[CompiledExpr], allowed: &mut Vec<LiteralWord>
 }
 
 /// Extract the finite positive kind constraint implied by `expr`.
-pub(crate) fn extract_kinds(expr: &CompiledExpr, reads_base_text: Presence) -> KindConstraint {
-    match expr {
-        CompiledExpr::Atom(PrefixAtom::KindEq(word)) => KindConstraint::Only(vec![*word]),
-        CompiledExpr::Atom(PrefixAtom::KindIn(words)) => KindConstraint::Only(words.to_vec()),
-        CompiledExpr::And(items) => {
-            let mut acc = KindConstraint::Any;
-            for item in items {
-                let next = extract_kinds(item, reads_base_text);
-                acc = match (acc, next) {
-                    (KindConstraint::Any, other) | (other, KindConstraint::Any) => other,
-                    (KindConstraint::Only(lhs), KindConstraint::Only(rhs)) => KindConstraint::Only(
-                        lhs.into_iter()
-                            .filter(|word| rhs.binary_search(word).is_ok())
-                            .collect(),
-                    ),
-                };
+impl From<(&CompiledExpr, Presence)> for KindConstraint {
+    fn from((expr, reads_base_text): (&CompiledExpr, Presence)) -> Self {
+        match expr {
+            CompiledExpr::Atom(PrefixAtom::KindEq(word)) => KindConstraint::Only(vec![*word]),
+            CompiledExpr::Atom(PrefixAtom::KindIn(words)) => KindConstraint::Only(words.to_vec()),
+            CompiledExpr::And(items) => {
+                let mut acc = KindConstraint::Any;
+                for item in items {
+                    let next = Self::from((item, reads_base_text));
+                    acc = match (acc, next) {
+                        (KindConstraint::Any, other) | (other, KindConstraint::Any) => other,
+                        (KindConstraint::Only(lhs), KindConstraint::Only(rhs)) => {
+                            KindConstraint::Only(
+                                lhs.into_iter()
+                                    .filter(|word| rhs.binary_search(word).is_ok())
+                                    .collect(),
+                            )
+                        }
+                    };
+                }
+                if reads_base_text == Presence::Absent
+                    && let KindConstraint::Only(mut allowed) = acc
+                {
+                    subtract_negated_kinds(items, &mut allowed);
+                    KindConstraint::Only(allowed)
+                } else {
+                    acc
+                }
             }
-            if reads_base_text == Presence::Absent
-                && let KindConstraint::Only(mut allowed) = acc
-            {
-                subtract_negated_kinds(items, &mut allowed);
-                KindConstraint::Only(allowed)
-            } else {
-                acc
-            }
-        }
-        CompiledExpr::Or(items) => {
-            if reads_base_text == Presence::Present
-                && !items
-                    .iter()
-                    .all(|item| is_pure_positive_kind(item) == Presence::Present)
-            {
-                return KindConstraint::Any;
-            }
-            let mut merged: Vec<LiteralWord> = Vec::new();
-            for item in items {
-                let KindConstraint::Only(words) = extract_kinds(item, reads_base_text) else {
+            CompiledExpr::Or(items) => {
+                if reads_base_text == Presence::Present
+                    && !items
+                        .iter()
+                        .all(|item| is_pure_positive_kind(item) == Presence::Present)
+                {
                     return KindConstraint::Any;
-                };
-                merged.extend(words);
+                }
+                let mut merged: Vec<LiteralWord> = Vec::new();
+                for item in items {
+                    let KindConstraint::Only(words) = Self::from((item, reads_base_text)) else {
+                        return KindConstraint::Any;
+                    };
+                    merged.extend(words);
+                }
+                merged.sort_unstable();
+                merged.dedup();
+                KindConstraint::Only(merged)
             }
-            merged.sort_unstable();
-            merged.dedup();
-            KindConstraint::Only(merged)
+            CompiledExpr::True
+            | CompiledExpr::False
+            | CompiledExpr::Not(_)
+            | CompiledExpr::Atom(
+                PrefixAtom::Text(_)
+                | PrefixAtom::NotText(_)
+                | PrefixAtom::SpanRegex(_)
+                | PrefixAtom::KindNe(_)
+                | PrefixAtom::KindNotIn(_),
+            ) => KindConstraint::Any,
         }
-        CompiledExpr::True
-        | CompiledExpr::False
-        | CompiledExpr::Not(_)
-        | CompiledExpr::Atom(
-            PrefixAtom::Text(_)
-            | PrefixAtom::NotText(_)
-            | PrefixAtom::SpanRegex(_)
-            | PrefixAtom::KindNe(_)
-            | PrefixAtom::KindNotIn(_),
-        ) => KindConstraint::Any,
     }
 }
-
 /// Whether a top-level kind atom is already guaranteed by CSR dispatch over `required_kinds`.
 fn is_redundant_kind_atom(atom: &PrefixAtom, required_kinds: &[LiteralWord]) -> Presence {
     if required_kinds.is_empty() {
@@ -657,7 +621,7 @@ fn is_redundant_kind_atom(atom: &PrefixAtom, required_kinds: &[LiteralWord]) -> 
 }
 
 /// Drop top-level kind atoms already guaranteed by CSR dispatch over `required_kinds`.
-pub(crate) fn simplify_for_kinds(
+fn simplify_for_kinds(
     expr: CompiledExpr,
     required_kinds: &[LiteralWord],
 ) -> Option<PrefixCondition> {
@@ -720,43 +684,11 @@ pub(crate) fn simplify_for_kinds(
     }
 }
 
-/// Inspect whether a [`PrefixCondition`] needs element `text` bytes and/or raw `span` bytes.
-pub(crate) fn condition_needs(cond: &PrefixCondition) -> ConditionNeeds {
-    fn visit_atom(atom: &PrefixAtom, needs: &mut ConditionNeeds) {
-        match atom {
-            PrefixAtom::Text(_) | PrefixAtom::NotText(_) => needs.text = Presence::Present,
-            PrefixAtom::SpanRegex(_) => needs.span = Presence::Present,
-            PrefixAtom::KindEq(_)
-            | PrefixAtom::KindNe(_)
-            | PrefixAtom::KindIn(_)
-            | PrefixAtom::KindNotIn(_) => {}
-        }
+impl TryFrom<(CompiledExpr, &[LiteralWord])> for PrefixCondition {
+    type Error = Unsatisfiable;
+    fn try_from((expr, required): (CompiledExpr, &[LiteralWord])) -> Result<Self, Self::Error> {
+        simplify_for_kinds(expr, required).ok_or(Unsatisfiable)
     }
-    fn visit_expr(expr: &PrefixExpr, needs: &mut ConditionNeeds) {
-        match expr {
-            PrefixExpr::Atom(atom) => visit_atom(atom, needs),
-            PrefixExpr::Not(inner) => visit_expr(inner, needs),
-            PrefixExpr::And(items) | PrefixExpr::Or(items) => {
-                for item in items {
-                    visit_expr(item, needs);
-                }
-            }
-        }
-    }
-    let mut needs = ConditionNeeds {
-        text: Presence::Absent,
-        span: Presence::Absent,
-    };
-    match cond {
-        PrefixCondition::Always => {}
-        PrefixCondition::All(atoms) => {
-            for atom in atoms {
-                visit_atom(atom, &mut needs);
-            }
-        }
-        PrefixCondition::Tree(expr) => visit_expr(expr, &mut needs),
-    }
-    needs
 }
 
 /// Selected syntax predicates for prefix compilation.
@@ -772,6 +704,37 @@ impl<I: Instruments> PrefixPredicatesService<I> {
     }
 }
 impl<I: Instruments> PrefixPredicatesServicePort for PrefixPredicatesService<I> {
+    fn compile_register(
+        &self,
+        scalar: &Scalar,
+        target_reg: PrefixReg,
+        cols: PrefixColMap<'_>,
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+        preserve_fault_shape: Presence,
+    ) -> Lowering<CompiledExpr> {
+        compile_reg_scalar(
+            scalar,
+            target_reg,
+            cols,
+            symbols,
+            compiler,
+            preserve_fault_shape,
+        )
+        .map_or(Lowering::Declined, Lowering::Compiled)
+    }
+    fn intern_span_regex(
+        &self,
+        compiler: &mut PrefixCompiler,
+        regex: &Regex,
+    ) -> Lowering<PrefixPredicateId> {
+        intern_predicate(
+            compiler,
+            PredKey::Regex(regex.as_str().into()),
+            BytePredicate::Regex(regex.clone()),
+        )
+        .map_or(Lowering::Declined, Lowering::Compiled)
+    }
     fn bind_kinds(
         &self,
         expr: &CompiledExpr,

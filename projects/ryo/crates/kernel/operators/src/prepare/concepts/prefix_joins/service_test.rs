@@ -8,15 +8,16 @@ use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use crate::prepare::concepts::prefix::schema::Connectivity;
 use crate::prepare::concepts::prefix::schema::PrefixCompiler;
+use crate::prepare::concepts::prefix::schema::TreeProjection;
 use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
-use crate::prepare::concepts::prefix_patterns::service::is_connected;
+use crate::prepare::concepts::prefix_predicates;
 use crate::prepare::concepts::{prefix_patterns, prefix_probes, prefix_semijoins};
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PreparedOverview;
@@ -65,12 +66,12 @@ fn connectivity_requires_link_between_all_registers() {
         dedup: PrefixDedup::None,
         mode: PrefixMaterializeMode::Direct,
     };
-    assert_eq!(is_connected(&chain), Presence::Absent);
+    assert_eq!(Connectivity::from(&chain), Connectivity::Disconnected);
     chain.links.push(ChainLink::ParentChild {
         parent: PrefixReg(0),
         child: PrefixReg(1),
     });
-    assert_eq!(is_connected(&chain), Presence::Present);
+    assert_eq!(Connectivity::from(&chain), Connectivity::Connected);
 }
 
 #[test]
@@ -149,7 +150,11 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
 
 #[test]
 fn pair_join_preserves_the_kept_identifier_only_for_matching_probes() {
-    let patterns = prefix_patterns::factory::new(Off, ryo_symbols::factory::new(Off));
+    let patterns = prefix_patterns::factory::new(
+        Off,
+        ryo_symbols::factory::new(Off),
+        prefix_predicates::factory::new(Off),
+    );
     let semijoins =
         prefix_semijoins::factory::new(Off, patterns.clone(), prefix_probes::factory::new(Off));
     check(&super::factory::new(Off, patterns, semijoins));
@@ -160,7 +165,7 @@ fn check(service: &impl PrefixJoinsServicePort) {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
     }]);
-    let chain = prefix_fields::tree_source_chain(0.into(), &[], &shape).unwrap();
+    let chain = ChainState::try_from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
     let source = PlanInput::Tree(TreeInput {
         relation: 0.into(),
         catalog: Relation::SyntaxTree,

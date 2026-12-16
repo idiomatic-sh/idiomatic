@@ -229,6 +229,16 @@ impl<S: PrefixExpandServicePort> PrefixExpandServicePort for Observed<'_, S> {
     }
 }
 impl<S: PrefixPatternsServicePort> PrefixPatternsServicePort for Observed<'_, S> {
+    fn compile_single_reg_select(
+        &self,
+        prev: &ChainState,
+        selection: PatternSelection<'_>,
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Lowering<ChainState> {
+        self.inner
+            .compile_single_reg_select(prev, selection, symbols, compiler)
+    }
     fn resolve_pair_inputs(
         &self,
         graph: &BoundGraph,
@@ -448,7 +458,11 @@ pub(super) fn compiler(
     counts: &Counts,
 ) -> impl PrefixCompilationServicePort + Sync {
     let patterns = Observed {
-        inner: prefix_patterns::factory::new(kit.clone(), words.clone()),
+        inner: prefix_patterns::factory::new(
+            kit.clone(),
+            words.clone(),
+            prefix_predicates::factory::new(kit.clone()),
+        ),
         counts,
     };
     let anchors = Observed {

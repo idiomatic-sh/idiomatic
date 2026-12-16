@@ -19,8 +19,8 @@ use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
 use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
 use crate::prepare::concepts::prefix_patterns::schema::Conjunct;
+use crate::prepare::concepts::prefix_patterns::schema::MergedRel;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
-use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort;
 use crate::prepare::concepts::prefix_probes::schema::SiblingPredicates;
 use crate::prepare::concepts::prefix_probes::schema::SiblingSide;
@@ -87,10 +87,10 @@ fn split_probed_conjuncts<'a>(
 
     for conjunct in conjuncts {
         if let Scalar::Compare(Comparator::Equal, l_expr, r_expr) = conjunct {
-            let l_kept = prefix_patterns::resolve_out_col(l_expr, kept_map);
-            let r_probed = prefix_patterns::resolve_out_col(r_expr, probed_map);
-            let r_kept = prefix_patterns::resolve_out_col(r_expr, kept_map);
-            let l_probed = prefix_patterns::resolve_out_col(l_expr, probed_map);
+            let l_kept = PrefixOutCol::try_from((l_expr.as_ref(), kept_map)).ok();
+            let r_probed = PrefixOutCol::try_from((r_expr.as_ref(), probed_map)).ok();
+            let r_kept = PrefixOutCol::try_from((r_expr.as_ref(), kept_map)).ok();
+            let l_probed = PrefixOutCol::try_from((l_expr.as_ref(), probed_map)).ok();
             match (l_kept, r_probed, r_kept, l_probed) {
                 (
                     Some(PrefixOutCol::Tree(_, PrefixPhysicalCol::File)),
@@ -229,16 +229,12 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
         let dst = next.regs.get_mut(usize::from(host_reg.0))?;
         let was_unfiltered_text = dst.unfiltered_text_source;
         let pre_merge_kinds = if dst.reads_base_text == Presence::Present {
-            prefix_predicates::extract_kinds(&dst.expr, Presence::Present)
+            KindConstraint::from((&dst.expr, Presence::Present))
         } else {
             KindConstraint::Any
         };
         let probed_unfiltered_text = probed_reg.unfiltered_text_source;
-        dst.expr = prefix_predicates::and_expr(
-            dst.expr.clone(),
-            probed_reg.expr.clone(),
-            Presence::Absent,
-        );
+        dst.expr = dst.expr.clone() & probed_reg.expr.clone();
         dst.field = dst.field.clone() & probed_reg.field.clone();
         if FieldConstraint::from(&dst.field) == FieldConstraint::Never {
             return None;
@@ -282,7 +278,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
             return;
         }
         let has_finite_kinds = matches!(
-            prefix_predicates::extract_kinds(&reg.expr, Presence::Present),
+            KindConstraint::from((&reg.expr,Presence::Present)),
             KindConstraint::Only(ks) if !ks.is_empty()
         );
         reg.unfiltered_text_source = if has_finite_kinds {
@@ -322,12 +318,11 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
                 if branch.mode != PrefixMaterializeMode::Direct {
                     return None;
                 }
-                left.elements_rel = prefix_patterns::merged_rel_option(
-                    prefix_patterns::merge_opt_rel(left.elements_rel, branch.elements_rel)?,
+                left.elements_rel = Option::from(
+                    MergedRel::try_from((left.elements_rel, branch.elements_rel)).ok()?,
                 );
-                left.edges_rel = prefix_patterns::merged_rel_option(
-                    prefix_patterns::merge_opt_rel(left.edges_rel, branch.edges_rel)?,
-                );
+                left.edges_rel =
+                    Option::from(MergedRel::try_from((left.edges_rel, branch.edges_rel)).ok()?);
                 let pair: AntijoinRegPair = Option::from(self.probes.resolve_antijoin_pair(
                     &left,
                     branch,

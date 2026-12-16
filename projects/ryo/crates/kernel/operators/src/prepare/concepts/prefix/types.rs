@@ -703,3 +703,44 @@ impl Default for NodeCheck {
         }
     }
 }
+
+/// Inspect whether a [`PrefixCondition`] needs element `text` bytes and/or raw `span` bytes.
+impl From<&PrefixCondition> for ConditionNeeds {
+    fn from(cond: &PrefixCondition) -> Self {
+        fn visit_atom(atom: &PrefixAtom, needs: &mut ConditionNeeds) {
+            match atom {
+                PrefixAtom::Text(_) | PrefixAtom::NotText(_) => needs.text = Presence::Present,
+                PrefixAtom::SpanRegex(_) => needs.span = Presence::Present,
+                PrefixAtom::KindEq(_)
+                | PrefixAtom::KindNe(_)
+                | PrefixAtom::KindIn(_)
+                | PrefixAtom::KindNotIn(_) => {}
+            }
+        }
+        fn visit_expr(expr: &PrefixExpr, needs: &mut ConditionNeeds) {
+            match expr {
+                PrefixExpr::Atom(atom) => visit_atom(atom, needs),
+                PrefixExpr::Not(inner) => visit_expr(inner, needs),
+                PrefixExpr::And(items) | PrefixExpr::Or(items) => {
+                    for item in items {
+                        visit_expr(item, needs);
+                    }
+                }
+            }
+        }
+        let mut needs = ConditionNeeds {
+            text: Presence::Absent,
+            span: Presence::Absent,
+        };
+        match cond {
+            PrefixCondition::Always => {}
+            PrefixCondition::All(atoms) => {
+                for atom in atoms {
+                    visit_atom(atom, &mut needs);
+                }
+            }
+            PrefixCondition::Tree(expr) => visit_expr(expr, &mut needs),
+        }
+        needs
+    }
+}

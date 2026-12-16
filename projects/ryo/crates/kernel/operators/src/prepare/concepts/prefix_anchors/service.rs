@@ -3,6 +3,7 @@ use super::interface::PrefixAnchorsServicePort;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::NodeBindings;
+use crate::prepare::concepts::prefix::schema::RestoredPrefix;
 use crate::prepare::concepts::prefix::schema::{
     BuiltPattern, ChainLink, ChainState, PredKey, PrefixCompiler,
 };
@@ -411,22 +412,6 @@ pub(crate) fn build_pattern_dispatch(
     build_pattern_dispatch_from_map(matchers, &word_to_codes)
 }
 
-/// Build the flat CSR [`PatternKindDispatch`] directly from interned [`LiteralWord`] kind words.
-pub(crate) fn build_pattern_dispatch_words(
-    matchers: &[PrefixMatcher],
-    kind_words: &[LiteralWord],
-) -> PatternKindDispatch {
-    if kind_words.is_empty()
-        || !matchers
-            .iter()
-            .any(|matcher| matches!(matcher.plan, MatcherPlan::TreePattern(_)))
-    {
-        return PatternKindDispatch::default();
-    }
-    let word_to_codes = map_literal_word_codes(kind_words);
-    build_pattern_dispatch_from_map(matchers, &word_to_codes)
-}
-
 /// Map each interned [`LiteralWord`] kind word to the grammar codes that carry it.
 fn map_literal_word_codes(kind_words: &[LiteralWord]) -> FxHashMap<LiteralWord, Vec<KindBits>> {
     let mut word_to_codes: FxHashMap<LiteralWord, Vec<KindBits>> = FxHashMap::default();
@@ -560,28 +545,6 @@ pub(crate) fn build_kind_dispatch(
     );
 }
 
-/// Build the flat CSR `(kind_offsets, kind_entries)` directly from interned [`LiteralWord`] kind words.
-pub(crate) fn build_kind_dispatch_words(
-    matchers: &[PrefixMatcher],
-    kind_words: &[LiteralWord],
-    offsets: &mut Vec<PrefixDispatchOffset>,
-    entries: &mut Vec<PrefixMatcherId>,
-) {
-    offsets.clear();
-    entries.clear();
-    if kind_words.is_empty() || matchers.is_empty() {
-        return;
-    }
-    let word_to_codes = map_literal_word_codes(kind_words);
-    build_kind_dispatch_from_map(
-        matchers,
-        Count::from(kind_words.len()),
-        &word_to_codes,
-        offsets,
-        entries,
-    );
-}
-
 /// Hash the shared texts, matchers, and node topology tail of a prefix fingerprint.
 fn hash_fingerprint_tail(
     hasher: &mut FxHasher,
@@ -656,7 +619,7 @@ fn compute_fingerprint(
 
 /// Deterministically recompute the exact 64-bit prefix fingerprint from restored parts so
 /// deserialization never trusts a persisted fingerprint value.
-pub(crate) fn compute_fingerprint_from_parts(
+fn compute_fingerprint_from_parts(
     nodes: &[BoundNode],
     predicates: &[BytePredicate],
     texts: &[PrefixPatternBytes],
@@ -676,6 +639,58 @@ pub(crate) fn compute_fingerprint_from_parts(
     hash_fingerprint_tail(&mut hasher, nodes, texts, matchers, node_to_matcher)
 }
 
+/// Rebuild both indexes from the same grammar map. A snapshot never supplies
+/// trusted derived state, even when its matcher set is empty.
+impl From<RestoredPrefix<'_>> for SyntaxPrefixProgram {
+    fn from(restored: RestoredPrefix<'_>) -> Self {
+        let RestoredPrefix {
+            nodes,
+            kind_words,
+            predicates,
+            texts,
+            matchers,
+            bindings,
+        } = restored;
+        let mut offsets = Vec::new();
+        let mut entries = Vec::new();
+        let mut pattern_dispatch = PatternKindDispatch::default();
+        if !kind_words.is_empty() && !matchers.is_empty() {
+            let codes = map_literal_word_codes(&kind_words);
+            build_kind_dispatch_from_map(
+                &matchers,
+                Count::from(kind_words.len()),
+                &codes,
+                &mut offsets,
+                &mut entries,
+            );
+            if matchers
+                .iter()
+                .any(|matcher| matches!(matcher.plan, MatcherPlan::TreePattern(_)))
+            {
+                pattern_dispatch = build_pattern_dispatch_from_map(&matchers, &codes);
+            }
+        }
+        let fingerprint = compute_fingerprint_from_parts(
+            nodes,
+            &predicates,
+            &texts,
+            &matchers,
+            &bindings.node_to_matcher,
+        );
+        Self {
+            fingerprint,
+            kind_words_snapshot: kind_words,
+            kind_offsets: offsets.into_boxed_slice(),
+            kind_entries: entries.into_boxed_slice(),
+            pattern_dispatch,
+            predicates,
+            texts,
+            matchers,
+            node_to_binding: bindings.node_to_binding.into_boxed_slice(),
+            node_to_matcher: bindings.node_to_matcher.into_boxed_slice(),
+        }
+    }
+}
 /// Selected syntax anchors for prefix compilation.
 #[derive(Clone)]
 pub(super) struct PrefixAnchorsService<I, F> {

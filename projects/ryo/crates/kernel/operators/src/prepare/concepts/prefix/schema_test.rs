@@ -1,7 +1,8 @@
 //! Check how the compiler resumes or stops after a lowering decision.
 use super::types::Lowering;
 use super::types::{ExistentialCheck, PrefixOutCol, PrefixPhysicalCol, PrefixReg};
-use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
+use crate::prepare::concepts::prefix::schema::ChainState;
+use crate::prepare::concepts::prefix::schema::TreeProjection;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 
@@ -17,7 +18,7 @@ fn projected_edge_borrows_the_requested_child_without_any_witnesses() {
         name: ColumnName::from(String::from("child")),
         kind: CellKind::Node,
     }]);
-    let chain = prefix_patterns::edges_source_chain(1.into(), &[1.into()], &shape).unwrap();
+    let chain = ChainState::try_from(TreeProjection::Edges(1.into(), &[1.into()], &shape)).unwrap();
     let columns: &[PrefixOutCol] = chain.as_ref();
     let checks: &[ExistentialCheck] = chain.as_ref();
     assert_eq!(

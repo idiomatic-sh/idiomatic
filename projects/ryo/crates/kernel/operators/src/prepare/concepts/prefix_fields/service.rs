@@ -1,28 +1,26 @@
 //! Closed boolean algebra over [`FieldCondition`] and per-register [`NodeCheck`] lowering.
 use super::interface::PrefixFieldsServicePort;
 use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar};
+use crate::prepare::concepts::prefix::schema::Unsatisfiable;
 use crate::prepare::concepts::prefix::schema::{
-    ChainState, CompiledExpr, KindConstraint, PrefixColMap, RegState,
+    ChainState, KindConstraint, PrefixColMap, RegState,
 };
+use crate::prepare::concepts::prefix::types::ConditionNeeds;
 use crate::prepare::concepts::prefix::types::FieldConstraint;
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
-    BytePredicate, FieldCondition, NodeCheck, PrefixAtom, PrefixCondition, PrefixDedup,
-    PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
+    FieldCondition, NodeCheck, PrefixCondition, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
-use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
-use crate::steps::types::RelationInput;
 use instrumentation::Instruments;
-use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
 
 /// Resolve a `Scalar::Column(src, col, Symbol)` referencing a `Field` column in `cols`.
 fn resolve_field_col(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<PrefixReg> {
-    let Scalar::Column(source, col, CellKind::Symbol) = scalar else {
+    let Scalar::Column(_, _, CellKind::Symbol) = scalar else {
         return None;
     };
-    match prefix_predicates::resolve_col_map(cols, *source, *col)? {
+    match PrefixOutCol::try_from((scalar, cols)).ok()? {
         PrefixOutCol::Tree(reg, PrefixPhysicalCol::Field) => Some(reg),
         PrefixOutCol::Tree(
             _,
@@ -186,7 +184,7 @@ impl<I: Instruments> PrefixFieldsServicePort for PrefixFieldsService<I> {
         let result = (|| {
             let mut nodes = Vec::with_capacity(registers.len());
             for register in registers {
-                nodes.push(build_node_check(register)?);
+                nodes.push(NodeCheck::try_from(register).ok()?);
             }
             Some(nodes)
         })();
@@ -202,35 +200,36 @@ impl<I: Instruments> PrefixFieldsServicePort for PrefixFieldsService<I> {
 }
 
 /// Lower one compile-time [`RegState`] into a self-contained runtime [`NodeCheck`].
-/// Returns `None` if the register is statically unsatisfiable.
-pub(crate) fn build_node_check(reg: &RegState) -> Option<NodeCheck> {
-    if FieldConstraint::from(&reg.field) == FieldConstraint::Never {
-        return None;
-    }
-    let required_kinds: Box<[LiteralWord]> =
-        match prefix_predicates::extract_kinds(&reg.expr, reg.reads_base_text) {
-            KindConstraint::Only(words) => {
-                if words.is_empty() {
-                    return None;
+impl TryFrom<&RegState> for NodeCheck {
+    type Error = Unsatisfiable;
+    fn try_from(reg: &RegState) -> Result<Self, Self::Error> {
+        if FieldConstraint::from(&reg.field) == FieldConstraint::Never {
+            return Err(Unsatisfiable);
+        }
+        let required_kinds: Box<[LiteralWord]> =
+            match KindConstraint::from((&reg.expr, reg.reads_base_text)) {
+                KindConstraint::Only(words) => {
+                    if words.is_empty() {
+                        return Err(Unsatisfiable);
+                    }
+                    words.into_boxed_slice()
                 }
-                words.into_boxed_slice()
-            }
-            KindConstraint::Any => Box::new([]),
-        };
-    let condition = prefix_predicates::simplify_for_kinds(reg.expr.clone(), &required_kinds)?;
-    let needs = prefix_predicates::condition_needs(&condition);
-    Some(NodeCheck {
-        required_kinds,
-        condition,
-        field: reg.field.clone(),
-        must_have_parent: reg.must_have_parent,
-        reads_base_text: reg.reads_base_text,
-        needs_text: needs.text,
-        needs_span: needs.span,
-        seed: None,
-    })
+                KindConstraint::Any => Box::new([]),
+            };
+        let condition = PrefixCondition::try_from((reg.expr.clone(), required_kinds.as_ref()))?;
+        let needs = ConditionNeeds::from(&condition);
+        Ok(Self {
+            required_kinds,
+            condition,
+            field: reg.field.clone(),
+            must_have_parent: reg.must_have_parent,
+            reads_base_text: reg.reads_base_text,
+            needs_text: needs.text,
+            needs_span: needs.span,
+            seed: None,
+        })
+    }
 }
-
 /// Sink accumulating kind/field/full-span validation requirements from an upstream or RHS chain.
 pub(crate) struct TextBucketSink<'a> {
     /// Kind words whose `TextCarriage::Carries` spans require validation.
@@ -274,152 +273,12 @@ pub(crate) fn collect_chain_text_buckets(chain: &ChainState, sink: &mut TextBuck
         if reg.unfiltered_text_source == Presence::Present {
             *sink.all_spans = Presence::Present;
         } else if let KindConstraint::Only(words) =
-            prefix_predicates::extract_kinds(&reg.expr, Presence::Present)
+            KindConstraint::from((&reg.expr, Presence::Present))
             && !words.is_empty()
         {
             sink.kinds.extend(words);
         } else {
             *sink.all_spans = Presence::Present;
         }
-    }
-}
-
-/// Map a physical column ordinal (`0..=4`) of `TreeForm::Elements` to [`PrefixPhysicalCol`].
-fn physical_col(ordinal: ColumnNumber) -> Option<PrefixPhysicalCol> {
-    match u32::from(ordinal) {
-        0 => Some(PrefixPhysicalCol::Id),
-        1 => Some(PrefixPhysicalCol::Kind),
-        2 => Some(PrefixPhysicalCol::Text),
-        3 => Some(PrefixPhysicalCol::File),
-        4 => Some(PrefixPhysicalCol::Span),
-        _ => None,
-    }
-}
-
-/// Build the initial [`ChainState`] for a direct `BoundSource::Tree { form: Elements, .. }`.
-pub(crate) fn tree_source_chain(
-    relation: RelationInput,
-    columns: &[ColumnNumber],
-    shape: &Shape,
-) -> Option<ChainState> {
-    let width = shape.as_ref().len();
-    let mut output_cols = Vec::with_capacity(width);
-    let mut reads_base_text = Presence::Absent;
-    if columns.is_empty() {
-        for idx in 0..width {
-            let Ok(raw_idx) = u32::try_from(idx) else {
-                return None;
-            };
-            let col = physical_col(ColumnNumber::from(raw_idx))?;
-            if col == PrefixPhysicalCol::Text {
-                reads_base_text = Presence::Present;
-            }
-            output_cols.push(PrefixOutCol::Tree(PrefixReg(0), col));
-        }
-    } else {
-        if columns.len() != width {
-            return None;
-        }
-        for &ord in columns {
-            let col = physical_col(ord)?;
-            if col == PrefixPhysicalCol::Text {
-                reads_base_text = Presence::Present;
-            }
-            output_cols.push(PrefixOutCol::Tree(PrefixReg(0), col));
-        }
-    }
-    Some(ChainState {
-        elements_rel: Some(relation),
-        edges_rel: None,
-        regs: vec![RegState {
-            expr: CompiledExpr::True,
-            field: FieldCondition::default(),
-            must_have_parent: Presence::Absent,
-            reads_base_text,
-            unfiltered_text_source: reads_base_text,
-        }],
-        links: Vec::new(),
-        guards: Vec::new(),
-        checks: Vec::new(),
-        child_counts: Vec::new(),
-        upstream_text_kinds: Vec::new(),
-        upstream_text_fields: Vec::new(),
-        rhs_text_kinds: Vec::new(),
-        rhs_text_fields: Vec::new(),
-        upstream_all_spans: Presence::Absent,
-        rhs_all_spans: Presence::Absent,
-        output_cols: output_cols.into_boxed_slice(),
-        dedup: PrefixDedup::None,
-        mode: PrefixMaterializeMode::Direct,
-    })
-}
-
-/// Whether `chain` is a pure Wave C3b single-register `Elements` chain with no multi-hop structure.
-pub(crate) fn is_pure_single_node(chain: &ChainState) -> Presence {
-    let pure = chain.regs.len() == 1
-        && chain.elements_rel.is_some()
-        && chain.edges_rel.is_none()
-        && chain.links.is_empty()
-        && chain.guards.is_empty()
-        && chain.checks.is_empty()
-        && chain.child_counts.is_empty()
-        && chain.upstream_text_kinds.is_empty()
-        && chain.upstream_text_fields.is_empty()
-        && chain.rhs_text_kinds.is_empty()
-        && chain.rhs_text_fields.is_empty()
-        && chain.upstream_all_spans == Presence::Absent
-        && chain.rhs_all_spans == Presence::Absent
-        && chain.regs.first().is_some_and(|reg| {
-            FieldConstraint::from(&reg.field) == FieldConstraint::Always
-                && reg.must_have_parent == Presence::Absent
-        })
-        && chain.output_cols.iter().all(|col| {
-            !matches!(
-                col,
-                PrefixOutCol::Tree(_, PrefixPhysicalCol::Ordinal | PrefixPhysicalCol::Field)
-                    | PrefixOutCol::ChildCount(..)
-            )
-        });
-    if pure {
-        Presence::Present
-    } else {
-        Presence::Absent
-    }
-}
-
-/// Whether `condition` contains a positive selective byte/span predicate worth seeding eagerly
-/// as a shared `SingleNode` matcher (skipping negated `!=` / `not in` filters that match ~99%).
-pub(crate) fn is_selective_seed_condition(
-    condition: &PrefixCondition,
-    predicates: &[BytePredicate],
-) -> Presence {
-    let selective = match condition {
-        PrefixCondition::Always | PrefixCondition::Tree(_) => false,
-        PrefixCondition::All(atoms) => atoms.iter().any(|atom| match *atom {
-            PrefixAtom::SpanRegex(_) => true,
-            PrefixAtom::Text(pid) => predicates
-                .get(usize::try_from(pid.0).unwrap_or(usize::MAX))
-                .is_some_and(|pred| {
-                    matches!(
-                        pred,
-                        BytePredicate::Eq(_)
-                            | BytePredicate::InSet(_)
-                            | BytePredicate::StartsWith(_)
-                            | BytePredicate::EndsWith(_)
-                            | BytePredicate::Regex(_)
-                            | BytePredicate::Glob(_)
-                    )
-                }),
-            PrefixAtom::NotText(_)
-            | PrefixAtom::KindEq(_)
-            | PrefixAtom::KindNe(_)
-            | PrefixAtom::KindIn(_)
-            | PrefixAtom::KindNotIn(_) => false,
-        }),
-    };
-    if selective {
-        Presence::Present
-    } else {
-        Presence::Absent
     }
 }

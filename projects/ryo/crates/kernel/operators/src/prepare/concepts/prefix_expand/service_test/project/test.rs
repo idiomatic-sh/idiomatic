@@ -1,6 +1,8 @@
 use super::super::super::interface::PrefixExpandServicePort;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
+use crate::prepare::concepts::prefix::schema::ChainState;
 use crate::prepare::concepts::prefix::schema::PrefixCompiler;
+use crate::prepare::concepts::prefix::schema::TreeProjection;
 use crate::prepare::concepts::prefix::schema::{Chains, StepResult, Unions};
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::{prefix_anchors, prefix_fields, prefix_predicates};
@@ -25,7 +27,7 @@ fn check(service: &impl PrefixExpandServicePort) {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
     }]);
-    let chain = prefix_fields::service::tree_source_chain(0.into(), &[], &shape).unwrap();
+    let chain = ChainState::try_from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
     let work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
