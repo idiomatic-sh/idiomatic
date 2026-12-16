@@ -16,10 +16,12 @@ roles = ["expected"]
 sha256 = "a107107aa6b7d24b5ead441d473308a676212640b7636d0b51d7c6c59a336202"
 
 [components]
+"kernel.bind-sets" = "src/kernels/concepts/ordered_sets_binding/service.rs"
 "kernel.copy-matching" = "src/operator_catalog/concepts/columns/service.rs"
 "item.difference" = "src/operator_catalog/collections/operators/difference/item.rs"
 
 [operations]
+"kernel.bind-sets" = 1
 "policy.difference" = 1
 "kernel.copy-matching" = 1
 "item.difference" = 1
@@ -90,7 +92,14 @@ calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
+[[points]]
+operation = "kernel.bind-sets"
+point = "ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"kernel.bind-sets" = ["ordered-table-and-dictionary"]
 "policy.difference" = ["ordered-table-and-dictionary"]
 "kernel.copy-matching" = ["ordered-table-and-dictionary"]
 "item.difference" = ["ordered-table-and-dictionary"]

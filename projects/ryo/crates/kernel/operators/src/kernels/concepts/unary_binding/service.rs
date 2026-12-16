@@ -63,9 +63,14 @@ impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort> UnaryBinding
         Writer: RowWriteServicePort + 'scan;
 }
 
-impl<I, W, G: RowGroupsServicePort> GroupWorkerServicePort for UnaryBindingService<I, W, G> {
+impl<I: Instruments, W, G: RowGroupsServicePort> GroupWorkerServicePort
+    for UnaryBindingService<I, W, G>
+{
     type Groups = G;
     fn row_groups(&self) -> &Self::Groups {
-        &self.groups
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::row_groups)).into(),
+            || &self.groups,
+        )
     }
 }

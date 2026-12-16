@@ -50,11 +50,16 @@ impl<I: Instruments, B: PairedBindingServicePort, W: WritersServicePort>
         P: PlanInputsServicePort<S>,
         R: FileResourcesServicePort,
     {
-        crate::kernels::concepts::ordered_sets::factory::new(
-            self,
-            &self.paired,
-            &self.writers,
-            frame,
+        self.kit.measure_leaf(
+            concat!(module_path!(), stringify!(::bind_sets)).into(),
+            || {
+                crate::kernels::concepts::ordered_sets::factory::new(
+                    self,
+                    &self.paired,
+                    &self.writers,
+                    frame,
+                )
+            },
         )
     }
 }

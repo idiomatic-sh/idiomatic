@@ -518,7 +518,29 @@ pub(crate) fn historical_worker_replays(
         (OrderedMatchReplay, OrderedMatch, "ordered-match"),
         (RowsReplay, Rows, "rows"),
     );
+    binding_replays(suite, directory)?;
     graph_worker_replays(suite, directory)
+}
+
+/// Observe the production dispatch of each policy separately from the enclosing item.
+fn binding_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    worker_case!(suite, directory;
+        (
+            BindSetsReplay,
+            Difference,
+            "difference",
+            "kernel.bind-sets",
+            "ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets"
+        ),
+        (
+            RowGroupsBindingReplay,
+            GroupMin,
+            "group-min",
+            "kernel.row-groups",
+            "ryo_operators::kernels::concepts::unary_binding::service::row_groups"
+        ),
+    );
+    Ok(())
 }
 
 /// All six distinct roots of the historical worklist seed an independent frontier.
