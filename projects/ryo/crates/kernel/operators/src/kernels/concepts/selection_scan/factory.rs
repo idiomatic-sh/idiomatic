@@ -1,14 +1,14 @@
-//! Bind the selected strategy to one set of opened paths.
-use super::service::SelectionScanService;
-use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
-
+//! Configure selection dispatch.
+use super::service::SelectionBindingService;
+use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use instrumentation::Instruments;
 
-/// Use the binding recorder throughout the request.
-pub(crate) fn new<'scan, I, P>(kit: &'scan I, paths: P) -> SelectionScanService<'scan, I, P>
+/// Select paired-first dispatch and the nested band strategy for this worker.
+pub fn new<I, B>(kit: I, bands: B) -> impl SelectionBindingServicePort + Clone + Send + Sync
 where
     I: Instruments,
-    P: SelectionPathsServicePort + 'scan,
+    B: BandBindingServicePort + Clone + Send + Sync,
 {
-    SelectionScanService::new(kit, paths)
+    SelectionBindingService::new(kit, bands)
 }

@@ -262,7 +262,7 @@ fn run_configured(
 }
 
 fn selection_policy() -> impl SelectionBindingServicePort + Clone + Send + Sync {
-    crate::kernels::concepts::selection_binding::factory::new(
+    crate::kernels::concepts::selection_scan::factory::new(
         Off,
         crate::kernels::concepts::band_binding::factory::new(Off),
     )

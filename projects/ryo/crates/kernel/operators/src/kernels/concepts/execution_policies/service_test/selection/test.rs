@@ -10,7 +10,7 @@ use crate::kernels::concepts::selection_paths::service::SelectionPathsService;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
-use crate::kernels::concepts::{axis, band_binding, select, select_uniqueness, selection_binding};
+use crate::kernels::concepts::{axis, band_binding, select, select_uniqueness, selection_scan};
 use crate::kernels::schema::SelectScratch;
 use crate::kernels::service::KernelsService;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
@@ -83,13 +83,13 @@ impl<'scan, P: SelectionPathsServicePort> SelectionScanServicePort<'scan>
 
 #[test]
 fn selection_and_nested_pair_strategy_can_be_replaced_independently() {
-    let normal = product(selection_binding::factory::new(
+    let normal = product(selection_scan::factory::new(
         Off,
         band_binding::factory::new(Off),
     ))
     .unwrap();
     assert_eq!(normal, [[5, 9], [5, 3], [2, 9], [2, 3]]);
-    let rejected = product(selection_binding::factory::new(Off, RejectPair));
+    let rejected = product(selection_scan::factory::new(Off, RejectPair));
     assert_eq!(rejected, Err(OperatorFault::WrongBinding));
     assert_eq!(product(GeneralOnly(Off)).unwrap(), normal);
 }

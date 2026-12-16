@@ -172,7 +172,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
     let mut refused = TestWriter::new(&test_dispatch::numeric_shape(2));
     let kit = Recorder::default();
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
-    let binding = crate::kernels::concepts::selection_binding::factory::new(
+    let binding = crate::kernels::concepts::selection_scan::factory::new(
         kit.clone(),
         crate::kernels::concepts::band_binding::factory::new(Off),
     );

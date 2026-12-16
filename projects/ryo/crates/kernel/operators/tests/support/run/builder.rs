@@ -113,7 +113,7 @@ pub(crate) fn execution(
             ops::kernels::concepts::unary_binding::factory::new(kit.clone(), words),
             paired.clone(),
             ops::kernels::concepts::ordered_sets_binding::factory::new(kit.clone(), paired),
-            ops::kernels::concepts::selection_binding::factory::new(
+            ops::kernels::concepts::selection_scan::factory::new(
                 kit.clone(),
                 ops::kernels::concepts::band_binding::factory::new(kit),
             ),

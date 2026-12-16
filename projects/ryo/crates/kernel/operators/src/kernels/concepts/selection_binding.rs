@@ -1,4 +1,2 @@
-//! Select the evaluator and file state used to project rows.
-pub mod factory;
+//! Select the scan and pair policy at the edge.
 pub mod interface;
-mod service;
