@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the difference operator.
 use crate::kernels::concepts::difference_kernel::interface::DifferenceKernelServicePort;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::operator_bindings::schema::SetAlignment;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::paired_columns::schema::StepShape;
 use crate::operator_catalog::errors::OperatorFault;
@@ -28,10 +29,7 @@ item!(
     Difference,
     SetArguments,
     |args: &SetArguments, shapes: &[&Shape]| {
-        crate::operator_catalog::concepts::paired_columns::schema::SetAlignment::try_from((
-            args, shapes,
-        ))
-        .map(Into::into)
+        SetAlignment::try_from((args, shapes)).map(Into::into)
     }
 );
 impl<'scan, Session> DifferenceKernelServicePort for Session

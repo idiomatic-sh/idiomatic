@@ -1,9 +1,10 @@
 //! Exercise producer order, projected names and the actual bound ordinals.
 use super::interface::OperatorBindingsServicePort;
+use super::types::SelectedRecipe;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::{OperatorCall, ProjectArguments, SelectedRecipe};
+use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::run::service_test::{Calls, ScanRecorder};
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::CellKind;

@@ -1,10 +1,11 @@
 //! Resolve each authored operation through its typed collection item.
 use super::interface::OperatorBindingsServicePort;
+use super::types::SelectedRecipe;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::{OperatorCall, SelectedRecipe};
+use crate::operator_catalog::types::OperatorCall;
 use instrumentation::Instruments;
 use ryo_table::table::schema::Shape;
 

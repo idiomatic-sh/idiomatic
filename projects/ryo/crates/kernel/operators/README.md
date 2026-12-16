@@ -6,12 +6,23 @@ Ryo uses this catalog of relational operators to resolve query names, check outp
 
 ```rust
 use ryo_operators::operator_catalog::concepts::operator_bindings;
-use ryo_operators::operands::types::StepInputs;
+use operator_bindings::interface::OperatorBindingsServicePort as _;
+use operator_bindings::types::SelectedRecipe;
+use ryo_operators::operands::types::{ConstantRow, StepInputs};
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
-use ryo_operators::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorName, UnionArguments};
+use ryo_operators::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorName, RowsArguments, UnionArguments};
 use ryo_operators::steps::types::StepNumber;
 
 let bindings = operator_bindings::factory::new(instrumentation::Off);
+let literals = RowsArguments {
+    columns: vec!["path".to_owned().into()],
+    rows: vec![ConstantRow { cells: vec!["lib.rs".to_owned().into()] }],
+};
+let call = OperatorCall::Rows(literals.clone().into());
+let SelectedRecipe::Rows(rows) = bindings.bind_item(&call, &[]).unwrap() else {
+    panic!("expected literals awaiting interning")
+};
+assert_eq!(rows.as_ref(), &literals);
 let catalog = ryo_operators::operator_catalog::factory::new(bindings, instrumentation::Off);
 assert!(matches!(
     catalog.find("join".into()),

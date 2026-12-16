@@ -1,7 +1,8 @@
 //! Resolve typed operator calls against a selected collection.
+use super::types::SelectedRecipe;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::{OperatorCall, SelectedRecipe};
+use crate::operator_catalog::types::OperatorCall;
 use ryo_table::table::schema::Shape;
 
 /// Closed collection shared by catalog lookup, logical binding and kernel preparation.

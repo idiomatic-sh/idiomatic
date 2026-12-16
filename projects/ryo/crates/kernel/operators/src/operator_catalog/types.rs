@@ -1,6 +1,5 @@
 //! Typed operator calls and their spelling in a query.
 use crate::compare::types::{LiteralText, PlanConstant, WholeNumber};
-use crate::kernels::types::PreparedStep;
 use crate::operands::types::{
     AsOfBound, CaptureSeparator, CapturedText, ConstantRow, CountMark, CountedRows, Direction,
     EdgeKeys, ExistsMark, ExtendedValue, OptionalColumn, OrderComparison, OutputColumn, ProbeMark,
@@ -590,13 +589,4 @@ pub struct SelectArguments {
     pub probe: ProbeMark,
     /// Whether to retain counts for a counted select.
     pub count: CountMark,
-}
-
-/// The selected recipe before assigning worker-specific literal IDs.
-#[derive(Debug)]
-pub enum SelectedRecipe {
-    /// No literal table is required.
-    Ready(PreparedStep),
-    /// Resolve each cell in row order against this worker's dictionary.
-    Rows(SharedRows),
 }

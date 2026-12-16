@@ -1,8 +1,9 @@
 //! Build named graph inputs and substitute catalog bindings for public worker tests.
 use ryo_operators::operands::types::StepInputs;
 use ryo_operators::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
+use ryo_operators::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
 use ryo_operators::operator_catalog::errors::OperatorFault;
-use ryo_operators::operator_catalog::types::{OperatorCall, SelectedRecipe};
+use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 

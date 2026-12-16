@@ -1,7 +1,7 @@
 //! Resolve a selected operator into its worker-specific recipe.
 use crate::kernels::types::PreparedStep;
+use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::SelectedRecipe;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 

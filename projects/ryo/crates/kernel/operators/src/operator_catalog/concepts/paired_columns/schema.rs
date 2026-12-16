@@ -1,9 +1,7 @@
 //! Resolve the authored source order and derive the checked alignment of both input schemas.
-use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{OutputColumn, Side, StepInputs};
 
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
-use crate::operator_catalog::types::SetArguments;
 use crate::steps::types::{SourceOrdinal, StepNumber};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellWord, ColumnName, NameText, RowCount, RowNumber, ShapeColumn};
@@ -46,49 +44,6 @@ impl<'a> TryFrom<StepShape<'_, 'a>> for &'a Shape {
             .get(usize::from(position))
             .copied()
             .ok_or(OperatorFault::MissingInput)
-    }
-}
-
-/// Column order of a compatible right-hand input, indexed by the left schema.
-#[derive(Debug)]
-pub(crate) struct SetAlignment(Box<[ColumnNumber]>);
-impl From<SetAlignment> for BoundOperation {
-    fn from(SetAlignment(order): SetAlignment) -> Self {
-        Self::Columns(order)
-    }
-}
-
-/// Resolve the first matching column for each left-hand field and verify both widths and kinds.
-impl TryFrom<(&SetArguments, &[&Shape])> for SetAlignment {
-    type Error = OperatorFault;
-    fn try_from((arguments, inputs): (&SetArguments, &[&Shape])) -> Result<Self, Self::Error> {
-        let shape = |step| {
-            <&Shape>::try_from(StepShape {
-                source: (&arguments.written_inputs, step),
-                shapes: inputs,
-            })
-        };
-        let left = shape(arguments.left)?;
-        let right = shape(arguments.right)?;
-        let left_fields = left.as_ref();
-        let right_fields = right.as_ref();
-        let order = left_fields
-            .iter()
-            .map(|field| DeclaredFieldIndex::try_from((right, &field.name)).map(ColumnNumber::from))
-            .collect::<Result<Vec<_>, _>>()?;
-        if order.len() != right_fields.len()
-            || left_fields.iter().zip(&order).any(|(field, &index)| {
-                let Ok(offset) = usize::try_from(u32::from(index)) else {
-                    return true;
-                };
-                right_fields
-                    .get(offset)
-                    .is_none_or(|right_field| right_field.kind != field.kind)
-            })
-        {
-            return Err(OperatorFault::ShapeMismatch);
-        }
-        Ok(Self(order.into()))
     }
 }
 

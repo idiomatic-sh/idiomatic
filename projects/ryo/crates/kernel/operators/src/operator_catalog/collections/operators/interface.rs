@@ -1,7 +1,8 @@
 //! Calls on each catalog item and its own typed arguments.
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::{OperatorName, SelectedRecipe};
+use crate::operator_catalog::types::OperatorName;
 use ryo_table::table::schema::Shape;
 
 /// Row-free operations supplied by each private kernel item.
@@ -136,8 +137,15 @@ macro_rules! item {
             fn prepare(
                 &self,
                 inputs: &[&ryo_table::table::schema::Shape],
-                    ) -> Result<crate::operator_catalog::types::SelectedRecipe, crate::operator_catalog::errors::OperatorFault> {
-                ($bind)(self.0, inputs).map(|data| crate::operator_catalog::types::SelectedRecipe::Ready((self.name(), data).into()))
+            ) -> Result<
+                crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe,
+                crate::operator_catalog::errors::OperatorFault,
+            > {
+                ($bind)(self.0, inputs).map(|data| {
+                    crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe::Ready(
+                        (self.name(), data).into(),
+                    )
+                })
             }
         }
     };
