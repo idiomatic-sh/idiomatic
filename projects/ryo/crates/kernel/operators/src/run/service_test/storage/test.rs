@@ -284,7 +284,13 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
                 kernels.selected_functions().clone(),
             );
             let mut alternate = crate::run::factory::new(
-                crate::run_driver::factory::new(kernels, stops, builder::evaluator(Off), Off),
+                crate::run_driver::factory::new(
+                    kernels,
+                    stops,
+                    builder::evaluator(Off),
+                    crate::fact_selection::factory::new(Off),
+                    Off,
+                ),
                 crate::frame_owner::factory::new(Store::<true>::default(), Off),
             );
             let (result, table, producer) = if probe_before_frame {

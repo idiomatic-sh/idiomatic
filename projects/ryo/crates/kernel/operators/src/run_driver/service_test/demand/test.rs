@@ -58,6 +58,7 @@ fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault
             &Off,
         ),
         crate::builder::evaluator(Off),
+        crate::fact_selection::factory::new(kit.clone()),
         kit.clone(),
     );
     let mut frame = crate::frame_owner::factory::new(Store::<false>::default(), Off);

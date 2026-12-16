@@ -13,6 +13,7 @@ use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePor
 use crate::kernels::concepts::scan_bindings::interface::TraversalPolicies;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use crate::kernels::concepts::unary_binding::interface::ProjectionBinding;
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
@@ -27,7 +28,6 @@ use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDic
 use crate::operator_catalog::concepts::capture_walk::interface::CaptureWalkService;
 use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
-use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
@@ -501,6 +501,7 @@ pub(crate) fn run_configured(
                 Off,
                 crate::run::concepts::worker_recipe::factory::new(Off),
             ),
+            crate::fact_selection::factory::new(Off),
             Off,
         ),
         crate::frame_owner::factory::new(Store::<false>::default(), Off),
@@ -525,7 +526,7 @@ fn policies(
     native: impl NativeKeyedServicePort + Clone + Send + Sync,
     hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
     selection: impl SelectionBindingServicePort + Clone + Send + Sync,
-    grouping: impl RowGroupsServicePort + ProjectionBindingServicePort + Clone + Send + Sync,
+    grouping: impl RowGroupsServicePort + ProjectionBinding + Clone + Send + Sync,
 ) -> impl ExecutionPoliciesServicePort {
     let paired = builder::paired_columns(Off);
     super::factory::new(

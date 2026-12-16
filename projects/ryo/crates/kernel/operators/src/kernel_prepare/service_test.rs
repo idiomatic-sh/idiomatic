@@ -1,5 +1,6 @@
 //! Preparation and execution must select the same worker.
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
+use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope};
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::operator_catalog::errors::OperatorFault;
@@ -115,6 +116,14 @@ fn check(service: &impl KernelsServicePort<Store>) {
         )
         .expect("bound projection");
     assert_eq!(step.as_ref().name, OperatorName::Project);
+    assert_eq!(step.as_ref().scope, RecipeScope::Graph);
+    let BoundOperation::Columns(columns) = &step.as_ref().data else {
+        panic!("projection needs source ordinals")
+    };
+    assert_eq!(
+        columns.iter().copied().map(u32::from).collect::<Vec<_>>(),
+        [3, 0]
+    );
     assert_eq!(
         service
             .prepare_for_run(
@@ -123,13 +132,13 @@ fn check(service: &impl KernelsServicePort<Store>) {
                 &[],
                 &mut work.context.dictionary
             )
-            .map(|prepared| prepared.as_ref().name),
+            .map(|prepared| OperatorName::from(&prepared)),
         Err(OperatorFault::NotRun)
     );
     assert_eq!(
         service
             .prepare_for_run(&work.plan, work.node, &[], &mut work.context.dictionary)
-            .map(|prepared| prepared.as_ref().name),
+            .map(|prepared| OperatorName::from(&prepared)),
         Ok(OperatorName::Project)
     );
     let slots = [const { OnceCell::new() }; 2];
@@ -151,6 +160,7 @@ fn check(service: &impl KernelsServicePort<Store>) {
         missing,
     )
     .kernel(&step);
+    assert_eq!(u64::from(refused.rows_in), 0);
     assert_eq!(refused.answer, Err(OperatorFault::NotRun));
     assert!(matches!(refused.output, NodeTable::Absent));
     let output = &Index::index(work.plan.as_ref(), work.node).shape;
@@ -176,6 +186,7 @@ fn check(service: &impl KernelsServicePort<Store>) {
         ready,
     )
     .kernel(&step);
+    assert_eq!(u64::from(result.rows_in), 3);
     assert_eq!(result.answer, Ok(()));
     let NodeTable::Materialized(TableHandle::Owned(rows)) = result.output else {
         panic!("the selected projection must publish its own table")

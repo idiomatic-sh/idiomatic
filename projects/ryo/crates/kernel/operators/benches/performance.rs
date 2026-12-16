@@ -50,7 +50,7 @@ use suites::snapshot::SnapshotReplay;
 use suites::stops::FileGateReplay;
 use suites::stops::{StopBindingReplay, StopsReplay};
 use suites::worker::{GatherPolicy, RenderPolicy, WorkerReplay};
-use suites::{compare, kernels, operator_catalog, prepare, run, stops};
+use suites::{compare, fact_selection, kernels, operator_catalog, prepare, run, stops};
 use tables::Store;
 #[path = "../tests/support/run/builder.rs"]
 mod builder;
@@ -145,6 +145,7 @@ impl WorkerCase for SourceIntervals {
 }
 /// Observe only the selected dictionary or source interval call.
 fn capture_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), ReplayError> {
+    fact_selection::fact_replay(suite, kernels_dir)?;
     let capture_worker = |kit| {
         fixtures::bind_scan(
             builder::empty_tree(),

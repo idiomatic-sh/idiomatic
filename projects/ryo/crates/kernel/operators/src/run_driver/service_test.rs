@@ -1,5 +1,6 @@
 //! Exercise a recursive driver independently from the worker's normal stop policy.
 use super::interface::RunDriverServicePort;
+use crate::fact_selection::interface::FactSelectionServicePort;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::file_run::service_test as files;
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
@@ -45,6 +46,7 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
                 &Off,
             ),
             crate::builder::evaluator(Off),
+            crate::fact_selection::factory::new(kit.clone()),
             kit.clone(),
         ),
         &mut work,
@@ -53,7 +55,7 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
 }
 
 fn check<Tree, Words, W>(
-    driver: &impl RunDriverServicePort<Store>,
+    driver: &impl RunDriverServicePort<Store, Facts: FactSelectionServicePort<Kit = Recorder>>,
     work: &mut Work<Tree, Words, W>,
     kit: &Recorder,
 ) -> Result<(), OperatorFault>
@@ -64,7 +66,9 @@ where
 {
     assert_eq!(kit, &Calls("operators.run", 0));
     assert_eq!(driver.prefix().has_matchers(&work.plan), Presence::Absent);
+    assert_eq!(driver.fact_reader().observer(), &Calls("operators.fill", 0));
     exercise_frame(driver, work, kit)?;
+    assert_eq!(driver.fact_reader().observer(), &Calls("operators.fill", 2));
     assert_eq!(kit, &Calls("operators.run", 4));
     check_exclusion(driver)?;
     check_matcher(driver)?;

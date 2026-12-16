@@ -1,19 +1,22 @@
 //! The `inputs` service's behavior through its contract.
 
 use super::interface::InputsServicePort;
+use crate::fact_reader::interface::FactReaderServicePort as _;
+use crate::fact_reader::types::FactSource;
+use crate::fact_selection::interface::FactSelectionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::types::Evaluation;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::Demand;
 use crate::prepare::types::Producer;
 use crate::prepare::types_test as prepared;
 use crate::relation_fill::interface::RelationFillServicePort as _;
-use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::ProducerLoan;
-use crate::run::concepts::inputs::types::{FactSource, ResolvedInput};
+use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::Recording;
 use crate::run::types::FileBuffers;
@@ -63,6 +66,7 @@ fn reads_lent_relation_inputs_for_union() {
                 &Off,
             ),
             crate::builder::evaluator(Off),
+            crate::fact_selection::factory::new(Off),
             Off,
         ),
         crate::frame_owner::factory::new(Store::<false>::default(), Off),
@@ -189,8 +193,15 @@ fn check_fill_retry<P>(
 
 #[test]
 fn a_refused_loan_reuses_the_fill_until_the_file_ends() {
-    let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     let kit = Recorder::default();
+    check_loan(&crate::fact_selection::factory::new(kit));
+}
+fn check_loan<F>(selection: &F)
+where
+    F: FactSelectionServicePort<Kit = Recorder>,
+{
+    let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
+    let kit = selection.observer();
     let shape = test_dispatch::numeric_shape(1);
     work.input.tables[0] = TestTable::from_rows(&shape, &[]);
     let source = FactSource {
@@ -201,14 +212,20 @@ fn a_refused_loan_reuses_the_fill_until_the_file_ends() {
     let TestFrame {
         buffers: pending, ..
     } = work.worker.split_frame();
-    check_pending(&kit, pending, &mut work.input, &mut work.context, source);
+    check_pending(
+        selection,
+        pending,
+        &mut work.input,
+        &mut work.context,
+        source,
+    );
     work.worker.ended();
     let buffers = work.worker.frame_mut();
     work.input.tables[0] = TestTable::from_rows(&shape, &[&[53]]);
     let slot = OnceCell::new();
-    let fresh = <Store as InputStoreServicePort>::Facts::from((
-        &kit,
-        &mut *buffers,
+    let fresh = F::Session::from((
+        selection,
+        FrameLoan(&mut *buffers),
         &mut work.input,
         &mut work.context,
     ))
@@ -223,27 +240,35 @@ fn a_refused_loan_reuses_the_fill_until_the_file_ends() {
     assert_eq!(point.counts["rows_out"], 1);
 }
 
-fn check_pending<S>(
-    kit: &Recorder,
+fn check_pending<S, P, F>(
+    selection: &F,
     buffers: &mut FileBuffers<S>,
-    provider: &mut impl PlanInputsServicePort<S>,
+    provider: &mut P,
     resources: &mut impl FileResourcesServicePort,
     source: FactSource<'_>,
 ) where
     S: InputStoreServicePort,
+    F: FactSelectionServicePort<Kit = Recorder>,
+    P: PlanInputsServicePort<S>,
 {
+    let kit = selection.observer();
     let wrong = test_dispatch::numeric_shape(2);
     let refused = OnceCell::new();
     assert_eq!(
-        S::Facts::from((kit, &mut *buffers, &mut *provider, &mut *resources))
-            .read_fact(
-                FactSource {
-                    shape: &wrong,
-                    ..source
-                },
-                &refused
-            )
-            .err(),
+        F::Session::from((
+            selection,
+            FrameLoan(&mut *buffers),
+            &mut *provider,
+            &mut *resources
+        ))
+        .read_fact(
+            FactSource {
+                shape: &wrong,
+                ..source
+            },
+            &refused
+        )
+        .err(),
         Some(OperatorFault::ShapeMismatch)
     );
     assert_eq!(buffers.scratch.pending_loans, [source.relation]);
@@ -252,9 +277,14 @@ fn check_pending<S>(
     let retry = OnceCell::new();
     let cached = OnceCell::new();
     for slot in [&retry, &cached] {
-        let reader = S::Facts::from((kit, &mut *buffers, &mut *provider, &mut *resources))
-            .read_fact(source, slot)
-            .unwrap();
+        let reader = F::Session::from((
+            selection,
+            FrameLoan(&mut *buffers),
+            &mut *provider,
+            &mut *resources,
+        ))
+        .read_fact(source, slot)
+        .unwrap();
         assert_eq!(reader.rows(), 0.into());
         assert_eq!(reader.width(), 1.into());
         assert_eq!(buffers.scratch.pending_loans.len(), 0);

@@ -21,9 +21,9 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Bind one operator to a replacement without changing the other kernels.
+/// Immutable choices shared by preparation and every active dispatch.
 #[derive(Clone, Debug)]
-pub(super) struct KernelPrepareService<K, X, I, Frame = ()> {
+pub(super) struct Routes<K, X, I> {
     /// Handles all operators except the selected name.
     primary: K,
     /// Identity shared by preparation and execution.
@@ -32,41 +32,56 @@ pub(super) struct KernelPrepareService<K, X, I, Frame = ()> {
     replacement: X,
     /// Record the selected branch on the composing worker.
     kit: I,
+}
+
+/// The worker owns its routes. Each activation borrows them until publication.
+#[derive(Clone, Debug)]
+pub(super) struct KernelPrepareService<Owner, Frame = ()> {
+    /// The selected routes, owned at construction and borrowed for dispatch.
+    routes: Owner,
     /// Only an active dispatch owns an exclusive file loan.
     frame: Frame,
 }
 
-impl<K, X, I: Instruments> KernelPrepareService<K, X, I> {
+impl<K, X, I: Instruments> KernelPrepareService<Routes<K, X, I>> {
     /// Retain the same caller-selected kernel sets for both preparation and execution.
     pub(super) const fn new(primary: K, name: OperatorName, replacement: X, kit: I) -> Self {
         Self {
-            primary,
-            name,
-            replacement,
-            kit,
+            routes: Routes {
+                primary,
+                name,
+                replacement,
+                kit,
+            },
             frame: (),
         }
     }
 }
 
+impl<K, X, I> AsRef<Routes<K, X, I>> for KernelPrepareService<Routes<K, X, I>> {
+    fn as_ref(&self) -> &Routes<K, X, I> {
+        &self.routes
+    }
+}
+
 impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
-    OperatorShapeServicePort<Call> for KernelPrepareService<K, X, I>
+    OperatorShapeServicePort<Call> for KernelPrepareService<Routes<K, X, I>>
 {
     fn shape_of(&self, call: &Call, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
-        self.kit.measure_result(
+        self.routes.kit.measure_result(
             concat!(module_path!(), stringify!(::shape_of)).into(),
             || {
-                if OperatorName::from(call) == self.name {
-                    self.replacement.shape_of(call, inputs)
+                if OperatorName::from(call) == self.routes.name {
+                    self.routes.replacement.shape_of(call, inputs)
                 } else {
-                    self.primary.shape_of(call, inputs)
+                    self.routes.primary.shape_of(call, inputs)
                 }
             },
         )
     }
 }
 impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
-    KernelPrepareServicePort for KernelPrepareService<K, X, I>
+    KernelPrepareServicePort for KernelPrepareService<Routes<K, X, I>>
 {
     fn prepare(
         &self,
@@ -76,14 +91,17 @@ impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
-        self.kit.measure_result(
+        self.routes.kit.measure_result(
             concat!(module_path!(), stringify!(::prepare)).into(),
             || {
-                if OperatorName::from(PreparedNode::from((program, node)).call) == self.name {
-                    self.replacement
+                if OperatorName::from(PreparedNode::from((program, node)).call) == self.routes.name
+                {
+                    self.routes
+                        .replacement
                         .prepare(program, node, inputs, kind_words, symbols)
                 } else {
-                    self.primary
+                    self.routes
+                        .primary
                         .prepare(program, node, inputs, kind_words, symbols)
                 }
             },
@@ -92,11 +110,11 @@ impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
 }
 
 impl<K: ScalarBindingsServicePort, X, I> ScalarBindingsServicePort
-    for KernelPrepareService<K, X, I>
+    for KernelPrepareService<Routes<K, X, I>>
 {
     type Selection = K::Selection;
     fn selected_functions(&self) -> &Self::Selection {
-        self.primary.selected_functions()
+        self.routes.primary.selected_functions()
     }
 }
 
@@ -105,7 +123,7 @@ impl<
     Store: Tables,
     K: KernelsServicePort<Store>,
     X: KernelsServicePort<Store, Selection = K::Selection>,
-> KernelsServicePort<Store> for KernelPrepareService<K, X, I>
+> KernelsServicePort<Store> for KernelPrepareService<Routes<K, X, I>>
 {
     fn prepare_for_run(
         &self,
@@ -114,16 +132,18 @@ impl<
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
-        self.kit.measure_result(
+        self.routes.kit.measure_result(
             concat!(module_path!(), stringify!(::prepare_for_run)).into(),
             || {
                 let bound = <&BoundNode>::try_from((program, NodeAddress::from(node)))
                     .map_err(|_missing| OperatorFault::NotRun)?;
-                if OperatorName::from(&bound.call) == self.name {
-                    self.replacement
+                if OperatorName::from(&bound.call) == self.routes.name {
+                    self.routes
+                        .replacement
                         .prepare_for_run(program, node, kind_words, symbols)
                 } else {
-                    self.primary
+                    self.routes
+                        .primary
                         .prepare_for_run(program, node, kind_words, symbols)
                 }
             },
@@ -131,7 +151,7 @@ impl<
     }
 
     type Active<'a, D, P, R>
-        = KernelPrepareService<&'a K, &'a X, &'a I, DispatchFrame<'a, D, Store, P, R>>
+        = KernelPrepareService<&'a Routes<K, X, I>, DispatchFrame<'a, D, Store, P, R>>
     where
         Self: 'a,
         Store: 'a,
@@ -140,20 +160,20 @@ impl<
         R: FileResourcesServicePort + 'a;
 }
 
-impl<'a, K, X, I, D, P, R, Store: Tables + 'a>
+impl<'a, K, X, I, Owner: AsRef<Routes<K, X, I>>, D, P, R, Store: Tables + 'a>
     From<(
-        &'a KernelPrepareService<K, X, I>,
+        &'a Owner,
         &'a D,
         &'a mut P,
         &'a mut R,
         &'a mut FileBuffers<Store>,
         Option<Store::Reader<'a>>,
         KernelRun<'a, Store>,
-    )> for KernelPrepareService<&'a K, &'a X, &'a I, DispatchFrame<'a, D, Store, P, R>>
+    )> for KernelPrepareService<&'a Routes<K, X, I>, DispatchFrame<'a, D, Store, P, R>>
 {
     fn from(
         (worker, driver, inputs, resources, buffers, primary_reader, run): (
-            &'a KernelPrepareService<K, X, I>,
+            &'a Owner,
             &'a D,
             &'a mut P,
             &'a mut R,
@@ -163,10 +183,7 @@ impl<'a, K, X, I, D, P, R, Store: Tables + 'a>
         ),
     ) -> Self {
         Self {
-            primary: &worker.primary,
-            replacement: &worker.replacement,
-            name: worker.name,
-            kit: &worker.kit,
+            routes: worker.as_ref(),
             frame: DispatchFrame {
                 driver,
                 inputs,
@@ -180,7 +197,7 @@ impl<'a, K, X, I, D, P, R, Store: Tables + 'a>
 }
 
 impl<'a, S, K, X, I, D, P, R> ActiveKernelServicePort<'a, S>
-    for KernelPrepareService<&'a K, &'a X, &'a I, DispatchFrame<'a, D, S, P, R>>
+    for KernelPrepareService<&'a Routes<K, X, I>, DispatchFrame<'a, D, S, P, R>>
 where
     S: Tables + 'a,
     K: KernelsServicePort<S>,
@@ -192,7 +209,8 @@ where
 {
     fn kernel(self, step: &PreparedStep) -> KernelOutcome<S::Table> {
         let point = concat!(module_path!(), stringify!(::kernel)).into();
-        let kit = self.kit;
+        let routes = self.routes;
+        let kit = &routes.kit;
         kit.measure(point, || {
             let DispatchFrame {
                 driver,
@@ -202,9 +220,9 @@ where
                 primary_reader,
                 run,
             } = self.frame;
-            let result = if step.as_ref().name == self.name {
+            let result = if step.as_ref().name == routes.name {
                 X::Active::from((
-                    self.replacement,
+                    &routes.replacement,
                     driver,
                     inputs,
                     resources,
@@ -215,7 +233,7 @@ where
                 .kernel(step)
             } else {
                 K::Active::from((
-                    self.primary,
+                    &routes.primary,
                     driver,
                     inputs,
                     resources,

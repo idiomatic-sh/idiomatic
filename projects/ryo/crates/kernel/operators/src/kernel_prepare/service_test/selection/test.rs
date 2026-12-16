@@ -1,11 +1,15 @@
 //! Both preparation branches validate projection input and preserve the selected name.
 use crate::compare::types::Function;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernels::interface::KernelsServicePort;
+use crate::kernels::types::SelectionPolicies;
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::service_test::{Calls, ScanRecorder};
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::scalar_selection::interface::ScalarSelectionServicePort;
+use crate::test_tables::Store;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use std::ops::Index;
@@ -50,7 +54,7 @@ fn check_routing(replaced: OperatorName, routes_project: bool) {
     let point_name = "operators.prepare.project";
     assert_eq!(primary, Calls(point_name, 0));
     assert_eq!(selected, Calls(point_name, 0));
-    check(&router);
+    check_projection(&router);
     check_vocabulary(&router);
     assert_eq!(
         primary,
@@ -93,7 +97,7 @@ fn check_vocabulary(
     );
 }
 
-fn check(worker: &impl KernelPrepareServicePort) {
+fn check_projection(worker: &impl KernelPrepareServicePort) {
     let mut work =
         crate::test_operations::workload(OperatorName::Project, 1, Off).expect("project");
     let input = &Index::index(work.plan.as_ref(), work.node).source_shapes[0];
@@ -106,7 +110,7 @@ fn check(worker: &impl KernelPrepareServicePort) {
                 &[],
                 &mut work.context.dictionary
             )
-            .map(|step| step.as_ref().name),
+            .map(|step| OperatorName::from(&step)),
         Ok(OperatorName::Project)
     );
     assert_eq!(
@@ -118,7 +122,89 @@ fn check(worker: &impl KernelPrepareServicePort) {
                 &[],
                 &mut work.context.dictionary
             )
-            .map(|step| step.as_ref().name),
+            .map(|step| OperatorName::from(&step)),
         Err(OperatorFault::MissingInput)
+    );
+}
+
+/// Distinct scalar choices reveal a replacement leaking into the router's vocabulary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PrefixChoice(Function);
+impl ScalarSelectionServicePort for PrefixChoice {
+    fn select(&self, function: Function) -> Function {
+        if function == Function::StartsWith {
+            self.0
+        } else {
+            function
+        }
+    }
+}
+
+fn kernel(choice: Function) -> impl KernelsServicePort<Store, Selection = PrefixChoice> {
+    let words = ryo_symbols::factory::new(Off);
+    crate::kernels::factory::new(
+        &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
+        crate::compare::factory::new(crate::builder::evaluation(PrefixChoice(choice), &Off), Off),
+        crate::compare::concepts::binding::factory::new(Off, words.clone()),
+        Off,
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: crate::kernels::concepts::selection_access::factory::new(Off),
+        },
+        crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        crate::builder::execution(Off, words),
+    )
+}
+
+#[test]
+fn replacement_cannot_change_the_primary_scalar_vocabulary() {
+    check(&super::super::super::factory::new(
+        kernel(Function::EndsWith),
+        OperatorName::Project,
+        kernel(Function::StartsWith),
+        Off,
+    ));
+}
+fn check(
+    worker: &(impl KernelPrepareServicePort + ScalarBindingsServicePort<Selection = PrefixChoice>),
+) {
+    let mut work =
+        crate::test_operations::workload(OperatorName::Project, 1, Off).expect("projection");
+    let input = &Index::index(work.plan.as_ref(), work.node).source_shapes[0];
+    assert_eq!(
+        worker.selected_functions(),
+        &PrefixChoice(Function::EndsWith)
+    );
+    assert_eq!(
+        worker
+            .prepare(
+                &work.plan,
+                work.node,
+                &[],
+                &[],
+                &mut work.context.dictionary
+            )
+            .map(|step| OperatorName::from(&step)),
+        Err(OperatorFault::MissingInput)
+    );
+    assert_eq!(
+        worker
+            .prepare(
+                &work.plan,
+                work.node,
+                &[input],
+                &[],
+                &mut work.context.dictionary
+            )
+            .map(|step| OperatorName::from(&step)),
+        Ok(OperatorName::Project)
+    );
+    assert_eq!(
+        worker.selected_functions().select(Function::StartsWith),
+        Function::EndsWith
+    );
+    assert_eq!(
+        worker.selected_functions().select(Function::Lower),
+        Function::Lower
     );
 }

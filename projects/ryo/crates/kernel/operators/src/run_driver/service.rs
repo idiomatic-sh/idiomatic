@@ -2,6 +2,8 @@
 use super::concepts::demand::interface::DemandServicePort;
 use super::interface::RunDriverServicePort;
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
+use crate::fact_reader::interface::FactReaderServicePort as _;
+use crate::fact_selection::interface::FactSelectionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort;
 use crate::frame_owner::types::FrameLoan;
@@ -19,10 +21,9 @@ use crate::prepare::types::BoundNode;
 use crate::prepare::types::Producer;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
-use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
-use crate::run::concepts::input_store::interface::InputStoreServicePort;
+use crate::run::concepts::input_store::interface::InputStoreServicePort as _;
 use crate::run::concepts::inputs::schema::ProducerLoan;
 use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
@@ -50,24 +51,27 @@ use ryo_tree::tree_read::types::Presence;
 use std::cell::OnceCell;
 
 /// Immutable collaborators shared by every demanded node.
-pub(super) struct RunDriverService<K, T, E, I> {
+pub(super) struct RunDriverService<K, T, E, F, I> {
     /// Bind and execute prepared operations.
     kernels: K,
     /// Detect empty results before demanding upstream inputs.
     stops: T,
     /// Publish node results into the active worker frame.
     evaluator: E,
+    /// Reader selected for direct and gated demands.
+    facts: F,
     /// Record nested producer calls and their row counts.
     instruments: I,
 }
 
-impl<K, T, E: NodePublicationServicePort, I: Instruments> RunDriverService<K, T, E, I> {
+impl<K, T, E: NodePublicationServicePort, F, I: Instruments> RunDriverService<K, T, E, F, I> {
     /// Retain the selected collaborators for recursive producer calls.
-    pub(super) fn new(kernels: K, stops: T, evaluator: E, instruments: I) -> Self {
+    pub(super) fn new(kernels: K, stops: T, evaluator: E, facts: F, instruments: I) -> Self {
         Self {
             kernels,
             stops,
             evaluator,
+            facts,
             instruments,
         }
     }
@@ -85,13 +89,14 @@ fn rows_out_count(count: RowCount) -> [MeasurementCount; 1] {
 /// single-consumer intermediates so caller-side small-node reuse memos can still inspect them.
 const CROSS_FILE_RELEASE_MIN_CELLS: usize = 128;
 
-impl<K, T, E, I: Instruments> ObservationServicePort for RunDriverService<K, T, E, I> {
+impl<K, T, E, F, I: Instruments> ObservationServicePort for RunDriverService<K, T, E, F, I> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
 }
-impl<Store, K, T, E, I> RunDriverServicePort<Store> for RunDriverService<K, T, E, I>
+impl<Store, K, T, E, F: FactSelectionServicePort, I> RunDriverServicePort<Store>
+    for RunDriverService<K, T, E, F, I>
 where
     Store: Tables,
     K: KernelsServicePort<Store>,
@@ -99,6 +104,10 @@ where
     E: NodePublicationServicePort + Sync,
     I: Instruments,
 {
+    type Facts = F;
+    fn fact_reader(&self) -> &F {
+        &self.facts
+    }
     type Prefix = T::Prefix;
     fn prefix(&self) -> &Self::Prefix {
         self.stops.prefix()
@@ -174,8 +183,8 @@ impl<
         )
     }
 }
-impl<Store, K, T, E, I, P, R> FileRunServicePort
-    for DemandChainService<'_, RunDriverService<K, T, E, I>, Store, P, R>
+impl<Store, K, T, E, F: FactSelectionServicePort, I, P, R> FileRunServicePort
+    for DemandChainService<'_, RunDriverService<K, T, E, F, I>, Store, P, R>
 where
     Store: Tables,
     K: KernelsServicePort<Store>,
@@ -240,8 +249,8 @@ where
     }
 }
 
-impl<Store, K, T, E, I, P, R> DemandServicePort<Store>
-    for DemandChainService<'_, RunDriverService<K, T, E, I>, Store, P, R>
+impl<Store, K, T, E, F: FactSelectionServicePort, I, P, R> DemandServicePort<Store>
+    for DemandChainService<'_, RunDriverService<K, T, E, F, I>, Store, P, R>
 where
     Store: Tables,
     K: KernelsServicePort<Store>,
@@ -343,9 +352,9 @@ where
             &self.frame.0.scratch,
             &self.inputs.phase(),
         )) {
-            <Store as InputStoreServicePort>::Facts::from((
-                self.instruments,
-                &mut *self.frame.0,
+            F::Session::from((
+                self.driver.fact_reader(),
+                FrameLoan::from(&mut self.frame),
                 &mut *self.inputs,
                 &mut *self.resources,
             ))

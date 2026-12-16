@@ -1,6 +1,7 @@
 //! Bind the policies used for recursive producer requests.
 use super::interface::RunDriverServicePort;
 use super::service::RunDriverService;
+use crate::fact_selection::interface::FactSelectionServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
 use crate::stops::interface::StopsServicePort;
@@ -27,23 +28,25 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 ///     let sets = ryo_operators::stops::concepts::sets::factory::new(Off);
 ///     let decision = ryo_operators::stops::concepts::decision::factory::new(evaluation, sets, Off);
 ///     let stops = ryo_operators::stops::factory::new::<_, Store, _, _>(decision, prefix, &Off);
-///     let _ = ryo_operators::run_driver::factory::new::<Store,_,_,_,_>(
-///         kernels, stops, ryo_operators::run::concepts::node_publication::factory::new(Off, ryo_operators::run::concepts::worker_recipe::factory::new(Off)), Off,
+///     let _ = ryo_operators::run_driver::factory::new::<Store,_,_,_,_,_>(
+///         kernels, stops, ryo_operators::run::concepts::node_publication::factory::new(Off, ryo_operators::run::concepts::worker_recipe::factory::new(Off)), ryo_operators::fact_selection::factory::new(Off), Off,
 ///     );
 /// }
 /// ```
-pub fn new<S, K, T, E, I>(
+pub fn new<S, K, T, E, F, I>(
     kernels: K,
     stops: T,
     evaluator: E,
+    facts: F,
     instruments: I,
-) -> impl RunDriverServicePort<S, Prefix = T::Prefix>
+) -> impl RunDriverServicePort<S, Prefix = T::Prefix, Facts = F>
 where
     S: Tables,
     K: KernelsServicePort<S>,
     T: StopsServicePort<S, Selection = K::Selection>,
     E: NodePublicationServicePort + Sync,
+    F: FactSelectionServicePort,
     I: Instruments,
 {
-    RunDriverService::new(kernels, stops, evaluator, instruments)
+    RunDriverService::new(kernels, stops, evaluator, facts, instruments)
 }

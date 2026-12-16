@@ -9,7 +9,6 @@ use crate::kernels::concepts::unary_binding::types::UnaryScratch;
 use crate::kernels::concepts::unary_loan::interface::{
     UnaryInputs, UnaryInputsServicePort, UnaryLoanServicePort,
 };
-use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use instrumentation::Instruments;
 use ryo_table::table_read::interface::TableReadServicePort;
@@ -27,7 +26,6 @@ pub(crate) fn new<'a, I, Worker, Source, File, Writer>(
 where
     I: Instruments,
     Worker: UnaryBindingServicePort<Kit = I> + BindingWordsServicePort,
-    Worker::Groups: ProjectionBindingServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
@@ -46,8 +44,7 @@ impl<'a, Loan> UnaryLoanServicePort<'a> for Loan
 where
     Loan: UnaryInputsServicePort<
             'a,
-            Worker: UnaryBindingServicePort<Groups: ProjectionBindingServicePort>
-                        + BindingWordsServicePort,
+            Worker: UnaryBindingServicePort + BindingWordsServicePort,
             Source: TableReadServicePort,
             File: FileResourcesServicePort,
         >,

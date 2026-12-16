@@ -49,6 +49,7 @@ fn project(
                 Off,
                 ryo_operators::run::concepts::worker_recipe::factory::new(Off),
             ),
+            ryo_operators::fact_selection::factory::new(Off),
             Off,
         ),
         ryo_operators::frame_owner::factory::new(Store::default(), Off),

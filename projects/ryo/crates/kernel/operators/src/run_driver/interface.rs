@@ -1,4 +1,5 @@
 //! Execute a producer in the calling node's frame.
+use crate::fact_selection::interface::FactSelectionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort;
 use crate::frame_owner::types::FrameLoan;
@@ -7,6 +8,10 @@ use crate::prefix::interface::PrefixServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// Recursively evaluate producers with the execution’s existing frame.
 pub trait RunDriverServicePort<S: WorkerTablesServicePort>: Sync {
+    /// Acquisition policy selected for both driver and kernel demands.
+    type Facts: FactSelectionServicePort;
+    /// Borrow the same policy for every demand.
+    fn fact_reader(&self) -> &Self::Facts;
     /// Borrow the configured syntax worker shared by active scans and lazy probes.
     type Prefix: PrefixServicePort;
     /// Borrow the configured syntax worker.

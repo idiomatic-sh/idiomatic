@@ -161,6 +161,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
                     &Off,
                 ),
                 crate::builder::evaluator(Off),
+                crate::fact_selection::factory::new(Off),
                 Off,
             ),
             crate::frame_owner::factory::new(Store::<true>::default(), Off),

@@ -3,6 +3,8 @@
 mod active_kernel;
 #[path = "compare/allocations_suite.rs"]
 mod compare;
+#[path = "fact_selection/allocations_suite.rs"]
+mod fact_selection;
 #[path = "file_run/allocations_suite.rs"]
 mod file_run;
 #[path = "frame_owner/allocations_suite.rs"]

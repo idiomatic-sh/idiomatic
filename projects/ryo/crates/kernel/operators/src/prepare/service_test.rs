@@ -151,6 +151,7 @@ fn graph_specific_shared_recipes() {
                         &recorder,
                     ),
                     crate::builder::evaluator(recorder.clone()),
+                    crate::fact_selection::factory::new(recorder.clone()),
                     recorder.clone(),
                 ),
                 crate::frame_owner::factory::new(Store::<false>::default(), recorder.clone()),

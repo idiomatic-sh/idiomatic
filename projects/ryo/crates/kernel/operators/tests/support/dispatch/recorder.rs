@@ -319,6 +319,7 @@ where
                 kit.clone(),
                 crate::run::concepts::worker_recipe::factory::new(kit.clone()),
             ),
+            crate::fact_selection::factory::new(kit.clone()),
             kit.clone(),
         ),
         crate::frame_owner::factory::new(Store::<true>::default(), kit),

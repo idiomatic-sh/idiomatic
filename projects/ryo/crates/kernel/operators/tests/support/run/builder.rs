@@ -679,6 +679,7 @@ where
                 &kit,
             ),
             evaluator(kit.clone()),
+            ops::fact_selection::factory::new(kit.clone()),
             kit.clone(),
         ),
         ops::frame_owner::factory::new(Store::<false>::default(), kit.clone()),

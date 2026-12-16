@@ -1,6 +1,6 @@
 //! The structure of the domain data and operations on that structure.
 
-use super::types::FactSource;
+use crate::fact_reader::types::FactSource;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{BoundSource, Demand, PreparedOverview, PreparedProgram, Producer};
 use crate::run::types::{

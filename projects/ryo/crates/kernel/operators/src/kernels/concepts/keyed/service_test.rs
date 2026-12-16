@@ -207,6 +207,7 @@ fn open_probed_work(
                     &Off,
                 ),
                 crate::builder::evaluator(Off),
+                crate::fact_selection::factory::new(Off),
                 Off,
             ),
             crate::frame_owner::factory::new(Store::<false>::default(), Off),

@@ -172,6 +172,7 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
                 Off,
                 ops::run::concepts::worker_recipe::factory::new(Off),
             ),
+            ops::fact_selection::factory::new(Off),
             Off,
         ),
         ops::frame_owner::factory::new(Store::<false>::default(), Off),

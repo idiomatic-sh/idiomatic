@@ -113,6 +113,7 @@ pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
                             Off,
                             ryo_operators::run::concepts::worker_recipe::factory::new(Off),
                         ),
+                        ryo_operators::fact_selection::factory::new(Off),
                         Off,
                     ),
                     ryo_operators::frame_owner::factory::new(Store::<false>::default(), Off),

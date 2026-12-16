@@ -1,10 +1,11 @@
 //! First-read retries and invalidation belong to the frame.
 use super::interface::FillAccountingServicePort as _;
+use crate::fact_reader::types::FactSource;
+use crate::fact_selection::service::FactSelectionService;
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::input_store::interface::InputStoreServicePort;
-use crate::run::concepts::inputs::types::FactSource;
 use crate::run::types::{
     EmptyRelationMask, FactRows, FileBuffers, KnownStop, OverflowEpoch, StopEpoch,
 };
@@ -29,9 +30,9 @@ fn refused_acquisition_can_retry_and_empty_overflow_invalidates_the_stop_memo_on
     };
     let slot = OnceCell::new();
     assert!(matches!(
-        <Store as InputStoreServicePort>::Facts::from((
-            &Off,
-            &mut frame,
+        FactSelectionService::from((
+            &crate::fact_selection::factory::new(Off),
+            FrameLoan(&mut frame),
             &mut work.input,
             &mut work.context
         ))
@@ -54,9 +55,9 @@ fn refused_acquisition_can_retry_and_empty_overflow_invalidates_the_stop_memo_on
         answer: StopAnswer::Empty,
     });
     let empty = TestTable::from_rows(&shape, &[]);
-    let reader = <Store as InputStoreServicePort>::Facts::from((
-        &Off,
-        &mut frame,
+    let reader = FactSelectionService::from((
+        &crate::fact_selection::factory::new(Off),
+        FrameLoan(&mut frame),
         &mut work.input,
         &mut work.context,
     ))
@@ -69,9 +70,9 @@ fn refused_acquisition_can_retry_and_empty_overflow_invalidates_the_stop_memo_on
     assert_eq!(frame.scratch.known_epoch, StopEpoch(1));
     assert_eq!(frame.scratch.empty_fills_overflow, OverflowEpoch(0));
     let another = OnceCell::new();
-    let _reader = <Store as InputStoreServicePort>::Facts::from((
-        &Off,
-        &mut frame,
+    let _reader = FactSelectionService::from((
+        &crate::fact_selection::factory::new(Off),
+        FrameLoan(&mut frame),
         &mut work.input,
         &mut work.context,
     ))
@@ -94,9 +95,9 @@ fn an_invalid_shape_does_not_hide_a_later_empty_relation() {
     let invalid = TestTable::from_rows(&test_dispatch::numeric_shape(2), &[]);
     let refused = OnceCell::new();
     assert!(matches!(
-        <Store as InputStoreServicePort>::Facts::from((
-            &Off,
-            &mut frame,
+        FactSelectionService::from((
+            &crate::fact_selection::factory::new(Off),
+            FrameLoan(&mut frame),
             &mut work.input,
             &mut work.context
         ))
@@ -108,9 +109,9 @@ fn an_invalid_shape_does_not_hide_a_later_empty_relation() {
     assert_eq!(frame.scratch.empty_fills_mask.0, 0);
     // A mismatched table consumed its loan slot. The next demand owns a fresh slot.
     let next = OnceCell::new();
-    let result = <Store as InputStoreServicePort>::Facts::from((
-        &Off,
-        &mut frame,
+    let result = FactSelectionService::from((
+        &crate::fact_selection::factory::new(Off),
+        FrameLoan(&mut frame),
         &mut work.input,
         &mut work.context,
     ))

@@ -897,6 +897,7 @@ fn prefix_driver(
         kernels,
         stops,
         builder::evaluator(instruments.clone()),
+        crate::fact_selection::factory::new(instruments.clone()),
         instruments,
     )
 }

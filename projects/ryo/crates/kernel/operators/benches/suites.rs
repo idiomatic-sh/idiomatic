@@ -1,6 +1,7 @@
 //! Operator replay suites.
 pub(crate) mod active_kernel;
 pub(crate) mod compare;
+pub(crate) mod fact_selection;
 pub(crate) mod file_run;
 pub(crate) mod frame_owner;
 pub(crate) mod kernel_prepare;

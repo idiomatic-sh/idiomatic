@@ -7,12 +7,12 @@ use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingS
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKernelServicePort as _;
 use crate::kernels::concepts::unary::interface::UnaryServicePort as _;
+use crate::kernels::concepts::unary_binding::interface::ProjectionBinding;
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use crate::kernels::concepts::unary_loan::interface::{
     UnaryInputs, UnaryInputsServicePort, UnaryLoanServicePort,
 };
 use crate::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::RenderSyntaxArguments;
@@ -99,7 +99,7 @@ impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph, D, O>
 impl<
     I: Instruments,
     W: InternServicePort,
-    G: RowGroupsServicePort + ProjectionBindingServicePort,
+    G: RowGroupsServicePort + ProjectionBinding,
     Graph: GraphIndexBindingServicePort,
     D: CaptureDictionary,
     O: OccurrenceSink,

@@ -33,9 +33,8 @@ use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch}
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort as _;
 use crate::kernels::schema::{Destinations, Endpoints};
 
-use crate::operator_catalog::concepts::projection_binding::interface::{
-    ProjectionBindingServicePort, ProjectionOutput,
-};
+use crate::kernels::concepts::unary_binding::interface::ProjectionBinding;
+use crate::kernels::concepts::unary_binding::interface::ProjectionOutput;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
@@ -106,7 +105,6 @@ impl<'scan, I: Instruments, Worker, Source, File, Writer> UnaryServicePort<'scan
     for UnaryService<'scan, I, Worker, Source, File, Writer>
 where
     Worker: UnaryBindingServicePort + BindingWordsServicePort,
-    Worker::Groups: ProjectionBindingServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
@@ -234,7 +232,7 @@ where
         let BoundOperation::Columns(columns) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
-        <<Worker::Groups as ProjectionBindingServicePort>::Output as ProjectionOutput>::Writer::from((
+        <<Worker::Groups as ProjectionBinding>::Output as ProjectionOutput>::Writer::from((
             self.owner,
             self.source,
             &mut *self.writer,

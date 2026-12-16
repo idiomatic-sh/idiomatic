@@ -1,5 +1,7 @@
 //! Execute a prepared kernel and suspend for any missing input.
 use super::interface::KernelExecutionServicePort;
+use crate::fact_reader::interface::FactReaderServicePort as _;
+use crate::fact_selection::interface::FactSelectionServicePort;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
@@ -27,10 +29,8 @@ use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServiceP
 use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::output_binding::interface::BaseOutput;
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
-use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
-use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::InputCount;
 use crate::run::concepts::inputs::schema::ProducerLoan;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
@@ -376,6 +376,7 @@ where
 impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> KernelInputsServicePort<'r, Store, I>
     for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
+    D: RunDriverServicePort<Store>,
     Eval: NodePublicationServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
@@ -408,9 +409,9 @@ where
         match resolved {
             ResolvedInput::Ready(reader) => Ok(reader),
             ResolvedInput::Fact(fact) => {
-                let reader = <Store as InputStoreServicePort>::Facts::from((
-                    self.kit,
-                    &mut *self.run.buffers,
+                let reader = <D::Facts as FactSelectionServicePort>::Session::from((
+                    self.run.driver.fact_reader(),
+                    FrameLoan(&mut *self.run.buffers),
                     &mut *self.run.inputs,
                     &mut *self.run.resources,
                 ))
@@ -496,6 +497,7 @@ where
 impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> KernelProjectionServicePort<Store>
     for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
+    D: RunDriverServicePort<Store>,
     Eval: NodePublicationServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
@@ -693,6 +695,7 @@ where
 impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> PartnerDescentServicePort<'r, Store>
     for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
+    D: RunDriverServicePort<Store>,
     Eval: NodePublicationServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
@@ -1142,6 +1145,7 @@ where
 impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> PartnerProbeServicePort<'r, Store, I>
     for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
+    D: RunDriverServicePort<Store>,
     Eval: NodePublicationServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,

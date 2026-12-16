@@ -3,6 +3,8 @@
 mod active_kernel;
 #[path = "compare/contracts_suite.rs"]
 mod compare;
+#[path = "fact_selection/contracts_suite.rs"]
+mod fact_selection;
 #[path = "file_run/contracts_suite.rs"]
 mod file_run;
 #[path = "frame_owner/contracts_suite.rs"]

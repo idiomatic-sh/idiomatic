@@ -3,11 +3,10 @@ use super::interface::RowGroupsServicePort;
 use super::service::ODD_K_64;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort;
+use crate::kernels::concepts::unary_binding::interface::ProjectionBinding;
+use crate::kernels::concepts::unary_binding::interface::ProjectionOutput;
 use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
-use crate::operator_catalog::concepts::projection_binding::interface::{
-    ProjectionBindingServicePort, ProjectionOutput,
-};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort;
 use crate::run::concepts::row_groups::schema::{
@@ -238,7 +237,7 @@ struct TracedGroups<G> {
 pub(crate) fn traced(
     projection: Projection,
 ) -> (
-    impl RowGroupsServicePort + ProjectionBindingServicePort + Clone + Send + Sync,
+    impl RowGroupsServicePort + ProjectionBinding + Clone + Send + Sync,
     Arc<GroupCalls>,
 ) {
     let calls = Arc::new(GroupCalls::default());
@@ -261,10 +260,10 @@ impl<G: RowGroupsServicePort> ObservationServicePort for TracedGroups<G> {
         self.inner.operation_observer()
     }
 }
-impl<G: ProjectionBindingServicePort> ProjectionBindingServicePort for TracedGroups<G> {
+impl<G: ProjectionBinding> ProjectionBinding for TracedGroups<G> {
     type Output = G::Output;
 }
-impl<G: ProjectionBindingServicePort> AsRef<G::Output> for TracedGroups<G> {
+impl<G: ProjectionBinding> AsRef<G::Output> for TracedGroups<G> {
     fn as_ref(&self) -> &G::Output {
         self.inner.as_ref()
     }
@@ -331,8 +330,8 @@ where
         ProjectWriter::from((owner, source, writer, seen, kept)).project_distinct(selected)
     }
 }
-impl<G: RowGroupsServicePort + ProjectionBindingServicePort<Output = TracedOutput>>
-    RowGroupsServicePort for TracedGroups<G>
+impl<G: RowGroupsServicePort + ProjectionBinding<Output = TracedOutput>> RowGroupsServicePort
+    for TracedGroups<G>
 {
     type Keys<'a, C>
         = TracedKeys<'a, G::Keys<'a, C>>
@@ -376,7 +375,7 @@ struct TracedKeys<'a, K> {
 
 impl<'a, G, C> From<(&'a TracedGroups<G>, &'a [C])> for TracedKeys<'a, G::Keys<'a, C>>
 where
-    G: RowGroupsServicePort + ProjectionBindingServicePort<Output = TracedOutput>,
+    G: RowGroupsServicePort + ProjectionBinding<Output = TracedOutput>,
     C: ColumnRead,
 {
     fn from((worker, columns): (&'a TracedGroups<G>, &'a [C])) -> Self {

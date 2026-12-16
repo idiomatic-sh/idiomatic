@@ -17,6 +17,7 @@ use crate::kernels::concepts::selection_paths::interface::SelectionPathsServiceP
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
+use crate::kernels::concepts::unary_binding::interface::ProjectionBinding;
 use crate::kernels::concepts::{axis, band, select_uniqueness, selection_access, selection_scan};
 use crate::kernels::service::KernelsService;
 use crate::kernels::types::SelectScratch;
@@ -29,7 +30,6 @@ use crate::operator_catalog::collections::operators::select::types::{
 };
 use crate::operator_catalog::concepts::candidate_cursor;
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
-use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SelectArguments};
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -223,7 +223,7 @@ impl<W: SelectionWorkerServicePort> SelectionWorkerServicePort for CountSelectio
 
 fn select_rows(
     binding: impl SelectionBindingServicePort + Clone + Send + Sync,
-    groups: impl RowGroupsServicePort + ProjectionBindingServicePort + Clone + Send + Sync,
+    groups: impl RowGroupsServicePort + ProjectionBinding + Clone + Send + Sync,
     case: SelectionCase,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     scan_rows(binding, groups, case, &Cell::default())
@@ -231,7 +231,7 @@ fn select_rows(
 
 fn scan_rows(
     binding: impl SelectionBindingServicePort + Clone + Send + Sync,
-    groups: impl RowGroupsServicePort + ProjectionBindingServicePort + Clone + Send + Sync,
+    groups: impl RowGroupsServicePort + ProjectionBinding + Clone + Send + Sync,
     case: SelectionCase,
     calls: &Cell<usize>,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {

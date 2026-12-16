@@ -20,6 +20,10 @@ pub mod active_kernel;
 pub mod compare;
 /// Sensitivity of operator results to incomplete inputs.
 pub mod completeness;
+/// Provider-selected access to a declared relation.
+pub mod fact_reader;
+/// Bind the fact reader used by direct and gated producer demands.
+pub mod fact_selection;
 pub mod factory;
 /// File bytes, path handles and dictionary access for a worker.
 pub mod file_resources;

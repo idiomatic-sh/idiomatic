@@ -31,6 +31,7 @@ fn worker_and_driver_recorders_stay_separate() -> Result<(), OperatorFault> {
             &Off,
         ),
         test_worker::evaluator(Off),
+        crate::fact_selection::factory::new(nested.clone()),
         nested.clone(),
     );
     let mut worker = crate::run::factory::new(

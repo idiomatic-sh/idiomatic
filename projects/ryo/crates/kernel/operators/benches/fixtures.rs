@@ -399,6 +399,7 @@ where
             kernels.clone(),
             stops,
             builder::evaluator(kit.clone()),
+            op::fact_selection::factory::new(kit.clone()),
             kit.clone(),
         ),
         op::frame_owner::factory::new(Store::<false>::default(), kit),

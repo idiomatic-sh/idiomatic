@@ -167,6 +167,7 @@ fn work_from_prepared(
                     &Off,
                 ),
                 crate::builder::evaluator(Off),
+                crate::fact_selection::factory::new(Off),
                 Off,
             ),
             crate::frame_owner::factory::new(Store::<false>::default(), Off),

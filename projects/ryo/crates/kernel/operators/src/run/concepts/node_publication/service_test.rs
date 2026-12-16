@@ -132,7 +132,13 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     let tree = crate::builder::empty_tree();
     let stops = stop_policy(&tree, kernels.selected_functions().clone());
     let mut buffers = crate::run::factory::new(
-        crate::run_driver::factory::new(kernels, stops, crate::builder::evaluator(Off), Off),
+        crate::run_driver::factory::new(
+            kernels,
+            stops,
+            crate::builder::evaluator(Off),
+            crate::fact_selection::factory::new(Off),
+            Off,
+        ),
         crate::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     let mut inputs = Inputs {
@@ -244,7 +250,13 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     let tree = crate::builder::empty_tree();
     let stops = stop_policy(&tree, kernels.selected_functions().clone());
     let mut buffers = crate::run::factory::new(
-        crate::run_driver::factory::new(kernels, stops, crate::builder::evaluator(Off), Off),
+        crate::run_driver::factory::new(
+            kernels,
+            stops,
+            crate::builder::evaluator(Off),
+            crate::fact_selection::factory::new(Off),
+            Off,
+        ),
         crate::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     let mut inputs = Inputs {

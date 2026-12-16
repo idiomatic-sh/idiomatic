@@ -845,6 +845,7 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
                 &Off,
             ),
             builder::evaluator(Off),
+            ryo_operators::fact_selection::factory::new(Off),
             Off,
         ),
         ryo_operators::frame_owner::factory::new(Store::<false>::default(), Off),

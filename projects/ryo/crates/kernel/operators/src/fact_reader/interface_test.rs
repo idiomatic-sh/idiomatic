@@ -1,12 +1,12 @@
 //! Proof of the sub-concept's interface role.
 use super::interface::FactReaderServicePort as _;
+use crate::fact_reader::types::FactSource;
+use crate::fact_selection::interface::FactSelectionServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
-use crate::run::concepts::input_store::interface::InputStoreServicePort;
-use crate::run::concepts::inputs::types::FactSource;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::TestFrame;
-use crate::test_tables::Store;
 use crate::{test_dispatch, test_operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -15,8 +15,14 @@ use std::cell::OnceCell;
 
 #[test]
 fn refused_fill_keeps_the_slot_open_and_a_successful_retry_is_cached() {
+    check(&crate::fact_selection::factory::new(Recorder::default()));
+}
+fn check<F>(selection: &F)
+where
+    F: FactSelectionServicePort<Kit = Recorder>,
+{
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
-    let kit = Recorder::default();
+    let kit = selection.observer();
     let TestFrame { buffers, .. } = work.worker.split_frame();
     let relation = 0.into();
     let shape = test_dispatch::numeric_shape(usize::from(work.input.tables[0].width()));
@@ -27,9 +33,9 @@ fn refused_fill_keeps_the_slot_open_and_a_successful_retry_is_cached() {
     };
     let slot = OnceCell::new();
     work.input.fail_next_fill = true;
-    let refused = <Store as InputStoreServicePort>::Facts::from((
-        &kit,
-        &mut *buffers,
+    let refused = F::Session::from((
+        selection,
+        FrameLoan(&mut *buffers),
         &mut work.input,
         &mut work.context,
     ))
@@ -42,9 +48,9 @@ fn refused_fill_keeps_the_slot_open_and_a_successful_retry_is_cached() {
     );
     assert!(!buffers.scratch.fills.contains(&relation));
     assert!(slot.get().is_none());
-    let retry = <Store as InputStoreServicePort>::Facts::from((
-        &kit,
-        &mut *buffers,
+    let retry = F::Session::from((
+        selection,
+        FrameLoan(&mut *buffers),
         &mut work.input,
         &mut work.context,
     ))
@@ -55,9 +61,9 @@ fn refused_fill_keeps_the_slot_open_and_a_successful_retry_is_cached() {
     assert!(buffers.scratch.fills.contains(&relation));
     work.input.fail_next_fill = true;
     let fresh = OnceCell::new();
-    let cached = <Store as InputStoreServicePort>::Facts::from((
-        &kit,
-        &mut *buffers,
+    let cached = F::Session::from((
+        selection,
+        FrameLoan(&mut *buffers),
         &mut work.input,
         &mut work.context,
     ))

@@ -11,6 +11,7 @@ use crate::kernels::concepts::graph_read_binding::interface::{
 };
 use crate::kernels::concepts::graph_read_binding::types::{GraphBuffers, GraphInput, GraphRequest};
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::kernels::concepts::unary_binding::interface::ProjectionBinding;
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use crate::kernels::concepts::unary_loan::interface::UnaryInputsServicePort as _;
 use crate::kernels::schema::GraphScratch;
@@ -27,7 +28,6 @@ use crate::operator_catalog::concepts::capture_walk::types::{
 use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
 use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkServicePort;
 use crate::operator_catalog::concepts::occurrence_sink::types::{OccurrenceRow, SourceInterval};
-use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::SourceMatchesArguments;
@@ -80,8 +80,8 @@ impl<G, Graph> ObservationServicePort for RefuseUnary<G, Graph> {
 }
 
 struct Refusal<W>(OperatorName, PhantomData<W>);
-impl<G: RowGroupsServicePort, Graph: GraphIndexBindingServicePort> UnaryBindingServicePort
-    for RefuseUnary<G, Graph>
+impl<G: RowGroupsServicePort + ProjectionBinding, Graph: GraphIndexBindingServicePort>
+    UnaryBindingServicePort for RefuseUnary<G, Graph>
 {
     type Dictionary = CaptureDictionaryService<CaptureWalkService>;
     type Occurrences = OccurrenceSinkService;
@@ -249,15 +249,17 @@ fn projection_gathers_only_rows_returned_by_the_installed_grouping_policy() {
         CaptureDictionaryService(CaptureWalkService::default()),
         OccurrenceSinkService::default(),
     );
-    let NodeTable::Materialized(table) = run(OperatorName::Project, selected).unwrap() else {
-        panic!("project should publish the selected rows");
-    };
-    assert_eq!(table.rows_as_words(), [[0, 0], [0, 1]]);
-
-    assert_eq!(calls.first_rows.load(Ordering::Relaxed), 1);
+    for (expected_calls, worker) in [(1, selected.clone()), (2, selected)] {
+        let NodeTable::Materialized(table) = run(OperatorName::Project, worker).unwrap() else {
+            panic!("project should publish the selected rows");
+        };
+        assert_eq!(table.rows_as_words(), [[0, 0], [0, 1]]);
+        assert_eq!(calls.projections.load(Ordering::Relaxed), expected_calls);
+        assert_eq!(calls.first_rows.load(Ordering::Relaxed), expected_calls);
+    }
     let snapshot = kit.snapshot().expect("worker projection closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::collections::operators::project::item::project"];
-    assert_eq!(point.calls, 1);
+    assert_eq!(point.calls, 2);
 }
 
 #[test]
@@ -505,8 +507,7 @@ fn native_unary_dispatch_propagates_the_selected_graph_readers_error_once() {
 pub(crate) fn worker<I, W>(
     words: W,
     kit: I,
-) -> impl UnaryBindingServicePort<Kit = I, Groups: ProjectionBindingServicePort>
-+ BindingWordsServicePort<Words = W>
+) -> impl UnaryBindingServicePort<Kit = I> + BindingWordsServicePort<Words = W>
 where
     I: Instruments,
     W: InternServicePort,

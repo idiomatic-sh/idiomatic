@@ -1,8 +1,7 @@
 //! Group rows by projected keys, preserving encounter order.
+use crate::kernels::concepts::unary_binding::interface::ProjectionBinding;
+use crate::kernels::concepts::unary_binding::interface::ProjectionOutput;
 use crate::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::projection_binding::interface::{
-    ProjectionBindingServicePort, ProjectionOutput,
-};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -67,7 +66,7 @@ impl<I, P: ProjectionOutput> AsRef<P> for RowGroupsService<I, P> {
         &self.binding
     }
 }
-impl<I: Instruments, P: ProjectionOutput> ProjectionBindingServicePort for RowGroupsService<I, P> {
+impl<I: Instruments, P: ProjectionOutput> ProjectionBinding for RowGroupsService<I, P> {
     type Output = P;
 }
 impl<I: Instruments, P: ProjectionOutput> RowGroupsServicePort for RowGroupsService<I, P> {

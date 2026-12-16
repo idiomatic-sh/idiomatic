@@ -17,8 +17,6 @@ pub mod ordered_match_keys;
 pub mod ordered_pair;
 pub mod output_binding;
 pub mod paired_columns;
-/// Choose how an ordered set of fields is projected into a destination.
-pub mod projection_binding;
 /// Row and column streams supplied to the selected output.
 pub mod row_write;
 /// Compile the candidate source for each predicate.
