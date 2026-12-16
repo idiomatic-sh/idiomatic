@@ -1,4 +1,5 @@
 //! Price and verify actual relational row kernels.
+use super::file_run::ProjectReplay;
 use crate::builder::{Context, Inputs, Work};
 use crate::fixtures::Services;
 use crate::fixtures::{CapturedTable, DirectKernel, Invocation, Oracle, select_item};
@@ -39,52 +40,6 @@ use ryo_table::table::schema::Shape;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
-
-/// Run one complete captured invocation and verify its independent row answer.
-pub(crate) struct ProjectReplay;
-impl<
-    Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
-    K: KernelPrepareServicePort + 'static,
-    G: LogicalProgramServicePort + 'static,
-    D: RunServicePort<Store> + 'static,
-    Tree: TreeReadServicePort,
-    Words: InternServicePort,
-    I: Instruments,
-> ReplayCase<I, (I, Words, (Tree, Bind))> for ProjectReplay
-{
-    const OPERATION: OperationId = OperationId::new("project");
-    type Prepared = Work<Tree, Words, D>;
-    type Expected = Oracle;
-    type Output<'a>
-        = Result<NodeTable<TestTable>, OperatorFault>
-    where
-        Self::Prepared: 'a;
-    fn prepare(
-        capture: &Capture,
-        kit: (I, Words, (Tree, Bind)),
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, (tree, bind)) = kit;
-        let services = bind(kit.clone(), &tree, dictionaries.clone());
-        let file_tree = (tree, services);
-        fixtures::prepare(
-            file_tree,
-            dictionaries.clone(),
-            capture,
-            kit,
-            true,
-            <Self as ReplayCase<I, (I, Words, (Tree, Bind))>>::OPERATION,
-        )
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        fixtures::verify(expected, actual, checks);
-    }
-}
 
 /// Captured inputs for the two-step `Select` replay (1-source filter -> 2-source join + blind dedup).
 #[derive(serde::Deserialize)]

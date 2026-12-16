@@ -19,13 +19,13 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use suites::active_kernel::ActiveKernelReplay;
 use suites::compare::CompareReplay;
+use suites::file_run::{KindBucketReplay, KindReplay, ProjectReplay, RowGroupsReplay};
 use suites::kernel_prepare::ReplacementReplay;
 use suites::kernels::{
     AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, FirstRows, Install,
-    IsolatedReplay, OpenCandidates, Pair, ProjectReplay, Projection, PushedPair, ResolveInput,
-    SelectReplay, SelectionPair, SelectionScan, SortedBand,
+    IsolatedReplay, OpenCandidates, Pair, Projection, PushedPair, ResolveInput, SelectReplay,
+    SelectionPair, SelectionScan, SortedBand,
 };
-use suites::native_kind::{KindBucketReplay, KindReplay};
 use suites::operator_catalog::CatalogReplay;
 use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget};
 use suites::prefix_stages::StagesReplay;
@@ -33,7 +33,6 @@ use suites::prepare::{
     BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions, Graph,
     Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
 };
-use suites::row_groups::RowGroupsReplay;
 use suites::run::{
     BoundItemReplay, NestedAnti, PartitionReplay, PlacesReplay, Probe, Restrict, UnionReplay,
     WorkerFrameReplay, WorkerWriteReplay,
