@@ -282,6 +282,8 @@ fn check(service: &impl DemandsServicePort) {
         literals: Box::new([literal]),
     }];
     let mut tests = Vec::new();
+    // The same comparison cannot screen rows until its source shape is known.
+    service.tests(&select, &[], &condition, &mut dictionary, &mut tests);
     assert_ne!(tests, expected);
     service.tests(&select, &[&shape], &condition, &mut dictionary, &mut tests);
     assert_eq!(tests, expected);

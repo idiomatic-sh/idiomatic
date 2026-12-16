@@ -58,9 +58,9 @@ fn check(service: &impl StopMetaServicePort) {
     )
     .unwrap()
     .plan;
+    assert_eq!(graph.as_ref().nodes[0].stop_flags, STOP_FLAG_BASE_FACT);
     graph.0.nodes[0].stop_flags = STOP_FLAG_FILE;
     graph.0.nodes[0].stop_deps = StopDeps::One(1.into());
-    assert_ne!(graph.as_ref().nodes[0].stop_flags, STOP_FLAG_BASE_FACT);
     service.populate_stop_metadata(&mut graph);
     assert_eq!(graph.as_ref().nodes[0].stop_flags, STOP_FLAG_BASE_FACT);
     assert!(matches!(graph.as_ref().nodes[0].stop_deps, StopDeps::None));

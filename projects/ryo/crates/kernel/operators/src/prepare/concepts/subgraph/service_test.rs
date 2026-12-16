@@ -292,7 +292,6 @@ fn check(subgraphs: &impl SubgraphServicePort) {
             node: last,
             column: 0.into(),
         };
-        assert!(!plan.as_ref().partition_subgraphs.contains_key(&key));
         subgraphs.precompute_partition_subgraphs(&mut plan);
         let published = &plan.as_ref().partition_subgraphs;
         assert_eq!(published.len(), 1);

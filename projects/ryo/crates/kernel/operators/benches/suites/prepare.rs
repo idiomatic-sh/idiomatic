@@ -39,7 +39,11 @@ use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::hint;
 use std::marker::PhantomData;
 
-/// Construct the planner with the supplied kernels.
+/// Time full planner assembly with the supplied kernels.
+///
+/// Each iteration includes the binding, demand, stop and partition factories and
+/// their instrument clones. Earlier measurements predate these four stages and
+/// cover a different construction cost.
 pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
     let kernels = crate::builder::kernels(dictionaries.clone(), Off);
