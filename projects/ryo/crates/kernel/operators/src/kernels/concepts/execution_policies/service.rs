@@ -84,7 +84,7 @@ impl<
     type Writers = Writers;
     fn writers(&self) -> &Self::Writers {
         self.instruments
-            .measure_leaf(concat!(module_path!(), "::writers").into(), || {
+            .measure_leaf(concat!(module_path!(), stringify!(::writers)).into(), || {
                 &self.writers
             })
     }

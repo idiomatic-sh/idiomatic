@@ -61,7 +61,7 @@ impl<
     type Unary = Unary;
     fn single_source(&self) -> &Unary {
         self.instruments
-            .measure_leaf(concat!(module_path!(), "::single_source").into(), || {
+            .measure_leaf(concat!(module_path!(), stringify!(::single_source)).into(), || {
                 &self.single_source
             })
     }

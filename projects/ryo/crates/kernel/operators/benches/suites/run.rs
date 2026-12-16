@@ -468,7 +468,6 @@ pub(crate) fn historical_worker_replays(
         (SourceMatchesReplay, SourceMatches, "source-matches"),
         (FitsRenderedReplay, FitsRendered, "fits-rendered"),
         (GroupMinReplay, GroupMin, "group-min"),
-        (ExecutionPoliciesServiceReplay, GroupMin, "group-min", "kernel.output-policy", "ryo_operators::kernels::concepts::execution_policies::service::writers"),
         (GroupMaxReplay, GroupMax, "group-max"),
         (
             MatchingRowsReplay,
@@ -522,9 +521,25 @@ pub(crate) fn historical_worker_replays(
     graph_worker_replays(suite, directory)
 }
 
-/// Observe the production dispatch of each policy separately from the enclosing item.
+/// Measure the actual policy lookup or binding, once per recorded worker invocation.
+/// These are selection costs. The enclosing item replay measures the operator's work.
+/// Both check the same complete historical output, including dictionary spellings.
 fn binding_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
     worker_case!(suite, directory;
+        (
+            ScanBindingsServiceReplay,
+            RenderSyntax,
+            "render-syntax",
+            "kernel.unary-policy",
+            "ryo_operators::kernels::concepts::scan_bindings::service::single_source"
+        ),
+        (
+            ExecutionPoliciesServiceReplay,
+            GroupMin,
+            "group-min",
+            "kernel.output-policy",
+            "ryo_operators::kernels::concepts::execution_policies::service::writers"
+        ),
         (
             BindSetsReplay,
             Difference,
@@ -614,7 +629,6 @@ fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), Repla
         (SubtreeClassReplay, SubtreeClass, "subtree-class"),
         (BaseReplay, Base, "base"),
         (RenderSyntaxReplay, RenderSyntax, "render-syntax"),
-        (ScanBindingsServiceReplay, RenderSyntax, "render-syntax", "kernel.unary-policy", "ryo_operators::kernels::concepts::scan_bindings::service::single_source"),
     );
     Ok(())
 }
