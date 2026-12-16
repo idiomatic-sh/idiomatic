@@ -78,6 +78,11 @@ where
         W::Session::from((worker, &mut buffers)).output_rows(&materialized),
         RowCount::from(2_usize)
     );
+    // Reusing the frame must not make the previous materialized count stick.
+    assert_eq!(
+        W::Session::from((worker, &mut buffers)).output_rows(&empty),
+        RowCount::from(0_usize)
+    );
     buffers.scratch.temporaries.push(rows);
     buffers
         .scratch
@@ -106,7 +111,7 @@ where
         events,
         &Calls(
             "ryo_operators::run::concepts::worker_recipe::service::output_rows",
-            2
+            3
         )
     );
     assert_eq!(
