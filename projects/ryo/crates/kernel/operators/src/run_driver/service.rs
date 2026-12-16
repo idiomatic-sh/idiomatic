@@ -1,5 +1,5 @@
 //! Evaluate demanded producers in dependency order.
-use super::interface::RunDriverServicePort;
+use super::interface::{DemandSteps, RunDriverServicePort};
 use crate::active_kernel;
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -133,7 +133,7 @@ where
 {
     type Table = Store::Table;
     fn run(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Result<(), OperatorFault> {
-        DemandService::from(self).demand(program, node, None)
+        self.demand(program, node, None)
     }
     fn as_of_excluding(
         &mut self,
@@ -149,7 +149,7 @@ where
         ) {
             return Err(OperatorFault::WrongOperation);
         }
-        DemandService::from(self).demand(program, node, Some(excluded_files))
+        self.demand(program, node, Some(excluded_files))
     }
     fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
         self.driver
@@ -182,19 +182,8 @@ where
     }
 }
 
-impl<'a, D, S: Tables, P, R> From<&'a mut DemandService<'_, D, S, P, R>>
-    for DemandService<'a, D, S, P, R>
-{
-    fn from(parent: &'a mut DemandService<'_, D, S, P, R>) -> Self {
-        Self::from((
-            parent.driver,
-            &mut *parent.buffers,
-            &mut *parent.inputs,
-            &mut *parent.resources,
-        ))
-    }
-}
-impl<Store, K, T, E, I, P, R> DemandService<'_, RunDriverService<K, T, E, I>, Store, P, R>
+impl<Store, K, T, E, I, P, R> DemandSteps<Store>
+    for DemandService<'_, RunDriverService<K, T, E, I>, Store, P, R>
 where
     Store: Tables,
     K: KernelsServicePort<Store>,
@@ -206,7 +195,7 @@ where
 {
     /// Account for every demand, including a cache hit or a rejected node.
     fn demand(
-        mut self,
+        &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
         excluded: Option<&[CellWord]>,
@@ -224,13 +213,13 @@ where
         let outcome = if cached {
             Ok(())
         } else {
-            DemandService::from(&mut self).compute(program, node, excluded)
+            self.compute(program, node, excluded)
         };
         self.buffers
             .store
             .release_temporaries(&mut self.buffers.scratch, mark);
         if !cached && excluded.is_none() && outcome.is_ok() {
-            DemandService::from(&mut self).release_single_consumers(program, node);
+            self.release_single_consumers(program, node);
         }
         let count = match (outcome.is_ok(), self.buffers.rows(node)) {
             (true, NodeRows::Materialized(reader)) => reader.rows(),
@@ -241,7 +230,7 @@ where
     }
     /// Reject invalid nodes before consulting file state or preparing the physical step.
     fn compute(
-        mut self,
+        &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
         excluded: Option<&[CellWord]>,
@@ -283,7 +272,7 @@ where
     }
     /// Open the producer in this node's local slot, evaluating it only when no fact can be borrowed.
     fn gate<'t>(
-        mut self,
+        &mut self,
         program: &PreparedProgram,
         producer: PlanNodeId,
         slot: &'t OnceCell<Store::Table>,
@@ -332,7 +321,7 @@ where
     }
     /// Execute the physical step only if its gating input has rows.
     fn execute(
-        mut self,
+        &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
         bound: &BoundNode,
@@ -343,9 +332,7 @@ where
         let primary_reader = if let Some(&Producer::Node(producer)) =
             crate::prepare::concepts::stop_meta::service::frame_gate_producer(program, bound)
         {
-            let Some(reader) =
-                DemandService::from(&mut self).gate(program, producer, &frame_slots[0])?
-            else {
+            let Some(reader) = self.gate(program, producer, &frame_slots[0])? else {
                 self.driver.evaluator.install(
                     self.buffers,
                     node,
@@ -438,8 +425,8 @@ where
     /// intermediates larger than `CROSS_FILE_RELEASE_MIN_CELLS` are released promptly instead of
     /// accumulating until `request_ended`, while tiny tables (`<= 128` cells) remain available for
     /// request-end reuse memoization.
-    fn release_single_consumers(self, program: &PreparedProgram, node: PlanNodeId) {
-        let buffers = self.buffers;
+    fn release_single_consumers(&mut self, program: &PreparedProgram, node: PlanNodeId) {
+        let buffers = &mut *self.buffers;
         let phase = self.inputs.phase();
         if program.as_ref().emission != EmissionMode::Declared {
             return;
