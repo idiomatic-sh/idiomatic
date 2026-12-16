@@ -1524,9 +1524,12 @@ where
         let condition = &select.condition;
         let partner_slot = &self.run.frame_slots[1];
         let native = if state.pair_probe.is_none() {
-            self.native
-                .bind(self.run)
-                .partner(condition.into(), partner, kept, partner_slot)?
+            Native::Probe::from((self.native, &mut *self.run)).partner(
+                condition.into(),
+                partner,
+                kept,
+                partner_slot,
+            )?
         } else {
             NativePartner::Declined
         };
@@ -1544,9 +1547,11 @@ where
             NativePartner::Declined => {}
         }
         let bucket = if state.pair_probe.is_none() {
-            self.native
-                .bind(self.run)
-                .select_bucket(partner, condition.into(), partner_slot)?
+            Native::Probe::from((self.native, &mut *self.run)).select_bucket(
+                partner,
+                condition.into(),
+                partner_slot,
+            )?
         } else {
             BucketedScan::Declined
         };
@@ -1646,7 +1651,7 @@ where
         let kept_ord = self.order.kept_ordinal(partner);
         if self.run.primary_reader.is_none() {
             let primary_slot = &self.run.frame_slots[0];
-            match self.native.bind(self.run).select_bucket(
+            match Native::Probe::from((self.native, &mut *self.run)).select_bucket(
                 kept_ord,
                 condition.into(),
                 primary_slot,
@@ -1754,11 +1759,9 @@ where
         }
         if node.source_shapes.len() == 1 {
             let slot = OnceCell::new();
-            let (source, bucket_col) = match self.native.bind(self.run).select_bucket(
-                0.into(),
-                (&select.condition).into(),
-                &slot,
-            )? {
+            let (source, bucket_col) = match Native::Probe::from((self.native, &mut *self.run))
+                .select_bucket(0.into(), (&select.condition).into(), &slot)?
+            {
                 BucketedScan::Matched(bucketed) => (bucketed.reader, Some(bucketed.column)),
                 BucketedScan::Empty => {
                     self.run.output = NodeTable::Empty;

@@ -7,13 +7,15 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Select syntax rows through kind, field, element and span indexes.
 pub trait NativeKeyedServicePort {
-    /// Use this invocation's inputs, retained outputs and accounting for one probe.
-    fn bind<'a, D, S, P, R>(
-        &'a self,
-        run: &'a mut Evaluation<'_, D, S, P, R>,
-    ) -> impl NativeProbeServicePort<S> + 'a
+    /// Borrow the selected strategy and the active frame for one probe.
+    type Probe<'a, 'p, D, S, P, R>: NativeProbeServicePort<S>
+        + From<(&'a Self, &'a mut Evaluation<'p, D, S, P, R>)>
+        + 'a
     where
-        S: Tables,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort;
+        Self: 'a,
+        'p: 'a,
+        D: 'p,
+        S: Tables + 'p,
+        P: PlanInputsServicePort<S> + 'p,
+        R: FileResourcesServicePort + 'p;
 }

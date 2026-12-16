@@ -718,23 +718,43 @@ impl<T: BindingServicePort> BindingServicePort for Trace<T> {
     }
 }
 
+/// The keyed probe and input reader both borrow the same execution frame.
+struct TracedProbe<'a, T> {
+    /// Native probe selected by the worker.
+    inner: T,
+    /// Workflow observer retained for this probe.
+    kit: &'a RecordingKit,
+}
 impl<W: ExecutionPoliciesServicePort> NativeKeyedServicePort for Trace<W> {
-    fn bind<'a, D, S, P, R>(
-        &'a self,
-        run: &'a mut Evaluation<'_, D, S, P, R>,
-    ) -> impl NativeProbeServicePort<S> + 'a
+    type Probe<'a, 'p, D, S, P, R>
+        = TracedProbe<'a, <W::Native as NativeKeyedServicePort>::Probe<'a, 'p, D, S, P, R>>
     where
-        S: Tables,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        Trace {
-            inner: self.inner.native().bind(run),
-            kit: self.kit.clone(),
+        Self: 'a,
+        'p: 'a,
+        D: 'p,
+        S: Tables + 'p,
+        P: PlanInputsServicePort<S> + 'p,
+        R: FileResourcesServicePort + 'p;
+}
+impl<
+    'a,
+    'p,
+    W: ExecutionPoliciesServicePort,
+    D,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+> From<(&'a Trace<W>, &'a mut Evaluation<'p, D, S, P, R>)>
+    for TracedProbe<'a, <W::Native as NativeKeyedServicePort>::Probe<'a, 'p, D, S, P, R>>
+{
+    fn from((worker, run): (&'a Trace<W>, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
+        Self {
+            inner: (worker.inner.native(), run).into(),
+            kit: &worker.kit,
         }
     }
 }
-impl<S: Tables, T: NativeProbeServicePort<S>> NativeProbeServicePort<S> for Trace<T> {
+impl<S: Tables, T: NativeProbeServicePort<S>> NativeProbeServicePort<S> for TracedProbe<'_, T> {
     fn select_bucket<'t>(
         self,
         ordinal: SourceOrdinal,

@@ -7,15 +7,13 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Select the materializer before opening native input.
 pub trait NativeTablesServicePort {
-    /// Bind the active file and the store that will own the resulting temporary.
-    fn bind<'a, S, P, R>(
-        &'a self,
-        buffers: &'a mut FileBuffers<S>,
-        inputs: &'a P,
-        resources: &'a mut R,
-    ) -> impl NativeRowsServicePort<Table = S::Table> + 'a
+    /// Each read borrows one selected worker and one set of file inputs.
+    type Rows<'a, S, P, R>: NativeRowsServicePort<Table = S::Table>
+        + From<(&'a Self, &'a mut FileBuffers<S>, &'a P, &'a mut R)>
+        + 'a
     where
-        S: Tables,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort;
+        Self: 'a,
+        S: Tables + 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
 }

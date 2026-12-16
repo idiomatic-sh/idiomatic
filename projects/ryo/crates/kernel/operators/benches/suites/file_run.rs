@@ -494,9 +494,12 @@ impl<Tree: TreeReadServicePort, Words: InternServicePort, Tables: NativeTablesSe
             condition: &state.predicate,
             max_bucket_rows: BucketBudget::Unbounded,
         };
-        let rows = state
-            .tables
-            .bind(&mut state.buffers, &state.input, &mut state.context);
+        let rows = Tables::Rows::from((
+            &state.tables,
+            &mut state.buffers,
+            &state.input,
+            &mut state.context,
+        ));
         let (kit, count) = &state.measurement;
         kit.measure_with_counts(
             "operators.native.kind-bucket".into(),

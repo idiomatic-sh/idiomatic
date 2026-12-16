@@ -5,13 +5,16 @@ use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::Evaluation;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort as _;
+use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use crate::run::concepts::native_keyed::service::Probe;
 use crate::run::concepts::native_keyed::service::ProbeQuery;
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort;
 use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
+use crate::run::concepts::native_tables::schema::{
+    BucketMaterialize, BucketScan, NativeProjection,
+};
 use crate::run::interface::RunServicePort;
 use crate::run::types::FileBuffers;
 use crate::test_tables::Store;
@@ -28,6 +31,7 @@ use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::types::CellKind;
+use ryo_table::table::types::{CellWord, Position};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -216,6 +220,12 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
         kit.clone(),
         crate::run::concepts::native_tables::factory::new(kit.clone()),
     );
+    check_select_bucket(&native_keyed, &kit);
+}
+fn check_select_bucket<N>(native_keyed: &N, kit: &Recorder)
+where
+    N: NativeKeyedServicePort,
+{
     let mut work = bucket_worker();
     {
         let tree = work.input.tree.writer(1.into());
@@ -247,8 +257,7 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
     let slot = OnceCell::new();
     run.node = u32::MAX.into();
     assert_eq!(
-        native_keyed
-            .bind(&mut run)
+        N::Probe::from((native_keyed, &mut run))
             .select_bucket(0.into(), (&kind(1)).into(), &slot)
             .err(),
         Some(OperatorFault::NotRun)
@@ -256,37 +265,29 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
     run.node = work.node;
     run.inputs.extent = NativeExtent::Filled;
     assert!(matches!(
-        native_keyed
-            .bind(&mut run)
-            .select_bucket(0.into(), (&kind(1)).into(), &slot),
+        N::Probe::from((native_keyed, &mut run)).select_bucket(0.into(), (&kind(1)).into(), &slot),
         Ok(BucketedScan::Declined)
     ));
     run.inputs.extent = NativeExtent::Whole;
     run.inputs.grammar_kinds = TestTable::vocabulary([]);
     assert_eq!(
-        native_keyed
-            .bind(&mut run)
+        N::Probe::from((native_keyed, &mut run))
             .select_bucket(0.into(), (&kind(1)).into(), &slot)
             .err(),
         Some(OperatorFault::Unbound)
     );
     run.inputs.grammar_kinds = TestTable::vocabulary([1.into()]);
     assert!(matches!(
-        native_keyed
-            .bind(&mut run)
-            .select_bucket(0.into(), (&kind(2)).into(), &slot),
+        N::Probe::from((native_keyed, &mut run)).select_bucket(0.into(), (&kind(2)).into(), &slot),
         Ok(BucketedScan::Empty)
     ));
     assert!(slot.get().is_none());
     assert!(matches!(
-        native_keyed
-            .bind(&mut run)
-            .select_bucket(0.into(), (&kind(1)).into(), &slot),
+        N::Probe::from((native_keyed, &mut run)).select_bucket(0.into(), (&kind(1)).into(), &slot),
         Ok(BucketedScan::Matched(_))
     ));
     assert_eq!(
-        native_keyed
-            .bind(&mut run)
+        N::Probe::from((native_keyed, &mut run))
             .select_bucket(0.into(), (&kind(1)).into(), &slot)
             .err(),
         Some(OperatorFault::WrongBinding)
@@ -296,8 +297,7 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
     damaged.0.nodes[0].source_shapes.clear();
     run.program = &damaged;
     assert_eq!(
-        native_keyed
-            .bind(&mut run)
+        N::Probe::from((native_keyed, &mut run))
             .select_bucket(0.into(), (&kind(1)).into(), &slot)
             .err(),
         Some(OperatorFault::ShapeMismatch)
@@ -317,19 +317,65 @@ struct CountedTables<T> {
     inner: T,
 }
 impl<T: NativeTablesServicePort> NativeTablesServicePort for CountedTables<T> {
-    fn bind<'a, S, P, R>(
-        &'a self,
-        buffers: &'a mut FileBuffers<S>,
-        inputs: &'a P,
-        resources: &'a mut R,
-    ) -> impl NativeRowsServicePort<Table = S::Table> + 'a
+    type Rows<'a, S, P, R>
+        = CountedRows<T::Rows<'a, S, P, R>>
     where
-        S: Tables,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
-        self.inner.bind(buffers, inputs, resources)
+        Self: 'a,
+        S: Tables + 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+struct CountedRows<T>(T);
+impl<
+    'a,
+    T: NativeTablesServicePort,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+>
+    From<(
+        &'a CountedTables<T>,
+        &'a mut FileBuffers<S>,
+        &'a P,
+        &'a mut R,
+    )> for CountedRows<T::Rows<'a, S, P, R>>
+{
+    fn from(
+        (worker, buffers, inputs, resources): (
+            &'a CountedTables<T>,
+            &'a mut FileBuffers<S>,
+            &'a P,
+            &'a mut R,
+        ),
+    ) -> Self {
+        let _previous = worker.calls.fetch_add(1, Ordering::Relaxed);
+        Self(T::Rows::from((&worker.inner, buffers, inputs, resources)))
+    }
+}
+impl<T: NativeRowsServicePort> NativeRowsServicePort for CountedRows<T> {
+    type Table = T::Table;
+    fn materialize(
+        self,
+        projection: NativeProjection<'_>,
+        extent: NativeExtent,
+        file: CellWord,
+    ) -> Result<Self::Table, OperatorFault> {
+        self.0.materialize(projection, extent, file)
+    }
+    fn materialize_bucket(
+        self,
+        scan: BucketScan<'_>,
+    ) -> Result<BucketMaterialize<Self::Table>, OperatorFault> {
+        self.0.materialize_bucket(scan)
+    }
+    fn project(
+        self,
+        projection: NativeProjection<'_>,
+        extent: NativeExtent,
+        file: CellWord,
+        positions: &[Position],
+    ) -> Result<Self::Table, OperatorFault> {
+        self.0.project(projection, extent, file, positions)
     }
 }
 
@@ -343,6 +389,12 @@ fn bucket_and_partner_share_the_selected_materializer() {
             inner: crate::run::concepts::native_tables::factory::new(Off),
         },
     );
+    check_both_paths(&native, &calls);
+}
+fn check_both_paths<N>(native: &N, calls: &AtomicUsize)
+where
+    N: NativeKeyedServicePort,
+{
     let mut work = bucket_worker();
     let tree = work.input.tree.writer(1.into());
     tree.enter_node(0.into(), 0.into(), 0.into());
@@ -371,9 +423,7 @@ fn bucket_and_partner_share_the_selected_materializer() {
         Box::new(Scalar::Value(CellKind::Symbol, 7.into())),
     );
     assert!(matches!(
-        native
-            .bind(&mut run)
-            .select_bucket(0.into(), (&condition).into(), &bucket),
+        N::Probe::from((native, &mut run)).select_bucket(0.into(), (&condition).into(), &bucket),
         Ok(BucketedScan::Matched(_))
     ));
     assert_eq!(bucket.get().unwrap().rows_as_words(), [[0, 7]]);
@@ -383,9 +433,12 @@ fn bucket_and_partner_share_the_selected_materializer() {
     let keys = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[0], &[0]]);
     let join = equal(0, 0, CellKind::Node);
     assert!(matches!(
-        native
-            .bind(&mut run)
-            .partner((&join).into(), 0.into(), &keys.reader(), &partner),
+        N::Probe::from((native, &mut run)).partner(
+            (&join).into(),
+            0.into(),
+            &keys.reader(),
+            &partner
+        ),
         Ok(NativePartner::Matched(_))
     ));
     assert_eq!(partner.get().unwrap().rows_as_words(), [[0, 7]]);

@@ -56,16 +56,21 @@ mod pairs;
 struct EmptyNative(Arc<AtomicUsize>);
 
 impl NativeKeyedServicePort for EmptyNative {
-    fn bind<'a, D, S, P, R>(
-        &'a self,
-        _run: &'a mut Evaluation<'_, D, S, P, R>,
-    ) -> impl NativeProbeServicePort<S> + 'a
+    type Probe<'a, 'p, D, S, P, R>
+        = &'a Self
     where
-        S: Tables,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        self
+        Self: 'a,
+        'p: 'a,
+        D: 'p,
+        S: Tables + 'p,
+        P: PlanInputsServicePort<S> + 'p,
+        R: FileResourcesServicePort + 'p;
+}
+impl<'a, 'p, D, S: Tables, P, R> From<(&'a EmptyNative, &'a mut Evaluation<'p, D, S, P, R>)>
+    for &'a EmptyNative
+{
+    fn from((native, _run): (&'a EmptyNative, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
+        native
     }
 }
 impl<S: Tables> NativeProbeServicePort<S> for &EmptyNative {

@@ -159,22 +159,26 @@ impl<
                             let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
                                 return Err(OperatorFault::MissingInput);
                             };
-                            self.tables
-                                .bind(run.buffers, run.inputs, run.resources)
-                                .materialize(
-                                    NativeProjection {
-                                        writer: if matches!(bound.call, OperatorCall::Base(_)) {
-                                            WriterSlot::Output(owner)
-                                        } else {
-                                            WriterSlot::Source
-                                        },
-                                        shape,
-                                        form: *form,
-                                        columns,
+                            T::Rows::from((
+                                self.tables,
+                                &mut *run.buffers,
+                                &*run.inputs,
+                                &mut *run.resources,
+                            ))
+                            .materialize(
+                                NativeProjection {
+                                    writer: if matches!(bound.call, OperatorCall::Base(_)) {
+                                        WriterSlot::Output(owner)
+                                    } else {
+                                        WriterSlot::Source
                                     },
-                                    extent,
-                                    file,
-                                )?
+                                    shape,
+                                    form: *form,
+                                    columns,
+                                },
+                                extent,
+                                file,
+                            )?
                         }
                         _ => {
                             let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {

@@ -247,41 +247,36 @@ impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedService<I, T> {
 impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedServicePort
     for NativeKeyedService<I, T>
 {
-    fn bind<'a, D, S, P, R>(
-        &'a self,
-        run: &'a mut Evaluation<'_, D, S, P, R>,
-    ) -> impl NativeProbeServicePort<S> + 'a
+    type Probe<'a, 'p, D, S, P, R>
+        = NativeProbeService<'a, 'p, I, T, D, S, P, R>
     where
-        S: Tables,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        NativeProbeService::new(&self.instruments, &self.tables, run)
-    }
+        Self: 'a,
+        'p: 'a,
+        D: 'p,
+        S: Tables + 'p,
+        P: PlanInputsServicePort<S> + 'p,
+        R: FileResourcesServicePort + 'p;
 }
 /// Native access scoped to this kernel's exclusive evaluation frame.
-struct NativeProbeService<'a, 'r, I, T, D, S: Tables, P, R> {
-    /// Active worker observation sink.
-    instruments: &'a I,
-    /// Projection service selected for keyed access.
-    tables: &'a T,
+pub(super) struct NativeProbeService<'a, 'r, I, T, D, S: Tables, P, R> {
+    /// The same selected projection service and recorder for both probe operations.
+    owner: &'a NativeKeyedService<I, T>,
     /// Active input and output frame.
     run: &'a mut Evaluation<'r, D, S, P, R>,
 }
 impl<'a, 'r, I: Instruments, T: NativeTablesServicePort, D, S: Tables, P, R>
-    NativeProbeService<'a, 'r, I, T, D, S, P, R>
+    From<(
+        &'a NativeKeyedService<I, T>,
+        &'a mut Evaluation<'r, D, S, P, R>,
+    )> for NativeProbeService<'a, 'r, I, T, D, S, P, R>
 {
-    /// Scope one ordered probe to the selected materializer and active worker frame.
-    pub(super) const fn new(
-        instruments: &'a I,
-        tables: &'a T,
-        run: &'a mut Evaluation<'r, D, S, P, R>,
+    fn from(
+        (owner, run): (
+            &'a NativeKeyedService<I, T>,
+            &'a mut Evaluation<'r, D, S, P, R>,
+        ),
     ) -> Self {
-        Self {
-            instruments,
-            tables,
-            run,
-        }
+        Self { owner, run }
     }
 }
 impl<I, T, D, S, P, R> NativeProbeService<'_, '_, I, T, D, S, P, R>
@@ -414,17 +409,20 @@ where
             form: resolved.form,
             columns: resolved.columns,
         };
-        let BucketedTable { table, column } = match self
-            .tables
-            .bind(run.buffers, run.inputs, run.resources)
-            .materialize_bucket(BucketScan {
-                projection,
-                extent,
-                file,
-                source_ordinal: ordinal,
-                condition,
-                max_bucket_rows,
-            })? {
+        let BucketedTable { table, column } = match T::Rows::from((
+            &self.owner.tables,
+            &mut *run.buffers,
+            &*run.inputs,
+            &mut *run.resources,
+        ))
+        .materialize_bucket(BucketScan {
+            projection,
+            extent,
+            file,
+            source_ordinal: ordinal,
+            condition,
+            max_bucket_rows,
+        })? {
             BucketMaterialize::Matched(bucketed) => bucketed,
             BucketMaterialize::Empty => {
                 return Ok(BucketedScan::Empty);
@@ -456,7 +454,7 @@ where
     where
         S: 't,
     {
-        let kit = self.instruments;
+        let kit = &self.owner.instruments;
         let point = concat!(module_path!(), stringify!(::select_bucket)).into();
         let start = kit.enter(point);
         let answer = self.read_bucket(ordinal, condition.0, slot);
@@ -559,10 +557,13 @@ where
             let _width = NativeWidth::try_from(projection)?;
             return Ok(NativePartner::Empty);
         }
-        let result = self
-            .tables
-            .bind(run.buffers, run.inputs, run.resources)
-            .project(projection, extent, file, &matched)?;
+        let result = T::Rows::from((
+            &self.owner.tables,
+            &mut *run.buffers,
+            &*run.inputs,
+            &mut *run.resources,
+        ))
+        .project(projection, extent, file, &matched)?;
         let reader = run.buffers.store.read_held(slot, result)?;
         run.rows_in = InputCount::from((run.rows_in, reader.rows())).0;
         Ok(NativePartner::Matched(reader))

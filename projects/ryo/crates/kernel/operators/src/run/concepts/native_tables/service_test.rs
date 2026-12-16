@@ -1,5 +1,5 @@
 //! Verify native tree relation materialization for base tree scans.
-use super::interface::NativeTablesServicePort as _;
+use super::interface::NativeTablesServicePort;
 use super::schema::{BucketBudget, BucketMaterialize, BucketScan, NativeProjection};
 use crate::compare::types::{Comparator, Scalar};
 use crate::prepare::types::TreeForm as PrepareTreeForm;
@@ -38,7 +38,15 @@ fn materializes_base_relation_tables() {
 #[test]
 fn materialize_preserves_native_input_faults_without_retaining_partial_tables() {
     let kit = Recorder::default();
-    let native_tables = crate::run::concepts::native_tables::factory::new(kit.clone());
+    check_faults(
+        &crate::run::concepts::native_tables::factory::new(kit.clone()),
+        &kit,
+    );
+}
+fn check_faults<T>(tables: &T, kit: &Recorder)
+where
+    T: NativeTablesServicePort,
+{
     let mut work = test_operations::workload(OperatorName::Base, 1, Off).unwrap();
     work.context.bytes.clear();
     work.input.grammar_kinds = TestTable::vocabulary([]);
@@ -99,18 +107,22 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
             OperatorFault::NotRun,
         ),
     ] {
-        let actual = native_tables
-            .bind(work.worker.frame_mut(), &work.input, &mut work.context)
-            .materialize(
-                NativeProjection {
-                    writer,
-                    shape: &shape,
-                    form,
-                    columns: &[column.into()],
-                },
-                extent,
-                0.into(),
-            );
+        let actual = T::Rows::from((
+            tables,
+            work.worker.frame_mut(),
+            &work.input,
+            &mut work.context,
+        ))
+        .materialize(
+            NativeProjection {
+                writer,
+                shape: &shape,
+                form,
+                columns: &[column.into()],
+            },
+            extent,
+            0.into(),
+        );
         assert_eq!(actual.err(), Some(fault));
         assert!(work.worker.frame().scratch.temporaries.is_empty());
     }
@@ -122,7 +134,12 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
 
 #[test]
 fn places_skip_unlocated_nodes_and_properties_before_projection() {
-    let native_tables = super::factory::new(Off);
+    check_places(&super::factory::new(Off));
+}
+fn check_places<T>(tables: &T)
+where
+    T: NativeTablesServicePort,
+{
     let mut work = test_operations::workload(OperatorName::Base, 1, Off).unwrap();
     work.context.bytes = "a\nβ".as_bytes().to_vec();
     let writer = work.input.tree.writer(4.into());
@@ -177,26 +194,35 @@ fn places_skip_unlocated_nodes_and_properties_before_projection() {
             ],
         ),
     ] {
-        let table = native_tables
-            .bind(work.worker.frame_mut(), &work.input, &mut work.context)
-            .materialize(
-                NativeProjection {
-                    writer: WriterSlot::Source,
-                    shape: &crate::test_dispatch::numeric_shape(columns.len()),
-                    form: TreeForm::Places,
-                    columns: &columns,
-                },
-                extent,
-                0.into(),
-            )
-            .expect("located rows");
+        let table = T::Rows::from((
+            tables,
+            work.worker.frame_mut(),
+            &work.input,
+            &mut work.context,
+        ))
+        .materialize(
+            NativeProjection {
+                writer: WriterSlot::Source,
+                shape: &crate::test_dispatch::numeric_shape(columns.len()),
+                form: TreeForm::Places,
+                columns: &columns,
+            },
+            extent,
+            0.into(),
+        )
+        .expect("located rows");
         assert_eq!(table.rows_as_words(), expected);
     }
 }
 
 #[test]
 fn indexed_reads_preserve_position_order_and_release_invalid_projections() {
-    let tables = super::factory::new(Off);
+    check_positions(&super::factory::new(Off));
+}
+fn check_positions<T>(tables: &T)
+where
+    T: NativeTablesServicePort,
+{
     let mut work = test_operations::workload(OperatorName::Base, 1, Off).unwrap();
     let writer = work.input.tree.writer(2.into());
     writer.enter_node(0.into(), 0.into(), 0.into());
@@ -212,24 +238,32 @@ fn indexed_reads_preserve_position_order_and_release_invalid_projections() {
         form: TreeForm::Elements,
         columns: &[1.into(), 0.into()],
     };
-    let rows = tables
-        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
-        .project(
-            projection,
-            NativeExtent::Whole,
-            0.into(),
-            &[1.into(), 0.into(), 1.into()],
-        )
-        .unwrap();
+    let rows = T::Rows::from((
+        tables,
+        work.worker.frame_mut(),
+        &work.input,
+        &mut work.context,
+    ))
+    .project(
+        projection,
+        NativeExtent::Whole,
+        0.into(),
+        &[1.into(), 0.into(), 1.into()],
+    )
+    .unwrap();
     assert_eq!(rows.rows_as_words(), [[17, 1], [17, 0], [17, 1]]);
-    let invalid = tables
-        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
-        .project(
-            projection,
-            NativeExtent::Whole,
-            0.into(),
-            &[0.into(), 2.into()],
-        );
+    let invalid = T::Rows::from((
+        tables,
+        work.worker.frame_mut(),
+        &work.input,
+        &mut work.context,
+    ))
+    .project(
+        projection,
+        NativeExtent::Whole,
+        0.into(),
+        &[0.into(), 2.into()],
+    );
     assert_eq!(invalid.err(), Some(OperatorFault::ShapeMismatch));
     assert_eq!(work.worker.frame().scratch.temporaries.len(), 1);
 
@@ -246,18 +280,25 @@ fn indexed_reads_preserve_position_order_and_release_invalid_projections() {
         condition: &condition,
         max_bucket_rows: BucketBudget::Below(2.into()),
     };
-    let declined = tables
-        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
-        .materialize_bucket(scan)
-        .unwrap();
+    let declined = T::Rows::from((
+        tables,
+        work.worker.frame_mut(),
+        &work.input,
+        &mut work.context,
+    ))
+    .materialize_bucket(scan)
+    .unwrap();
     assert!(matches!(declined, BucketMaterialize::Declined));
     assert_eq!(work.worker.frame().scratch.temporaries.len(), 1);
     scan.max_bucket_rows = BucketBudget::Below(3.into());
-    let BucketMaterialize::Matched(bucket) = tables
-        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
-        .materialize_bucket(scan)
-        .unwrap()
-    else {
+    let BucketMaterialize::Matched(bucket) = T::Rows::from((
+        tables,
+        work.worker.frame_mut(),
+        &work.input,
+        &mut work.context,
+    ))
+    .materialize_bucket(scan)
+    .unwrap() else {
         panic!("bucket fits the larger row budget")
     };
     assert_eq!(bucket.column, 0.into());
@@ -267,7 +308,12 @@ fn indexed_reads_preserve_position_order_and_release_invalid_projections() {
 
 #[test]
 fn indexed_projection_respects_the_host_boundary_before_embedded_rows() {
-    let tables = super::factory::new(Off);
+    check_extent(&super::factory::new(Off));
+}
+fn check_extent<T>(tables: &T)
+where
+    T: NativeTablesServicePort,
+{
     let mut work = test_operations::workload(OperatorName::Base, 1, Off).unwrap();
     let writer = work.input.tree.writer(3.into());
     writer.enter_node(0.into(), 0.into(), 0.into());
@@ -292,37 +338,53 @@ fn indexed_projection_respects_the_host_boundary_before_embedded_rows() {
         columns: &[],
     };
     work.input.extent = NativeExtent::Own;
-    let beyond_host = tables
-        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
-        .project(
-            projection,
-            work.input.extent,
-            0.into(),
-            &[1.into(), 2.into()],
-        );
+    let beyond_host = T::Rows::from((
+        tables,
+        work.worker.frame_mut(),
+        &work.input,
+        &mut work.context,
+    ))
+    .project(
+        projection,
+        work.input.extent,
+        0.into(),
+        &[1.into(), 2.into()],
+    );
     assert_eq!(beyond_host.err(), Some(OperatorFault::ShapeMismatch));
     assert_eq!(work.worker.frame().scratch.temporaries.len(), 0);
 
-    let host = tables
-        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
-        .project(projection, work.input.extent, 0.into(), &[1.into()])
-        .unwrap();
+    let host = T::Rows::from((
+        tables,
+        work.worker.frame_mut(),
+        &work.input,
+        &mut work.context,
+    ))
+    .project(projection, work.input.extent, 0.into(), &[1.into()])
+    .unwrap();
     assert_eq!(host.rows_as_words(), [[1]]);
     work.input.extent = NativeExtent::Whole;
-    let whole = tables
-        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
-        .project(
-            projection,
-            work.input.extent,
-            0.into(),
-            &[2.into(), 1.into()],
-        )
-        .unwrap();
+    let whole = T::Rows::from((
+        tables,
+        work.worker.frame_mut(),
+        &work.input,
+        &mut work.context,
+    ))
+    .project(
+        projection,
+        work.input.extent,
+        0.into(),
+        &[2.into(), 1.into()],
+    )
+    .unwrap();
     assert_eq!(whole.rows_as_words(), [[2], [1]]);
     work.input.extent = NativeExtent::Filled;
-    let filled = tables
-        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
-        .project(projection, work.input.extent, 0.into(), &[]);
+    let filled = T::Rows::from((
+        tables,
+        work.worker.frame_mut(),
+        &work.input,
+        &mut work.context,
+    ))
+    .project(projection, work.input.extent, 0.into(), &[]);
     assert_eq!(filled.err(), Some(OperatorFault::WrongOperation));
     assert_eq!(work.worker.frame().scratch.temporaries.len(), 2);
 }
