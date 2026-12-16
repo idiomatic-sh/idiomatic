@@ -1,38 +1,28 @@
 //! Verify kernel dispatch readiness checks reject unprepared worker buffers.
-use super::interface::ExecuteServicePort as _;
+use super::interface::ExecuteServicePort;
+use super::schema::{PullKind, PullRequest};
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
+use crate::kernels::concepts::axis::schema::AxisPlan;
+use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
-use crate::kernels::service::KernelsService;
 use crate::kernels::types::Evaluation;
-use crate::kernels::types::SelectionPolicies;
+use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
+use crate::prepare::types::BoundNode;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
+use crate::steps::types::NodeAddress;
 use crate::test_tables::Store;
-use crate::{
-    compare::types::FunctionItems, operator_catalog::types::OperatorItems, run::types::FileBuffers,
-    test_operations,
-};
+use crate::{run::types::FileBuffers, test_operations};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use std::cell::OnceCell;
 
 #[test]
 fn check_step_ready_rejects_unprepared_worker_shape() {
     let mut work = test_operations::workload(OperatorName::Rows, 1, Off).expect("rows workload");
-    let kernel_words = ryo_symbols::factory::new(Off);
-    let kernels = KernelsService::new(
-        &crate::operator_catalog::factory::new(OperatorItems, Off),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
-        crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
-        Off,
-        SelectionPolicies {
-            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: crate::kernels::concepts::select::factory::new(Off),
-        },
-        crate::kernels::concepts::select_uniqueness::factory::new(Off),
-        crate::builder::execution(Off, kernel_words),
-    );
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let prepared_step = kernels
         .prepare(
             &work.plan,
@@ -60,8 +50,73 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
     assert_eq!(
         kernels
             .execution(&mut frame)
+            .standard()
             .check_step_ready(&prepared_step)
             .err(),
         Some(OperatorFault::NotRun)
+    );
+}
+
+#[test]
+fn standard_dispatch_uses_the_bound_recorder_and_preserves_a_missing_primary() {
+    let mut work = test_operations::workload(OperatorName::Project, 1, Off).unwrap();
+    let observer = Recorder::default();
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), observer.clone());
+    let node = &work.plan.0.nodes[NodeAddress::from(work.node).0];
+    let shapes: Vec<_> = node.source_shapes.iter().collect();
+    let step = kernels
+        .prepare(
+            &work.plan,
+            work.node,
+            &shapes,
+            &[],
+            &mut work.context.dictionary,
+        )
+        .unwrap();
+    let (driver, buffers) = work.worker.split_frame();
+    let mut frame = Evaluation {
+        driver,
+        program: &work.plan,
+        node: work.node,
+        buffers,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &[const { OnceCell::new() }; 2],
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    {
+        let mut execution = kernels.execution(&mut frame);
+        check(&mut super::factory::new(&mut execution), node, &step);
+    }
+    assert!(matches!(frame.output, NodeTable::Absent));
+    let snapshot = observer.snapshot().unwrap();
+    let calls = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::execute::service::run_unary"];
+    assert_eq!(calls.calls, 2);
+    assert_eq!(calls.outcomes["Failed"], 2);
+}
+
+fn check<'scope, 'frame>(
+    service: &mut impl ExecuteServicePort<'scope, 'frame, Store>,
+    node: &BoundNode,
+    step: &PreparedStep,
+) {
+    let none = [None, None, None];
+    assert_eq!(
+        service.next_pull(AxisPlan::Empty, node, None, &none),
+        Ok(Some(PullRequest {
+            ordinal: 0.into(),
+            kind: PullKind::Primary
+        }))
+    );
+    assert_eq!(
+        service.run_unary(node, step, None),
+        Err(OperatorFault::MissingInput)
+    );
+    assert_eq!(
+        service.run_standard(AxisPlan::Empty, node, step, None, none),
+        Err(OperatorFault::MissingInput)
     );
 }

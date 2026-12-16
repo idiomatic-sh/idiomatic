@@ -10,7 +10,7 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Whether a requested input pull may reuse the pre-opened frame gate reader.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PullKind {
     /// Reuse `run.primary_reader` when available.
     Primary,
@@ -19,7 +19,7 @@ pub(crate) enum PullKind {
 }
 
 /// One input pull demanded by a standard operator.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PullRequest {
     /// Input ordinal on the current node.
     pub ordinal: SourceOrdinal,

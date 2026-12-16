@@ -9,6 +9,7 @@ use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
 use crate::kernels::concepts::execute::schema::{
     AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount, PullKind,
 };
+use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
@@ -2164,7 +2165,7 @@ where
                 }
                 let source = self.take_primary()?;
                 let start = self.kit.enter(crate::kernels::constants::RENDER.into());
-                let answer = self.run_render(node, args, &source);
+                let answer = self.standard().run_render(node, args, &source);
                 self.kit.leave(start, &[]);
                 answer?;
                 Ok(KernelProgress::Done)
@@ -2187,7 +2188,11 @@ where
                 let primary = std::mem::take(&mut self.run.primary_reader);
                 let slots = [const { OnceCell::new() }; 3];
                 let mut extras: [Option<Store::Reader<'_>>; 3] = [None, None, None];
-                while let Some(req) = self.next_pull(axis_plan, node, primary.as_ref(), &extras)? {
+                loop {
+                    let request =
+                        self.standard()
+                            .next_pull(axis_plan, node, primary.as_ref(), &extras)?;
+                    let Some(req) = request else { break };
                     if req.kind == PullKind::Standard {
                         if let Some(id) = self.missing_node(owner, req.ordinal)? {
                             self.run.primary_reader = primary;
@@ -2201,7 +2206,8 @@ where
                         *extra = Some(self.pull_ready(owner, req.ordinal, slot)?);
                     }
                 }
-                self.run_standard(axis_plan, node, step, primary.as_ref(), extras)?;
+                self.standard()
+                    .run_standard(axis_plan, node, step, primary.as_ref(), extras)?;
                 Ok(KernelProgress::Done)
             }
         }
@@ -2295,7 +2301,7 @@ where
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::execute)).into(),
             || {
-                let node = self.check_step_ready(step)?;
+                let node = self.standard().check_step_ready(step)?;
                 let mut state = KernelState {
                     axis_plan: None,
                     primary_counted: PrimaryCount::Pending,

@@ -19,7 +19,6 @@ use crate::kernels::types::PreparedStep;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{
@@ -33,7 +32,7 @@ use crate::run::concepts::writers::interface::WritersServicePort as Writers;
 use crate::run::types::RunPhase;
 use crate::steps::types::NodeAddress;
 use crate::steps::types::SourceOrdinal;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowHit;
@@ -160,15 +159,38 @@ fn next_worklist_pull(
     }
 }
 
-impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, 'frame, Store = S>>
-    ExecuteServicePort<'scope, 'frame, S> for T
+/// Execute a standard step with the active invocation and its worker's recorder.
+pub(super) struct ExecuteService<'a, I, T> {
+    /// Observer from the worker that owns this invocation.
+    instruments: &'a I,
+    /// Exclusive access to the current frame while a physical step runs.
+    execution: &'a mut T,
+}
+
+impl<'a, I: Instruments, T> ExecuteService<'a, I, T> {
+    /// Bind once for the duration of the frame borrow.
+    pub(super) const fn new(instruments: &'a I, execution: &'a mut T) -> Self {
+        Self {
+            instruments,
+            execution,
+        }
+    }
+}
+
+impl<
+    'scope,
+    'frame,
+    I: Instruments,
+    S: Tables + 'frame,
+    T: KernelExecutionServicePort<'scope, 'frame, Store = S>,
+> ExecuteServicePort<'scope, 'frame, S> for ExecuteService<'_, I, T>
 {
     /// Verify that `step` matches the node's operation and that the worker has prepared its output shape.
     fn check_step_ready(
         &mut self,
         step: &PreparedStep,
     ) -> Result<&'frame BoundNode, OperatorFault> {
-        let frame = self.frame();
+        let frame = self.execution.frame();
         let node_id = frame.node;
         let program = frame.program;
         let buffers = &frame.buffers;
@@ -285,8 +307,8 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         args: &RenderSyntaxArguments,
         source: &S::Reader<'_>,
     ) -> Result<(), OperatorFault> {
-        let worker = self.worker();
-        let run = self.frame();
+        let worker = self.execution.worker();
+        let run = self.execution.frame();
         let Some(shape) = node.source_shapes.first() else {
             return Err(OperatorFault::MissingInput);
         };
@@ -322,8 +344,8 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
     where
         S: 'r,
     {
-        let worker = self.worker();
-        let run = self.frame();
+        let worker = self.execution.worker();
+        let run = self.execution.frame();
         let result = {
             let prepared = run
                 .buffers
@@ -365,9 +387,9 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         step: &PreparedStep,
         primary: Option<&S::Reader<'_>>,
     ) -> Result<(), OperatorFault> {
-        let worker = self.worker();
-        let run = self.frame();
-        worker.operation_observer().measure_result(
+        let worker = self.execution.worker();
+        let run = self.execution.frame();
+        self.instruments.measure_result(
             concat!(module_path!(), stringify!(::run_unary)).into(),
             || {
                 let Some(source) = primary else {
@@ -476,7 +498,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         S: 'r,
     {
         match &node.call {
-            Call::Rows(_) => self.ordered_sets().rows(step),
+            Call::Rows(_) => self.execution.ordered_sets().rows(step),
             Call::Intersection(_) | Call::Difference(_) => {
                 let hit = if matches!(node.call, Call::Intersection(_)) {
                     RowHit::Hit
@@ -486,10 +508,12 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 let (Some(left), [Some(right), None, None]) = (primary, &extras) else {
                     return Err(OperatorFault::MissingInput);
                 };
-                self.ordered_sets().membership(step, left, right, hit)
+                self.execution
+                    .ordered_sets()
+                    .membership(step, left, right, hit)
             }
             Call::SubtreeClass(_) | Call::OrderedDfs(_) | Call::Worklist(_) => {
-                traversal::factory::new(self, primary, extras).traverse(node)
+                traversal::factory::new(self.execution, primary, extras).traverse(node)
             }
             Call::Axis(args) => {
                 let Some(source) = primary else {
