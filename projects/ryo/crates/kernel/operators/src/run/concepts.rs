@@ -13,7 +13,7 @@ pub mod native_rows;
 pub mod native_tables;
 /// Publication of completed node tables.
 pub mod node_publication;
-pub(in crate::run) mod prefix_epoch;
+pub(crate) mod prefix_epoch;
 /// Run an active prefix scan.
 pub mod prefix_eval;
 /// Match tree nodes and choose pattern anchors.
@@ -28,7 +28,6 @@ pub mod prefix_pattern_walk;
 pub mod prefix_union;
 pub mod publication_session;
 pub mod recipe_session;
-pub(crate) mod request_seed;
 pub mod row_groups;
 /// Finalize a scoped output once for publication or disposal.
 pub mod worker_output;

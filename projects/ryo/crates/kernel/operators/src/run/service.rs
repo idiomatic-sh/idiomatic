@@ -4,9 +4,6 @@ use super::schema::SuspendedFrame;
 use super::types::FrameIdentity;
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
 use super::types::{OperatorsPoint, WordBindingSlot};
-use crate::compare::constants::{
-    SOFT_CAP_DYNAMIC_LOCAL, SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS, SOFT_CAP_TESTED_PAGES,
-};
 use crate::compare::types::AnswerBank;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::types::FileLoan;
@@ -23,20 +20,11 @@ use crate::prepare::concepts::prefix::types::PrefixFingerprint;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort;
-use crate::run::concepts::request_seed::interface::RequestSeedServicePort;
 use crate::run::concepts::row_groups::schema::DistinctRows;
-use crate::run::constants::{
-    SOFT_CAP_DISTINCT_SLOTS, SOFT_CAP_FRAME_DIRTY, SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ,
-    SOFT_CAP_GRAPH_EDGES, SOFT_CAP_LINES, SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES,
-    SOFT_CAP_TEMPORARIES,
-};
-use crate::run::types::FrameSlot;
-use crate::run::types::FrameSlotEntry;
 #[cfg(test)]
 use crate::run::types::TestFrame;
 use crate::run::types::{
-    EmptyRelationMask as RunEmptyRelationMask, FileBuffers, FrameColoring, FrameProtection,
-    NodeRows, NodeTable, OverflowEpoch as RunOverflowEpoch, RunCounts,
+    FileBuffers, FrameColoring, FrameProtection, NodeRows, NodeTable, RunCounts,
 };
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
@@ -46,10 +34,9 @@ use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellWord, Count, PackedColumn, RowCount, WordBinding, WordMap};
+use ryo_table::table::types::{CellWord, PackedColumn, RowCount, WordMap};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
@@ -144,196 +131,6 @@ impl<F: FrameOwnerServicePort> FrameAccessServicePort for F {
     }
 }
 
-impl<S: Tables, F> WorkerFrameServicePort<S> for F
-where
-    for<'a> &'a mut F: RequestSeedServicePort<Store = S>,
-    F: Borrow<FileBuffers<S>> + FrameAccessServicePort<Store = S>,
-{
-    fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan
-    where
-        S: 'loan,
-    {
-        let frame = self.frame_state();
-        &mut frame.store
-    }
-    fn counts(&self) -> RunCounts {
-        let frame = self.borrow();
-        RunCounts {
-            nodes_made: frame.scratch.counts.nodes_made,
-            step_runs: frame.scratch.counts.step_runs,
-        }
-    }
-    fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S> {
-        NodeRows::from((self.borrow(), node))
-    }
-    fn table(&self, node: PlanNodeId) -> NodeTable<S::Table> {
-        NodeTable::from((self.borrow(), node))
-    }
-    fn seed(&mut self, node: PlanNodeId, value: S::Table) {
-        self.publish(node, value);
-    }
-    fn set_coloring(&mut self, coloring: FrameColoring) {
-        let frame = self.frame_state();
-        let unchanged = match (&frame.scratch.coloring, &coloring) {
-            (FrameColoring::Identity, FrameColoring::Identity) => true,
-            (FrameColoring::Colored(current), FrameColoring::Colored(next)) => {
-                current.fingerprint == next.fingerprint
-                    && current.slot_count == next.slot_count
-                    && current.node_to_slot == next.node_to_slot
-            }
-            _ => false,
-        };
-        if unchanged {
-            return;
-        }
-        self.clear_dirty();
-        self.clear_known();
-        let state = &mut self.frame_state().scratch;
-        #[cfg(debug_assertions)]
-        state.released_nodes.clear();
-        if let Some(prefix) = state.prefix.as_mut() {
-            prefix.clear_file();
-        }
-        let target_len = match &coloring {
-            FrameColoring::Identity => 0_usize,
-            FrameColoring::Colored(table) => usize::from(table.slot_count),
-        };
-        state.frame.clear();
-        state.frame.shrink_to(target_len);
-        state.frame.resize_with(target_len, FrameSlotEntry::default);
-        state.coloring = coloring;
-    }
-    fn ended(&mut self) {
-        self.clear_dirty();
-        self.clear_known();
-        let frame = self.frame_state();
-        let state = &mut frame.scratch;
-        #[cfg(debug_assertions)]
-        state.released_nodes.clear();
-        state.fills.clear();
-        state.pending_loans.clear();
-        state.empty_fills_mask = RunEmptyRelationMask(0);
-        state.empty_fills_overflow = RunOverflowEpoch(0);
-        state.lines.clear();
-        shrink_vec(&mut state.lines, Count::from(SOFT_CAP_LINES));
-        state.spelling.0.clear();
-        shrink_vec(&mut state.spelling.0, Count::from(SOFT_CAP_SPELLING_BYTES));
-        state.numbers.clear();
-        shrink_vec(&mut state.numbers, Count::from(SOFT_CAP_NUMBERS));
-        shrink_vec(&mut state.frame_dirty, Count::from(SOFT_CAP_FRAME_DIRTY));
-        shrink_vec(&mut state.temporaries, Count::from(SOFT_CAP_TEMPORARIES));
-        // Each projection starts a fresh epoch before reading the table.
-        // At file end only the allocation limit matters.
-        if state.projected.slots.len() > SOFT_CAP_DISTINCT_SLOTS {
-            state.projected = DistinctRows::default();
-        }
-        state.graph.trim_after_file();
-        let graph_cap = Count::from(SOFT_CAP_GRAPH);
-        shrink_worklist(&mut state.worklist, graph_cap);
-        shrink_ordered_dfs(&mut state.ordered_walk, graph_cap);
-        if let Some(prefix) = frame.scratch.prefix.as_mut() {
-            prefix.end_file_and_shrink();
-        }
-        clear_local(&mut frame.scratch.answers);
-        frame.scratch.counts = RunCounts {
-            nodes_made: 0.into(),
-            step_runs: 0.into(),
-        };
-    }
-    fn clear_file_memo(&mut self) {
-        self.clear_dirty();
-        self.clear_known();
-        let frame = self.frame_state();
-        let state = &mut frame.scratch;
-        #[cfg(debug_assertions)]
-        state.released_nodes.clear();
-        state.fills.clear();
-        state.pending_loans.clear();
-        state.empty_fills_mask = RunEmptyRelationMask(0);
-        state.empty_fills_overflow = RunOverflowEpoch(0);
-        if let Some(prefix) = frame.scratch.prefix.as_mut() {
-            prefix.clear_file();
-        }
-    }
-    fn request_ended(&mut self) {
-        self.clear_constants();
-        // Indirect consumers can still have an Empty decision derived from a seed.
-        self.clear_known();
-        let state = &mut self.frame_state().scratch;
-        if matches!(state.frame_protection, FrameProtection::Inherited) {
-            state.frame_protection = FrameProtection::Saved(std::mem::take(&mut state.protected));
-        } else {
-            state.protected.clear();
-        }
-        state.prepared.clear();
-        state.steps.clear();
-        if let Some(prefix) = state.prefix.as_mut() {
-            prefix.clear_request();
-        }
-        clear_local(&mut state.answers);
-    }
-    fn protect(&mut self, nodes: &[PlanNodeId]) {
-        for &node in nodes {
-            let state = &mut self.frame_state().scratch;
-            let old_slot = FrameSlot::from((&state.coloring, &state.protected, node));
-            if matches!(state.frame_protection, FrameProtection::Inherited) {
-                if state.protected.contains(&node) {
-                    continue;
-                }
-                state.frame_protection = FrameProtection::Saved(state.protected.clone());
-            }
-            if !state.protected.insert(node) {
-                continue;
-            }
-            let new_slot = FrameSlot::from((&state.coloring, &state.protected, node));
-            if old_slot != new_slot {
-                let old_idx = usize::try_from(old_slot.0).unwrap_or(usize::MAX);
-                if let Some(entry) = state.frame.get_mut(old_idx)
-                    && entry.owner == node
-                    && !matches!(entry.value, NodeTable::Absent)
-                {
-                    entry.owner = PlanNodeId::from(u32::MAX);
-                    let moved = std::mem::replace(&mut entry.value, NodeTable::Absent);
-                    let _replaced = self.replace_frame(new_slot, node, moved);
-                }
-            }
-        }
-    }
-    fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]) {
-        for &node in nodes {
-            let state = &mut self.frame_state().scratch;
-            if state.protected.contains(&node) {
-                continue;
-            }
-            self.release_frame_slot(node);
-            #[cfg(debug_assertions)]
-            {
-                let _inserted = self.frame_state().scratch.released_nodes.insert(node);
-            }
-        }
-    }
-    fn restricted_frame<'a>(&'a mut self) -> impl DerefMut<Target = Self> + 'a
-    where
-        S: 'a,
-    {
-        SuspendedFrame::from(self)
-    }
-    fn word_slot<'a>(
-        &'a mut self,
-        slot: &'a S::Validated,
-    ) -> WordBindingSlot<impl FnOnce(WordMap) + 'a>
-    where
-        S: 'a,
-    {
-        match self.frame_state().store.words_bound(slot) {
-            WordBinding::Bound => WordBindingSlot::Bound,
-            WordBinding::Unbound => {
-                WordBindingSlot::Vacant(move |map| self.publish_words(slot, map))
-            }
-        }
-    }
-}
-
 impl<'a, S: Tables, W: FrameAccessServicePort<Store = S>> From<&'a mut W>
     for SuspendedFrame<'a, S, W>
 {
@@ -421,86 +218,6 @@ impl<S: Tables, W: FrameAccessServicePort<Store = S>> Drop for SuspendedFrame<'_
         if invalidated {
             self.worker.clear_known();
         }
-    }
-}
-
-/// Truncate file-local IDs (`>= base_count`) and per-file path answers at file end.
-fn clear_local(bank: &mut AnswerBank) {
-    for slot in bank.dirty_local.drain(..) {
-        if let Some(pages) = bank.matchers.get_mut(slot.0) {
-            let slab = &mut pages.local;
-            slab.slots.clear();
-            slab.tested.clear();
-            slab.exceptions.clear();
-            shrink_vec(&mut slab.slots, Count::from(SOFT_CAP_PAGE_SLOTS));
-            shrink_vec(&mut slab.tested, Count::from(SOFT_CAP_TESTED_PAGES));
-            shrink_vec(&mut slab.exceptions, Count::from(SOFT_CAP_PAGE_EXCEPTIONS));
-            pages.last_file = None;
-        }
-    }
-    for key in bank.dirty_dynamic_base.drain(..) {
-        if let Some(entry) = bank.dynamic_base.get_mut(&key) {
-            entry.last_file = None;
-        }
-    }
-    // A dictionary switch can already have drained the file-local entries.
-    bank.dynamic_local.clear();
-    if bank.dynamic_local.capacity() > SOFT_CAP_DYNAMIC_LOCAL {
-        bank.dynamic_local.shrink_to(SOFT_CAP_DYNAMIC_LOCAL);
-    }
-}
-
-/// Shrink `vec` back to `cap` (clearing first) only when its capacity exceeds `cap`.
-#[inline]
-fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
-    let limit = usize::from(cap);
-    if vec.capacity() > limit {
-        vec.clear();
-        vec.shrink_to(limit);
-    }
-}
-
-/// Shrink oversized DFS scratch buffers back to `cap` at file boundaries; small files do no work.
-fn shrink_ordered_dfs(walk: &mut Walk, cap: Count) {
-    let limit = usize::from(cap);
-    shrink_vec(&mut walk.ordered, cap);
-    if walk.outgoing.capacity() > limit {
-        walk.outgoing.clear();
-        walk.outgoing.shrink_to(limit, |entry| entry.hash.0);
-    }
-    if walk.visited.capacity() > limit {
-        walk.visited.clear();
-        walk.visited.shrink_to(limit);
-    }
-    if walk.roots_seen.groups.capacity() > limit {
-        walk.roots_seen.groups.clear();
-        walk.roots_seen
-            .groups
-            .shrink_to(limit, |entry| entry.hash.0);
-    }
-    shrink_vec(&mut walk.stack, cap);
-}
-
-/// Shrink oversized worklist scratch buffers back to `cap` at file boundaries; small files do no work.
-fn shrink_worklist(queue: &mut WorkQueue, cap: Count) {
-    let limit = usize::from(cap);
-    shrink_vec(&mut queue.walk.roots, cap);
-    shrink_vec(&mut queue.walk.edges, cap);
-    shrink_vec(&mut queue.lattice.states, cap);
-    shrink_vec(&mut queue.lattice.above, cap);
-    shrink_vec(&mut queue.lattice.joins, cap);
-    shrink_vec(&mut queue.lattice.counts, cap);
-    if queue.traversal.held.capacity() > limit {
-        queue.traversal.held.clear();
-        queue.traversal.held.shrink_to(limit);
-    }
-    if queue.traversal.queue.capacity() > limit {
-        queue.traversal.queue.clear();
-        queue.traversal.queue.shrink_to(limit);
-    }
-    if queue.traversal.emitted.capacity() > limit {
-        queue.traversal.emitted.clear();
-        queue.traversal.emitted.shrink_to(limit);
     }
 }
 
@@ -658,83 +375,6 @@ where
             driver: &self.driver,
             buffers: self.frame.lend().0,
         }
-    }
-}
-
-impl GraphScratch {
-    /// Keep small graph allocations warm and bound oversized buffers at file end.
-    fn trim_after_file(&mut self) {
-        let edge_cap = Count::from(SOFT_CAP_GRAPH_EDGES);
-        let graph_cap = Count::from(SOFT_CAP_GRAPH);
-        let adj_cap = Count::from(SOFT_CAP_GRAPH_ADJ);
-
-        shrink_vec(&mut self.edges.partition_columns, graph_cap);
-        shrink_vec(&mut self.partition_kinds, graph_cap);
-        if self.edges.groups.groups.capacity() > SOFT_CAP_GRAPH_EDGES {
-            self.edges.groups.groups.clear();
-            self.edges
-                .groups
-                .groups
-                .shrink_to(SOFT_CAP_GRAPH_EDGES, |entry| entry.hash.0);
-        }
-        if self.edges.starts.capacity() > SOFT_CAP_GRAPH_EDGES {
-            self.edges.starts.clear();
-            self.edges.starts.shrink_to(SOFT_CAP_GRAPH_EDGES);
-        }
-        shrink_vec(&mut self.edges.start_order, edge_cap);
-        if self.edges.outgoing.capacity() > SOFT_CAP_GRAPH_EDGES {
-            self.edges.outgoing.clear();
-            self.edges.outgoing.shrink_to(SOFT_CAP_GRAPH_EDGES);
-        } else {
-            for list in &mut self.edges.outgoing {
-                shrink_vec(list, adj_cap);
-            }
-        }
-        if self.edges.fixed.capacity() > SOFT_CAP_GRAPH_EDGES {
-            self.edges.fixed.clear();
-            self.edges.fixed.shrink_to(SOFT_CAP_GRAPH_EDGES);
-        }
-        shrink_vec(&mut self.walk.stack, graph_cap);
-        if self.walk.visited.capacity() > SOFT_CAP_GRAPH {
-            self.walk.visited.clear();
-            self.walk.visited.shrink_to(SOFT_CAP_GRAPH);
-        }
-        shrink_vec(&mut self.walk.touched, graph_cap);
-        shrink_vec(&mut self.walk.found, graph_cap);
-        if self.runs.capacity() > SOFT_CAP_GRAPH {
-            self.runs.clear();
-            self.runs.shrink_to(SOFT_CAP_GRAPH);
-        }
-        shrink_vec(&mut self.reached_rows, graph_cap);
-
-        let comp = &mut self.components;
-        if comp.slots.capacity() > SOFT_CAP_GRAPH {
-            comp.slots.clear();
-            comp.slots.shrink_to(SOFT_CAP_GRAPH);
-        }
-        shrink_vec(&mut comp.nodes, graph_cap);
-        if comp.forward.capacity() > SOFT_CAP_GRAPH {
-            comp.forward.clear();
-            comp.forward.shrink_to(SOFT_CAP_GRAPH);
-        } else {
-            for list in &mut comp.forward {
-                shrink_vec(list, adj_cap);
-            }
-        }
-        if comp.reverse.capacity() > SOFT_CAP_GRAPH {
-            comp.reverse.clear();
-            comp.reverse.shrink_to(SOFT_CAP_GRAPH);
-        } else {
-            for list in &mut comp.reverse {
-                shrink_vec(list, adj_cap);
-            }
-        }
-        shrink_vec(&mut comp.visited, graph_cap);
-        shrink_vec(&mut comp.cyclic, graph_cap);
-        shrink_vec(&mut comp.finish, graph_cap);
-        shrink_vec(&mut comp.walk, graph_cap);
-        shrink_vec(&mut comp.pending, graph_cap);
-        shrink_vec(&mut comp.members, graph_cap);
     }
 }
 

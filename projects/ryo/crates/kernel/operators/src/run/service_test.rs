@@ -937,7 +937,8 @@ fn check(service: &mut impl RunServicePort<Store>) {
             .run(&project.plan, u32::MAX.into()),
         Err(OperatorFault::NotRun)
     );
-    assert!(matches!(service.table(project.node), NodeTable::Absent));
+    assert_eq!(service.table(project.node), NodeTable::Absent);
+    assert_eq!(service.rows(project.node), NodeTable::Absent);
     assert_eq!(
         service.prefix().has_matchers(&project.plan),
         Presence::Absent
@@ -973,6 +974,10 @@ fn check(service: &mut impl RunServicePort<Store>) {
     );
     assert_eq!(service.counts().step_runs, 1_u64.into());
     assert_eq!(service.counts().nodes_made, 1_u64.into());
+    let shape = worker_shape(&[("key", CellKind::Number), ("node", CellKind::Node)]);
+    let expected = NodeTable::Materialized(TestTable::from_rows(&shape, &[&[0, 0], &[0, 1]]));
+    assert_eq!(service.table(project.node), expected);
+    assert_eq!(service.rows(project.node), expected);
     let NodeTable::Materialized(projected) = service.table(project.node) else {
         panic!("projection must publish both rows")
     };

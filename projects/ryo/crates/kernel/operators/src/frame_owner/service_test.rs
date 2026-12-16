@@ -2,7 +2,7 @@
 use super::interface::FrameOwnerServicePort;
 use super::types::{FrameLoan, FrameView};
 use crate::run::service_test::Calls;
-use crate::run::types::{NodeTable, WordBindingSlot};
+use crate::run::types::{NodeRows, NodeTable, WordBindingSlot};
 use crate::steps::types::PlanNodeId;
 use crate::test_dispatch;
 use crate::test_tables::{Store, TestTable};
@@ -12,6 +12,7 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
 use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn, WordRenumbering};
@@ -34,6 +35,35 @@ impl PartialEq<ExpectedNode> for FrameLoan<'_, Store> {
     }
 }
 
+/// Compare a borrowed reader to the same independent rows as a retained table.
+/// An empty result and an absent node have different meanings to the planner.
+impl PartialEq<NodeTable<TestTable>> for NodeRows<'_, Store> {
+    fn eq(&self, other: &NodeTable<TestTable>) -> bool {
+        match (self, other) {
+            (Self::Absent, NodeTable::Absent) | (Self::Empty, NodeTable::Empty) => true,
+            (Self::Materialized(actual), NodeTable::Materialized(expected)) => {
+                let columns = expected.shape().as_ref();
+                let rows = expected.rows_as_words();
+                let column = |index| u32::try_from(index).expect("test column fits").into();
+                usize::from(actual.width()) == columns.len()
+                    && usize::from(actual.rows()) == rows.len()
+                    && columns
+                        .iter()
+                        .enumerate()
+                        .all(|(index, field)| actual.kind(column(index)) == field.kind)
+                    && rows.iter().enumerate().all(|(index, cells)| {
+                        let row = u32::try_from(index).expect("test row fits").into();
+                        cells
+                            .iter()
+                            .enumerate()
+                            .all(|(i, word)| u64::from(actual.cell(row, column(i))) == *word)
+                    })
+            }
+            _ => false,
+        }
+    }
+}
+
 fn check(service: &mut impl FrameOwnerServicePort<Store = Store, Kit = Recorder>) {
     let node = 0.into();
     let shape = test_dispatch::numeric_shape(1);
@@ -44,8 +74,12 @@ fn check(service: &mut impl FrameOwnerServicePort<Store = Store, Kit = Recorder>
     );
     assert_eq!(service.view(), absent);
     assert_eq!(service.lend(), absent);
+    assert_eq!(service.rows(node), NodeTable::Absent);
+    assert_eq!(service.table(node), NodeTable::Absent);
     service.seed(node, TestTable::from_rows(&shape, &[&[37]]));
     assert_eq!(service.lend(), seeded);
+    assert_eq!(service.rows(node), seeded.1);
+    assert_eq!(service.table(node), seeded.1);
     service.ended();
     assert_eq!(service.view(), seeded);
     assert_eq!(
@@ -87,6 +121,8 @@ fn check(service: &mut impl FrameOwnerServicePort<Store = Store, Kit = Recorder>
         &Calls("operators.worker.bind_words", 1)
     );
     service.request_ended();
+    assert_eq!(service.rows(node), NodeTable::Absent);
+    assert_eq!(service.table(node), NodeTable::Absent);
     assert_eq!(service.view(), absent);
     assert_eq!(service.lend(), absent);
 }
@@ -127,4 +163,21 @@ fn each_worker_keeps_its_own_seed_and_records_only_its_own_writes() {
     assert_eq!(first, Calls("operators.worker.bind_words", 0));
     assert_eq!(second, Calls("operators.worker.frame", 1));
     assert_eq!(second, Calls("operators.worker.bind_words", 1));
+}
+
+#[test]
+fn publication_invalidates_answers_and_outlives_only_the_file() {
+    let mut frame = super::factory::new(Store::<false>::default(), Off);
+    let epoch = frame.view().0.scratch.known_epoch;
+    let node = 0.into();
+    let shape = test_dispatch::numeric_shape(1);
+    frame.seed(node, TestTable::from_rows(&shape, &[&[34]]));
+    assert_ne!(frame.view().0.scratch.known_epoch, epoch);
+    frame.ended();
+    let NodeTable::Materialized(table) = frame.table(node) else {
+        panic!("the request seed was dropped with the file");
+    };
+    assert_eq!(table.rows_as_words(), [[34]]);
+    frame.request_ended();
+    assert!(matches!(frame.table(node), NodeTable::Absent));
 }
