@@ -235,6 +235,7 @@ fn check_store(
     TableWriteServicePort::row(&mut writer, &[8.into()]);
     TableWriteServicePort::row(&mut writer, &[4.into()]);
     TableWriteServicePort::row(&mut writer, &[8.into()]);
+    // NullKeyPolicy reserves the maximum word for null in join keys.
     TableWriteServicePort::row(&mut writer, &[u64::MAX.into()]);
     let source = store.finish_output(writer, Ok(())).unwrap();
     let reader = store.read(&source);
@@ -267,7 +268,8 @@ fn check_store(
         )
         .unwrap();
     assert_eq!(filtered.rows_as_words(), [[8], [4], [8]]);
-    let failed = store.writer(scratch, node, 1.into()).unwrap();
+    let mut failed = store.writer(scratch, node, 1.into()).unwrap();
+    TableWriteServicePort::row(&mut failed, &[93.into()]);
     assert_eq!(
         store
             .finish_output(failed, Err(OperatorFault::DuplicateOrder))
@@ -345,6 +347,7 @@ where
             .map(|table| table.rows_as_words()),
         Ok(vec![vec![19, 29], vec![23, 31]])
     );
+    assert_eq!(store.pooled_tables(), 0);
     let mut partial = W::Writer::from((service, &mut store, &shape, room));
     partial.row(&[13.into(), 17.into()]);
     assert_eq!(
@@ -353,6 +356,7 @@ where
             .map(|table| table.rows_as_words()),
         Err(OperatorFault::WrongBinding)
     );
+    assert_eq!(store.pooled_tables(), 1);
     let failed = W::Writer::from((service, &mut store, &shape, room));
     assert_eq!(
         failed

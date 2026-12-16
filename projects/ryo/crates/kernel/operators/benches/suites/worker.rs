@@ -1,4 +1,7 @@
 //! Time graph selection and verify the resulting codec and matcher against captured rows.
+//! Policy replays verify calls at the injected boundaries. Accessors count
+//! dispatches. Parent timings include their callees and tracing overhead.
+
 use super::operator_catalog::PrefixInput;
 use super::prefix;
 use crate::fixtures::Oracle;
@@ -360,7 +363,11 @@ impl<'a, S, T: AxisServicePort<'a>> AxisServicePort<'a> for Walk<'_, '_, S, T> {
         })
     }
     fn run_filled(self, args: &AxisArguments, shapes: &[Shape]) -> Result<(), OperatorFault> {
-        self.0.run_filled(args, shapes)
+        // Direct calls are distinct from the fallback inside the native walk.
+        self.1
+            .measure_result("operators.axis.run_filled".into(), || {
+                self.0.run_filled(args, shapes)
+            })
     }
 }
 

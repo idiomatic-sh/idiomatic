@@ -590,3 +590,44 @@ fn nested_reset_preserves_each_callers_protections_and_releases_the_shared_seed(
     assert!(matches!(work.worker.table(root), NodeTable::Absent));
     assert_eq!(stop(&mut work), StopAnswer::Proceed);
 }
+
+/// Read-only restriction must not turn a known stop into a fresh recursive lookup.
+#[test]
+fn an_unchanged_restriction_preserves_the_live_stop_and_its_storage() {
+    let (_, mut work) = seeded_projection();
+    let before = &work.worker.frame().scratch;
+    let epoch = before.known_epoch;
+    let address = before.known.as_ptr();
+    let cached = before.known[2];
+    assert_eq!(cached.epoch, epoch);
+    assert_eq!(cached.answer, StopAnswer::Empty);
+    work.worker.with_restricted_frame(|inner| {
+        assert!(inner.frame().scratch.known.is_empty());
+        assert!(matches!(inner.table(0.into()), NodeTable::Materialized(_)));
+    });
+    let after = &work.worker.frame().scratch;
+    assert_eq!(after.known_epoch, epoch);
+    assert_eq!(after.known.as_ptr(), address);
+    assert_eq!(after.known[2].epoch, epoch);
+    assert_eq!(after.known[2].answer, StopAnswer::Empty);
+}
+
+#[test]
+fn an_unwinding_restriction_keeps_the_new_seed_and_invalidates_the_old_stop() {
+    let (schema, mut work) = seeded_projection();
+    let failure = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        work.worker.with_restricted_frame(|inner| {
+            inner.with_restricted_frame(|nested| {
+                nested.seed(0.into(), TestTable::from_rows(&schema, &[&[73]]));
+                panic!("abort after seed");
+            });
+        });
+    }))
+    .unwrap_err();
+    assert_eq!(failure.downcast_ref::<&str>(), Some(&"abort after seed"));
+    assert_eq!(stop(&mut work), StopAnswer::Proceed);
+    assert_eq!(
+        published(test_worker::execute(&mut work).unwrap()).unwrap(),
+        [[73]]
+    );
+}

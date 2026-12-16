@@ -613,7 +613,7 @@ impl<
 }
 
 /// Build the same membership predicate for the native scan and its consuming axis.
-fn kind_select(selected: [String; 2]) -> OperatorCall {
+fn kind_select<const N: usize>(selected: [String; N]) -> OperatorCall {
     OperatorCall::Select(SelectArguments {
         sources: vec![op::operands::types::SelectSource {
             step: 0.into(),
@@ -663,19 +663,18 @@ impl<
         }
         let input: KindInput =
             serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
-        let answer = fixtures::validate_oracle(
-            serde_json::from_slice(capture.file("expected.capture")?).map_err(fixtures::err)?,
+        // Keep this oracle independent of the native kind scan. The root is
+        // a candidate too, so a walk that simply echoes the domain must fail.
+        let expected = fixtures::validate_oracle(
+            serde_json::from_slice(capture.file("children.capture")?).map_err(fixtures::err)?,
         )?;
-        // Both selected grammar kinds occur on immediate children of node zero.
-        // Preserve the independent reference ids in their captured encounter order.
-        let [ids, _] = answer.columns.as_slice() else {
-            return Err(fixtures::err("expected id and kind columns"));
-        };
-        let expected = Oracle {
-            names: vec!["id".into(), "related".into()],
-            rows: answer.rows,
-            columns: vec![vec![0; answer.rows], ids.clone()],
-        };
+        let root_kind = input
+            .kinds
+            .get(usize::from(input.elements[0].0))
+            .ok_or_else(|| fixtures::err("root kind missing from grammar"))?
+            .clone();
+        let [first, second] = input.selected;
+        let select = kind_select([root_kind, first, second]);
         let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
         let words = input.kinds.map(|name| {
             u64::from(u32::from(
@@ -684,7 +683,6 @@ impl<
         });
         populate_kinds(&mut storage, input.elements);
         let services = bind(kit, &storage, dictionaries.clone());
-        let select = kind_select(input.selected);
         let axis = OperatorCall::Axis(AxisArguments {
             from: 2.into(),
             relation: 1.into(),

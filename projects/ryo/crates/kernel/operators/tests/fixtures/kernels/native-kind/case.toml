@@ -2,8 +2,8 @@ corpus_revision = "d32f2ef288ca92abf2f9c04a1c1ff615d8efdf04"
 engine_revision = "d32f2ef288ca92abf2f9c04a1c1ff615d8efdf04"
 operator = "native-kind"
 producer = "Transcribed from native_kind_bucket_scan_reads_only_matching_elements in projects/ryo/crates/kernel/operators/src/run/concepts/native_keyed/service_test.rs."
-workload = "Read function and call nodes through the native kind index in the original file tree. Use those nodes as the allowed children in a walk starting at the root."
-schema = "The input supplies grammar words in dictionary order, selected spellings and the six original tree elements. The answer checks matching node ids and symbol words in order. Both selected nodes are children of root zero, so the axis answer pairs zero with each recorded node id in encounter order."
+workload = "Read function and call nodes through the native kind index in the original file tree. For the child-axis walk also admit the root to the filter, so the walk must exclude a matching non-child."
+schema = "The input supplies grammar words in dictionary order, selected spellings and the six original tree elements. The answer checks matching node ids and symbol words in order. The independent children.capture lists the two edges in tree builder order. Nodes 1 and 2 are direct children of root 0. The candidate set includes 0 itself, which is never its own child."
 
 [[files]]
 path = "input.capture"
@@ -14,6 +14,11 @@ sha256 = "c5f087ee6cfa0e897f66f281427ff01840110e3a67252a2304d80bc9b78d6e28"
 path = "expected.capture"
 roles = ["expected"]
 sha256 = "ea25919aa7300a39ff163061206a9474ae0d23e04353d5a04e08feb01ab68a8e"
+
+[[files]]
+path = "children.capture"
+roles = ["expected"]
+sha256 = "56b64a22cd86e0de1fb4b75dc2a271c9c10001688cf5186174f78dc09ffc80a4"
 
 [components]
 "stop.exclude-kinds" = "src/stops/concepts/sets/service.rs"

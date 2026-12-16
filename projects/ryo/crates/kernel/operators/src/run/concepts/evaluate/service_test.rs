@@ -382,6 +382,7 @@ fn check(evaluator: &impl EvaluateServicePort) {
         constants: BTreeMap::new(),
         epoch: StopEpoch(1),
     };
+    assert_eq!(buffers.scratch.known_epoch, StopEpoch(1));
     assert_ne!(buffers.scratch, first);
     evaluator.install(&mut buffers, node, per_file, StepScope::PerFile);
     assert_eq!(buffers.scratch, first);
@@ -397,6 +398,7 @@ fn check(evaluator: &impl EvaluateServicePort) {
         epoch: StopEpoch(2),
         ..both
     };
+    assert_eq!(buffers.store.pooled_tables(), 0);
     assert_ne!(buffers.scratch, replaced);
     evaluator.install(
         &mut buffers,
