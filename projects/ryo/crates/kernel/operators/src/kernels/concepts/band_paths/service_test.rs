@@ -17,6 +17,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::{KeyReach, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use std::cell::Cell;
 
 #[test]
 fn classify_band_extracts_equality_keys_and_inequality_bounds() {
@@ -197,4 +198,90 @@ fn a_false_constant_stops_both_paths_before_the_next_operand_or_publication() {
         }
     }
     assert_eq!(seen, [0, 0, 1, 1]);
+}
+
+#[test]
+fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluation() {
+    let shape: Shape = vec![ShapeColumn {
+        name: "key".to_owned().into(),
+        kind: CellKind::Number,
+    }]
+    .into();
+    // The shorter right table drives the exhaustive join. Its first match is
+    // (1, 0), so publication must reorder the buffer before the first write.
+    let left = TestTable::from_rows(&shape, &[&[9], &[4], &[9]]);
+    let right = TestTable::from_rows(&shape, &[&[4], &[9]]);
+    let readers = [left.reader(), right.reader()];
+    let columns = readers
+        .each_ref()
+        .map(|reader| vec![reader.column(0.into())]);
+    let ctx = PairContext {
+        columns: &columns,
+        bucketed: [None, None],
+        phase: PairPhase::CrossFile,
+        reaches: [KeyReach::EveryPiece; 2],
+    };
+    let compiler = crate::kernels::concepts::flat_eval::factory::new(&Off, &columns);
+    let select = Selection {
+        admission: None,
+        candidates: Candidates::Pair {
+            left: 0.into(),
+            right: 0.into(),
+        },
+        multiplicity: Multiplicity::All,
+        condition: Scalar::And(
+            Box::new(Scalar::Value(CellKind::Flag, 1_u64.into())),
+            Box::new(Scalar::Compare(
+                Comparator::Equal,
+                Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Number)),
+                Box::new(Scalar::Column(1.into(), 0.into(), CellKind::Number)),
+            )),
+        ),
+        values: Vec::new(),
+    };
+    let request = BandRequest {
+        select: &select,
+        probe: &ProbeMark::Unmarked,
+    };
+    let evaluations = Cell::new(0_usize);
+    let published_count = Cell::new(0);
+    let mut attempts = Vec::new();
+    let mut published = Vec::new();
+    {
+        let mut paths = super::factory::new(
+            &Off,
+            Some(readers.each_ref()),
+            ctx,
+            &compiler,
+            {
+                let counter = &evaluations;
+                let mut calls = 0;
+                move |term, _| {
+                    let Scalar::Value(CellKind::Flag, word) = term else {
+                        panic!("unexpected residual after matching the join keys");
+                    };
+                    calls += 1;
+                    counter.set(calls);
+                    Ok(ScalarCell(CellKind::Flag, *word))
+                }
+            },
+            |pair, _| {
+                let rows = pair.map(u32::from);
+                attempts.push(rows);
+                if attempts.len() == 2 {
+                    return Err(OperatorFault::NotRun);
+                }
+                published.push(rows);
+                published_count.set(published.len());
+                Ok(())
+            },
+        );
+        assert_eq!(paths.pushed(request), Err(OperatorFault::NotRun));
+        assert_eq!(published_count.get(), 1);
+        assert_eq!(evaluations.get(), 1);
+        assert_eq!(paths.pushed(request), Ok(BandHandled::Handled));
+        assert_eq!(evaluations.get(), 2);
+    }
+    assert_eq!(attempts, [[0, 1], [1, 0], [0, 1], [1, 0], [2, 1]]);
+    assert_eq!(published, [[0, 1], [0, 1], [1, 0], [2, 1]]);
 }
