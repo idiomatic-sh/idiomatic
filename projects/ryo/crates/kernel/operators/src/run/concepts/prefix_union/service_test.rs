@@ -1,5 +1,5 @@
 //! Unit tests for `run::concepts::prefix_union::service` prescreening and short-circuiting.
-use super::interface::PrefixUnionServicePort;
+use super::interface::{PrefixUnionServicePort, PrefixUnionWriterServicePort};
 use super::types::UnionMaterialize;
 use crate::compare::types::LiteralWord;
 use crate::file_resources::types::OpenFileBytes;
@@ -22,10 +22,12 @@ use crate::run::types::FileBuffers;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::PrefixPassInput;
-use crate::test_tables::Store;
+use crate::run::types::WorkerStorage;
+use crate::test_tables::{Store, TestTable};
 use crate::test_worker::Context;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_table::table::schema::Shape;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Presence;
 
@@ -86,6 +88,66 @@ fn check(service: &impl PrefixUnionServicePort) {
     scratch.union_active.push(PrefixMatcherId(2));
     service.prescreen_union_matchers(&program, &mut scratch);
     assert_eq!(scratch.states[2].status, MatcherEvalStatus::Fallback);
+    let mut work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[(
+            &OperatorCall::Base(0.into()),
+            &[PlanInput::Relation(0.into())],
+        )],
+        &[crate::test_dispatch::numeric_shape(1)],
+        Vec::new(),
+        Off,
+    )
+    .unwrap();
+    let MatcherPlan::Union(branches) = &union.plan else {
+        panic!("missing union")
+    };
+    let ctx = UnionMaterialize {
+        program: &work.plan,
+        node: work.node,
+        branches,
+        extent: NativeExtent::Own,
+        file: 0.into(),
+    };
+    let worker = work.worker.frame_mut();
+    check_writer(
+        &mut service.writer(&mut worker.store, &mut work.context),
+        &mut worker.scratch,
+        &ctx,
+        &HitColumns {
+            tree: input.tree,
+            kind_words: &[],
+            field_words: &[],
+            text_kinds: &[],
+        },
+    );
+}
+
+fn check_writer(
+    service: &mut impl PrefixUnionWriterServicePort<Store>,
+    buffers: &mut WorkerStorage<TestTable, Shape>,
+    ctx: &UnionMaterialize<'_>,
+    columns: &HitColumns<'_>,
+) {
+    assert!(matches!(
+        service.materialize_union(ctx, buffers, columns),
+        Ok(PrefixResolution::Fallback)
+    ));
+    let scratch = buffers.prefix_mut();
+    scratch.evaluated_fingerprint = ctx.program.as_ref().prefix.fingerprint;
+    scratch.states = vec![
+        MatcherFileState {
+            epoch: scratch.file_epoch,
+            status: MatcherEvalStatus::EmptyOwn,
+            ..Default::default()
+        };
+        2
+    ];
+    assert!(matches!(
+        service.materialize_union(ctx, buffers, columns),
+        Ok(PrefixResolution::Ready(NodeTable::Empty))
+    ));
 }
 
 #[test]
@@ -150,7 +212,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
             )]),
             dedup: PrefixDedup::None,
         }];
-        owner.materialize_union(
+        owner.writer(&mut worker.store, context).materialize_union(
             &UnionMaterialize {
                 program: &work.plan,
                 node: work.node,
@@ -158,14 +220,13 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
                 extent: NativeExtent::Own,
                 file: 0.into(),
             },
-            worker,
+            &mut worker.scratch,
             &columns,
-            context,
         )
     };
     assert!(matches!(
         run(work.worker.frame_mut(), &mut work.context, 0),
-        Ok(Some(NodeTable::Empty))
+        Ok(PrefixResolution::Ready(NodeTable::Empty))
     ));
     work.worker.frame_mut().scratch.prefix_mut().states[0].status = MatcherEvalStatus::HitsOwn;
     assert!(matches!(
@@ -176,7 +237,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         work.worker.frame_mut().scratch.prefix_mut().hit_positions,
         [1.into()]
     );
-    let Ok(Some(NodeTable::Materialized(table))) =
+    let Ok(PrefixResolution::Ready(NodeTable::Materialized(table))) =
         run(work.worker.frame_mut(), &mut work.context, 0)
     else {
         panic!("expected original hit after retry")

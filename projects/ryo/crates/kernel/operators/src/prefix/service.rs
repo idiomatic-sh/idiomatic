@@ -11,10 +11,14 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::types::{Gate, PreparedProgram, Producer};
 use crate::run::concepts::prefix_eval::interface::PrefixEvalServicePort;
-use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
+use crate::run::concepts::prefix_materialize::interface::{
+    PrefixMaterializeServicePort, PrefixWriterServicePort as _,
+};
 use crate::run::concepts::prefix_materialize::types::{HitColumns, MatchSource, PrefixResolution};
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
-use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
+use crate::run::concepts::prefix_union::interface::{
+    PrefixUnionServicePort, PrefixUnionWriterServicePort as _,
+};
 use crate::run::concepts::prefix_union::types::UnionMaterialize;
 use crate::run::concepts::{prefix_eval, prefix_pattern_eval};
 use crate::run::types::{
@@ -546,7 +550,9 @@ impl<
                 };
                 return self
                     .unions
-                    .materialize_union(&ctx, buffers, &columns, resources);
+                    .writer(&mut buffers.store, resources)
+                    .materialize_union(&ctx, &mut buffers.scratch, &columns)
+                    .map(Option::from);
             }
             let source = MatchSource {
                 file,
@@ -555,7 +561,9 @@ impl<
                 initial: entry,
             };
             self.tables
-                .materialize_prefix(program, node, buffers, source, resources)
+                .writer(&mut buffers.store, resources)
+                .materialize_prefix(program, node, &mut buffers.scratch, source)
+                .map(Option::from)
         })();
         let outcome = match &answer {
             Ok(None) => stringify!(Fallback),

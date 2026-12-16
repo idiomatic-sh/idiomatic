@@ -23,7 +23,7 @@ pub struct UnionMaterialize<'a> {
 
 /// Resolved per-branch states and deduplication requirement for a union node.
 #[derive(Debug)]
-pub struct ResolvedUnion {
+pub(super) struct ResolvedUnion {
     /// Resolved state for each branch in `branches` order.
     pub states: Vec<MatcherFileState>,
     /// Number of non-empty branches.

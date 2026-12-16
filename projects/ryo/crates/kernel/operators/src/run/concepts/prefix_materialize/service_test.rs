@@ -1,22 +1,28 @@
 //! Unit proofs for `run::concepts::prefix_materialize::service` suspension and empty guards.
 #![cfg(test)]
-use super::types::WriteSpec;
+use super::types::{MatchSource, PendingMatcher, PrefixResolution, WriteSpec};
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prefix::types::PrefixSuspendDepth;
+use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
+use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::concepts::prefix::types::{
     PrefixDedup, PrefixOutCol, PrefixPhysicalCol, PrefixReg, SyntaxPrefixProgram,
 };
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort as _;
+use crate::run::concepts::prefix_materialize::interface::{
+    PrefixMaterializeServicePort, PrefixWriterServicePort,
+};
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::run::types::TextCarriage;
+use crate::run::types::WorkerStorage;
 use crate::run::types::{FieldWords, NativeExtent};
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
@@ -26,9 +32,12 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextLookup;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
-use ryo_tree::tree_read::types::Presence;
+use ryo_tree::tree_read::types::{FileColumns, Presence};
 use std::collections::BTreeMap;
 
 #[test]
@@ -123,10 +132,10 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
 
     let positions = [1.into(), 2.into()];
     let mut write = |context: &mut Context<_>| {
-        owner.write_hit_tuples(
-            work.worker.frame_mut(),
+        let buffers = work.worker.frame_mut();
+        owner.writer(&mut buffers.store, context).write_hit_tuples(
+            &mut buffers.scratch,
             &columns,
-            context,
             &spec,
             &positions,
         )
@@ -147,4 +156,130 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
     assert_eq!(point.calls, 2);
     assert_eq!(point.outcomes["Failed"], 1);
     assert_eq!(point.outcomes["Succeeded"], 1);
+}
+
+#[test]
+fn scoped_projection_uses_the_active_dictionary_and_releases_duplicate_rows() {
+    let tree = builder::empty_tree();
+    let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
+    let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
+    let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
+    check(&super::factory::new(Off, pass, patterns));
+}
+
+fn check(service: &impl PrefixMaterializeServicePort) {
+    let mut work = builder::restore_graph(
+        builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[(
+            &OperatorCall::Base(0.into()),
+            &[PlanInput::Relation(0.into())],
+        )],
+        &[crate::test_dispatch::numeric_shape(1)],
+        Vec::new(),
+        Off,
+    )
+    .unwrap();
+    let tree = work.input.tree.writer(2.into());
+    tree.enter_node(0.into(), 0.into(), 0.into());
+    tree.token(1.into(), 0.into(), 0.into(), 1.into());
+    tree.leave_node(1.into());
+    let _done = tree.finished();
+    work.context.bytes = b"z".to_vec();
+    let _prior = work.context.intern_word(b"prior".as_slice().into());
+    assert_eq!(
+        work.context.find_word(b"z".as_slice().into()),
+        TextLookup::Missing
+    );
+    let buffers = work.worker.frame_mut();
+    let projected = check_writer(
+        &mut service.writer(&mut buffers.store, &mut work.context),
+        &mut buffers.scratch,
+        work.input.tree(),
+        work.node,
+    );
+    let TextLookup::Found(id) = work.context.find_word(b"z".as_slice().into()) else {
+        panic!("the selected file dictionary did not receive the spelling")
+    };
+    assert_eq!(u64::from(projected), u64::from(u32::from(id)));
+}
+
+fn check_writer(
+    service: &mut impl PrefixWriterServicePort<Store>,
+    scratch: &mut WorkerStorage<TestTable, Shape>,
+    tree: &FileColumns,
+    node: PlanNodeId,
+) -> CellWord {
+    let columns = HitColumns {
+        tree,
+        kind_words: &[10.into(), 11.into()],
+        field_words: &[],
+        text_kinds: &[TextCarriage::Omitted, TextCarriage::Carries],
+    };
+    let spec = WriteSpec {
+        program: &SyntaxPrefixProgram::default(),
+        node,
+        shape: &crate::test_dispatch::numeric_shape(1),
+        output: &[PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)],
+        child_counts: &[],
+        stride: 1.into(),
+        dedup: PrefixDedup::None,
+        validate_base_text: Presence::Present,
+        extent: NativeExtent::Own,
+        file: 0.into(),
+    };
+    let initial = MatcherFileState {
+        status: MatcherEvalStatus::PendingOwn,
+        ..Default::default()
+    };
+    assert!(matches!(
+        service.resolve_pending_state(
+            PendingMatcher {
+                program: spec.program,
+                matcher_id: PrefixMatcherId(0)
+            },
+            spec.extent,
+            initial,
+            scratch,
+            &columns
+        ),
+        PrefixResolution::Fallback
+    ));
+    assert_eq!(service.validate_hit(&spec, &[1.into()], &columns), Ok(()));
+    let projected = service
+        .project_hit(
+            &spec,
+            PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Text),
+            &[1.into()],
+            &columns,
+            &mut scratch.spelling,
+        )
+        .unwrap();
+    let Ok(NodeTable::Materialized(raw)) =
+        service.write_hit_tuples(scratch, &columns, &spec, &[1.into(), 1.into()])
+    else {
+        panic!("expected two hits")
+    };
+    assert_eq!(raw.rows_as_words(), [vec![1], vec![1]]);
+    let Ok(NodeTable::Materialized(distinct)) =
+        service.deduplicate_table(scratch, &spec, raw, 2.into())
+    else {
+        panic!("expected a distinct hit")
+    };
+    assert_eq!(distinct.rows_as_words(), [vec![1]]);
+    assert!(matches!(
+        service.materialize_prefix(
+            &PreparedProgram::default(),
+            node,
+            scratch,
+            MatchSource {
+                file: spec.file,
+                extent: spec.extent,
+                initial,
+                columns
+            }
+        ),
+        Ok(PrefixResolution::Fallback)
+    ));
+    projected
 }

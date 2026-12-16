@@ -1,13 +1,14 @@
 //! Output specifications for materializing prefix matches.
 use crate::prefix::types::MatcherFileState;
 use crate::prepare::concepts::prefix::types::{
-    ChildCountSpec, PrefixDedup, PrefixMatcherId, PrefixOutCol, SyntaxPrefixProgram,
+    ChildCountSpec, MatcherPlan, PrefixDedup, PrefixMatcher, PrefixMatcherId, PrefixOutCol,
+    PrefixPhysicalCol, SyntaxPrefixProgram,
 };
 use crate::run::types::{NativeExtent, TextCarriage};
 use crate::steps::types::PlanNodeId;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellWord, Count};
+use ryo_table::table::types::{CellWord, Count, Position};
 use ryo_tree::tree_read::types::{FileColumns, Presence};
 
 /// Output specification for materializing prefix hit tuples.
@@ -59,7 +60,7 @@ pub struct HitColumns<'a> {
 
 /// An immediately usable cell or a spelling awaiting interning.
 #[derive(Debug)]
-pub enum ProjectedWord<'a> {
+pub(super) enum ProjectedWord<'a> {
     /// Already represented in physical table form.
     Ready(CellWord),
     /// Text to intern in the active file dictionary.
@@ -94,5 +95,61 @@ impl<T> From<PrefixResolution<T>> for Option<T> {
             PrefixResolution::Ready(answer) => Some(answer),
             PrefixResolution::Fallback => None,
         }
+    }
+}
+
+/// Matcher-specific layout shared by direct and union projection.
+pub(crate) struct HitLayout<'a> {
+    /// Child-count projections registered for this matcher.
+    pub(crate) child_counts: &'a [ChildCountSpec],
+    /// Number of positions stored per tuple.
+    pub(crate) stride: Count,
+    /// Validate reads omitted from the selected output columns.
+    pub(crate) validate_base_text: Presence,
+}
+
+impl<'a> From<(&'a PrefixMatcher, &[PrefixOutCol])> for HitLayout<'a> {
+    fn from((matcher, output): (&'a PrefixMatcher, &[PrefixOutCol])) -> Self {
+        match &matcher.plan {
+            MatcherPlan::SingleNode {
+                reads_base_text, ..
+            } => Self {
+                child_counts: &[],
+                stride: 1.into(),
+                validate_base_text: if output
+                    .iter()
+                    .any(|col| matches!(col, PrefixOutCol::Tree(_, PrefixPhysicalCol::Text)))
+                {
+                    Presence::Absent
+                } else {
+                    *reads_base_text
+                },
+            },
+            MatcherPlan::TreePattern(pattern) => Self {
+                child_counts: &pattern.child_counts,
+                stride: pattern.emit_regs.len().into(),
+                validate_base_text: Presence::Absent,
+            },
+            MatcherPlan::Union(_) => Self {
+                child_counts: &[],
+                stride: 0.into(),
+                validate_base_text: Presence::Absent,
+            },
+        }
+    }
+}
+
+/// Borrow only the sorted postings admitted by the active extent.
+pub(crate) struct VisiblePostings<'a>(pub(crate) &'a [Position]);
+
+impl<'a> From<(&'a [Position], NativeExtent, Position, Presence)> for VisiblePostings<'a> {
+    fn from(
+        (positions, extent, own_end, embedded): (&'a [Position], NativeExtent, Position, Presence),
+    ) -> Self {
+        if embedded == Presence::Absent || matches!(extent, NativeExtent::Whole) {
+            return Self(positions);
+        }
+        let end = positions.partition_point(|pos| *pos < own_end);
+        Self(positions.get(..end).unwrap_or(positions))
     }
 }

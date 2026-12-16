@@ -14,56 +14,29 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::types::{ChildCountOutcome, GuardEvalCtx};
-use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
-use crate::run::concepts::prefix_materialize::types::{HitColumns, ProjectedWord};
+use crate::run::concepts::prefix_materialize::interface::{
+    PrefixMaterializeServicePort, PrefixWriterServicePort,
+};
+use crate::run::concepts::prefix_materialize::types::{
+    HitColumns, HitLayout, PrefixResolution, ProjectedWord, VisiblePostings,
+};
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{
-    FileBuffers, NativeExtent, NodeTable, PrefixPassInput, SourceSpelling, TextCarriage, WriterSlot,
+    NativeExtent, NodeTable, PrefixPassInput, SourceSpelling, TextCarriage, WriterSlot,
 };
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellWord, Count, Position, RowCount};
+use ryo_table::table::types::{CellWord, Position, RowCount};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::{Element, FileSummary, KindBits, Presence, TokenText};
 use std::ops::Index;
-
-/// Slice sorted tree positions to the visible extent (`Own` vs `Whole`).
-pub(crate) fn slice_for_extent(
-    slice: &[Position],
-    extent: NativeExtent,
-    own_end: Position,
-    has_embedded: Presence,
-) -> &[Position] {
-    if has_embedded == Presence::Absent || matches!(extent, NativeExtent::Whole) {
-        return slice;
-    }
-    let end = slice.partition_point(|pos| *pos < own_end);
-    slice.get(..end).unwrap_or(slice)
-}
-
-/// Number of `Position` words stored per hit in `PrefixScratch::hit_positions`.
-pub(crate) fn matcher_hit_stride(matcher: &PrefixMatcher) -> Count {
-    match &matcher.plan {
-        MatcherPlan::SingleNode { .. } => Count::from(1_usize),
-        MatcherPlan::TreePattern(pattern) => Count::from(pattern.emit_regs.len()),
-        MatcherPlan::Union(_) => Count::from(0_usize),
-    }
-}
-
-/// Borrow the child-count specs attached to `matcher` (empty for non-`TreePattern` matchers).
-pub(crate) fn matcher_child_counts(matcher: &PrefixMatcher) -> &[ChildCountSpec] {
-    match &matcher.plan {
-        MatcherPlan::TreePattern(pattern) => &pattern.child_counts,
-        MatcherPlan::SingleNode { .. } | MatcherPlan::Union(_) => &[],
-    }
-}
 
 /// Projects resolved matches into worker tables.
 #[derive(Clone)]
@@ -92,6 +65,329 @@ where
 impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
     PrefixMaterializeServicePort for PrefixMaterializeService<I, M, P>
 {
+    /// Borrow the selected store and the current dictionary for one file operation.
+    fn writer<'a, S, R>(
+        &'a self,
+        store: &'a mut S,
+        resources: &'a mut R,
+    ) -> impl PrefixWriterServicePort<S> + 'a
+    where
+        S: Tables,
+        R: FileResourcesServicePort,
+    {
+        PrefixWriterService::new(
+            &self.instruments,
+            &self.pass,
+            &self.patterns,
+            store,
+            resources,
+        )
+    }
+}
+
+/// A worker loan scoped to a single file dictionary and table store.
+pub(super) struct PrefixWriterService<'a, I, M, P, S, R> {
+    /// Observer already selected for the request.
+    instruments: &'a I,
+    /// Selected matcher and projection.
+    pass: &'a M,
+    /// Selected deferred evaluator.
+    patterns: &'a P,
+    /// Table store borrowed from the running worker.
+    store: &'a mut S,
+    /// Open file and its dictionary.
+    resources: &'a mut R,
+}
+impl<'a, I: Instruments, M, P, S, R> PrefixWriterService<'a, I, M, P, S, R> {
+    /// Bind the caller's store without taking any retained allocations.
+    pub(super) const fn new(
+        instruments: &'a I,
+        pass: &'a M,
+        patterns: &'a P,
+        store: &'a mut S,
+        resources: &'a mut R,
+    ) -> Self {
+        Self {
+            instruments,
+            pass,
+            patterns,
+            store,
+            resources,
+        }
+    }
+}
+impl<
+    I: Instruments,
+    M: PrefixMatchServicePort,
+    P: PrefixPatternEvalServicePort,
+    S: Tables,
+    R: FileResourcesServicePort,
+> PrefixWriterServicePort<S> for PrefixWriterService<'_, I, M, P, S, R>
+{
+    /// Check base text even if the output omits the token.
+    fn validate_hit(
+        &mut self,
+        spec: &WriteSpec<'_>,
+        tuple: &[Position],
+        columns: &HitColumns<'_>,
+    ) -> Result<(), OperatorFault> {
+        if spec.validate_base_text == Presence::Present
+            && let Some(&first) = tuple.first()
+        {
+            self.pass.validate_text_span(
+                columns.tree,
+                self.resources.source(),
+                columns.text_kinds,
+                first,
+            )?;
+        }
+        Ok(())
+    }
+    fn project_hit<'a>(
+        &mut self,
+        spec: &WriteSpec<'a>,
+        col: PrefixOutCol,
+        tuple: &[Position],
+        columns: &HitColumns<'a>,
+        spelling: &'a mut SourceSpelling,
+    ) -> Result<CellWord, OperatorFault> {
+        match self.decode_hit(spec, col, tuple, columns, self.resources.source(), spelling)? {
+            ProjectedWord::Ready(word) => Ok(word),
+            ProjectedWord::Text(text) => {
+                Ok(u64::from(u32::from(self.resources.intern_word(text))).into())
+            }
+        }
+    }
+    /// Evaluate a deferred `Pending*` tree-pattern matcher on first demand and return its updated state.
+    fn resolve_pending_state(
+        &mut self,
+        matcher: PendingMatcher<'_>,
+        extent: NativeExtent,
+        mut state: MatcherFileState,
+        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
+        inputs: &HitColumns<'_>,
+    ) -> PrefixResolution<MatcherFileState> {
+        let PendingMatcher {
+            program,
+            matcher_id,
+        } = matcher;
+        if matches!(
+            (state.status, extent),
+            (MatcherEvalStatus::PendingOwn, NativeExtent::Own)
+                | (MatcherEvalStatus::PendingWhole, NativeExtent::Whole)
+        ) {
+            let field_words = inputs.field_words;
+            let pass_in = PrefixPassInput {
+                tree: inputs.tree,
+                source: self.resources.source(),
+                kind_words: inputs.kind_words,
+                field_words,
+                text_kinds: inputs.text_kinds,
+            };
+            self.patterns.eval_pending_matcher(
+                program,
+                matcher_id,
+                &pass_in,
+                None,
+                buffers.prefix_mut(),
+            );
+            let mid = usize::try_from(matcher_id.0).unwrap_or(usize::MAX);
+            let Some(&resolved) = buffers
+                .prefix_ref()
+                .and_then(|scratch| scratch.states.get(mid))
+            else {
+                return PrefixResolution::Fallback;
+            };
+            state = resolved;
+        }
+        PrefixResolution::Ready(state)
+    }
+
+    /// Deduplicate `raw_table` into `spec.node`'s output writer and release `raw_table`.
+    fn deduplicate_table(
+        &mut self,
+        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
+        spec: &WriteSpec<'_>,
+        raw_table: S::Table,
+        room: RowCount,
+    ) -> Result<NodeTable<S::Table>, OperatorFault> {
+        let selected: Vec<ColumnNumber> = (0..spec.output.len())
+            .map(|idx| u32::try_from(idx).map(ColumnNumber::from))
+            .collect::<Result<_, _>>()
+            .map_err(|_ovf| OperatorFault::ShapeMismatch)?;
+        let mut dedup_out = self.store.temporary_writer(
+            buffers,
+            WriterSlot::Output(spec.node),
+            spec.shape,
+            room,
+        )?;
+        let dedup_res = {
+            let state = &mut *buffers;
+            let reader = self.store.read(&raw_table);
+            self.pass.project(
+                &reader,
+                &selected,
+                &mut dedup_out,
+                &mut state.projected,
+                &mut state.numbers,
+            )
+        };
+        self.store.release(raw_table);
+        let dedup_table = dedup_out.finish();
+        if let Err(fault) = dedup_res {
+            self.store.release(dedup_table);
+            return Err(fault);
+        }
+        if usize::from(self.store.read(&dedup_table).rows()) == 0 {
+            self.store.release(dedup_table);
+            return Ok(NodeTable::Empty);
+        }
+        Ok(NodeTable::Materialized(dedup_table))
+    }
+    /// Write packed hit tuples (`stride` positions per row) into a new `S::Table`, optionally deduplicating.
+    fn write_hit_tuples(
+        &mut self,
+        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
+        inputs: &HitColumns<'_>,
+        spec: &WriteSpec<'_>,
+        positions: &[Position],
+    ) -> Result<NodeTable<S::Table>, OperatorFault> {
+        let instruments = self.instruments;
+        instruments.measure_result(
+            concat!(module_path!(), stringify!(::write_hit_tuples)).into(),
+            || {
+                let stride = usize::from(spec.stride);
+                if stride == 0 || positions.is_empty() {
+                    return Ok(NodeTable::Empty);
+                }
+                let row_count = positions.len() / stride;
+                if row_count == 0 {
+                    return Ok(NodeTable::Empty);
+                }
+                let needs_dedup = spec.dedup == PrefixDedup::Distinct && row_count > 1;
+                let slot = if needs_dedup {
+                    WriterSlot::Source
+                } else {
+                    WriterSlot::Output(spec.node)
+                };
+                let mut out =
+                    self.store
+                        .temporary_writer(buffers, slot, spec.shape, row_count.into())?;
+                let mut fields: Vec<_> =
+                    std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
+                        .take(spec.output.len())
+                        .collect();
+                let written = (|| -> Result<(), OperatorFault> {
+                    for tuple in positions.chunks_exact(stride) {
+                        self.validate_hit(spec, tuple, inputs)?;
+                        if fields.is_empty() {
+                            out.row(&[]);
+                            continue;
+                        }
+                        for (field, &col) in fields.iter_mut().zip(spec.output) {
+                            let word =
+                                self.project_hit(spec, col, tuple, inputs, &mut buffers.spelling)?;
+                            field.push(word);
+                        }
+                    }
+                    Ok(())
+                })();
+                for mut field in fields {
+                    if written.is_err() {
+                        field.clear();
+                    }
+                    TableFillServicePort::column(&mut out, field);
+                }
+                let raw_table = out.finish();
+                if let Err(fault) = written {
+                    self.store.release(raw_table);
+                    return Err(fault);
+                }
+                if needs_dedup {
+                    return self.deduplicate_table(buffers, spec, raw_table, row_count.into());
+                }
+                Ok(NodeTable::Materialized(raw_table))
+            },
+        )
+    }
+    /// Lazily materialize a single-node or tree-pattern `node` from `PrefixScratch` if evaluated.
+    fn materialize_prefix(
+        &mut self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
+        source: MatchSource<'_>,
+    ) -> Result<PrefixResolution<NodeTable<S::Table>>, OperatorFault> {
+        let MatchSource {
+            file,
+            extent,
+            initial,
+            columns,
+        } = source;
+        let inputs = &columns;
+        let prefix = &program.as_ref().prefix;
+        let Some(binding) = prefix
+            .node_to_binding
+            .get(demands::plan_index(node).0)
+            .and_then(Option::as_ref)
+        else {
+            return Ok(PrefixResolution::Fallback);
+        };
+        let mid = usize::try_from(binding.matcher.0).unwrap_or(usize::MAX);
+        let Some(matcher) = prefix.matchers.get(mid) else {
+            return Ok(PrefixResolution::Fallback);
+        };
+        if matches!(matcher.plan, MatcherPlan::Union(_)) {
+            return Ok(PrefixResolution::Fallback);
+        }
+        let PrefixResolution::Ready(state) = self.resolve_pending_state(
+            PendingMatcher {
+                program: prefix,
+                matcher_id: binding.matcher,
+            },
+            extent,
+            initial,
+            buffers,
+            inputs,
+        ) else {
+            return Ok(PrefixResolution::Fallback);
+        };
+        if matches!(
+            (state.status, extent),
+            (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
+                | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole)
+        ) {
+            return Ok(PrefixResolution::Ready(NodeTable::Empty));
+        }
+        if binding.mode != PrefixMaterializeMode::Direct {
+            return Ok(PrefixResolution::Fallback);
+        }
+        let bound = Index::index(program.as_ref(), node);
+        let layout = HitLayout::from((matcher, binding.output.as_ref()));
+        let spec = WriteSpec {
+            program: prefix,
+            node,
+            shape: &bound.shape,
+            output: &binding.output,
+            child_counts: layout.child_counts,
+            stride: layout.stride,
+            dedup: binding.dedup,
+            validate_base_text: layout.validate_base_text,
+            extent,
+            file,
+        };
+        self.materialize_resolved_state(matcher, state, &spec, buffers, inputs)
+    }
+}
+impl<
+    I: Instruments,
+    M: PrefixMatchServicePort,
+    P: PrefixPatternEvalServicePort,
+    S: Tables,
+    R: FileResourcesServicePort,
+> PrefixWriterService<'_, I, M, P, S, R>
+{
+    /// Count visible children satisfying the selected register guard.
     fn child_count_word(
         &self,
         spec: &WriteSpec<'_>,
@@ -133,23 +429,8 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
         }
     }
 
-    /// Check base text even if the output omits the token.
-    fn validate_hit(
-        &self,
-        spec: &WriteSpec<'_>,
-        tuple: &[Position],
-        columns: &HitColumns<'_>,
-        source: OpenFileBytes<'_>,
-    ) -> Result<(), OperatorFault> {
-        if spec.validate_base_text == Presence::Present
-            && let Some(&first) = tuple.first()
-        {
-            self.pass
-                .validate_text_span(columns.tree, source, columns.text_kinds, first)?;
-        }
-        Ok(())
-    }
-    fn project_hit<'a>(
+    /// Decode a value while borrowing only the source bytes and caller-owned spelling.
+    fn decode_hit<'a>(
         &self,
         spec: &WriteSpec<'a>,
         col: PrefixOutCol,
@@ -241,186 +522,15 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
         })
     }
 
-    /// Evaluate a deferred `Pending*` tree-pattern matcher on first demand and return its updated state.
-    fn resolve_pending_state<T, Prepared>(
-        &self,
-        matcher: PendingMatcher<'_>,
-        extent: NativeExtent,
-        mut state: MatcherFileState,
-        buffers: &mut WorkerStorage<T, Prepared>,
-        inputs: &HitColumns<'_>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Option<MatcherFileState> {
-        let PendingMatcher {
-            program,
-            matcher_id,
-        } = matcher;
-        if matches!(
-            (state.status, extent),
-            (MatcherEvalStatus::PendingOwn, NativeExtent::Own)
-                | (MatcherEvalStatus::PendingWhole, NativeExtent::Whole)
-        ) {
-            let field_words = inputs.field_words;
-            let pass_in = PrefixPassInput {
-                tree: inputs.tree,
-                source: resources.source(),
-                kind_words: inputs.kind_words,
-                field_words,
-                text_kinds: inputs.text_kinds,
-            };
-            self.patterns.eval_pending_matcher(
-                program,
-                matcher_id,
-                &pass_in,
-                None,
-                buffers.prefix_mut(),
-            );
-            let mid = usize::try_from(matcher_id.0).unwrap_or(usize::MAX);
-            state = *buffers.prefix_ref()?.states.get(mid)?;
-        }
-        Some(state)
-    }
-
-    /// Deduplicate `raw_table` into `spec.node`'s output writer and release `raw_table`.
-    fn deduplicate_table<S>(
-        &self,
-        buffers: &mut FileBuffers<S>,
-        spec: &WriteSpec<'_>,
-        raw_table: S::Table,
-        room: RowCount,
-    ) -> Result<NodeTable<S::Table>, OperatorFault>
-    where
-        S: Tables,
-    {
-        let selected: Vec<ColumnNumber> = (0..spec.output.len())
-            .map(|idx| u32::try_from(idx).map(ColumnNumber::from))
-            .collect::<Result<_, _>>()
-            .map_err(|_ovf| OperatorFault::ShapeMismatch)?;
-        let mut dedup_out = buffers.store.temporary_writer(
-            &mut buffers.scratch,
-            WriterSlot::Output(spec.node),
-            spec.shape,
-            room,
-        )?;
-        let dedup_res = {
-            let state = &mut buffers.scratch;
-            let reader = buffers.store.read(&raw_table);
-            self.pass.project(
-                &reader,
-                &selected,
-                &mut dedup_out,
-                &mut state.projected,
-                &mut state.numbers,
-            )
-        };
-        buffers.store.release(raw_table);
-        let dedup_table = dedup_out.finish();
-        if let Err(fault) = dedup_res {
-            buffers.store.release(dedup_table);
-            return Err(fault);
-        }
-        if usize::from(buffers.store.read(&dedup_table).rows()) == 0 {
-            buffers.store.release(dedup_table);
-            return Ok(NodeTable::Empty);
-        }
-        Ok(NodeTable::Materialized(dedup_table))
-    }
-    /// Write packed hit tuples (`stride` positions per row) into a new `S::Table`, optionally deduplicating.
-    fn write_hit_tuples<S>(
-        &self,
-        buffers: &mut FileBuffers<S>,
-        inputs: &HitColumns<'_>,
-        resources: &mut impl FileResourcesServicePort,
-        spec: &WriteSpec<'_>,
-        positions: &[Position],
-    ) -> Result<NodeTable<S::Table>, OperatorFault>
-    where
-        S: Tables,
-    {
-        self.instruments.measure_result(
-            concat!(module_path!(), stringify!(::write_hit_tuples)).into(),
-            || {
-                let stride = usize::from(spec.stride);
-                if stride == 0 || positions.is_empty() {
-                    return Ok(NodeTable::Empty);
-                }
-                let row_count = positions.len() / stride;
-                if row_count == 0 {
-                    return Ok(NodeTable::Empty);
-                }
-                let needs_dedup = spec.dedup == PrefixDedup::Distinct && row_count > 1;
-                let slot = if needs_dedup {
-                    WriterSlot::Source
-                } else {
-                    WriterSlot::Output(spec.node)
-                };
-                let mut out = buffers.store.temporary_writer(
-                    &mut buffers.scratch,
-                    slot,
-                    spec.shape,
-                    row_count.into(),
-                )?;
-                let mut fields: Vec<_> =
-                    std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
-                        .take(spec.output.len())
-                        .collect();
-                let written = (|| -> Result<(), OperatorFault> {
-                    for tuple in positions.chunks_exact(stride) {
-                        self.validate_hit(spec, tuple, inputs, resources.source())?;
-                        if fields.is_empty() {
-                            out.row(&[]);
-                            continue;
-                        }
-                        for (field, &col) in fields.iter_mut().zip(spec.output) {
-                            let word = match self.project_hit(
-                                spec,
-                                col,
-                                tuple,
-                                inputs,
-                                resources.source(),
-                                &mut buffers.scratch.spelling,
-                            )? {
-                                ProjectedWord::Ready(word) => word,
-                                ProjectedWord::Text(text) => {
-                                    u64::from(u32::from(resources.intern_word(text))).into()
-                                }
-                            };
-                            field.push(word);
-                        }
-                    }
-                    Ok(())
-                })();
-                for mut field in fields {
-                    if written.is_err() {
-                        field.clear();
-                    }
-                    TableFillServicePort::column(&mut out, field);
-                }
-                let raw_table = out.finish();
-                if let Err(fault) = written {
-                    buffers.store.release(raw_table);
-                    return Err(fault);
-                }
-                if needs_dedup {
-                    return self.deduplicate_table(buffers, spec, raw_table, row_count.into());
-                }
-                Ok(NodeTable::Materialized(raw_table))
-            },
-        )
-    }
     /// Materialize a pure kind-only single-node matcher directly from `FileTree::ids_of_kind`.
-    fn materialize_all_kinds<S>(
-        &self,
-        buffers: &mut FileBuffers<S>,
+    fn materialize_all_kinds(
+        &mut self,
+        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &HitColumns<'_>,
-        resources: &mut impl FileResourcesServicePort,
         required_kinds: &[LiteralWord],
         extent: NativeExtent,
         spec: &WriteSpec<'_>,
-    ) -> Result<NodeTable<S::Table>, OperatorFault>
-    where
-        S: Tables,
-    {
+    ) -> Result<NodeTable<S::Table>, OperatorFault> {
         let tree = inputs.tree;
         let kind_words = inputs.kind_words;
         let own_end = FileSummary::from(tree).own_end;
@@ -438,8 +548,13 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
                 .is_ok()
                 && let Ok(code) = u16::try_from(code_idx)
             {
-                let slice =
-                    slice_for_extent(&tree[KindBits::from(code)], extent, own_end, has_embedded);
+                let slice = VisiblePostings::from((
+                    &tree[KindBits::from(code)],
+                    extent,
+                    own_end,
+                    has_embedded,
+                ))
+                .0;
                 if !slice.is_empty() {
                     slices.push(slice);
                 }
@@ -447,7 +562,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
         }
         match slices.as_slice() {
             [] => Ok(NodeTable::Empty),
-            [only] => self.write_hit_tuples(buffers, inputs, resources, spec, only),
+            [only] => self.write_hit_tuples(buffers, inputs, spec, only),
             many => {
                 let total: usize = many.iter().map(|slice| slice.len()).sum();
                 let mut merged = Vec::with_capacity(total);
@@ -456,50 +571,46 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
                 }
                 merged.sort_unstable();
                 merged.dedup();
-                self.write_hit_tuples(buffers, inputs, resources, spec, &merged)
+                self.write_hit_tuples(buffers, inputs, spec, &merged)
             }
         }
     }
-    /// Materialize a resolved prefix matcher state into a [`NodeTable`] (or `Ok(None)` on fallback).
-    fn materialize_resolved_state<S>(
-        &self,
+    /// Materialize a resolved prefix matcher state into a [`NodeTable`] (or defer to the ordinary kernel).
+    fn materialize_resolved_state(
+        &mut self,
         matcher: &PrefixMatcher,
         state: MatcherFileState,
         spec: &WriteSpec<'_>,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &HitColumns<'_>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
-    where
-        S: Tables,
-    {
+    ) -> Result<PrefixResolution<NodeTable<S::Table>>, OperatorFault> {
         match (state.status, spec.extent) {
             (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
-            | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole) => Ok(Some(NodeTable::Empty)),
+            | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole) => {
+                Ok(PrefixResolution::Ready(NodeTable::Empty))
+            }
             (MatcherEvalStatus::HitsOwn, NativeExtent::Own)
             | (MatcherEvalStatus::HitsWhole, NativeExtent::Whole) => {
                 let start = usize::try_from(state.hit_start.0).unwrap_or(0);
                 let end = usize::try_from(state.hit_end.0).unwrap_or(0);
-                let hit_positions = std::mem::take(&mut buffers.scratch.prefix_mut().hit_positions);
+                let hit_positions = std::mem::take(&mut buffers.prefix_mut().hit_positions);
                 let result = self.write_hit_tuples(
                     buffers,
                     inputs,
-                    resources,
                     spec,
                     hit_positions.get(start..end).unwrap_or_default(),
                 );
-                buffers.scratch.prefix_mut().hit_positions = hit_positions;
-                Ok(Some(result?))
+                buffers.prefix_mut().hit_positions = hit_positions;
+                Ok(PrefixResolution::Ready(result?))
             }
             (MatcherEvalStatus::AllKindsOwn, NativeExtent::Own)
             | (MatcherEvalStatus::AllKindsWhole, NativeExtent::Whole) => {
                 let MatcherPlan::SingleNode { required_kinds, .. } = &matcher.plan else {
-                    return Ok(None);
+                    return Ok(PrefixResolution::Fallback);
                 };
-                Ok(Some(self.materialize_all_kinds(
+                Ok(PrefixResolution::Ready(self.materialize_all_kinds(
                     buffers,
                     inputs,
-                    resources,
                     required_kinds,
                     spec.extent,
                     spec,
@@ -519,93 +630,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
                 | MatcherEvalStatus::PendingOwn
                 | MatcherEvalStatus::PendingWhole,
                 NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole,
-            ) => Ok(None),
+            ) => Ok(PrefixResolution::Fallback),
         }
-    }
-    /// Lazily materialize a single-node or tree-pattern `node` from `PrefixScratch` if evaluated.
-    fn materialize_prefix<S>(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        buffers: &mut FileBuffers<S>,
-        source: MatchSource<'_>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
-    where
-        S: Tables,
-    {
-        let MatchSource {
-            file,
-            extent,
-            initial,
-            columns,
-        } = source;
-        let inputs = &columns;
-        let prefix = &program.as_ref().prefix;
-        let Some(binding) = prefix
-            .node_to_binding
-            .get(demands::plan_index(node).0)
-            .and_then(Option::as_ref)
-        else {
-            return Ok(None);
-        };
-        let mid = usize::try_from(binding.matcher.0).unwrap_or(usize::MAX);
-        let Some(matcher) = prefix.matchers.get(mid) else {
-            return Ok(None);
-        };
-        if matches!(matcher.plan, MatcherPlan::Union(_)) {
-            return Ok(None);
-        }
-        let Some(state) = self.resolve_pending_state(
-            PendingMatcher {
-                program: prefix,
-                matcher_id: binding.matcher,
-            },
-            extent,
-            initial,
-            &mut buffers.scratch,
-            inputs,
-            resources,
-        ) else {
-            return Ok(None);
-        };
-        if matches!(
-            (state.status, extent),
-            (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
-                | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole)
-        ) {
-            return Ok(Some(NodeTable::Empty));
-        }
-        if binding.mode != PrefixMaterializeMode::Direct {
-            return Ok(None);
-        }
-        let bound = Index::index(program.as_ref(), node);
-        let output_has_text = binding
-            .output
-            .iter()
-            .any(|col| matches!(col, PrefixOutCol::Tree(_, PrefixPhysicalCol::Text)));
-        let single_reads_base_text = match &matcher.plan {
-            MatcherPlan::SingleNode {
-                reads_base_text, ..
-            } => *reads_base_text,
-            MatcherPlan::TreePattern(_) | MatcherPlan::Union(_) => Presence::Absent,
-        };
-        let spec = WriteSpec {
-            program: prefix,
-            node,
-            shape: &bound.shape,
-            output: &binding.output,
-            child_counts: matcher_child_counts(matcher),
-            stride: matcher_hit_stride(matcher),
-            dedup: binding.dedup,
-            validate_base_text: if single_reads_base_text == Presence::Present && !output_has_text {
-                Presence::Present
-            } else {
-                Presence::Absent
-            },
-            extent,
-            file,
-        };
-        self.materialize_resolved_state(matcher, state, &spec, buffers, inputs, resources)
     }
 }
