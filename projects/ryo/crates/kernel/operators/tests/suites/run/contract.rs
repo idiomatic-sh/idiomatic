@@ -5,7 +5,9 @@ use crate::projection::{OPEN, ProjectionKit, SELECT};
 use crate::tables::{Store, TestTable};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
-use ops::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use ops::compare::concepts::evaluation_binding::interface::{
+    EvaluationBindingServicePort, EvaluatorConstructorServicePort,
+};
 use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use ops::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
 use ops::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
@@ -942,9 +944,7 @@ impl<E: GlobCompilerServicePort> GlobCompilerServicePort for AcceptPredicates<E>
     }
 }
 impl<E: EvaluationBindingServicePort> EvaluationBindingServicePort for AcceptPredicates<E> {
-    fn evaluation<'a, W>(
-        &'a self,
-    ) -> impl ryo_operators::compare::concepts::evaluation_binding::interface::EvaluatorConstructor<'a, W>
+    fn evaluation<'a, W>(&'a self) -> impl EvaluatorConstructorServicePort<'a, W>
     where
         W: ScalarWordsServicePort + 'a,
     {

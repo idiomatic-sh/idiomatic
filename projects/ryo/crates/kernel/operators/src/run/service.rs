@@ -4,7 +4,9 @@ use super::interface::RunServicePort;
 use super::schema::FrameLoan;
 use super::types::OperatorsPoint;
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
-use crate::compare::interface::AnswerBankServicePort as _;
+use crate::compare::constants::{
+    SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS, SOFT_CAP_TESTED_PAGES,
+};
 use crate::compare::types::AnswerBank;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::service::FileRunService;
@@ -270,7 +272,7 @@ where
         if let Some(prefix) = state.prefix.as_deref_mut() {
             end_file_and_shrink(prefix);
         }
-        state.answers.clear_local();
+        clear_local(&mut state.answers);
         state.counts = RunCounts {
             nodes_made: 0.into(),
             step_runs: 0.into(),
@@ -307,7 +309,7 @@ where
         if let Some(prefix) = state.prefix.as_deref_mut() {
             clear_request(prefix);
         }
-        state.answers.clear_local();
+        clear_local(&mut state.answers);
     }
     fn protect(&mut self, nodes: &[PlanNodeId]) {
         let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
@@ -402,6 +404,33 @@ where
         let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
         if frame.store.words_bound(slot) == WordBinding::Unbound {
             frame.store.bind_words(slot, make());
+        }
+    }
+}
+
+/// Truncate file-local IDs (`>= base_count`) and per-file path answers at file end.
+fn clear_local(bank: &mut AnswerBank) {
+    for slot in bank.dirty_local.drain(..) {
+        if let Some(pages) = bank.matchers.get_mut(slot.0) {
+            let slab = &mut pages.local;
+            slab.slots.clear();
+            slab.tested.clear();
+            slab.exceptions.clear();
+            shrink_vec(&mut slab.slots, Count::from(SOFT_CAP_PAGE_SLOTS));
+            shrink_vec(&mut slab.tested, Count::from(SOFT_CAP_TESTED_PAGES));
+            shrink_vec(&mut slab.exceptions, Count::from(SOFT_CAP_PAGE_EXCEPTIONS));
+            pages.last_file = None;
+        }
+    }
+    for key in bank.dirty_dynamic_base.drain(..) {
+        if let Some(entry) = bank.dynamic_base.get_mut(&key) {
+            entry.last_file = None;
+        }
+    }
+    if !bank.dynamic_local.is_empty() {
+        bank.dynamic_local.clear();
+        if bank.dynamic_local.capacity() > 64 {
+            bank.dynamic_local.shrink_to(64);
         }
     }
 }

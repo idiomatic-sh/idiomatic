@@ -64,11 +64,3 @@ pub trait CompareServicePort {
     #[must_use = "the verdict determines whether the row is retained"]
     fn holds(&self, comparison: &BoundComparison, text: TextBytes<'_>) -> PredicateOutcome;
 }
-
-/// Invalidate worker verdicts when a file or its immutable symbol base changes.
-pub(crate) trait AnswerBankServicePort {
-    /// Discard file-local answers while retaining immutable dictionary entries.
-    fn clear_local(&mut self);
-    /// Drop all previously cached verdicts if the dictionary base changed.
-    fn sync_base(&mut self, dictionary: &ryo_symbols::intern::types::Dictionary);
-}

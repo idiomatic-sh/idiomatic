@@ -1,5 +1,5 @@
 //! Bind the native evaluator to the selected scalar functions and glob compiler.
-use super::interface::EvaluationBindingServicePort;
+use super::interface::{EvaluationBindingServicePort, EvaluatorConstructorServicePort};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
@@ -76,9 +76,7 @@ impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
 impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
     EvaluationBindingServicePort for EvaluationBindingService<I, F, G>
 {
-    fn evaluation<'a, W>(
-        &'a self,
-    ) -> impl crate::compare::concepts::evaluation_binding::interface::EvaluatorConstructor<'a, W>
+    fn evaluation<'a, W>(&'a self) -> impl EvaluatorConstructorServicePort<'a, W>
     where
         W: ScalarWordsServicePort + 'a,
     {

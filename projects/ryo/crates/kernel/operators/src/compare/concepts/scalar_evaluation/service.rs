@@ -9,7 +9,9 @@ use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::constants::DYNAMIC_PATTERN_CACHE_CAP;
 use crate::compare::constants::{FALSE, TRUE};
-use crate::compare::interface::AnswerBankServicePort as _;
+use crate::compare::constants::{
+    SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS, SOFT_CAP_TESTED_PAGES,
+};
 use crate::compare::schema::FileDecision;
 use crate::compare::schema::MembershipHit;
 use crate::compare::schema::{CachedVerdict, SymbolAddress};
@@ -18,16 +20,17 @@ use crate::compare::schema::{
 };
 use crate::compare::types::CachedDynamicPattern;
 use crate::compare::types::{
-    AnswerBank, AnswerScope, BoundComparison, BoundPredicate, Comparator, DynamicPatternKey,
-    FileVerdict, Function, Membership, PageBits, PageSlab, PageSlot, PredicateOutcome, Scalar,
-    SymbolSet, TestedPage,
+    AnswerBank, AnswerScope, BaseSymbolCount, BoundComparison, BoundPredicate, Comparator,
+    DynamicPatternKey, FileVerdict, Function, Membership, PageBits, PageSlab, PageSlot,
+    PredicateOutcome, Scalar, SymbolSet, TestedPage,
 };
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::scalar_match::interface::ScalarMatchServicePort;
 use instrumentation::Instruments;
-use ryo_symbols::lookup::types::{TextBytes, TextId};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{BodyMatch, TextBytes, TextCount, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, CellWord, RowNumber};
@@ -456,7 +459,7 @@ impl<
         if let (AnswerScope::Worker(slot), Some(bank)) = (scope, answers) {
             if let Some(id) = Option::<TextId>::from(value) {
                 let dictionary = self.words.symbols();
-                bank.sync_base(dictionary);
+                sync_base(bank, dictionary);
                 let raw_id = u32::from(id);
                 let base_count = bank.base_count.0;
                 let Some(pages) = bank.matchers.get_mut(slot.0) else {
@@ -516,7 +519,7 @@ impl<
         answers: &mut AnswerBank,
     ) -> Option<DynamicPatternSlot> {
         let symbol = Option::<TextId>::from(right)?;
-        answers.sync_base(self.words.symbols());
+        sync_base(answers, self.words.symbols());
         let scope = if u32::from(symbol) < answers.base_count.0 {
             DynamicPatternScope::Base
         } else {
@@ -758,4 +761,34 @@ fn store_dynamic_pattern(
             );
         }
     }
+}
+
+/// Ensure the worker's cached base verdicts belong to `dictionary`'s immutable frozen base.
+fn sync_base(bank: &mut AnswerBank, dictionary: &Dictionary) {
+    let current = dictionary.as_ref();
+    if bank
+        .base
+        .as_ref()
+        .is_some_and(|prev| BodyMatch::from((prev, current)) == BodyMatch::Shared)
+    {
+        return;
+    }
+    for pages in &mut bank.matchers {
+        for slab in [&mut pages.base, &mut pages.local] {
+            slab.slots.clear();
+            slab.tested.clear();
+            slab.exceptions.clear();
+            slab.slots.shrink_to(SOFT_CAP_PAGE_SLOTS);
+            slab.tested.shrink_to(SOFT_CAP_TESTED_PAGES);
+            slab.exceptions.shrink_to(SOFT_CAP_PAGE_EXCEPTIONS);
+        }
+        pages.last_file = None;
+    }
+    bank.dirty_local.clear();
+    bank.dynamic_base.clear();
+    bank.dynamic_local.clear();
+    bank.dirty_dynamic_base.clear();
+    bank.base_count =
+        BaseSymbolCount(u32::try_from(u64::from(TextCount::from(current))).unwrap_or(u32::MAX));
+    bank.base = Some(current.clone());
 }

@@ -5,12 +5,13 @@ use super::concepts::expression_binding::interface::ExpressionBindingServicePort
 use super::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use super::concepts::glob_matching::interface::GlobMatchingServicePort as _;
 use super::concepts::glob_pattern::types::GlobText;
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use crate::compare::concepts::evaluation_binding::interface::{
+    EvaluationBindingServicePort, EvaluatorConstructorServicePort,
+};
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 
 use super::constants::DYNAMIC_PATTERN_CACHE_CAP;
-use super::interface::AnswerBankServicePort as _;
 use super::schema::MembershipHit;
 use super::schema::ScalarCell;
 use super::types::{BoundPredicate, MadeText};
@@ -31,9 +32,11 @@ use crate::prepare::concepts::logical_program::interface::LogicalProgramServiceP
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
+use crate::run::types::FileBuffers;
 use crate::scalar_match::interface::ScalarMatchServicePort as _;
 use crate::test_tables::Store;
 use crate::test_worker::Context;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort,
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
@@ -521,9 +524,7 @@ impl<C: ScalarBindingsServicePort<Selection = FunctionItems>> ScalarBindingsServ
     }
 }
 impl<C: EvaluationBindingServicePort> EvaluationBindingServicePort for CountingCompare<C> {
-    fn evaluation<'a, W>(
-        &'a self,
-    ) -> impl crate::compare::concepts::evaluation_binding::interface::EvaluatorConstructor<'a, W>
+    fn evaluation<'a, W>(&'a self) -> impl EvaluatorConstructorServicePort<'a, W>
     where
         W: ScalarWordsServicePort + 'a,
     {
@@ -785,7 +786,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
         dict: fixture_words.layer(&frozen),
         path: b"crates/kernel/lib.rs".to_vec(),
     };
-    let mut bank = AnswerBank::default();
+    let mut frame = FileBuffers::from(Store::<false>::default());
     let base_glob_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(base_glob)).into());
     let file_zero = ScalarCell(CellKind::File, CellWord::from(0_u64));
 
@@ -795,13 +796,13 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
                 Function::GlobAny,
                 file_zero,
                 base_glob_cell,
-                &mut bank,
+                &mut frame.scratch.answers,
                 &mut words,
             )
             .expect("glob matches");
         assert_eq!(PredicateOutcome::from(hit), Holds);
     }
-    assert_eq!(bank.dynamic_compilations.0, 1_usize);
+    assert_eq!(frame.scratch.answers.dynamic_compilations.0, 1_usize);
 
     let local_pat_a = words
         .dictionaries
@@ -817,16 +818,19 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
                 Function::GlobAny,
                 rs_cell,
                 local_cell,
-                &mut bank,
+                &mut frame.scratch.answers,
                 &mut words,
             )
             .expect("local glob a");
         assert_eq!(PredicateOutcome::from(ok), Holds);
     }
-    assert_eq!(bank.dynamic_compilations.0, 2_usize);
+    assert_eq!(frame.scratch.answers.dynamic_compilations.0, 2_usize);
 
+    assert_eq!(frame.scratch.answers.dynamic_local.len(), 1);
     words.dictionaries.clear(&mut words.dict);
-    bank.clear_local();
+    frame.ended();
+    assert!(frame.scratch.answers.dynamic_local.is_empty());
+    assert_eq!(frame.scratch.answers.dynamic_base.len(), 1);
     words.path = b"docs/readme.md".to_vec();
     let local_pat_b = words
         .dictionaries
@@ -843,24 +847,24 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
             Function::GlobAny,
             file_zero,
             base_glob_cell,
-            &mut bank,
+            &mut frame.scratch.answers,
             &mut words,
         )
         .expect("base glob refreshed file");
     assert_eq!(PredicateOutcome::from(miss_file), Fails);
-    assert_eq!(bank.dynamic_compilations.0, 2_usize);
+    assert_eq!(frame.scratch.answers.dynamic_compilations.0, 2_usize);
 
     let miss_local = compare
         .evaluate_dynamic_pattern(
             Function::GlobAny,
             rs_cell_2,
             local_cell_b,
-            &mut bank,
+            &mut frame.scratch.answers,
             &mut words,
         )
         .expect("local glob b");
     assert_eq!(PredicateOutcome::from(miss_local), Fails);
-    assert_eq!(bank.dynamic_compilations.0, 3_usize);
+    assert_eq!(frame.scratch.answers.dynamic_compilations.0, 3_usize);
 }
 
 #[test]

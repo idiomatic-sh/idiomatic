@@ -3,7 +3,9 @@ use super::collections::functions;
 use super::collections::functions::interface::{
     FunctionInput, FunctionKind, FunctionResult, FunctionsItem, PredicateInput, PredicateMode,
 };
-use super::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use super::concepts::evaluation_binding::interface::{
+    EvaluationBindingServicePort, EvaluatorConstructorServicePort,
+};
 use super::concepts::glob_pattern::types::TextGlobProgram;
 use super::concepts::scalar_words::interface::ScalarWordsServicePort;
 use super::types::FunctionItems;
@@ -15,10 +17,9 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, Count};
 
 use super::types::{
-    AliasName, AliasSpelling, AnswerBank, AnswerScope, BaseSymbolCount, BitMask, BlockIndex,
-    BoundFinite, BoundNumeric, BoundPredicate, BoundSuccessor, ExpressionTree, LiteralWord,
-    MadeText, NaturalKey, PageSlab, PlanExpression, Scalar, SharedExpression, SymbolSet,
-    SymbolSetBlock,
+    AliasName, AliasSpelling, AnswerScope, BitMask, BlockIndex, BoundFinite, BoundNumeric,
+    BoundPredicate, BoundSuccessor, ExpressionTree, LiteralWord, MadeText, NaturalKey,
+    PlanExpression, Scalar, SharedExpression, SymbolSet, SymbolSetBlock,
 };
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
@@ -28,15 +29,14 @@ use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServiceP
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::types::{BoundComparison, Function, LiteralText, PredicateOutcome};
-use crate::match_binding::interface::MatchBindingServicePort;
+use crate::match_binding::interface::{MatchBindingServicePort, MatcherConstructorServicePort};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::types::OperatorsPoint;
 use instrumentation::Instruments;
-use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{BodyMatch, TextBytes, TextCount};
+use ryo_symbols::lookup::types::TextBytes;
 
 use std::sync::Arc;
 
@@ -249,9 +249,7 @@ impl<I: Instruments, E: EvaluationBindingServicePort> CompareService<I, E> {
     }
 }
 impl<I, E: EvaluationBindingServicePort> EvaluationBindingServicePort for CompareService<I, E> {
-    fn evaluation<'a, W>(
-        &'a self,
-    ) -> impl crate::compare::concepts::evaluation_binding::interface::EvaluatorConstructor<'a, W>
+    fn evaluation<'a, W>(&'a self) -> impl EvaluatorConstructorServicePort<'a, W>
     where
         W: ScalarWordsServicePort + 'a,
     {
@@ -259,7 +257,7 @@ impl<I, E: EvaluationBindingServicePort> EvaluationBindingServicePort for Compar
     }
 }
 impl<I, E: EvaluationBindingServicePort> MatchBindingServicePort for CompareService<I, E> {
-    fn matcher<'a, W>(&'a self) -> impl crate::match_binding::interface::MatcherConstructor<'a, W>
+    fn matcher<'a, W>(&'a self) -> impl MatcherConstructorServicePort<'a, W>
     where
         W: FileResourcesServicePort + 'a,
     {
@@ -319,68 +317,6 @@ impl From<(&BoundComparison, TextBytes<'_>)> for PredicateOutcome {
         } else {
             PredicateOutcome::Fails
         }
-    }
-}
-/// Clear a page slab, shrinking outlier allocations so peak file sizes do not pin RSS.
-fn clear_slab(slab: &mut PageSlab) {
-    slab.slots.clear();
-    slab.tested.clear();
-    slab.exceptions.clear();
-    if slab.slots.capacity() > 32 {
-        slab.slots.shrink_to(32);
-    }
-    if slab.tested.capacity() > 16 {
-        slab.tested.shrink_to(16);
-    }
-    if slab.exceptions.capacity() > 8 {
-        slab.exceptions.shrink_to(8);
-    }
-}
-
-impl super::interface::AnswerBankServicePort for AnswerBank {
-    /// Truncate file-local IDs (`>= base_count`) and per-file path answers at file end.
-    fn clear_local(&mut self) {
-        for slot in self.dirty_local.drain(..) {
-            if let Some(pages) = self.matchers.get_mut(slot.0) {
-                clear_slab(&mut pages.local);
-                pages.last_file = None;
-            }
-        }
-        for key in self.dirty_dynamic_base.drain(..) {
-            if let Some(entry) = self.dynamic_base.get_mut(&key) {
-                entry.last_file = None;
-            }
-        }
-        if !self.dynamic_local.is_empty() {
-            self.dynamic_local.clear();
-            if self.dynamic_local.capacity() > 64 {
-                self.dynamic_local.shrink_to(64);
-            }
-        }
-    }
-
-    /// Ensure the worker's cached base verdicts belong to `dictionary`'s immutable frozen base.
-    fn sync_base(&mut self, dictionary: &Dictionary) {
-        let current = dictionary.as_ref();
-        if self
-            .base
-            .as_ref()
-            .is_some_and(|prev| BodyMatch::from((prev, current)) == BodyMatch::Shared)
-        {
-            return;
-        }
-        for pages in &mut self.matchers {
-            clear_slab(&mut pages.base);
-            clear_slab(&mut pages.local);
-            pages.last_file = None;
-        }
-        self.dirty_local.clear();
-        self.dynamic_base.clear();
-        self.dynamic_local.clear();
-        self.dirty_dynamic_base.clear();
-        self.base_count =
-            BaseSymbolCount(u32::try_from(u64::from(TextCount::from(current))).unwrap_or(u32::MAX));
-        self.base = Some(current.clone());
     }
 }
 /// Column identity key for folding repeated equality or inequality tests into one `MemberSet`.

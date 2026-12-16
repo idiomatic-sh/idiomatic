@@ -4,7 +4,9 @@ use super::interface::KernelsServicePort;
 use crate::active_kernel::service::ActiveKernelService;
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use crate::compare::concepts::evaluation_binding::interface::{
+    EvaluationBindingServicePort, EvaluatorConstructorServicePort,
+};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
@@ -430,9 +432,7 @@ impl<Policies, Select, Uniqueness, C: EvaluationBindingServicePort, I, Binder, O
     EvaluationBindingServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
-    fn evaluation<'a, W>(
-        &'a self,
-    ) -> impl crate::compare::concepts::evaluation_binding::interface::EvaluatorConstructor<'a, W>
+    fn evaluation<'a, W>(&'a self) -> impl EvaluatorConstructorServicePort<'a, W>
     where
         W: ScalarWordsServicePort + 'a,
     {
