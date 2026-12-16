@@ -7,6 +7,7 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::ObservedWriter;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::UnionArguments;
@@ -63,8 +64,8 @@ fn bind_recipe(
     Ok(BoundOperation::Columns(mappings.into()))
 }
 
-impl<'table, Owner, S> UnionKernelServicePort
-    for (&Owner, &mut S, &[UnionSource<S::Reader<'table>>])
+impl<'a, 'table, Owner, S> UnionKernelServicePort
+    for ObservedWriter<'a, Owner, (&'a mut S, &'a [UnionSource<S::Reader<'table>>])>
 where
     Owner: ObservationServicePort,
     S: WorkerTablesServicePort + 'table,
@@ -78,7 +79,7 @@ where
         layout: UnionColumns<'_>,
         numbers: &mut Vec<RowNumber>,
     ) -> Result<S::Table, OperatorFault> {
-        let (owner, store, sources) = self;
+        let Self(owner, (store, sources)) = self;
         let (point, width_usize, column_mappings) = match layout {
             UnionColumns::Restricted(columns) => (
                 concat!(module_path!(), stringify!(::union)),

@@ -8,8 +8,8 @@ use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
-
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::types::BoundNode;
@@ -211,7 +211,11 @@ impl<
                                 reader: self.buffers.store.read(&right),
                             },
                         ];
-                        (self.owner, &mut self.buffers.store, sources.as_slice()).union(
+                        <O as OutputBindingServicePort>::Output::from((
+                            self.owner.output_policy(),
+                            (&mut self.buffers.store, sources.as_slice()),
+                        ))
+                        .union(
                             prepared,
                             UnionColumns::Restricted(mapping),
                             &mut state.numbers,

@@ -3,6 +3,7 @@ use super::super::interface::OperatorsItem as _;
 use crate::cases::Recipe;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
+use crate::operator_catalog::concepts::output_binding::interface_test as outputs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorName;
@@ -182,27 +183,35 @@ fn base_ownership_depends_on_temporary_growth_before_row_count() {
     buffers.scratch.temporaries.push(empty.clone());
     let mark = 1_usize.into();
     assert!(matches!(
-        (&worker, &mut buffers).finish_base(OnceCell::new(), 1_usize.into(), mark),
+        outputs::open(&worker, &mut buffers).finish_base(OnceCell::new(), 1_usize.into(), mark),
         Err(OperatorFault::NotRun)
     ));
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     buffers.scratch.temporaries.push(empty.clone());
     assert!(matches!(
-        (&worker, &mut buffers).finish_base(OnceCell::from(empty.clone()), 0_usize.into(), mark),
+        outputs::open(&worker, &mut buffers).finish_base(
+            OnceCell::from(empty.clone()),
+            0_usize.into(),
+            mark
+        ),
         Ok(NodeTable::Empty)
     ));
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     assert!(matches!(
-        (&worker, &mut buffers).finish_base(OnceCell::from(empty), 0_usize.into(), mark),
+        outputs::open(&worker, &mut buffers).finish_base(
+            OnceCell::from(empty),
+            0_usize.into(),
+            mark
+        ),
         Ok(NodeTable::Empty)
     ));
     assert!(matches!(
-        (&worker, &mut buffers).finish_base(OnceCell::from(rows.clone()), 1_usize.into(), mark),
+        outputs::open(&worker, &mut buffers).finish_base(OnceCell::from(rows.clone()), 1_usize.into(), mark),
         Ok(NodeTable::Materialized(TableHandle::Lent(table))) if table.rows_as_words() == [[7; 10]]
     ));
     buffers.scratch.temporaries.push(rows.clone());
     assert!(matches!(
-        (&worker, &mut buffers).finish_base(OnceCell::from(rows), 1_usize.into(), mark),
+        outputs::open(&worker, &mut buffers).finish_base(OnceCell::from(rows), 1_usize.into(), mark),
         Ok(NodeTable::Materialized(TableHandle::Owned(table))) if table.rows_as_words() == [[7; 10]]
     ));
     assert_eq!(buffers.scratch.temporaries.len(), 1);

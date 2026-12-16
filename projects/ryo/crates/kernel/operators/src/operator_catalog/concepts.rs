@@ -13,6 +13,7 @@ pub mod ordered_match_groups;
 /// Merge ordered key streams on the worker.
 pub mod ordered_match_keys;
 pub mod ordered_pair;
+pub(crate) mod output_binding;
 /// Row and column streams supplied to the selected output.
 pub mod row_write;
 /// Compile the candidate source for each predicate.

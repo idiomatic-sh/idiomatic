@@ -2,6 +2,7 @@
 use super::types::{UnionColumns, UnionSource};
 use crate::cases::Recipe;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
+use crate::operator_catalog::concepts::output_binding::interface_test as outputs;
 use crate::test_tables::{Store, TestTable};
 use crate::{
     operands::types::StepInputs, operator_catalog::errors::OperatorFault,
@@ -50,7 +51,7 @@ fn union_aligns_reordered_columns_and_keeps_the_first_row() {
             reader: right.reader(),
         },
     ];
-    let result = (&owner, &mut Store::<false>::default(), sources.as_slice())
+    let result = outputs::open(&owner, (&mut Store::<false>::default(), sources.as_slice()))
         .union(
             &shape,
             UnionColumns::Restricted(&[1.into(), 0.into()]),
@@ -85,7 +86,7 @@ fn restricted_union_refuses_wrong_width_and_missing_source_columns() {
         },
     ];
     let order = [2.into(), 0.into(), 1.into()];
-    let valid = (&owner, &mut Store::<false>::default(), sources.as_slice())
+    let valid = outputs::open(&owner, (&mut Store::<false>::default(), sources.as_slice()))
         .union(
             &shape,
             UnionColumns::Restricted(&order[..2]),
@@ -95,11 +96,8 @@ fn restricted_union_refuses_wrong_width_and_missing_source_columns() {
     assert_eq!(valid.rows_as_words(), [vec![1, 2], vec![5, 3]]);
     let outside = [0.into(), 3.into()];
     for columns in [&order[..1], &order[..], &outside[..]] {
-        let result = (&owner, &mut Store::<false>::default(), sources.as_slice()).union(
-            &shape,
-            UnionColumns::Restricted(columns),
-            &mut Vec::new(),
-        );
+        let result = outputs::open(&owner, (&mut Store::<false>::default(), sources.as_slice()))
+            .union(&shape, UnionColumns::Restricted(columns), &mut Vec::new());
         assert!(matches!(result, Err(OperatorFault::ShapeMismatch)));
     }
 }
@@ -116,7 +114,7 @@ fn union_validates_every_source_before_gathering_rows() {
     let order = [1.into(), 0.into(), 0.into(), 2.into()];
     let mut numbers = vec![17_u32.into()];
     let mut store = Store::<false>::default();
-    let invalid = (&owner, &mut store, sources.as_slice()).union(
+    let invalid = outputs::open(&owner, (&mut store, sources.as_slice())).union(
         &shape,
         UnionColumns::Authored {
             width: 2.into(),
@@ -131,7 +129,7 @@ fn union_validates_every_source_before_gathering_rows() {
         (&sources[..], OperatorFault::ShapeMismatch),
         (&sources[1..], OperatorFault::ShapeMismatch),
     ] {
-        let outcome = (&owner, &mut store, inputs).union(
+        let outcome = outputs::open(&owner, (&mut store, inputs)).union(
             &shape,
             UnionColumns::Restricted(&order[..2]),
             &mut numbers,
@@ -161,7 +159,7 @@ fn authored_union_keeps_the_mapping_for_each_surviving_input_when_an_earlier_one
     let mut store = Store::<false>::default();
     let mut numbers = Vec::new();
     let mappings = [0.into(), 1.into(), 1.into(), 0.into()];
-    let result = (&owner, &mut store, sources.as_slice())
+    let result = outputs::open(&owner, (&mut store, sources.as_slice()))
         .union(
             &shape,
             UnionColumns::Authored {
@@ -172,7 +170,7 @@ fn authored_union_keeps_the_mapping_for_each_surviving_input_when_an_earlier_one
         )
         .expect("the second mapping belongs to the third source");
     assert_eq!(result.rows_as_words(), [vec![1, 2], vec![5, 7], vec![4, 3]]);
-    let invalid = (&owner, &mut store, sources.as_slice()).union(
+    let invalid = outputs::open(&owner, (&mut store, sources.as_slice())).union(
         &shape,
         UnionColumns::Authored {
             width: 2.into(),

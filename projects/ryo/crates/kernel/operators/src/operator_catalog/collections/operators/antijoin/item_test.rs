@@ -1,5 +1,5 @@
 //! Observe the operation through its real file-worker and store ports.
-use super::types::{AntijoinKey, AntijoinShapes, KeyHash};
+use super::types::{AntijoinKey, AntijoinShapes, CompositeProbeReader, KeyHash};
 use crate::cases::Recipe;
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -830,7 +830,7 @@ fn both_composite_indexes_preserve_the_prefix_and_colliding_suffix() -> Result<(
         let first = AntijoinKey(&fields, 3.into());
         let second = AntijoinKey(&fields, 4.into());
         assert_eq!(
-            (fields.as_slice(), fields.as_slice()).key_match(first.1, second.1),
+            CompositeProbeReader(fields.as_slice(), fields.as_slice()).key_match(first.1, second.1),
             RowHit::Miss
         );
         assert_eq!(KeyHash::from(first).0, KeyHash::from(second).0);

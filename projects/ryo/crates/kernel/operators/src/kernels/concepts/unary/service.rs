@@ -17,8 +17,6 @@ use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelS
 use crate::kernels::concepts::group_max_kernel::interface::GroupMaxKernelServicePort as _;
 use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelServicePort as _;
 use crate::kernels::concepts::group_ordinal_kernel::interface::GroupOrdinalKernelServicePort as _;
-use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
-
 use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort as _;
 use crate::kernels::concepts::prefixes_kernel::interface::PrefixesKernelServicePort as _;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
@@ -30,6 +28,7 @@ use crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKer
 use crate::kernels::concepts::span_between_kernel::interface::SpanBetweenKernelServicePort as _;
 use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort as _;
@@ -37,6 +36,7 @@ use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryService;
 
 use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
+use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
@@ -244,11 +244,11 @@ where
         let BoundOperation::Columns(columns) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
-        (self.owner, self.source, &mut *self.writer).project(
-            columns,
-            self.scratch.projected,
-            self.scratch.numbers,
-        )
+        <Worker as OutputBindingServicePort>::Output::from((
+            self.owner.output_policy(),
+            (self.source, &mut *self.writer),
+        ))
+        .project(columns, self.scratch.projected, self.scratch.numbers)
     }
     /// Evaluate row-emitting unary field and spelling transforms against their borrowed input.
     fn transform(

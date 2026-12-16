@@ -1,7 +1,7 @@
 //! Arguments and execution kernels of the antijoin operator.
 use super::types::{
-    AntijoinContext, AntijoinKey, KeyGroup, KeyHash, KeyMatch, KeyPair, LeftKeyEntry, PairKind,
-    ProbePolicy, RightKeyEntry, ScanDecision, SelectivityRank,
+    AntijoinContext, AntijoinKey, CompositeProbeReader, KeyGroup, KeyHash, KeyMatch, KeyPair,
+    LeftKeyEntry, PairKind, ProbePolicy, RightKeyEntry, ScanDecision, SelectivityRank,
 };
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -54,10 +54,10 @@ const fn pair_selectivity_rank(kind: PairKind, file_domain: FileDomain) -> Selec
     }
 }
 
-impl<L: ColumnRead, R: ColumnRead> CompositeProbeServicePort for (&[L], &[R]) {
+impl<L: ColumnRead, R: ColumnRead> CompositeProbeServicePort for CompositeProbeReader<'_, L, R> {
     #[inline]
     fn key_match(&self, left_row: RowNumber, right_row: RowNumber) -> RowHit {
-        let (left, right) = *self;
+        let Self(left, right) = *self;
         let equal = match (left, right) {
             ([l0, l1], [r0, r1]) => {
                 l0.at(left_row) == r0.at(right_row) && l1.at(left_row) == r1.at(right_row)
@@ -83,8 +83,9 @@ impl<L: ColumnRead, R: ColumnRead> CompositeProbeServicePort for (&[L], &[R]) {
         right: RowNumbers,
         start_row: RowNumber,
     ) -> impl Iterator<Item = RowNumber> {
-        let (lhs, rhs) = self;
+        let Self(lhs, rhs) = self;
         let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(left.len());
+        let right_keys = CompositeProbeReader(rhs, rhs);
         let mut table: HashTable<RightKeyEntry> = HashTable::with_capacity(right.len());
         for row in right {
             let hash = KeyHash::from(AntijoinKey(rhs, row));
@@ -92,7 +93,7 @@ impl<L: ColumnRead, R: ColumnRead> CompositeProbeServicePort for (&[L], &[R]) {
                 .entry(
                     hash.0,
                     |entry| {
-                        entry.hash == hash && (rhs, rhs).key_match(entry.row, row) == RowHit::Hit
+                        entry.hash == hash && right_keys.key_match(entry.row, row) == RowHit::Hit
                     },
                     |entry| entry.hash.0,
                 )
@@ -114,10 +115,11 @@ impl<L: ColumnRead, R: ColumnRead> CompositeProbeServicePort for (&[L], &[R]) {
         right: RowNumbers,
         start_row: RowNumber,
     ) -> Result<impl Iterator<Item = RowNumber>, OperatorFault> {
-        let (lhs, rhs) = self;
+        let Self(lhs, rhs) = self;
         let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(usize::MAX);
         let suffix = left.skip(start_idx);
         let remaining_left = suffix.len();
+        let left_keys = CompositeProbeReader(lhs, lhs);
         let mut table: HashTable<LeftKeyEntry> = HashTable::with_capacity(remaining_left);
         let mut row_groups: Vec<KeyGroup> = Vec::with_capacity(remaining_left);
         let mut distinct_count = 0_u32;
@@ -128,7 +130,7 @@ impl<L: ColumnRead, R: ColumnRead> CompositeProbeServicePort for (&[L], &[R]) {
                     hash.0,
                     |existing| {
                         existing.hash == hash
-                            && (lhs, lhs).key_match(existing.row, row) == RowHit::Hit
+                            && left_keys.key_match(existing.row, row) == RowHit::Hit
                     },
                     |existing| existing.hash.0,
                 )
@@ -259,6 +261,11 @@ where
     Session::Right: TableRead,
 {
     type Arguments = AntijoinArguments;
+    type Probe<'a, L, R>
+        = CompositeProbeReader<'a, L, R>
+    where
+        L: ColumnRead + 'a,
+        R: ColumnRead + 'a;
     /// Exclude a left row when the right-hand store finds its complete key, honoring cross-file
     /// `KeyReach` metadata to flip asymmetric `EveryPiece` probes to build-left / stream-scan-right.
     fn antijoin(
@@ -436,6 +443,7 @@ where
         let lhs = lhs.as_slice();
         let (left_len, right_len) = (usize::from(left.rows()), usize::from(right.rows()));
         let rhs = right.cursors(ordered_right);
+        let probe = Self::Probe::from((lhs, rhs.as_slice()));
         if (right_len <= SMALL_SCAN_RIGHT_LIMIT
             || left_len.saturating_mul(right_len) <= SMALL_SCAN_PRODUCT_LIMIT)
             && (policy.phase == PairPhase::CrossFile
@@ -445,7 +453,7 @@ where
         {
             for number in RowNumbers::try_from(left.rows())? {
                 let matched = RowNumbers::try_from(right.rows())?
-                    .any(|row| (lhs, rhs.as_slice()).key_match(number, row) == RowHit::Hit);
+                    .any(|row| probe.key_match(number, row) == RowHit::Hit);
                 if !matched {
                     writer.project_row(ProjectedRow::from((&output_columns, number)));
                 }
@@ -467,6 +475,7 @@ where
             ) else {
                 return Ok(());
             };
+            let remaining_keys = Self::Probe::from((rest_left, rest_right));
             let mut fallback_start: Option<RowNumber> = None;
             let mut checked = 0_usize;
             let mut extra_probes = 0_usize;
@@ -478,7 +487,7 @@ where
                     .find(primary_right, primary_left.at(number))
                     .any(|right_row| {
                         bucket_visits += 1;
-                        if (rest_left, rest_right).key_match(number, right_row) == RowHit::Hit {
+                        if remaining_keys.key_match(number, right_row) == RowHit::Hit {
                             true
                         } else if bucket_visits > BUCKET_SKEW_LIMIT
                             && remaining_left > MIN_REMAINING_FOR_FALLBACK
@@ -511,7 +520,6 @@ where
             };
             start
         };
-        let probe = (lhs, rhs.as_slice());
         let left_rows = RowNumbers::try_from(left.rows())?;
         let right_rows = RowNumbers::try_from(right.rows())?;
         let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(left_len);

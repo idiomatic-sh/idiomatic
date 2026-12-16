@@ -6,6 +6,7 @@ use crate::file_resources::types::OpenFileBytes;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
@@ -284,11 +285,11 @@ impl<
         let dedup_res = {
             let state = &mut *buffers;
             let reader = self.store.read(&raw_table);
-            (&*self, &reader, &mut dedup_out).project(
-                &selected,
-                &mut state.projected,
-                &mut state.numbers,
-            )
+            <Self as OutputBindingServicePort>::Output::from((
+                self.output_policy(),
+                (&reader, &mut dedup_out),
+            ))
+            .project(&selected, &mut state.projected, &mut state.numbers)
         };
         self.store.release(raw_table);
         let dedup_table = dedup_out.finish();

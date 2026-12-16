@@ -5,6 +5,7 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::schema::InputShapes;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::ObservedWriter;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SelectedRecipe};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
@@ -47,8 +48,8 @@ impl OperatorsItem for BaseItem<'_> {
     }
 }
 
-impl<Owner: ObservationServicePort, S: Tables> BaseKernelServicePort
-    for (&Owner, &mut FileBuffers<S>)
+impl<'a, Owner: ObservationServicePort, S: Tables> BaseKernelServicePort
+    for ObservedWriter<'a, Owner, &'a mut FileBuffers<S>>
 {
     type Table = S::Table;
     fn finish_base(
@@ -57,7 +58,7 @@ impl<Owner: ObservationServicePort, S: Tables> BaseKernelServicePort
         rows: RowCount,
         mark: Count,
     ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault> {
-        let (owner, buffers) = self;
+        let Self(owner, buffers) = self;
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {

@@ -7,6 +7,7 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndices, SelectedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::ObservedWriter;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ProjectArguments;
@@ -44,7 +45,8 @@ fn bind_recipe(
     Ok(BoundOperation::Columns(Vec::from(indices).into()))
 }
 
-impl<Owner, Source, Writer> ProjectKernelServicePort for (&Owner, &Source, &mut Writer)
+impl<'a, Owner, Source, Writer> ProjectKernelServicePort
+    for ObservedWriter<'a, Owner, (&'a Source, &'a mut Writer)>
 where
     Owner: ObservationServicePort + GroupWorkerServicePort,
     Source: TableColumnsServicePort,
@@ -57,7 +59,7 @@ where
         seen: &mut DistinctRows,
         kept: &mut Vec<RowNumber>,
     ) -> Result<(), OperatorFault> {
-        let (owner, source, writer) = self;
+        let Self(owner, (source, writer)) = self;
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::project)).into(),
             || {

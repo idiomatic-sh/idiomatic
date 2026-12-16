@@ -3,6 +3,7 @@ use super::super::interface::OperatorsItem;
 use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::ObservedWriter;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
@@ -46,14 +47,14 @@ impl OperatorsItem for RowsItem<'_> {
     }
 }
 
-impl<Owner, Writer> RowsKernelServicePort for (&Owner, &mut Writer)
+impl<'a, Owner, Writer> RowsKernelServicePort for ObservedWriter<'a, Owner, &'a mut Writer>
 where
     Owner: ObservationServicePort,
     Writer: RowWriteServicePort,
 {
     /// Write a bound table of symbol literals.
     fn write_rows(self, rows: &[Box<[TextId]>]) {
-        let (owner, out) = self;
+        let Self(owner, out) = self;
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {

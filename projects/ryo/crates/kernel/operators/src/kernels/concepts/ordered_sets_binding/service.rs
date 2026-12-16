@@ -16,10 +16,10 @@ use crate::kernels::types::{Evaluation, PreparedStep};
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
-use crate::operator_catalog::collections::operators::union::types::UnionColumns;
-use crate::operator_catalog::collections::operators::union::types::UnionSource;
+use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndices;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::AsOfArguments;
@@ -276,7 +276,8 @@ where
                 run.buffers
                     .store
                     .writer(&mut run.buffers.scratch, run.node, rows.len().into())?;
-            (worker, &mut out).write_rows(rows);
+            <O as OutputBindingServicePort>::Output::from((worker.output_policy(), &mut out))
+                .write_rows(rows);
             out.finish()
         };
         run.output = run.buffers.store.publish_output(Some(result));
@@ -334,7 +335,11 @@ where
         let Some(prepared) = state.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
-        let result = (worker, &mut run.buffers.store, sources).union(
+        let result = <O as OutputBindingServicePort>::Output::from((
+            worker.output_policy(),
+            (&mut run.buffers.store, sources),
+        ))
+        .union(
             prepared,
             UnionColumns::Authored { width, columns },
             &mut state.numbers,
