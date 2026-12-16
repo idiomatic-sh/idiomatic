@@ -89,7 +89,7 @@ fn execute_unary_preserves_rows_or_fault_across_service_spans() {
         let snapshot = kit.snapshot().expect("all worker spans closed");
         let points = &snapshot.threads[&std::thread::current().id()].points;
         for name in [
-            "ryo_operators::kernels::service::kernel",
+            "ryo_operators::kernels::concepts::kernel_execution::service::execute",
             "ryo_operators::kernels::concepts::execute::service::run_unary",
             "ryo_operators::kernels::concepts::unary::service::execute_unary",
         ] {

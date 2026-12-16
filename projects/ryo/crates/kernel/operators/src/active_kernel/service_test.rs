@@ -72,7 +72,7 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
     let active = &points["ryo_operators::active_kernel::service::kernel"];
     assert_eq!(active.calls, 3);
     assert_eq!(active.outcomes["Failed"], 3);
-    let dispatch = &points["ryo_operators::kernels::service::kernel"];
+    let dispatch = &points["ryo_operators::kernels::concepts::kernel_execution::service::execute"];
     assert_eq!(dispatch.calls, 3);
     assert_eq!(dispatch.outcomes["Failed"], 3);
 }

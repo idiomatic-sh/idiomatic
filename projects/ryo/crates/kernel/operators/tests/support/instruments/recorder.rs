@@ -187,7 +187,7 @@ fn original_function_file_points() {
                 "ryo_operators::kernels::concepts::select_uniqueness::service::select_multiplicity",
                 "ryo_operators::kernels::concepts::selection_paths::service::run_select_pair",
                 "ryo_operators::kernels::concepts::selection_scan::service::scan",
-                "ryo_operators::kernels::service::kernel",
+                "ryo_operators::kernels::concepts::kernel_execution::service::execute",
                 "ryo_operators::operator_catalog::collections::operators::select::item::run",
                 "ryo_operators::operator_catalog::concepts::candidate_cursor::service::open",
                 "ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates",

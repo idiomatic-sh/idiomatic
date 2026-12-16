@@ -43,7 +43,10 @@ fn replacement_handles_both_binding_and_dispatch() {
     let snapshot = selected.snapshot().expect("all operations finished");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["operators.prepare.project"].calls, 2);
-    assert_eq!(points["ryo_operators::kernels::service::kernel"].calls, 2);
+    assert_eq!(
+        points["ryo_operators::kernels::concepts::kernel_execution::service::execute"].calls,
+        2
+    );
 }
 
 fn check(service: &impl KernelsServicePort<Store>) {

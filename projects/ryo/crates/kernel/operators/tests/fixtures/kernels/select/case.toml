@@ -103,7 +103,7 @@ outcomes = { Succeeded = 2 }
 
 [[points]]
 operation = "select"
-point = "ryo_operators::kernels::service::kernel"
+point = "ryo_operators::kernels::concepts::kernel_execution::service::execute"
 calls = 2
 counts = {}
 outcomes = { Succeeded = 2 }

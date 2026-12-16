@@ -222,7 +222,7 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "project"
-point = "ryo_operators::kernels::service::kernel"
+point = "ryo_operators::kernels::concepts::kernel_execution::service::execute"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
@@ -236,7 +236,7 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "union"
-point = "ryo_operators::kernels::service::kernel"
+point = "ryo_operators::kernels::concepts::kernel_execution::service::execute"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }

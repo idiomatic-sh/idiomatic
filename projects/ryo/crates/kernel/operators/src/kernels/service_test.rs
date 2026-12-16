@@ -4,7 +4,7 @@ use super::concepts::group_worker::interface::GroupWorkerServicePort;
 use super::concepts::paired_binding::interface::PairedBindingServicePort;
 use super::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use super::concepts::selection_worker::interface::SelectionWorkerServicePort;
-use super::service::{KernelExecutionService, KernelsService};
+use super::service::KernelsService;
 use crate::active_kernel::interface::{ActiveKernelFactory, ActiveKernelServicePort};
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
@@ -523,7 +523,7 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
     // Project keeps the first occurrence of each tuple in encounter order.
     assert_eq!(result.rows_as_words(), [vec![43], vec![41]]);
     let snapshot = kit.snapshot().expect("both invocations closed");
-    let dispatch = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::service::kernel"];
+    let dispatch = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::kernel_execution::service::execute"];
     assert_eq!(dispatch.calls, 2);
     assert_eq!(dispatch.outcomes["Failed"], 1);
     assert_eq!(dispatch.outcomes["Succeeded"], 1);
@@ -567,7 +567,7 @@ impl Drop for PriorTrace {
 
 /// The probe has already selected an input key when a worker-local recipe is missing.
 #[test]
-fn restricted_select_recycles_its_gather_when_preparation_fails() {
+fn restricted_select_recycles_its_gather_on_preparation_error() {
     let mut work = crate::test_operations::workload(OperatorName::Select, 3, Off).unwrap();
     work.plan.0.nodes.last_mut().unwrap().binding = None;
     let node = Index::index(work.plan.as_ref(), work.node);
@@ -620,17 +620,18 @@ fn restricted_select_recycles_its_gather_when_preparation_fails() {
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
-    let mut execution = KernelExecutionService::new(
-        &Off,
-        &owner,
-        policies.evaluator(),
-        policies.resolver(),
-        policies.native(),
-        policies.order(),
-        &mut frame,
-    );
     let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
-    let result = execution.finish_restricted_select(probe, &[reader], &[OnceCell::new()]);
+    let result = {
+        let mut execution = super::concepts::kernel_execution::factory::new(
+            &owner,
+            policies.evaluator(),
+            policies.resolver(),
+            policies.native(),
+            policies.order(),
+            &mut frame,
+        );
+        execution.finish_restricted_select(probe, &[reader], &[OnceCell::new()])
+    };
     let calls = PORTS.take().expect("traced gather");
     assert_eq!(result.unwrap_err(), OperatorFault::SourceNotText);
     assert!(matches!(frame.output, NodeTable::Absent));

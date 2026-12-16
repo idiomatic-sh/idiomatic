@@ -440,7 +440,7 @@ pub(crate) fn historical_worker_replays(
             Words,
             "words",
             "kernel.dispatch",
-            "ryo_operators::kernels::service::kernel"
+            "ryo_operators::kernels::concepts::kernel_execution::service::execute"
         ),
         (
             RunUnaryReplay,
@@ -526,6 +526,13 @@ pub(crate) fn historical_worker_replays(
 /// Both check the same complete historical output, including dictionary spellings.
 fn binding_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
     worker_case!(suite, directory;
+        (
+            ExecutionBindingReplay,
+            Words,
+            "words",
+            "kernel.bind-execution",
+            "ryo_operators::kernels::service::execution"
+        ),
         (
             ScanBindingsServiceReplay,
             RenderSyntax,

@@ -122,7 +122,7 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "function-file"
-point = "ryo_operators::kernels::service::kernel"
+point = "ryo_operators::kernels::concepts::kernel_execution::service::execute"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }

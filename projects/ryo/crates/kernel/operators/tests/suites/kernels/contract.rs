@@ -21,7 +21,10 @@ fn projection_uses_written_column_order_and_keeps_first_distinct_rows() {
     let report = recorder.snapshot().expect("kernel completed");
     let points = &report.threads[&std::thread::current().id()].points;
     assert_eq!(points["operators.prepare.project"].calls, 1);
-    assert_eq!(points["ryo_operators::kernels::service::kernel"].calls, 1);
+    assert_eq!(
+        points["ryo_operators::kernels::concepts::kernel_execution::service::execute"].calls,
+        1
+    );
 }
 
 fn project(kernels: impl KernelsServicePort<Store, Selection = FunctionItems>) {
