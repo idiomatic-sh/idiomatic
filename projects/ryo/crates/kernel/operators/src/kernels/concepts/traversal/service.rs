@@ -1,13 +1,15 @@
 //! Execute ordered depth-first, subtree and worklist traversals.
 use super::interface::TraversalServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort as _;
-use crate::kernels::concepts::traversal_binding::interface::{
-    OrderedLoanServicePort as _, TraversalBindingServicePort,
-};
+use crate::kernels::concepts::traversal_binding::types::OrderedLoan;
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::kernels::types::Evaluation;
+use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
 
 use crate::operator_catalog::concepts::paired_columns::schema::WrittenStep;
 
@@ -29,6 +31,11 @@ use ryo_table::{
     table_write::interface::TableWriteServicePort as _,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
+/// Ordered walk implementation selected by the worker's scan bindings.
+type Ordered<S> = <S as ScanBindingsServicePort>::Ordered;
+/// Propagation implementation selected by the same bindings.
+type Worklist<S> = <S as ScanBindingsServicePort>::Worklist;
+
 /// Physical readers and worker state borrowed for one traversal.
 pub(super) struct TraversalService<'a, 'p, 'r, 'frame, I, T, D, S: Tables + 'p + 'r, P, R> {
     /// Record the whole traversal, including opening and publishing its output.
@@ -45,7 +52,7 @@ pub(super) struct TraversalService<'a, 'p, 'r, 'frame, I, T, D, S: Tables + 'p +
 impl<'a, 'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'p + 'r, P, R>
     TraversalService<'a, 'p, 'r, 'frame, I, T, D, S, P, R>
 where
-    T: TraversalBindingServicePort,
+    T: WorkerPoliciesServicePort,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
@@ -69,7 +76,7 @@ where
 impl<'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'frame + 'p + 'r, P, R> TraversalServicePort
     for TraversalService<'_, 'p, 'r, 'frame, I, T, D, S, P, R>
 where
-    T: TraversalBindingServicePort,
+    T: WorkerPoliciesServicePort,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
@@ -88,7 +95,7 @@ where
 impl<'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'frame + 'p + 'r, P, R>
     TraversalService<'_, 'p, 'r, 'frame, I, T, D, S, P, R>
 where
-    T: TraversalBindingServicePort,
+    T: WorkerPoliciesServicePort,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
@@ -152,14 +159,22 @@ where
                         &mut run.buffers.scratch,
                     ))
                     .writer(run.node, roots.rows())?;
-                    let columns = T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
-                    T::Ordered::from((columns, &mut run.buffers.scratch.ordered_walk))
-                        .ordered()
-                        .run_ordered_dfs(
+                    {
+                        let columns =
+                            T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
+                        let loan =
+                            OrderedLoan::from((columns, &mut run.buffers.scratch.ordered_walk));
+                        let policy = worker.policies().scans().ordered();
+                        let mut traversal =
+                            <Ordered<T::Scans> as OrderedDfsKernelServicePort>::Session::from((
+                                policy, loan,
+                            ));
+                        traversal.run_ordered_dfs(
                             arguments,
                             shapes.first().ok_or(OperatorFault::MissingInput)?,
                             shapes.get(1).ok_or(OperatorFault::MissingInput)?,
                         )?;
+                    }
                     out.finish()
                 };
                 run.output = run.buffers.store.publish_output(Some(result));
@@ -191,13 +206,17 @@ where
                 &mut run.buffers.scratch,
             ))
             .writer(run.node, roots.rows())?;
-            let queue = &mut run.buffers.scratch.worklist;
-            let columns = T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
-            <T::Worklist as WorklistKernelServicePort>::Session::from((
-                worker.worklist_policy().propagation_policy(),
-                QueueLoan::from((columns, lattice, queue)),
-            ))
-            .run_worklist(arguments, shapes, positions)?;
+            {
+                let queue = &mut run.buffers.scratch.worklist;
+                let columns = T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
+                let loan = QueueLoan::from((columns, lattice, queue));
+                let policy = worker.policies().scans().worklist().propagation_policy();
+                let mut propagation =
+                    <Worklist<T::Scans> as WorklistKernelServicePort>::Session::from((
+                        policy, loan,
+                    ));
+                propagation.run_worklist(arguments, shapes, positions)?;
+            }
             out.finish()
         };
         run.output = run.buffers.store.publish_output(Some(result));

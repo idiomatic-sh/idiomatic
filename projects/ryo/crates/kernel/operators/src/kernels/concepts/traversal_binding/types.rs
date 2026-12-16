@@ -2,14 +2,15 @@
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 
-/// One ordered traversal.
-pub(crate) struct OrderedLoanService<'a, C> {
+/// Root and edge columns with one exclusively borrowed frontier.
+#[derive(Debug)]
+pub struct OrderedLoan<'a, C> {
     /// Root and edge readers with the active writer.
-    pub(crate) columns: C,
+    pub columns: C,
     /// Ordered frontier for this worker.
-    pub(crate) walk: &'a mut Walk,
+    pub walk: &'a mut Walk,
 }
-impl<'a, C> From<(C, &'a mut Walk)> for OrderedLoanService<'a, C> {
+impl<'a, C> From<(C, &'a mut Walk)> for OrderedLoan<'a, C> {
     fn from(parts: (C, &'a mut Walk)) -> Self {
         Self {
             columns: parts.0,

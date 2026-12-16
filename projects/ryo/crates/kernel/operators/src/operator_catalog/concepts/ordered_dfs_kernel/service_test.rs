@@ -1,9 +1,11 @@
 //! Check the selected recorder and worker scratch on retries.
 use super::interface::OrderedDfsKernelServicePort;
+use super::interface::OrderedDfsKernelSessionServicePort as _;
 use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
+use crate::kernels::concepts::traversal_binding::types::OrderedLoan;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
-use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OrderedDfsArguments;
@@ -12,16 +14,16 @@ use crate::test_tables::{TestTable, TestWriter};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;
-use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort;
 
-fn check<'a>(
-    kernel: &mut impl OrderedDfsKernelServicePort<'a, Kit = ScanRecorder>,
-    expected: &ScanRecorder,
-    roots: &Shape,
-    edges: &Shape,
-) {
-    assert_eq!(kernel.recorder().scope, "walk");
-    assert!(std::ptr::eq(kernel.recorder(), expected));
+fn check<'a, B, C>(worker: &'a B, loan: OrderedLoan<'a, C>, roots: &Shape, edges: &Shape)
+where
+    B: OrderedDfsKernelServicePort<Kit = ScanRecorder>,
+    C: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+{
+    let mut kernel = B::Session::from((worker, loan));
+    assert_eq!(worker.observer().scope, "walk");
+    assert!(std::ptr::eq(kernel.recorder(), worker.observer()));
     let args = OrderedDfsArguments {
         from: 0.into(),
         edges: 1.into(),
@@ -42,6 +44,7 @@ fn check<'a>(
         })))
     );
     assert_eq!(kernel.write_ordered_dfs(&args, roots, edges), Ok(()));
+    assert!(std::ptr::eq(kernel.recorder(), worker.observer()));
 }
 
 #[test]
@@ -50,10 +53,11 @@ fn reuses_the_open_pair_after_a_missing_root() {
     let edges = crate::test_dispatch::numeric_shape(4);
     let mut writer = TestWriter::new(&crate::test_dispatch::numeric_shape(5));
     let kit = Recorder::default();
+    let columns = Recorder::default();
     let worker = crate::operator_catalog::concepts::paired_columns::factory::new(
         ScanRecorder {
-            scope: "walk",
-            events: kit.clone(),
+            scope: "paired columns",
+            events: columns.clone(),
         },
         crate::operator_catalog::concepts::ordered_match_groups::factory::new(
             Off,
@@ -72,10 +76,12 @@ fn reuses_the_open_pair_after_a_missing_root() {
     };
     let storage = walk.ordered.as_ptr();
     let pair = pairs::open(&worker, &left, &right, [], &mut writer);
-    let selected = pair.recorder();
     check(
-        &mut super::factory::new(pair, &mut walk),
-        selected,
+        &super::factory::new(ScanRecorder {
+            scope: "walk",
+            events: kit.clone(),
+        }),
+        OrderedLoan::from((pair, &mut walk)),
         &roots,
         &edges,
     );
@@ -87,5 +93,6 @@ fn reuses_the_open_pair_after_a_missing_root() {
     let write =
         "ryo_operators::operator_catalog::concepts::ordered_dfs_kernel::service::write_ordered_dfs";
     assert_eq!(points[write].calls, 2);
+    assert_eq!(&columns, &crate::run::service_test::Calls(write, 0));
     assert_eq!(writer.finish().rows_as_words(), [[9, 9, 8, 7, 0]]);
 }

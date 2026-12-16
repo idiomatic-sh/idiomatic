@@ -1,13 +1,13 @@
 //! Policy ownership is independent of the ability to start a kernel.
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
-use crate::kernels::concepts::traversal_binding::interface::TraversalBindingServicePort;
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::run::concepts::writers::interface::WritersServicePort;
 
 /// Retain the worker-selected graph for every invocation and every nested scan.
 pub(crate) trait WorkerPoliciesServicePort:
-    TraversalBindingServicePort + OutputBindingServicePort
+    PairedBindingServicePort + OutputBindingServicePort
 {
     /// Scan policies shared by the planner and the selected execution.
     type Scans: ScanBindingsServicePort;

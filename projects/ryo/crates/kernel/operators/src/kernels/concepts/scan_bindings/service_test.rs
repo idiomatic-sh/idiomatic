@@ -20,6 +20,7 @@ use crate::kernels::concepts::selection_binding::interface::SelectionBindingServ
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort as _;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
+use crate::kernels::concepts::traversal_binding::types::OrderedLoan;
 use crate::kernels::types::Evaluation;
 use crate::kernels::types::SelectScratch;
 use crate::observation::interface::ObservationServicePort;
@@ -33,10 +34,13 @@ use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::concepts::capture_dictionary;
 use crate::operator_catalog::concepts::capture_walk;
 use crate::operator_catalog::concepts::occurrence_sink;
+use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
+use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelSessionServicePort;
 use crate::operator_catalog::concepts::output_binding::factory as outputs;
-use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::prepare::types::StepScope;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
@@ -56,8 +60,9 @@ use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{builder, test_kernels, test_operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, KeyReach, RowHit};
-use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort;
 use std::cell::OnceCell;
 use std::fmt::{Debug, Formatter, Result as FormatResult};
 use std::ptr;
@@ -80,6 +85,7 @@ fn selected_bindings_are_retained_across_operations() {
     let paired = selected.paired_columns();
     let sets = selected.sets();
     let selection = selected.selection();
+    let ordered = selected.ordered();
     let worklist = selected.worklist();
     let partitions = selected.partitions();
     check_operations(selected);
@@ -90,6 +96,7 @@ fn selected_bindings_are_retained_across_operations() {
     assert!(ptr::eq(sets, selected.sets()));
     assert!(ptr::eq(selection, selected.selection()));
     assert!(ptr::eq(partitions, selected.partitions()));
+    assert!(ptr::eq(ordered, selected.ordered()));
     assert!(ptr::eq(worklist, selected.worklist()));
 }
 
@@ -105,6 +112,11 @@ fn scans_reach_the_independently_selected_policies() {
     check(&super::factory::new(
         Off,
         TraversalPolicies {
+            ordered: TracePolicy {
+                inner: Off,
+                calls: Arc::default(),
+                limit: 1,
+            },
             hierarchy: crate::kernels::concepts::axis::factory::new(axis.clone()),
             worklist: TracePolicy {
                 inner: builder::worklist(worklist.clone()),
@@ -137,7 +149,7 @@ fn scans_reach_the_independently_selected_policies() {
                 CompositeProbeReader::default(),
             ),
             calls: Arc::default(),
-            limit: 2,
+            limit: 3,
         },
         TracePolicy {
             inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
@@ -306,6 +318,7 @@ fn check(
         Paired: ObservationServicePort<Kit = Recorder> + Debug + PartialEq<Loans>,
         Sets: ObservationServicePort<Kit = ScanRecorder> + Debug + PartialEq<Loans>,
         Worklist: Debug + PartialEq<Loans>,
+        Ordered: Debug + PartialEq<Loans>,
         Selection: ObservationServicePort<Kit = Recorder>,
         Partitions: PartitionBindingServicePort<Kit = ScanRecorder>,
     >,
@@ -330,6 +343,7 @@ fn check(
     check_operations(service);
     assert_eq!(service.paired_columns(), &Loans(1));
     assert_eq!(service.sets(), &Loans(2));
+    assert_eq!(service.ordered(), &Loans(0));
     assert_eq!(service.worklist(), &Loans(0));
     assert_eq!(
         service.partitions().observer(),
@@ -345,21 +359,39 @@ fn check(
         &Calls(MATCH, 1)
     );
     assert_eq!(service.selection().operation_observer(), &Calls(SELECT, 1));
-    let output = crate::kernels::concepts::execution_policies::service_test::run_configured(
-        OperatorName::Worklist,
+    check_traversal_outcomes(service);
+    assert_eq!(service.worklist(), &Loans(1));
+    assert_eq!(service.sets(), &Loans(2));
+    assert_eq!(service.ordered(), &Loans(1));
+    assert_eq!(service.paired_columns(), &Loans(3));
+}
+
+fn run_traversal(
+    kind: OperatorName,
+    service: impl ScanBindingsServicePort,
+) -> Result<NodeTable<TestTable>, OperatorFault> {
+    crate::kernels::concepts::execution_policies::service_test::run_configured(
+        kind,
         2,
         crate::run::concepts::native_keyed::factory::new(
             Off,
             crate::run::concepts::native_tables::factory::new(Off),
         ),
-        service.clone(),
+        service,
         crate::run::concepts::writers::factory::new(Off),
     )
-    .unwrap();
-    assert_eq!(service.worklist(), &Loans(1));
-    // Worklist propagation borrows a second pair for the roots and edges.
+}
+
+fn check_traversal_outcomes(
+    service: &impl ScanBindingsServicePort<
+        Ordered: Debug + PartialEq<Loans>,
+        Paired: Debug + PartialEq<Loans>,
+    >,
+) {
+    let output = run_traversal(OperatorName::Worklist, service.clone()).unwrap();
+    // Only the worklist consumes a second pair. The ordered policy remains untouched.
     assert_eq!(service.paired_columns(), &Loans(2));
-    assert_eq!(service.sets(), &Loans(2));
+    assert_eq!(service.ordered(), &Loans(0));
     let NodeTable::Materialized(rows) = output else {
         panic!("worklist must publish both transitions");
     };
@@ -367,6 +399,8 @@ fn check(
         rows.rows_as_words(),
         [[0, 0, 1, 0, 0, 0], [0, 0, 1, 1, 0, 0]]
     );
+    let rejected = run_traversal(OperatorName::OrderedDfs, service.clone());
+    assert!(matches!(rejected, Err(OperatorFault::WrongBinding)));
 }
 
 fn check_operations<S>(service: &S)
@@ -470,4 +504,37 @@ where
         .slots(&[work.node]),
         SlotAvailability::Occupied
     );
+}
+
+/// A traversal refusal observable only if the selected policy reaches execution.
+pub(crate) struct RejectOrdered<'a>(&'a TracePolicy<Off>);
+impl OrderedDfsKernelServicePort for TracePolicy<Off> {
+    type Kit = Off;
+    fn observer(&self) -> &Off {
+        &self.inner
+    }
+    type Session<'a, C>
+        = RejectOrdered<'a>
+    where
+        C: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a;
+}
+impl<'a, C> From<(&'a TracePolicy<Off>, OrderedLoan<'a, C>)> for RejectOrdered<'a> {
+    fn from((policy, _): (&'a TracePolicy<Off>, OrderedLoan<'a, C>)) -> Self {
+        Self(policy)
+    }
+}
+impl<'a> OrderedDfsKernelSessionServicePort<'a> for RejectOrdered<'a> {
+    type Kit = Off;
+    fn recorder(&self) -> &'a Off {
+        &self.0.inner
+    }
+    fn write_ordered_dfs(
+        &mut self,
+        _: &OrderedDfsArguments,
+        _: &Shape,
+        _: &Shape,
+    ) -> Result<(), OperatorFault> {
+        assert!(self.0.calls.fetch_add(1, Ordering::Relaxed) < self.0.limit);
+        Err(OperatorFault::WrongBinding)
+    }
 }

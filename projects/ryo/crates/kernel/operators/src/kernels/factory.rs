@@ -11,15 +11,10 @@ use crate::scalar_selection::interface::ScalarSelectionServicePort;
 
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use crate::kernels::concepts::selection_access::interface::SelectionAccessServicePort;
-use crate::kernels::concepts::traversal_binding::interface::OrderedLoanServicePort;
-use crate::kernels::concepts::traversal_binding::types::OrderedLoanService;
 use crate::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
 use crate::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
-use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort;
-use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
 use instrumentation::Instruments;
-use ryo_table::table_write::interface::TableWriteServicePort;
 
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
@@ -61,13 +56,4 @@ where
         uniqueness,
         policies,
     )
-}
-
-impl<'a, C> OrderedLoanServicePort for OrderedLoanService<'a, C>
-where
-    C: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
-{
-    fn ordered(self) -> impl OrderedDfsExecutionServicePort {
-        crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(self.columns, self.walk)
-    }
 }

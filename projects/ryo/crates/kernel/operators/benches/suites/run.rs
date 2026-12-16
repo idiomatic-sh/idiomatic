@@ -29,13 +29,15 @@ use ryo_operators::kernels::concepts::paired_binding::interface::PairedBindingSe
 use ryo_operators::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort as _;
 use ryo_operators::kernels::concepts::rows_kernel::interface::RowsKernelServicePort as _;
 use ryo_operators::kernels::concepts::storage::schema::{DirectedEdge, GraphFault};
+use ryo_operators::kernels::concepts::traversal_binding::types::OrderedLoan;
 use ryo_operators::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use ryo_operators::operator_catalog::collections::operators::base::types::BaseWriter;
 use ryo_operators::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use ryo_operators::operator_catalog::collections::operators::rows::types::RowsWriter;
 use ryo_operators::operator_catalog::collections::operators::union::types::UnionWriter;
 use ryo_operators::operator_catalog::concepts::ordered_dfs_kernel::{
-    factory as ordered_dfs, interface::OrderedDfsKernelServicePort as _,
+    factory as ordered_dfs,
+    interface::{OrderedDfsKernelServicePort, OrderedDfsKernelSessionServicePort as _},
 };
 use ryo_operators::operator_catalog::concepts::output_binding::{
     factory as output_binding,
@@ -1132,7 +1134,9 @@ impl<P: OutputBindingServicePort + 'static, const REVERSE: bool> ReplayCase<Reco
 }
 
 /// Restore the two inputs and keep one traversal workspace for the measured call.
-struct DfsInputs<P> {
+struct DfsInputs<P, D> {
+    /// Traversal selected independently of column access.
+    traversal: D,
     /// Worker selected at registration.
     pair: P,
     /// Root and edge tables in argument order.
@@ -1163,9 +1167,11 @@ impl Counterexample<DirectDfsReplay> for Visits {
 
 /// Measure only the traversal entered through the open pair.
 struct DirectDfsReplay;
-impl<P: PairedBindingServicePort + 'static> ReplayCase<RecordingKit, P> for DirectDfsReplay {
+impl<P: PairedBindingServicePort + 'static, D: OrderedDfsKernelServicePort + 'static>
+    ReplayCase<RecordingKit, (P, D)> for DirectDfsReplay
+{
     const OPERATION: OperationId = OperationId::new("kernel.direct-ordered-dfs");
-    type Prepared = DfsInputs<P>;
+    type Prepared = DfsInputs<P, D>;
     type Expected = Visits;
     type Output<'a>
         = Result<TestTable, OperatorFault>
@@ -1174,9 +1180,9 @@ impl<P: PairedBindingServicePort + 'static> ReplayCase<RecordingKit, P> for Dire
 
     fn prepare(
         capture: &Capture,
-        kit: P,
+        (pair, traversal): (P, D),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        if capture.operation_count(<Self as ReplayCase<RecordingKit, P>>::OPERATION)? != 1 {
+        if capture.operation_count(<Self as ReplayCase<RecordingKit, (P, D)>>::OPERATION)? != 1 {
             return Err(fixtures::err("expected a single direct DFS invocation"));
         }
         let input: WorkerInput =
@@ -1229,7 +1235,8 @@ impl<P: PairedBindingServicePort + 'static> ReplayCase<RecordingKit, P> for Dire
         }
         Ok(Preparation {
             prepared: DfsInputs {
-                pair: kit,
+                pair,
+                traversal,
                 inputs,
                 arguments,
                 output,
@@ -1245,11 +1252,8 @@ impl<P: PairedBindingServicePort + 'static> ReplayCase<RecordingKit, P> for Dire
             let left = roots.reader();
             let right = edges.reader();
             let pair = P::Pair::from((state.pair.pair_policy(), &left, &right, [], &mut writer));
-            ordered_dfs::new(pair, &mut state.walk).write_ordered_dfs(
-                &state.arguments,
-                root_shape,
-                edge_shape,
-            )?;
+            D::Session::from((&state.traversal, OrderedLoan::from((pair, &mut state.walk))))
+                .write_ordered_dfs(&state.arguments, root_shape, edge_shape)?;
         }
         Ok(TableWrite::finish(writer))
     }
@@ -1284,10 +1288,15 @@ impl<P: PairedBindingServicePort + 'static> ReplayCase<RecordingKit, P> for Dire
 fn direct_ordered_dfs(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
     const POINT: &str =
         "ryo_operators::operator_catalog::concepts::ordered_dfs_kernel::service::write_ordered_dfs";
-    suite
-        .run_with::<DirectDfsReplay, _>(&Capture::manifest(&directory.join("ordered-dfs")), |kit| {
-            builder::paired_columns(kit.at_point(POINT))
-        })
+    suite.run_with::<DirectDfsReplay, _>(
+        &Capture::manifest(&directory.join("ordered-dfs")),
+        |kit| {
+            (
+                builder::paired_columns(Off),
+                ordered_dfs::new(kit.at_point(POINT)),
+            )
+        },
+    )
 }
 
 /// Measure the physical edge stream and publication separately from worker dispatch.

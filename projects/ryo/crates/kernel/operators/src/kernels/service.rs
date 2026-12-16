@@ -25,8 +25,6 @@ use crate::kernels::concepts::select_uniqueness::{
 };
 use crate::kernels::concepts::selection_access::types::{AccessPath, PredicateAdmission};
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
-use crate::kernels::concepts::traversal_binding::interface::TraversalBindingServicePort;
-use crate::kernels::concepts::traversal_binding::types::OrderedLoanService;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
@@ -36,7 +34,6 @@ use crate::run_driver::interface::RunDriverServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::steps::schema::NodeAddress;
-use ryo_table::table_write::interface::TableWriteServicePort;
 
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
@@ -610,23 +607,5 @@ impl<'a, I: Instruments, K: ObservationServicePort<Kit = I>, D, S: Tables + 'a, 
                 run,
             },
         )
-    }
-}
-
-impl<Compare, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
-    TraversalBindingServicePort
-    for KernelsService<Compare, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
-{
-    type Ordered<'a, L, R, W>
-        = OrderedLoanService<'a, Self::Pair<'a, L, R, W, 0>>
-    where
-        Self: 'a,
-        L: TableColumnsServicePort + 'a,
-        R: TableColumnsServicePort + 'a,
-        W: RowWriteServicePort + TableWriteServicePort + 'a;
-
-    type Worklist = <Policies::Scans as ScanBindingsServicePort>::Worklist;
-    fn worklist_policy(&self) -> &Self::Worklist {
-        self.policies.scans().worklist()
     }
 }

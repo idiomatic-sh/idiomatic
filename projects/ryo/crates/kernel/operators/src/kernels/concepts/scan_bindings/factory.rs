@@ -9,12 +9,13 @@ use crate::kernels::concepts::partition_binding::interface::PartitionBindingServ
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
+use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
 use instrumentation::Instruments;
 
 /// Use the supplied bindings for all file and step loans on this worker.
-pub fn new<I, Axis, Unary, Paired, Sets, Selection, Partitions, Worklist>(
+pub fn new<I, Axis, Unary, Paired, Sets, Selection, Partitions, Ordered, Worklist>(
     instruments: I,
-    traversals: TraversalPolicies<Axis, Worklist>,
+    traversals: TraversalPolicies<Axis, Ordered, Worklist>,
     single_source: Unary,
     paired_columns: Paired,
     sets: Sets,
@@ -27,6 +28,7 @@ pub fn new<I, Axis, Unary, Paired, Sets, Selection, Partitions, Worklist>(
     Sets = Sets,
     Selection = Selection,
     Partitions = Partitions,
+    Ordered = Ordered,
     Worklist = Worklist,
 >
 where
@@ -37,6 +39,7 @@ where
     Sets: OrderedSetsBindingServicePort + Clone + Send + Sync,
     Selection: SelectionBindingServicePort + Clone + Send + Sync,
     Partitions: PartitionBindingServicePort + Clone + Send + Sync,
+    Ordered: OrderedDfsKernelServicePort,
     Worklist: WorklistKernelServicePort,
 {
     ScanBindingsService::new(

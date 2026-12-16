@@ -23,6 +23,7 @@ use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
+use crate::kernels::concepts::traversal_binding::types::OrderedLoan;
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::kernels::interface::KernelsServicePort;
@@ -31,6 +32,7 @@ use crate::kernels::types::SelectionPolicies;
 use crate::kernels::types::{Evaluation, KernelOutcome};
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 use crate::operator_catalog::concepts::operator_bindings;
+use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
@@ -823,6 +825,15 @@ fn bind(
         Off,
     )
     .prepare(graph, &[], symbols)
+}
+
+/// Bind the selected traversal to the same exclusive frontier as the real worker.
+pub(crate) fn open_ordered<'a, B, C>(worker: &'a B, loan: OrderedLoan<'a, C>) -> B::Session<'a, C>
+where
+    B: OrderedDfsKernelServicePort,
+    C: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+{
+    B::Session::from((worker, loan))
 }
 
 /// Open the chosen scan without requiring tests to name its private type.

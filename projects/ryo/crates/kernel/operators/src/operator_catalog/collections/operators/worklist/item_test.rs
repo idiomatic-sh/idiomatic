@@ -1,8 +1,10 @@
 //! Historical queued-walk and finite lattice checks through the real column-based execution.
 use super::types::WorkQueue;
 use crate::cases::Recipe;
-use crate::kernels::concepts::traversal_binding::interface::TraversalBindingServicePort as _;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort as _;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
@@ -88,7 +90,7 @@ fn execute(
     let mut queue = WorkQueue::default();
     let bound_reader = bound_table.reader();
     crate::test_kernels::open_worklist(
-        worker.worklist_policy(),
+        worker.policies().scans().worklist(),
         QueueLoan::from((
             pairs::open(
                 &worker,

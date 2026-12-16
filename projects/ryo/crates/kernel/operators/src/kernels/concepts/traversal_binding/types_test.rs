@@ -1,5 +1,5 @@
 //! A loan must retain the selected readers and advance the worker's original frontier.
-use super::types::{OrderedLoanService, QueueLoan};
+use super::types::{OrderedLoan, QueueLoan};
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use ryo_table::table::types::RowNumber;
@@ -10,7 +10,7 @@ fn ordered_loan_resumes_the_borrowed_walk() {
     let mut walk = Walk::default();
     walk.ordered.push(root);
     let columns = [root, child];
-    let loan = OrderedLoanService::from((&columns, &mut walk));
+    let loan = OrderedLoan::from((&columns, &mut walk));
     assert!(std::ptr::eq(loan.columns, &raw const columns));
     assert_eq!(loan.walk.ordered, [root]);
     loan.walk.ordered.push(loan.columns[1]);

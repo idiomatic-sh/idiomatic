@@ -152,6 +152,10 @@ impl<P: ExecutionPoliciesServicePort> ExecutionPoliciesServicePort for Trace<P> 
     }
 }
 impl<P: ExecutionPoliciesServicePort> ScanBindingsServicePort for Trace<P> {
+    type Ordered = <P::Scans as ScanBindingsServicePort>::Ordered;
+    fn ordered(&self) -> &Self::Ordered {
+        self.inner.scans().ordered()
+    }
     type Worklist = <P::Scans as ScanBindingsServicePort>::Worklist;
     fn worklist(&self) -> &Self::Worklist {
         self.inner.scans().worklist()

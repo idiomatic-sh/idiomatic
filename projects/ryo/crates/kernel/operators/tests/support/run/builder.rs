@@ -204,6 +204,9 @@ pub(crate) fn execution_with_scans(
         ops::kernels::concepts::scan_bindings::factory::new(
             kit.clone(),
             TraversalPolicies {
+                ordered: ops::operator_catalog::concepts::ordered_dfs_kernel::factory::new(
+                    kit.clone(),
+                ),
                 hierarchy: axis,
                 worklist: worklist(kit.clone()),
             },

@@ -1,10 +1,12 @@
 //! Catalog and execution behavior for the ordered-dfs operator.
 use super::interface::OrderedDfsKernelServicePort;
+use super::interface::OrderedDfsKernelSessionServicePort;
 use super::schema::{EdgeOrder, EdgeVisit};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::partitions::schema::{PartitionPrefix, PartitionRow};
+use crate::kernels::concepts::traversal_binding::types::OrderedLoan;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::{
-    EdgeRange, EdgeRun, VertexHash, Walk,
+    EdgeRange, EdgeRun, VertexHash,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::interface::{
@@ -188,29 +190,56 @@ fn next_edge(
     }
     Ok(None)
 }
-/// Traverse one physical reader pair using this worker's retained edge index.
-pub(super) struct OrderedDfsKernelService<'a, I, S> {
-    /// Recorder retained across the whole operation.
-    kit: &'a I,
-    /// Bound column operations and output writer.
-    session: S,
-    /// Worker storage reused between root sets.
-    walk: &'a mut Walk,
-}
-impl<'a, I: Instruments, S> OrderedDfsKernelService<'a, I, S> {
-    /// Keep the paired readers and reusable worker storage together.
-    pub(super) const fn new(kit: &'a I, session: S, walk: &'a mut Walk) -> Self {
-        Self { kit, session, walk }
+/// Retained traversal policy or a session borrowing that policy.
+#[derive(Clone)]
+pub(super) struct OrderedDfsKernelService<State>(State);
+
+impl<I: Instruments> OrderedDfsKernelService<I> {
+    /// Store the selected recorder for all traversals by this worker.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self(instruments)
     }
 }
-impl<'a, I: Instruments, S> OrderedDfsKernelServicePort<'a> for OrderedDfsKernelService<'a, I, S>
+
+impl<I: Instruments> OrderedDfsKernelServicePort for OrderedDfsKernelService<I> {
+    type Kit = I;
+    fn observer(&self) -> &I {
+        &self.0
+    }
+    type Session<'a, C>
+        = OrderedDfsKernelService<OrderedScan<'a, I, C>>
+    where
+        Self: 'a,
+        C: PairedColumnsServicePort<'a, 0, Writer: TableWrite> + 'a;
+}
+
+/// Exclusive access to one ordered traversal.
+pub(super) struct OrderedScan<'a, I, C> {
+    /// The recorder selected for traversal, independently of paired reads.
+    kit: &'a I,
+    /// Reader pair, writer and frontier with matching lifetimes.
+    loan: OrderedLoan<'a, C>,
+}
+
+impl<'a, I: Instruments, C, P: OrderedDfsKernelServicePort<Kit = I>>
+    From<(&'a P, OrderedLoan<'a, C>)> for OrderedDfsKernelService<OrderedScan<'a, I, C>>
+{
+    fn from((worker, loan): (&'a P, OrderedLoan<'a, C>)) -> Self {
+        Self(OrderedScan {
+            kit: worker.observer(),
+            loan,
+        })
+    }
+}
+
+impl<'a, I: Instruments, C> OrderedDfsKernelSessionServicePort<'a>
+    for OrderedDfsKernelService<OrderedScan<'a, I, C>>
 where
-    S: PairedColumnsServicePort<'a, 0, Kit = I>,
-    S::Writer: TableWrite,
+    C: PairedColumnsServicePort<'a, 0, Writer: TableWrite>,
 {
     type Kit = I;
     fn recorder(&self) -> &'a I {
-        self.kit
+        self.0.kit
     }
     /// Visit roots and edges in the requested depth-first order.
     fn write_ordered_dfs(
@@ -219,7 +248,7 @@ where
         root_shape: &Shape,
         edge_shape: &Shape,
     ) -> Result<(), OperatorFault> {
-        self.kit.measure(
+        self.0.kit.measure(
             concat!(module_path!(), stringify!(::write_ordered_dfs)).into(),
             || {
                 let PairIo {
@@ -227,8 +256,8 @@ where
                     right: edges,
                     related: [],
                     writer: out,
-                } = self.session.active_pair();
-                let walk = &mut *self.walk;
+                } = self.0.loan.columns.active_pair();
+                let walk = &mut *self.0.loan.walk;
                 bind_partitions(
                     &mut walk.root_columns,
                     &mut walk.edge_columns,

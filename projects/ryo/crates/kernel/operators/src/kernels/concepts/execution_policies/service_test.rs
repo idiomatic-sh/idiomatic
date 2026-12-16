@@ -379,6 +379,7 @@ pub(crate) fn with_worklist(
         crate::kernels::concepts::scan_bindings::factory::new(
             Off,
             TraversalPolicies {
+                ordered: crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(Off),
                 hierarchy,
                 worklist,
             },
@@ -428,6 +429,7 @@ fn execute_with_bindings(
         crate::kernels::concepts::scan_bindings::factory::new(
             Off,
             TraversalPolicies {
+                ordered: crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(Off),
                 hierarchy,
                 worklist: builder::worklist(Off),
             },
@@ -544,6 +546,7 @@ fn policies(
         crate::kernels::concepts::scan_bindings::factory::new(
             Off,
             TraversalPolicies {
+                ordered: crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(Off),
                 hierarchy,
                 worklist: builder::worklist(Off),
             },

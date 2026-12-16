@@ -1,7 +1,7 @@
 //! Catalog and execution behavior for the ordered-dfs operator.
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort;
-use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
+use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelSessionServicePort;
 use crate::operator_catalog::concepts::paired_columns::schema::{NamedField, SelectedFields};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedDfsArguments;
@@ -36,7 +36,9 @@ fn shape(arguments: &OrderedDfsArguments, shapes: &[&Shape]) -> Result<Shape, Op
 
 item!(OrderedDfsItem, OrderedDfs, OrderedDfsArguments);
 
-impl<'scan, Kernel: OrderedDfsKernelServicePort<'scan>> OrderedDfsExecutionServicePort for Kernel {
+impl<'scan, Kernel: OrderedDfsKernelSessionServicePort<'scan>> OrderedDfsExecutionServicePort
+    for Kernel
+{
     fn run_ordered_dfs(
         &mut self,
         arguments: &OrderedDfsArguments,

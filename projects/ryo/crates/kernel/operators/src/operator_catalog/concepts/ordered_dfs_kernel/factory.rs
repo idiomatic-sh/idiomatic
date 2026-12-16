@@ -1,17 +1,12 @@
-//! Retain an opened pair and the worker's reusable traversal buffers.
+//! Configure ordered traversal before opening any file or table.
 use super::interface::OrderedDfsKernelServicePort;
 use super::service::OrderedDfsKernelService;
-use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
-use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
-use ryo_table::table_write::interface::TableWriteServicePort;
+use instrumentation::Instruments;
 
-/// Borrow the worker's existing traversal storage for the lifetime of the pair.
-pub fn new<'a, S>(
-    session: S,
-    walk: &'a mut Walk,
-) -> impl OrderedDfsKernelServicePort<'a, Kit = S::Kit> + 'a
+/// Retain the observer that measures the item and each ordered traversal.
+pub fn new<I>(instruments: I) -> impl OrderedDfsKernelServicePort<Kit = I>
 where
-    S: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+    I: Instruments,
 {
-    OrderedDfsKernelService::new(session.recorder(), session, walk)
+    OrderedDfsKernelService::new(instruments)
 }

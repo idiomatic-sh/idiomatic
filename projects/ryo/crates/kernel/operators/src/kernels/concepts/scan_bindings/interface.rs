@@ -6,6 +6,7 @@ use crate::kernels::concepts::partition_binding::interface::PartitionBindingServ
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
+use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
 
 /// Select the service that opens each kind of physical scan.
 pub trait ScanBindingsServicePort: Clone + Send + Sync {
@@ -33,6 +34,10 @@ pub trait ScanBindingsServicePort: Clone + Send + Sync {
     type Partitions: PartitionBindingServicePort;
     /// Borrow the same policy when a suspended probe resumes.
     fn partitions(&self) -> &Self::Partitions;
+    /// Ordered traversal over roots and edges.
+    type Ordered: OrderedDfsKernelServicePort;
+    /// Borrow the traversal configured for this worker.
+    fn ordered(&self) -> &Self::Ordered;
     /// Finite lattice, frontier and column bindings.
     type Worklist: WorklistKernelServicePort;
     /// Retain the selected propagation strategy for the worker.
@@ -41,9 +46,11 @@ pub trait ScanBindingsServicePort: Clone + Send + Sync {
 
 /// Traversal algorithms chosen independently of the per-file readers.
 #[derive(Clone, Debug)]
-pub struct TraversalPolicies<Axis, Worklist> {
+pub struct TraversalPolicies<Axis, Ordered, Worklist> {
     /// Follow a hierarchy axis.
     pub hierarchy: Axis,
+    /// Visit children in edge order.
+    pub ordered: Ordered,
     /// Propagate state transitions.
     pub worklist: Worklist,
 }
