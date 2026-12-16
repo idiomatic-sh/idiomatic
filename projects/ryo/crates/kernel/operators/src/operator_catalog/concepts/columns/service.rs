@@ -11,7 +11,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
-use instrumentation::Instruments;
+use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::RowHit;
