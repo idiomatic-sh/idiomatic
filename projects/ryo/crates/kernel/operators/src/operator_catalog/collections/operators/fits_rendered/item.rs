@@ -8,7 +8,7 @@ use crate::operator_catalog::concepts::columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
-use crate::operator_catalog::concepts::line_fit::schema::{LineFit, LineWidth};
+use crate::operator_catalog::concepts::line_fit::schema::{LineFit, LineWidth, RenderedLine};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
@@ -116,12 +116,12 @@ where
                     };
                     let prefix = std::str::from_utf8(prefix)
                         .map_err(|_invalid| OperatorFault::InvalidSpan)?;
-                    if LineFit::try_from((
-                        rendered.chars(),
-                        prefix.chars(),
-                        LineWidth(max),
-                        LineWidth(tab),
-                    ))? == LineFit::Within
+                    if LineFit::try_from(RenderedLine {
+                        text: rendered.chars(),
+                        prefix: prefix.chars(),
+                        maximum: LineWidth(max),
+                        tab: LineWidth(tab),
+                    })? == LineFit::Within
                     {
                         writer.project_row(ProjectedRow::from((&output_columns, at)));
                     }

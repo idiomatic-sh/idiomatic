@@ -203,3 +203,41 @@ fn operator_contract() {
         Recipe::Read,
     );
 }
+
+#[test]
+fn dispatch_preserves_the_prefix_and_checks_every_row_of_the_named_span() {
+    let schema = shape([CellKind::Number, CellKind::Span]);
+    let call = OperatorCall::SpanBounds(SpanBoundsArguments {
+        from: 0.into(),
+        span: "1".to_owned().into(),
+        start_output: "lo".to_owned().into(),
+        end_output: "hi".to_owned().into(),
+    });
+    let first = (3_u64 << u32::BITS) | 8;
+    let execute = |next: u64| {
+        let data = TestTable::from_rows(&schema, &[&[27, first], &[13, next]]);
+        let mut work = crate::test_worker::restore(
+            crate::builder::empty_tree(),
+            ryo_symbols::factory::new(Off),
+            &call,
+            [PlanInput::Relation(0.into())],
+            std::slice::from_ref(&schema),
+            vec![data],
+            Off,
+        )
+        .unwrap();
+        crate::test_worker::execute(&mut work)
+    };
+    assert!(matches!(
+        execute((7_u64 << u32::BITS) | 5),
+        Err(OperatorFault::InvalidSpanBounds)
+    ));
+    let second = (7_u64 << u32::BITS) | 9;
+    let NodeTable::Materialized(table) = execute(second).unwrap() else {
+        panic!("two rows expected")
+    };
+    assert_eq!(
+        table.rows_as_words(),
+        [[27, first, 3, 8], [13, second, 7, 9]]
+    );
+}

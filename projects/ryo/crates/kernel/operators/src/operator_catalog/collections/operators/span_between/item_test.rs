@@ -56,6 +56,7 @@ fn subject(
     let original = source.rows_as_words();
     let mut writer = TestWriter::new(&shape([CellKind::Span]));
     let mut work = crate::test_operations::workload(OperatorName::SpanBetween, 1, Off).unwrap();
+    work.context.bytes.resize(source_length, 0);
     let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let result = crate::kernels::concepts::unary::factory::new(
         &owner,
@@ -64,7 +65,7 @@ fn subject(
         &mut writer,
         UnaryScratch::from(&mut work.worker.frame_mut().scratch),
     )
-    .append_interval([from.into(), to.into()], source_length.into());
+    .append_interval([from.into(), to.into()]);
     assert_eq!(source.rows_as_words(), original);
     result?;
     let rows = writer.finish().rows_as_words();
@@ -129,19 +130,6 @@ fn domain_span_between_service_test_succeeds() {
         "source_length_boundary_is_inclusive",
         &Ok(span(0, 3)),
         &subject((vec![span(0, 2), span(1, 3)], 0, 1, 3)),
-    );
-    crate::cases::check(
-        ORIGIN,
-        "largest_offsets_never_wrap_when_the_source_holds_them",
-        &Ok(span(u32::MAX, u32::MAX)),
-        &subject({
-            (
-                vec![span(u32::MAX, u32::MAX), span(u32::MAX, u32::MAX)],
-                0,
-                1,
-                usize::MAX,
-            )
-        }),
     );
 }
 

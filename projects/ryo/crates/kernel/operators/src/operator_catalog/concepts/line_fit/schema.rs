@@ -17,12 +17,27 @@ pub(crate) enum LineFit {
     Exceeds,
 }
 
-/// Check the rendered characters after the already-written source prefix.
-impl<'a> TryFrom<(Chars<'a>, Chars<'a>, LineWidth, LineWidth)> for LineFit {
+/// A rendered replacement and the source prefix preceding its first line.
+pub(crate) struct RenderedLine<'a> {
+    /// Rendered characters. Line breaks reset the current column.
+    pub(crate) text: Chars<'a>,
+    /// Original source characters since the last line break.
+    pub(crate) prefix: Chars<'a>,
+    /// Greatest permitted display width.
+    pub(crate) maximum: LineWidth,
+    /// Distance between successive tab stops.
+    pub(crate) tab: LineWidth,
+}
+
+impl TryFrom<RenderedLine<'_>> for LineFit {
     type Error = OperatorFault;
-    fn try_from(
-        (text, prefix, maximum, tab): (Chars<'a>, Chars<'a>, LineWidth, LineWidth),
-    ) -> Result<Self, Self::Error> {
+    fn try_from(line: RenderedLine<'_>) -> Result<Self, Self::Error> {
+        let RenderedLine {
+            text,
+            prefix,
+            maximum,
+            tab,
+        } = line;
         let tab = NonZeroUsize::new(tab.0).ok_or(OperatorFault::WrongOperation)?;
         let mut column = 0_usize;
         for (characters, rendered) in [(prefix, false), (text, true)] {
