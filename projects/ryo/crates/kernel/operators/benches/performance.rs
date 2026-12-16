@@ -107,13 +107,6 @@ fn replay() -> Result<(), ReplayError> {
             fixtures::services::<RecordingKit, _, _>,
         )
     };
-    let partition = Capture::manifest(&kernels_dir.join("heavy-partition"));
-    suite.run_with::<PartitionReplay<Probe>, _>(&partition, bind_scan)?;
-    suite.run_with::<PartitionReplay<Restrict>, _>(&partition, bind_scan)?;
-    suite.run_with::<PartitionReplay<NestedAnti>, _>(
-        &Capture::manifest(&kernels_dir.join("nested-antijoin")),
-        bind_scan,
-    )?;
     syntax_replays(&mut suite, &kernels_dir)?;
     let native_kind = Capture::manifest(&kernels_dir.join("native-kind"));
     suite.run_with::<KindReplay<false>, _>(&native_kind, bind_scan)?;
@@ -207,6 +200,13 @@ fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), Replay
             fixtures::services::<RecordingKit, _, _>,
         )
     };
+    let partition = Capture::manifest(&kernels_dir.join("heavy-partition"));
+    suite.run_with::<PartitionReplay<Probe>, _>(&partition, bind_scan)?;
+    suite.run_with::<PartitionReplay<Restrict>, _>(&partition, bind_scan)?;
+    suite.run_with::<PartitionReplay<NestedAnti>, _>(
+        &Capture::manifest(&kernels_dir.join("nested-antijoin")),
+        bind_scan,
+    )?;
     let select = Capture::manifest(&kernels_dir.join("select"));
     suite.run_with::<SelectReplay, _>(&select, bind_worker)?;
     suite.run_with::<IsolatedReplay<SelectReplay, OpenCandidates>, _>(&select, bind_scan)?;

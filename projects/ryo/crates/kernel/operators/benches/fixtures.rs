@@ -794,6 +794,7 @@ pub(crate) enum PartitionGraph {
     Nested,
 }
 
+/// Restrict a nested relation difference to the three keys in the driver.
 fn nested_steps(
     data: PlanInput<'static>,
     driver: PlanInput<'static>,
@@ -818,7 +819,7 @@ pub(crate) fn partition_work<Tree, Words, K, D, G>(
     file_tree: (Tree, Services<K, D, G>),
     dictionaries: Words,
     input: PartitionInput,
-    graph: PartitionGraph,
+    scenario: PartitionGraph,
     kit: ComponentKit,
 ) -> Result<Work<Tree, Words, D>, ReplayError>
 where
@@ -837,7 +838,7 @@ where
     };
     let data_input = catalog(0, 0);
     let driver_input = catalog(2, 2);
-    let steps = match graph {
+    let steps = match scenario {
         PartitionGraph::Ordered => partition_steps(data_input, driver_input),
         PartitionGraph::Nested => nested_steps(data_input, driver_input),
     };

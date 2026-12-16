@@ -200,6 +200,7 @@ impl<
 /// Typed selection of one kernel call preserved by the historical worker capture.
 pub(crate) trait WorkerCase {
     /// Operation selected by the replay CLI.
+    /// Select this independent operation from the capture.
     const OPERATION: OperationId;
     /// Real registered operator whose arguments must match the historical invocation.
     const KIND: OperatorName;
@@ -790,10 +791,14 @@ impl<
 
 /// Select an exact production point and the graph that exercises it.
 pub(crate) trait PartitionCase {
+    /// Select this independent operation from the capture.
     const OPERATION: OperationId;
+    /// Exact point recorded inside the production service.
     const POINT: &'static str;
+    /// Reconstruct the plan matching the expected rows.
     const GRAPH: fixtures::PartitionGraph;
 }
+/// Check the decision to push keys into a partner.
 pub(crate) struct Probe;
 impl PartitionCase for Probe {
     const OPERATION: OperationId = OperationId::new("kernel.partition-probe");
@@ -801,6 +806,7 @@ impl PartitionCase for Probe {
         "ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility";
     const GRAPH: fixtures::PartitionGraph = fixtures::PartitionGraph::Ordered;
 }
+/// Materialize the qualifying partner keys.
 pub(crate) struct Restrict;
 impl PartitionCase for Restrict {
     const OPERATION: OperationId = OperationId::new("kernel.restrict-partition");
@@ -808,6 +814,7 @@ impl PartitionCase for Restrict {
         "ryo_operators::kernels::concepts::subgraph::service::restrict_source";
     const GRAPH: fixtures::PartitionGraph = fixtures::PartitionGraph::Ordered;
 }
+/// Unwind a restricted nested antijoin.
 pub(crate) struct NestedAnti;
 impl PartitionCase for NestedAnti {
     const OPERATION: OperationId = OperationId::new("kernel.restricted-anti");
