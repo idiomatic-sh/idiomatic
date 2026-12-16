@@ -1,9 +1,18 @@
 //! Catalog and execution behavior for the capture operator.
-use super::types::{CapturedGroups, PathFragment, PatternFragment, SlotOrdinal, SlotRange};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::{CaptureSeparator, StepInputs};
+use crate::operator_catalog::concepts::capture_dictionary::interface::{
+    CaptureDictionaryService, CaptureDictionaryServicePort,
+};
+use crate::operator_catalog::concepts::capture_dictionary::types::{CapturedGroups, SlotOrdinal};
+use crate::operator_catalog::concepts::capture_walk::interface::{
+    CaptureWalkService, CaptureWalkServicePort,
+};
+use crate::operator_catalog::concepts::capture_walk::types::{
+    PathFragment, PatternFragment, SlotRange,
+};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, ExtendedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
@@ -40,86 +49,71 @@ fn shape(arguments: &CaptureArguments, shapes: &[&Shape]) -> Result<Shape, Opera
     )))
 }
 
-/// Enumerate all valid nonempty UTF-8 slot splits in source order.
-pub(super) fn walk<F>(
-    pattern: PatternFragment<'_>,
-    separators: PathFragment<'_>,
-    path: PathFragment<'_>,
-    remainder: PathFragment<'_>,
-    slots: &mut Vec<SlotRange>,
-    each: &mut F,
-) where
-    F: FnMut(&[SlotRange]),
-{
-    let (pattern, sep, whole, tail) = (pattern.0, separators.0, path.0, remainder.0);
-    let Some(open) = pattern.find('{') else {
-        if pattern == tail {
-            each(slots);
-        }
-        return;
-    };
-    let (literal, after_open) = pattern.split_at(open);
-    let crosses = after_open
-        .strip_prefix('{')
-        .is_some_and(|body| body.starts_with('*'));
-    let Some(from) = tail.strip_prefix(literal) else {
-        return;
-    };
-    // An open-ended final slot consumes the remaining text.
-    let rest = after_open
-        .split_once('}')
-        .map_or(super::constants::EMPTY_CAPTURE, |(_, after)| after);
-    let start = whole.len() - from.len();
-    if !rest.contains('{') {
-        let Some(end) = from.len().checked_sub(rest.len()) else {
+impl<Visit: FnMut(&[SlotRange])> CaptureWalkServicePort for CaptureWalkService<'_, Visit> {
+    fn walk(&mut self, pattern: PatternFragment<'_>, position: Count) {
+        let (pattern, sep, whole) = (pattern.0, self.separators.0, self.path.0);
+        let Some(tail) = whole.get(usize::from(position)..) else {
             return;
         };
-        if end >= 1
-            && let (Some(slot), Some(after)) = (from.get(..end), from.get(end..))
-            && after == rest
-            && (crosses || !slot.chars().any(|ch| sep.contains(ch)))
-        {
-            slots.push(SlotRange(start..start + end));
-            each(slots);
-            let _slot = slots.pop();
-        }
-        return;
-    }
-    // Each split must be followed by the next literal. Test its first
-    // character so overlapping literals and every valid UTF-8 split survive.
-    let limit = if crosses || sep.is_empty() {
-        from.len()
-    } else {
-        from.char_indices()
-            .find(|(_, character)| sep.contains(*character))
-            .map_or(from.len(), |(offset, _)| offset)
-    };
-    let mut visit = |offset: Count| {
-        let end = usize::from(offset);
-        let Some(next_path) = from.get(end..) else {
+        let Some(open) = pattern.find('{') else {
+            if pattern == tail {
+                (self.each)(self.slots);
+            }
             return;
         };
-        slots.push(SlotRange(start..start + end));
-        walk(
-            PatternFragment(rest),
-            separators,
-            path,
-            PathFragment(next_path),
-            slots,
-            each,
-        );
-        let _slot = slots.pop();
-    };
-    if rest.starts_with('{') {
-        for (end, _) in from.char_indices().skip(1).take_while(|(i, _)| *i <= limit) {
-            visit(end.into());
+        let (literal, after_open) = pattern.split_at(open);
+        let crosses = after_open
+            .strip_prefix('{')
+            .is_some_and(|body| body.starts_with('*'));
+        let Some(from) = tail.strip_prefix(literal) else {
+            return;
+        };
+        // An open-ended final slot consumes the remaining text.
+        let rest = after_open
+            .split_once('}')
+            .map_or(super::constants::EMPTY_CAPTURE, |(_, after)| after);
+        let start = whole.len() - from.len();
+        if !rest.contains('{') {
+            let Some(end) = from.len().checked_sub(rest.len()) else {
+                return;
+            };
+            if end >= 1
+                && let (Some(slot), Some(after)) = (from.get(..end), from.get(end..))
+                && after == rest
+                && (crosses || !slot.chars().any(|ch| sep.contains(ch)))
+            {
+                self.slots.push(SlotRange(start..start + end));
+                (self.each)(self.slots);
+                let _slot = self.slots.pop();
+            }
+            return;
         }
-        return;
-    }
-    if let Some(first) = rest.chars().next() {
-        for (end, _) in from.match_indices(first).take_while(|(i, _)| *i <= limit) {
-            if end > 0 {
+        // Each split must be followed by the next literal. Test its first
+        // character so overlapping literals and every valid UTF-8 split survive.
+        let limit = if crosses || sep.is_empty() {
+            from.len()
+        } else {
+            from.char_indices()
+                .find(|(_, character)| sep.contains(*character))
+                .map_or(from.len(), |(offset, _)| offset)
+        };
+        let mut visit = |offset: Count| {
+            let end = usize::from(offset);
+            self.slots.push(SlotRange(start..start + end));
+            self.walk(PatternFragment(rest), (start + end).into());
+            let _slot = self.slots.pop();
+        };
+        if rest.starts_with('{') {
+            for (end, _) in from.char_indices().skip(1).take_while(|(i, _)| *i <= limit) {
                 visit(end.into());
+            }
+            return;
+        }
+        if let Some(first) = rest.chars().next() {
+            for (end, _) in from.match_indices(first).take_while(|(i, _)| *i <= limit) {
+                if end > 0 {
+                    visit(end.into());
+                }
             }
         }
     }
@@ -147,38 +141,65 @@ fn columns(arguments: &CaptureArguments) -> Vec<Option<SlotOrdinal>> {
         .collect()
 }
 
-/// Intern each selected group while its source spelling is still borrowed.
-fn match_groups(
-    arguments: &CaptureArguments,
-    separators: PathFragment<'_>,
-    text: PathFragment<'_>,
-    captures: &[Option<SlotOrdinal>],
-    slots: &mut Vec<SlotRange>,
-    resources: &mut impl FileResourcesServicePort,
-) -> CapturedGroups {
-    let mut ids = Vec::new();
-    let mut count = 0;
-    walk(
-        PatternFragment(arguments.pattern.as_ref()),
-        separators,
-        text,
-        text,
-        slots,
-        &mut |spans| {
-            count += 1;
-            for capture in captures {
-                // A requested name absent from this match contributes an empty symbol.
-                let bytes = capture
-                    .and_then(|slot| spans.get(slot.0))
-                    .and_then(|range| text.0.as_bytes().get(range.0.clone()))
-                    .unwrap_or(super::constants::EMPTY_CAPTURE.as_bytes());
-                ids.push(resources.intern_word(bytes.into()));
+impl<File: FileResourcesServicePort> CaptureDictionaryServicePort
+    for CaptureDictionaryService<'_, File>
+{
+    type Walk<'a, Visit>
+        = CaptureWalkService<'a, Visit>
+    where
+        Visit: FnMut(&[SlotRange]);
+    fn match_groups(
+        &mut self,
+        key: CellWord,
+        kind: CellKind,
+    ) -> Result<Option<CapturedGroups>, OperatorFault> {
+        self.spelling.0.clear();
+        if kind == CellKind::File {
+            let frozen = self.resources.capture_path(key)?;
+            self.spelling
+                .0
+                .extend_from_slice(TextBytes::from(&frozen).into());
+        } else {
+            let identifier = u32::try_from(u64::from(key))
+                .map_err(|_cause| OperatorFault::UnboundCaptureText)?;
+            if identifier == u32::from(self.resources.absent_word()) {
+                return Ok(None);
             }
-        },
-    );
-    CapturedGroups {
-        matches: count.into(),
-        ids,
+            let symbols = self.resources.symbols();
+            if u64::from(identifier) >= u64::from(TextCount::from(&*symbols)) {
+                return Err(OperatorFault::UnboundCaptureText);
+            }
+            self.spelling
+                .0
+                .extend_from_slice(TextBytes::from(&symbols[identifier.into()]).into());
+        }
+        let Ok(text) = std::str::from_utf8(&self.spelling.0) else {
+            return Ok(None);
+        };
+        let text = PathFragment(text);
+        let mut ids = Vec::new();
+        let mut count = 0;
+        Self::Walk::from((
+            text,
+            self.separators,
+            &mut self.slots,
+            |spans: &[SlotRange]| {
+                count += 1;
+                for capture in self.captures {
+                    // A requested name absent from this match contributes an empty symbol.
+                    let bytes = capture
+                        .and_then(|slot| spans.get(slot.0))
+                        .and_then(|range| text.0.as_bytes().get(range.0.clone()))
+                        .unwrap_or(super::constants::EMPTY_CAPTURE.as_bytes());
+                    ids.push(self.resources.intern_word(bytes.into()));
+                }
+            },
+        ))
+        .walk(self.pattern, 0.into());
+        Ok(Some(CapturedGroups {
+            matches: count.into(),
+            ids,
+        }))
     }
 }
 
@@ -211,14 +232,18 @@ where
                 let project = matches!(phase, RunPhase::AfterLastFile(_));
                 let path_column =
                     ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.path))?;
-                let file = source.kind(path_column) == CellKind::File;
+                let kind = source.kind(path_column);
                 let path = source.column(path_column);
 
                 let output_columns = source.all_columns()?;
                 let mut cache = FxHashMap::<CellWord, CapturedGroups>::default();
                 let mut recent = VecDeque::with_capacity(2);
-                let mut slots = Vec::new();
-                let mut spelling = Vec::new();
+                let mut dictionary = Session::Captures::from((
+                    io.resources,
+                    PatternFragment(arguments.pattern.as_ref()),
+                    sep,
+                    captures.as_slice(),
+                ));
                 for at in RowNumbers::try_from(source.rows())? {
                     let key = path.at(at);
                     if u64::from(key) == u64::MAX {
@@ -228,35 +253,9 @@ where
                         recent.swap(0, 1);
                     }
                     if !cache.contains_key(&key) {
-                        spelling.clear();
-                        if file {
-                            let frozen = io.resources.capture_path(key)?;
-                            spelling.extend_from_slice(TextBytes::from(&frozen).into());
-                        } else {
-                            let identifier = u32::try_from(u64::from(key))
-                                .map_err(|_cause| OperatorFault::UnboundCaptureText)?;
-                            if identifier == u32::from(io.resources.absent_word()) {
-                                continue;
-                            }
-                            let symbols = io.resources.symbols();
-                            if u64::from(identifier) >= u64::from(TextCount::from(&*symbols)) {
-                                return Err(OperatorFault::UnboundCaptureText);
-                            }
-                            spelling.extend_from_slice(
-                                TextBytes::from(&symbols[identifier.into()]).into(),
-                            );
-                        }
-                        let Ok(text) = std::str::from_utf8(&spelling) else {
+                        let Some(groups) = dictionary.match_groups(key, kind)? else {
                             continue;
                         };
-                        let groups = match_groups(
-                            arguments,
-                            sep,
-                            PathFragment(text),
-                            &captures,
-                            &mut slots,
-                            io.resources,
-                        );
                         if !project {
                             if recent.len() == 2
                                 && let Some(old) = recent.pop_front()

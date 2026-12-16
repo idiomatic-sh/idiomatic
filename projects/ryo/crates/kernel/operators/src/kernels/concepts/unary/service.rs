@@ -31,7 +31,9 @@ use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch,
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort as _;
 use crate::kernels::schema::{Destinations, Endpoints};
+use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryService;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
@@ -110,6 +112,15 @@ where
     type Worker = Worker;
     type Source = Source;
     type File = File;
+    type Captures<'a>
+        = CaptureDictionaryService<'a, File>
+    where
+        File: 'a;
+    type Matches<'a, Emit>
+        = OccurrenceSinkService<'a, File, Emit>
+    where
+        File: 'a,
+        Emit: FnMut(&[CellWord]) -> Result<(), OperatorFault>;
     type Writer = Writer;
     fn worker(&self) -> &'scan Worker {
         self.owner

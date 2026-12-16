@@ -1,10 +1,13 @@
 pub(crate) mod candidate_cursor;
 pub(crate) mod candidate_inputs;
+pub(crate) mod capture_dictionary;
+pub(crate) mod capture_walk;
 pub(crate) mod column_access;
 pub mod columns;
 pub(crate) mod line_fit;
 /// Recorder ownership for measured operations.
 pub mod observation;
+pub(crate) mod occurrence_sink;
 pub(crate) mod ordered_dfs_execution;
 pub(crate) mod ordered_dfs_kernel;
 pub mod ordered_match_groups;

@@ -1,9 +1,14 @@
 //! Observe physical source spans, dictionary growth and refusal before the next row.
-use super::item;
-use super::types::{FollowingByte, MatchRange, OccurrenceRow, Search};
 use crate::cases::Recipe;
 use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::operands::types::CapturedText;
 use crate::operands::types::OptionalColumn;
+use crate::operator_catalog::concepts::occurrence_sink::interface::{
+    OccurrenceSinkService, OccurrenceSinkServicePort as _,
+};
+use crate::operator_catalog::concepts::occurrence_sink::types::{
+    FollowingByte, OccurrenceRow, SourceInterval,
+};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorName;
@@ -20,12 +25,10 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextLookup};
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use std::collections::BTreeMap;
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/source_matches/service_test.rs";
-const SPAN: &str =
-    "crates/ryo/crates/operators/src/domain/source_matches/service_test/absolute_span/test.rs";
 const BYTES: &[u8] = b"a\r\nb\rc\nd";
 fn named(name: &str) -> OptionalColumn {
     OptionalColumn::Written(name.to_owned().into())
@@ -137,10 +140,13 @@ fn domain_source_matches_service_test_refuses() {
     };
     let mut deliveries = 0_usize;
     let mut fields = vec![0.into(); 5];
-    let failed = item::occurrences(
+    let failed = OccurrenceSinkService::from((&regex, &mut resources, |_: &[CellWord]| {
+        deliveries += 1;
+        Err(OperatorFault::Interrupted)
+    }))
+    .occurrences(
         &args,
-        &regex,
-        Search {
+        SourceInterval {
             start: 0.into(),
             text: BYTES.into(),
             following: FollowingByte::Other,
@@ -149,11 +155,6 @@ fn domain_source_matches_service_test_refuses() {
         OccurrenceRow {
             fields: &mut fields,
             prefix: 0.into(),
-        },
-        &mut resources,
-        |_| {
-            deliveries += 1;
-            Err(OperatorFault::Interrupted)
         },
     );
     assert_eq!(deliveries, 1);
@@ -171,10 +172,12 @@ fn domain_source_matches_service_test_refuses() {
         &Err(OperatorFault::Interrupted),
         &failed,
     );
-    let overflow = item::occurrences(
+    let overflow = OccurrenceSinkService::from((&regex, &mut resources, |_: &[CellWord]| {
+        panic!("overflow must precede delivery")
+    }))
+    .occurrences(
         &args,
-        &regex,
-        Search {
+        SourceInterval {
             start: usize::try_from(u32::MAX).unwrap().into(),
             text: BYTES.into(),
             following: FollowingByte::Other,
@@ -184,8 +187,6 @@ fn domain_source_matches_service_test_refuses() {
             fields: &mut fields,
             prefix: 0.into(),
         },
-        &mut resources,
-        |_| panic!("overflow must precede delivery"),
     );
     crate::cases::check(
         SOURCE,
@@ -193,52 +194,6 @@ fn domain_source_matches_service_test_refuses() {
         &Err(OperatorFault::InvalidSourceMatchSpan),
         &overflow,
     );
-}
-#[test]
-fn domain_source_matches_service_test_absolute_span_test_succeeds() {
-    for (label, base, range, expected) in [
-        (
-            "an_occurrence_s_span_is_its_place_past_the_base",
-            10,
-            3..4,
-            packed(13, 14),
-        ),
-        (
-            "an_occurrence_ending_at_the_last_offset_a_span_holds_is_placed",
-            4_294_967_293,
-            1..2,
-            packed((u32::MAX - 1).into(), u32::MAX.into()),
-        ),
-    ] {
-        crate::cases::check(
-            SPAN,
-            label,
-            &Ok(expected),
-            &item::absolute_span(base.into(), &MatchRange(range)).map(u64::from),
-        );
-    }
-}
-#[test]
-fn domain_source_matches_service_test_absolute_span_test_refuses() {
-    for (label, base, range) in [
-        (
-            "an_occurrence_ending_past_what_a_span_holds_refuses",
-            4_294_967_294,
-            1..2,
-        ),
-        (
-            "an_occurrence_past_the_platform_s_offsets_refuses",
-            usize::MAX,
-            0..1,
-        ),
-    ] {
-        crate::cases::check(
-            SPAN,
-            label,
-            &Err(OperatorFault::InvalidSourceMatchSpan),
-            &item::absolute_span(base.into(), &MatchRange(range)),
-        );
-    }
 }
 #[test]
 fn absent_span_does_not_activate_a_refused_pattern() {
@@ -287,10 +242,17 @@ fn matched(
     let mut rows = Vec::new();
     let mut visits = 0;
     let mut fields = vec![0.into(); if capture.is_some() { 2 } else { 1 }];
-    let outcome = item::occurrences(
+    let outcome = OccurrenceSinkService::from((&regex, &mut resources, |row: &[CellWord]| {
+        visits += 1;
+        if Some(visits) == stop_on {
+            return Err(OperatorFault::Interrupted);
+        }
+        rows.push(row.iter().copied().map(u64::from).collect());
+        Ok(())
+    }))
+    .occurrences(
         &args,
-        &regex,
-        Search {
+        SourceInterval {
             start: 0.into(),
             text: bytes.into(),
             following: FollowingByte::Other,
@@ -299,15 +261,6 @@ fn matched(
         OccurrenceRow {
             fields: &mut fields,
             prefix: 0.into(),
-        },
-        &mut resources,
-        |row| {
-            visits += 1;
-            if Some(visits) == stop_on {
-                return Err(OperatorFault::Interrupted);
-            }
-            rows.push(row.iter().copied().map(u64::from).collect());
-            Ok(())
         },
     );
     if let Some(stop) = stop_on {
@@ -432,5 +385,34 @@ fn operator_contract() {
         &[0],
         crate::cases::appended(&[("output", CellKind::Span)]),
         Recipe::Pattern,
+    );
+}
+
+#[test]
+fn extra_capture_texts_keep_the_declared_order_and_preserve_unmatched_slots() {
+    let mut args = arguments();
+    args.pattern = "(?P<first>b)|(?P<second>c)".to_owned().into();
+    args.capture = OptionalColumn::Unwritten;
+    args.capture_output = OptionalColumn::Unwritten;
+    args.capture_line_output = OptionalColumn::Unwritten;
+    args.capture_text_output = OptionalColumn::Unwritten;
+    args.capture_texts = ["second", "first"]
+        .map(|name| CapturedText {
+            group: name.to_owned().into(),
+            output: format!("text-{name}").into(),
+        })
+        .to_vec();
+    let (rows, dictionary) = execute(args, 8).unwrap();
+    let words = ryo_symbols::factory::new(Off);
+    let id = |text: &[u8]| match words.find(&dictionary, text.into()) {
+        TextLookup::Found(id) => u64::from(u32::from(id)),
+        TextLookup::Missing => panic!("expected interned text"),
+    };
+    assert_eq!(
+        rows,
+        [
+            [8, 1, packed(3, 4), 2, id(b""), id(b"b")],
+            [8, 1, packed(5, 6), 3, id(b"c"), id(b"")],
+        ]
     );
 }

@@ -4,11 +4,17 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::concepts::unary_binding::types::UnaryContext;
+use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryServicePort;
+use crate::operator_catalog::concepts::capture_dictionary::types::SlotOrdinal;
+use crate::operator_catalog::concepts::capture_walk::types::{PathFragment, PatternFragment};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
+use regex::bytes::Regex;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
 use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
@@ -35,6 +41,21 @@ pub(crate) trait UnaryServicePort<'scan> {
     type Source: TableReadServicePort;
     /// Live render and text operations.
     type File: FileResourcesServicePort;
+    /// The active dictionary and reusable path scratch for one capture step.
+    type Captures<'a>: CaptureDictionaryServicePort
+        + From<(
+            &'a mut Self::File,
+            PatternFragment<'a>,
+            PathFragment<'a>,
+            &'a [Option<SlotOrdinal>],
+        )>
+    where
+        Self::File: 'a;
+    /// A row callback borrows only its own file and compiled pattern.
+    type Matches<'a, Emit>: OccurrenceSinkServicePort + From<(&'a Regex, &'a mut Self::File, Emit)>
+    where
+        Self::File: 'a,
+        Emit: FnMut(&[CellWord]) -> Result<(), OperatorFault>;
     /// Output sink, including lazily opened writers.
     type Writer: RowWriteServicePort;
     /// The worker and its instruments outlive the dispatch.
