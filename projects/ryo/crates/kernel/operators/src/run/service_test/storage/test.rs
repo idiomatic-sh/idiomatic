@@ -108,15 +108,14 @@ fn stored_side() {
     let projected = grouping::project_keys(&groups, &left);
     let selected = projected.first_rows(&mut keys, (0..4_u32).map(Into::into), &mut retained);
     assert_eq!(selected.len(), 3);
-    let answers = (0..4_u32)
-        .map(|n| projected.membership(&keys, right.iter().map(|column| column.at(n.into()))))
-        .collect::<Vec<_>>();
+    let answers = [0_u32, 1, 2, 3]
+        .map(|n| projected.membership(&keys, right.iter().map(|column| column.at(n.into()))));
     cases::check(
         SET,
         "a_built_side_holds_each_of_its_rows",
         &(
             vec![0, 1, 3],
-            vec![RowHit::Hit, RowHit::Hit, RowHit::Hit, RowHit::Miss],
+            [RowHit::Hit, RowHit::Hit, RowHit::Hit, RowHit::Miss],
         ),
         &(retained.into_iter().map(u32::from).collect(), answers),
     );

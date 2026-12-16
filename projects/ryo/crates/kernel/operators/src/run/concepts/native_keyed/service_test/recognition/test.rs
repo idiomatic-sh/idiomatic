@@ -16,6 +16,7 @@ use crate::run::concepts::native_tables::schema::{
     BucketMaterialize, BucketScan, NativeProjection,
 };
 use crate::run::interface::RunServicePort;
+use crate::run::service_test::Recording;
 use crate::run::types::FileBuffers;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -28,6 +29,7 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use instrumentation::recording::{PointSnapshot, Snapshot, ThreadSnapshot};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::types::{CellKind, CellWord, Position};
@@ -35,6 +37,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -215,16 +218,19 @@ fn bucket_worker()
 #[test]
 fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_failures() {
     let kit = Recorder::default();
-    let native_keyed = crate::run::concepts::native_keyed::factory::new(
-        kit.clone(),
-        crate::run::concepts::native_tables::factory::new(kit.clone()),
+    check(
+        &super::super::super::factory::new(
+            kit.clone(),
+            crate::run::concepts::native_tables::factory::new(Off),
+        ),
+        &kit,
     );
-    check_select_bucket(&native_keyed, &kit);
 }
-fn check_select_bucket<N>(native_keyed: &N, kit: &Recorder)
+fn check<N>(native_keyed: &N, kit: &Recorder)
 where
-    N: NativeKeyedServicePort,
+    N: NativeKeyedServicePort<Kit = Recorder>,
 {
+    assert_eq!(native_keyed.observer(), &Recording(Snapshot::default()));
     let mut work = bucket_worker();
     {
         let tree = work.input.tree.writer(1.into());
@@ -301,13 +307,22 @@ where
             .err(),
         Some(OperatorFault::ShapeMismatch)
     );
-    let snapshot = kit.snapshot().expect("each bucket attempt closes");
-    let measured = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::native_keyed::service::select_bucket"];
-    assert_eq!(measured.calls, 7);
-    for name in ["Declined", "Matched", "Empty"] {
-        assert_eq!(measured.outcomes[name], 1);
-    }
-    assert_eq!(measured.outcomes["Failed"], 4);
+    let point = PointSnapshot {
+        calls: 7,
+        counts: BTreeMap::new(),
+        outcomes: BTreeMap::from([("Declined", 1), ("Matched", 1), ("Empty", 1), ("Failed", 4)]),
+    };
+    let thread = ThreadSnapshot {
+        points: BTreeMap::from([(
+            "ryo_operators::run::concepts::native_keyed::service::select_bucket",
+            point,
+        )]),
+    };
+    let expected = Recording(Snapshot {
+        threads: HashMap::from([(std::thread::current().id(), thread)]),
+    });
+    assert_eq!(native_keyed.observer(), &expected);
+    assert_eq!(kit.snapshot(), Ok(expected.0));
 }
 
 #[derive(Clone)]

@@ -130,7 +130,7 @@ fn checks_the_same_token_through_the_worker_lookup_and_pattern_guards() {
     );
     let recorded = kit.snapshot().unwrap();
     let point = &recorded.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_match::service::select_rarest_anchor"];
-    assert_eq!(point.calls, 2);
+    assert_eq!(point.calls, 4);
 }
 
 /// Register, posting count and whether candidates come from the kind index.
@@ -149,8 +149,10 @@ impl From<&AnchorChoice<'_>> for AnchorSummary {
 fn check(service: &impl PrefixMatchServicePort<Kit = Recorder>, tree: &FileColumns) {
     let empty = Recording(Snapshot::default());
     assert_eq!(service.operation_observer(), &empty);
-    let reader = service.reader();
-    assert_eq!(reader.presence_of(tree, 7.into()), Presence::Absent);
+    assert_eq!(
+        service.reader().presence_of(tree, 7.into()),
+        Presence::Absent
+    );
     let source = OpenFileBytes::from(b"abc".as_slice());
     let short = OpenFileBytes::from(b"ab".as_slice());
     let carriage = [TextCarriage::Omitted, TextCarriage::Carries];
@@ -228,11 +230,11 @@ fn check(service: &impl PrefixMatchServicePort<Kit = Recorder>, tree: &FileColum
         service.eval_pattern_guards(&ctx, &guards, &[], &regs),
         EvalOutcome::Match
     );
-    let pattern = child_pattern(child);
+    let mut pattern = child_pattern(child);
     assert_eq!(
         service
             .select_rarest_anchor(&pattern, &[], PrefixEpoch(1), Presence::Present, &[])
-            .map(|choice| AnchorSummary::from(&choice)),
+            .map(|choice| choice.count),
         Err(OperatorFault::WrongBinding)
     );
     assert_eq!(
@@ -244,9 +246,38 @@ fn check(service: &impl PrefixMatchServicePort<Kit = Recorder>, tree: &FileColum
                 Presence::Present,
                 &[1.into()]
             )
-            .map(|choice| AnchorSummary::from(&choice)),
-        Ok(AnchorSummary(PrefixReg(0), 1.into(), true))
+            .map(|choice| choice.count),
+        Ok(Count::from(1_usize))
     );
+    // Fewer postings take priority. Only equal counts defer to branching cost.
+    pattern.nodes = Box::from([pattern.nodes[0].clone(), pattern.nodes[0].clone()]);
+    pattern.anchors = Box::from([
+        AnchorPlan {
+            anchor: PrefixReg(0),
+            hops: Box::new([]),
+            branch_weight: AnchorWeight(2),
+        },
+        AnchorPlan {
+            anchor: PrefixReg(1),
+            hops: Box::new([]),
+            branch_weight: AnchorWeight(1),
+        },
+    ]);
+    for (postings, expected) in [
+        (
+            [1.into(), 3.into()],
+            AnchorSummary(PrefixReg(0), 1.into(), true),
+        ),
+        (
+            [3.into(), 3.into()],
+            AnchorSummary(PrefixReg(1), 3.into(), true),
+        ),
+    ] {
+        let choice = service
+            .select_rarest_anchor(&pattern, &[], PrefixEpoch(1), Presence::Present, &postings)
+            .unwrap();
+        assert_eq!(AnchorSummary::from(&choice), expected);
+    }
 }
 
 fn child_pattern(child: NodeCheck) -> TreePattern {

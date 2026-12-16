@@ -207,6 +207,8 @@ fn prepared_outputs_require_a_slot_and_reuse_it_for_gathered_keys() {
         mut scratch,
     } = FileBuffers::from(Store::<true>::default());
     check_store(&mut store, &mut scratch);
+    let mut direct = FileBuffers::from(Store::<true, true>::default());
+    check_store(&mut direct.store, &mut direct.scratch);
 }
 
 fn check_store(
@@ -240,6 +242,7 @@ fn check_store(
     // NullKeyPolicy reserves the maximum word for null in join keys.
     TableWriteServicePort::row(&mut writer, &[u64::MAX.into()]);
     let source = store.finish_output(writer, Ok(())).unwrap();
+    assert_eq!(source.rows_as_words(), [[8], [4], [8], [u64::MAX]]);
     let reader = store.read(&source);
     let column = 0.into();
     let keys = store.each_key(&source, column);
@@ -304,6 +307,29 @@ fn check_store(
     );
     let empty = store.empty_source(scratch, node, &shape).unwrap();
     assert_eq!(usize::from(empty.rows()), 0);
+    assert_eq!(usize::from(empty.width()), 1);
+    assert_eq!(scratch.temporaries.len(), 1);
+    assert!(Arc::ptr_eq(empty.as_ref(), scratch.temporaries[0].as_ref()));
+
+    // A stale output slot cannot publish a table or retain a partial source.
+    let stale = 3.into();
+    assert_eq!(scratch.prepared.insert(stale, PreparedShapeId(1)), None);
+    assert_eq!(
+        store.prepared_shape(scratch, stale),
+        Err(OperatorFault::NotRun)
+    );
+    assert!(matches!(
+        store.writer(scratch, stale, 1.into()),
+        Err(OperatorFault::NotRun)
+    ));
+    assert!(matches!(
+        store.temporary_writer(scratch, WriterSlot::Output(stale), &shape, 1.into()),
+        Err(OperatorFault::NotRun)
+    ));
+    assert!(matches!(
+        store.empty_source(scratch, stale, &shape),
+        Err(OperatorFault::NotRun)
+    ));
     assert_eq!(scratch.temporaries.len(), 1);
     assert_eq!(scratch.prepared_shapes.len(), 1);
 }

@@ -4,7 +4,7 @@ use super::service::NativeTablesService;
 use instrumentation::Instruments;
 
 /// Retain the observer selected at worker construction.
-pub fn new<I>(instruments: I) -> impl NativeTablesServicePort + Clone + Send + Sync
+pub fn new<I>(instruments: I) -> impl NativeTablesServicePort<Kit = I> + Clone + Send + Sync
 where
     I: Instruments,
 {

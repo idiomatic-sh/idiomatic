@@ -5,6 +5,7 @@ use crate::compare::types::{Comparator, Scalar};
 use crate::prepare::types::TreeForm as PrepareTreeForm;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
 use crate::run::interface::RunServicePort as _;
+use crate::run::service_test::Recording;
 use crate::run::types::{PreparedShapeId, WriterSlot};
 use crate::test_tables::TestTable;
 use crate::{
@@ -14,11 +15,13 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use instrumentation::recording::{PointSnapshot, Snapshot, ThreadSnapshot};
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{ByteSpan, CellKind};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText};
+use std::collections::{BTreeMap, HashMap};
 
 #[test]
 fn materializes_base_relation_tables() {
@@ -38,15 +41,13 @@ fn materializes_base_relation_tables() {
 #[test]
 fn materialize_preserves_native_input_faults_without_retaining_partial_tables() {
     let kit = Recorder::default();
-    check_faults(
-        &crate::run::concepts::native_tables::factory::new(kit.clone()),
-        &kit,
-    );
+    check(&super::factory::new(kit.clone()), &kit);
 }
-fn check_faults<T>(tables: &T, kit: &Recorder)
+fn check<T>(tables: &T, kit: &Recorder)
 where
-    T: NativeTablesServicePort,
+    T: NativeTablesServicePort<Kit = Recorder>,
 {
+    assert_eq!(tables.observer(), &Recording(Snapshot::default()));
     let mut work = test_operations::workload(OperatorName::Base, 1, Off).unwrap();
     work.context.bytes.clear();
     work.input.grammar_kinds = TestTable::vocabulary([]);
@@ -126,10 +127,22 @@ where
         assert_eq!(actual.err(), Some(fault));
         assert!(work.worker.frame().scratch.temporaries.is_empty());
     }
-    let snapshot = kit.snapshot().expect("native readers closed on all faults");
-    let measured = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::native_tables::service::materialize"];
-    assert_eq!(measured.calls, 6);
-    assert_eq!(measured.outcomes["Failed"], 6);
+    let point = PointSnapshot {
+        calls: 6,
+        counts: BTreeMap::new(),
+        outcomes: BTreeMap::from([("Failed", 6)]),
+    };
+    let thread = ThreadSnapshot {
+        points: BTreeMap::from([(
+            "ryo_operators::run::concepts::native_tables::service::materialize",
+            point,
+        )]),
+    };
+    let expected = Recording(Snapshot {
+        threads: HashMap::from([(std::thread::current().id(), thread)]),
+    });
+    assert_eq!(tables.observer(), &expected);
+    assert_eq!(kit.snapshot(), Ok(expected.0));
 }
 
 #[test]

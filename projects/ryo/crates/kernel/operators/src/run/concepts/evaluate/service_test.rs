@@ -12,8 +12,6 @@ use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
-use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
-use crate::run::interface::RunServicePort as _;
 use crate::run::schema::NodePhase;
 use crate::run::types::{FileBuffers, KnownStop, NativeExtent, Publication, StopEpoch};
 use crate::run::types::{
@@ -36,6 +34,8 @@ use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::collections::BTreeMap;
 use std::ops::Index;
 
+mod storage;
+
 #[test]
 fn evaluates_demanded_node_and_records_step_counts() {
     let mut work =
@@ -52,14 +52,6 @@ fn evaluates_demanded_node_and_records_step_counts() {
         )),
         StepScope::CrossFile
     );
-    let frame = work.worker.frame_mut();
-    let _recipe = frame
-        .store
-        .cached_recipe(&mut frame.scratch, work.node, bound);
-    assert_eq!(usize::from(frame.store.output_rows(&NodeTable::Empty)), 0);
-    frame
-        .store
-        .release_temporaries(&mut frame.scratch, 0.into());
     file_run::new(&mut work.worker, &mut work.input, &mut work.context)
         .run(&work.plan, work.node)
         .expect("evaluation succeeds");
