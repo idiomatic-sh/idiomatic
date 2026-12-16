@@ -83,8 +83,8 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
     assert_eq!(point.outcomes["Succeeded"], 1);
 }
 
-fn check(
-    owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Kit = ScanRecorder> + Sync),
+fn check<M: OrderedMatchGroupsServicePort + ObservationServicePort<Kit = ScanRecorder> + Sync>(
+    owner: &M,
 ) {
     assert_eq!(owner.operation_observer().scope, "groups");
     let selected = owner.group_policy();
@@ -139,7 +139,7 @@ fn check(
     {
         let mut session = pairs::open(&binding, &left_reader, &right_reader, [], &mut matched);
         assert!(std::ptr::eq(session.matcher().group_policy(), selected));
-        let mut service = pairs::ordered_pair(&mut session);
+        let mut service = M::Pair::from((selected, &mut session));
         check_pair(
             &mut service,
             &left,
@@ -269,7 +269,18 @@ fn check_group_and_pair_recorders(kit: &Recorder, pair_kit: &Recorder) {
     assert_eq!(point.calls, 4);
     assert_eq!(point.outcomes["Succeeded"], 1);
     assert_eq!(point.outcomes["Failed"], 3);
+    let projection =
+        "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::bind_projection";
+    assert!(
+        snapshot
+            .threads
+            .values()
+            .all(|thread| !thread.points.contains_key(projection))
+    );
     let pair = pair_kit.snapshot().expect("paired scan closed");
+    let bindings = &pair.threads[&std::thread::current().id()].points[projection];
+    assert_eq!(bindings.calls, 5);
+    assert_eq!(bindings.outcomes["Succeeded"], 5);
     assert_eq!(
         pair.threads[&std::thread::current().id()].points["pair.attempt"].calls,
         5

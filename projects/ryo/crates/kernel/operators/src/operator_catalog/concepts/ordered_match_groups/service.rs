@@ -26,7 +26,6 @@ use rustc_hash::FxHashMap;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextCount};
 use ryo_table::column_read::interface::ColumnReadServicePort;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::ShapeColumn;
 use ryo_table::table::types::{CellKind, CellWord, ColumnName};
@@ -49,7 +48,7 @@ type CompositeKey<'a, Cursor> = OrderedKey<SemanticKey<'a, Cursor>>;
 
 impl<'a, 'scan, R: TableColumns> OrderedSource<'a, 'scan, R> {
     /// Keep the columns already opened for projection when reading grouping keys.
-    pub(super) const fn new(
+    pub(super) const fn with(
         rows: &'scan R,
         input: &'a Input<'a>,
         opened: &'a mut OpenedColumns<R::Cursor<'scan>>,
@@ -308,7 +307,7 @@ impl<I: Instruments, K: OrderedMatchKeysServicePort> OrderedMatchGroupsServicePo
         self
     }
     type Pair<'a, 'scan, S>
-        = OrderedPairService<'a, Self, S>
+        = OrderedPairService<'a, I, K, S>
     where
         Self: 'a,
         'scan: 'a,
@@ -325,8 +324,38 @@ struct PairProjection<'w, W, C> {
 
 impl<'w, W: RowWriteServicePort, C> PairProjection<'w, W, C> {
     /// Bind projection order and its writer before the merger yields rows.
-    pub(super) const fn new(writer: &'w mut W, picks: Vec<ProjectedColumn<C>>) -> Self {
-        Self { writer, picks }
+    pub(super) fn new<'a, 'scan, I: Instruments, R: TableColumns<Cursor<'scan> = C>>(
+        kit: &I,
+        writer: &'w mut W,
+        lhs: &mut OrderedSource<'a, 'scan, R>,
+        rhs: &mut OrderedSource<'a, 'scan, R>,
+        output: &[OutputColumn],
+    ) -> Result<Self, OperatorFault> {
+        let picks = kit.measure_result(
+            concat!(module_path!(), stringify!(::bind_projection)).into(),
+            || {
+                let mut picks = Vec::with_capacity(output.len());
+                for column in output {
+                    let selected = match column.side {
+                        Side::Left => &mut *lhs,
+                        Side::Right => &mut *rhs,
+                    };
+                    let at = ColumnNumber::from(DeclaredFieldIndex::try_from((
+                        selected.input.shape,
+                        &column.column,
+                    ))?);
+                    let kind = selected.rows.kind(at);
+                    let cursor = selected.rows.open_column(selected.opened, at);
+                    let source = match column.side {
+                        Side::Left => Pick::Left(cursor),
+                        Side::Right => Pick::Right(cursor),
+                    };
+                    picks.push(ProjectedColumn { kind, source });
+                }
+                Ok::<_, OperatorFault>(picks)
+            },
+        )?;
+        Ok(Self { writer, picks })
     }
 }
 impl<W: RowWriteServicePort, C: ColumnReadServicePort> Extend<OrderedMatchRows>
@@ -352,21 +381,36 @@ impl<W: RowWriteServicePort, C: ColumnReadServicePort> Extend<OrderedMatchRows>
     }
 }
 /// One loan of the selected matcher and the caller's bound columns.
-pub(super) struct OrderedPairService<'a, Owner, S> {
-    /// One shared worker supplies both the recorder and the selected merge strategy.
-    owner: &'a Owner,
-    /// The exclusive output and shared readers of this operation.
+pub(super) struct OrderedPairService<'a, I, K, S> {
+    /// Grouping spans belong to the worker that selected the merge strategy.
+    instruments: &'a I,
+    /// Borrow the strategy for this scan without cloning its state.
+    merger: &'a K,
+    /// The column session supplies its own projection recorder, readers and sink.
     session: &'a mut S,
 }
 
-impl<'a, Owner, S> From<(&'a Owner, &'a mut S)> for OrderedPairService<'a, Owner, S> {
-    fn from((owner, session): (&'a Owner, &'a mut S)) -> Self {
-        Self { owner, session }
+impl<'a, I: Instruments, K: OrderedMatchKeysServicePort, S> OrderedPairService<'a, I, K, S> {
+    /// Lend the selected worker dependencies to one open column session.
+    pub(super) const fn new(instruments: &'a I, merger: &'a K, session: &'a mut S) -> Self {
+        Self {
+            instruments,
+            merger,
+            session,
+        }
+    }
+}
+
+impl<'a, I: Instruments, K: OrderedMatchKeysServicePort, S>
+    From<(&'a OrderedMatchGroupsService<I, K>, &'a mut S)> for OrderedPairService<'a, I, K, S>
+{
+    fn from((owner, session): (&'a OrderedMatchGroupsService<I, K>, &'a mut S)) -> Self {
+        Self::new(owner.operation_observer(), &owner.merger, session)
     }
 }
 
 impl<'scan, I: Instruments, K: OrderedMatchKeysServicePort, S> OrderedPairServicePort
-    for OrderedPairService<'_, OrderedMatchGroupsService<I, K>, S>
+    for OrderedPairService<'_, I, K, S>
 where
     S: Paired<'scan, 0, Right = <S as Paired<'scan, 0>>::Left>,
 {
@@ -385,38 +429,14 @@ where
         let mut right_opened = OpenedColumns::default();
         let kit = self.session.recorder();
         let active = self.session.active_pair();
-        let mut lhs = OrderedSource::new(active.left, left, &mut left_opened);
-        let mut rhs = OrderedSource::new(active.right, right, &mut right_opened);
-        let picks = kit.measure_result(
-            concat!(module_path!(), stringify!(::bind_projection)).into(),
-            || {
-                let mut picks = Vec::with_capacity(output.len());
-                for column in output {
-                    let selected = match column.side {
-                        Side::Left => &mut lhs,
-                        Side::Right => &mut rhs,
-                    };
-                    let at = ColumnNumber::from(DeclaredFieldIndex::try_from((
-                        selected.input.shape,
-                        &column.column,
-                    ))?);
-                    let kind = selected.rows.kind(at);
-                    let cursor = selected.rows.open_column(selected.opened, at);
-                    let source = match column.side {
-                        Side::Left => Pick::Left(cursor),
-                        Side::Right => Pick::Right(cursor),
-                    };
-                    picks.push(ProjectedColumn { kind, source });
-                }
-                Ok::<_, OperatorFault>(picks)
-            },
-        )?;
-        let mut projection = PairProjection::new(active.writer, picks);
+        let mut lhs = OrderedSource::with(active.left, left, &mut left_opened);
+        let mut rhs = OrderedSource::with(active.right, right, &mut right_opened);
+        let mut projection = PairProjection::new(kit, active.writer, &mut lhs, &mut rhs, output)?;
         match pairing {
-            Pairing::Consume(dictionary) => self.owner.operation_observer().measure_result(
+            Pairing::Consume(dictionary) => self.instruments.measure_result(
                 concat!(module_path!(), stringify!(::consume_inputs)).into(),
                 || {
-                    let merger = &self.owner.merger;
+                    let merger = self.merger;
                     let kinds = key_kinds(left.shape, left.keys)?;
                     if kinds != key_kinds(right.shape, right.keys)? {
                         return Err(OperatorFault::ShapeMismatch);
