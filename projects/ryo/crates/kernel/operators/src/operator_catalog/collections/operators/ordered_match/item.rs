@@ -1,6 +1,5 @@
 //! Catalog and execution behavior for the ordered-match operator.
 use super::types::{FileScope, Input, Pairing};
-use crate::kernels::concepts::columns::interface::ColumnsServicePort as _;
 use crate::kernels::concepts::ordered_match_kernel::interface::OrderedMatchKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
@@ -44,7 +43,11 @@ where
     ) -> Result<(), OperatorFault> {
         self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                self.ordered_pair().pair_rows(
+                let mut pair = <Session::Matcher as OrderedMatchGroupsServicePort>::Pair::from((
+                    self.matcher().group_policy(),
+                    &mut *self,
+                ));
+                pair.pair_rows(
                     &Input {
                         shape: left_shape,
                         keys: &arguments.left_on,

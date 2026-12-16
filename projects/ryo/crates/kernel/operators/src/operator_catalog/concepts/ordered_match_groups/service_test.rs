@@ -1,6 +1,5 @@
 //! Compare distinct spelling identities and the full signed range of compound keys.
 use super::interface::OrderedMatchGroupsServicePort;
-use crate::kernels::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::item_test::outcomes;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
@@ -10,7 +9,7 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, OrderedMatchRows,
 };
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
-use crate::operator_catalog::concepts::columns::service_test::ScanRecorder;
+use crate::operator_catalog::concepts::columns::service_test::{self as pairs, ScanRecorder};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
@@ -138,15 +137,9 @@ fn check(
     let binding = crate::operator_catalog::concepts::columns::factory::new(Off, owner, groups);
     let mut matched = TestWriter::new(&crate::test_dispatch::numeric_shape(2));
     {
-        let mut session = crate::operator_catalog::concepts::columns::service_test::open(
-            &binding,
-            &left_reader,
-            &right_reader,
-            [],
-            &mut matched,
-        );
+        let mut session = pairs::open(&binding, &left_reader, &right_reader, [], &mut matched);
         assert!(std::ptr::eq(session.matcher().group_policy(), selected));
-        let mut service = session.ordered_pair();
+        let mut service = pairs::ordered_pair(&mut session);
         check_pair(
             &mut service,
             &left,
@@ -168,15 +161,9 @@ fn check(
     assert_eq!(spans["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"].calls,1);
     let mut writer = TestWriter::new(&Shape::from(Vec::new()));
     {
-        let mut session = crate::operator_catalog::concepts::columns::service_test::open(
-            &binding,
-            &left_reader,
-            &right_reader,
-            [],
-            &mut writer,
-        );
+        let mut session = pairs::open(&binding, &left_reader, &right_reader, [], &mut writer);
         assert!(std::ptr::eq(session.matcher().group_policy(), selected));
-        let mut service = session.ordered_pair();
+        let mut service = pairs::ordered_pair(&mut session);
         check_pair(
             &mut service,
             &left,
@@ -231,15 +218,9 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         let mut writer = TestWriter::new(&Shape::from(Vec::new()));
         let left_reader = left.reader();
         let right_reader = right.reader();
-        let mut session = crate::operator_catalog::concepts::columns::service_test::open(
-            &binding,
-            &left_reader,
-            &right_reader,
-            [],
-            &mut writer,
-        );
+        let mut session = pairs::open(&binding, &left_reader, &right_reader, [], &mut writer);
         let _attempt = session.recorder().span("pair.attempt".into());
-        session.ordered_pair().pair_rows(
+        pairs::ordered_pair(&mut session).pair_rows(
             &Input {
                 shape: &shape,
                 keys: &[name.to_owned().into()],
@@ -363,19 +344,12 @@ fn selected_merger_controls_the_rows_written_from_the_bound_pair() {
     {
         let lhs = left.reader();
         let rhs = right.reader();
-        let mut session = crate::operator_catalog::concepts::columns::service_test::open(
-            &binding,
-            &lhs,
-            &rhs,
-            [],
-            &mut writer,
-        );
+        let mut session = pairs::open(&binding, &lhs, &rhs, [], &mut writer);
         assert!(std::ptr::eq(
             session.matcher().group_policy(),
             owner.group_policy()
         ));
-        session
-            .ordered_pair()
+        pairs::ordered_pair(&mut session)
             .pair_rows(
                 &source,
                 &source,

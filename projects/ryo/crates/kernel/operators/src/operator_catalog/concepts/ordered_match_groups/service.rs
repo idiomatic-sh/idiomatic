@@ -1,6 +1,5 @@
 //! Group spellings by their interned identities and read fixed-width numeric keys once.
 use super::interface::OrderedMatchGroupsServicePort;
-use crate::kernels::concepts::columns::interface::ColumnsServicePort as _;
 use crate::kernels::concepts::columns::schema::{OpenedColumns, Pick, ProjectedColumn};
 use crate::operands::types::{AsOfBound, OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
@@ -27,6 +26,7 @@ use rustc_hash::FxHashMap;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextCount};
 use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::ShapeColumn;
 use ryo_table::table::types::{CellKind, CellWord, ColumnName};
@@ -381,17 +381,34 @@ where
         }
         let mut left_opened = OpenedColumns::default();
         let mut right_opened = OpenedColumns::default();
-        let picks = self.session.bind_projection(
-            left,
-            right,
-            output,
-            &mut left_opened,
-            &mut right_opened,
-        )?;
-
+        let kit = self.session.recorder();
         let active = self.session.active_pair();
-        let lhs = OrderedSource::new(active.left, left, &mut left_opened);
-        let rhs = OrderedSource::new(active.right, right, &mut right_opened);
+        let mut lhs = OrderedSource::new(active.left, left, &mut left_opened);
+        let mut rhs = OrderedSource::new(active.right, right, &mut right_opened);
+        let picks = kit.measure_result(
+            concat!(module_path!(), stringify!(::bind_projection)).into(),
+            || {
+                let mut picks = Vec::with_capacity(output.len());
+                for column in output {
+                    let selected = match column.side {
+                        Side::Left => &mut lhs,
+                        Side::Right => &mut rhs,
+                    };
+                    let at = ColumnNumber::try_from(DeclaredFieldIndex(
+                        selected.input.shape,
+                        &column.column,
+                    ))?;
+                    let kind = selected.rows.kind(at);
+                    let cursor = selected.rows.open_column(selected.opened, at);
+                    let source = match column.side {
+                        Side::Left => Pick::Left(cursor),
+                        Side::Right => Pick::Right(cursor),
+                    };
+                    picks.push(ProjectedColumn { kind, source });
+                }
+                Ok::<_, OperatorFault>(picks)
+            },
+        )?;
         let mut projection = PairProjection::new(active.writer, picks);
         match pairing {
             Pairing::Consume(dictionary) => self.owner.operation_observer().measure_result(

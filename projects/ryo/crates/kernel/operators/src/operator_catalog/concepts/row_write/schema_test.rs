@@ -1,6 +1,11 @@
 //! Joining projected streams preserves empty prefixes, kind order and exact lengths.
+use super::interface::RowWriteServicePort as _;
 use super::schema::ProjectedRow;
+use crate::test_tables::TestWriter;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ShapeColumn;
 use ryo_table::table::types::{CellKind, CellWord};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 #[test]
 fn concatenation_keeps_the_schema_and_values_aligned() {
@@ -51,4 +56,30 @@ fn a_bad_prefix_cannot_shift_suffix_kinds() {
 #[should_panic(expected = "one kind per suffix field")]
 fn a_bad_suffix_cannot_fabricate_a_kind() {
     let _row = ProjectedRow::from((valid(), malformed()));
+}
+
+#[test]
+fn projects_kinds_and_cells_into_a_single_stored_row() {
+    let row = ProjectedRow {
+        kinds: [CellKind::Node, CellKind::Number].into_iter(),
+        values: [CellWord::from(10), CellWord::from(11)].into_iter(),
+    };
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: "id".to_owned().into(),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: "ordinal".to_owned().into(),
+            kind: CellKind::Number,
+        },
+    ]);
+    assert_eq!(
+        row.kinds.clone().collect::<Vec<_>>(),
+        [CellKind::Node, CellKind::Number]
+    );
+    let mut writer = TestWriter::new(&shape);
+    writer.project_row(row);
+    let result = writer.finish();
+    assert_eq!(result.rows_as_words(), [[10, 11]]);
 }

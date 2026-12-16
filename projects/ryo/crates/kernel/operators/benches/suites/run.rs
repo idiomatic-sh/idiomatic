@@ -588,7 +588,7 @@ pub(crate) fn historical_worker_replays(
             OrderedMatch,
             "ordered-match",
             "kernel.bind-projection",
-            "ryo_operators::kernels::concepts::columns::service::bind_projection"
+            "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::bind_projection"
         ),
         (OrderedMatchReplay, OrderedMatch, "ordered-match"),
         (RowsReplay, Rows, "rows"),

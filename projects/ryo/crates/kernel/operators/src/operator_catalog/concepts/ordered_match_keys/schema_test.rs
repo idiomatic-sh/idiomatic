@@ -1,6 +1,5 @@
 //! Verify the historical partition hash and physical-column ordering.
 use super::schema::Key;
-use crate::kernels::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
@@ -8,10 +7,12 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::schema::SidedOutput;
 use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
+use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::test_kernels::PriorTrace;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};
 use crate::{operands::types::AsOfBound, operands::types::OutputColumn, operands::types::Side};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use rustc_hash::FxHasher;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -117,8 +118,7 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
                 let right_reader = store.read(&right);
                 let mut active =
                     pairs::open(&bindings, &left_reader, &right_reader, [], &mut writer);
-                active
-                    .ordered_pair()
+                pairs::ordered_pair(&mut active)
                     .pair_rows(
                         &Input {
                             shape: &shape,
@@ -218,8 +218,7 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
             let left_reader = store.read(&left);
             let right_reader = store.read(&right);
             let mut active = pairs::open(&bindings, &left_reader, &right_reader, [], &mut writer);
-            active
-                .ordered_pair()
+            pairs::ordered_pair(&mut active)
                 .pair_rows(
                     &Input {
                         shape: &shape,
@@ -319,8 +318,7 @@ fn as_of_with_excluded_files_binds_each_column_once() {
         let left_reader = store.read(&left);
         let right_reader = store.read(&right);
         let mut active = pairs::open(&bindings, &left_reader, &right_reader, [], &mut writer);
-        active
-            .ordered_pair()
+        pairs::ordered_pair(&mut active)
             .pair_rows(
                 &Input {
                     shape: &file_shape,
@@ -378,8 +376,7 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
         let left_reader = store.read(&n_left);
         let right_reader = store.read(&n_right);
         let mut active = pairs::open(&bindings, &left_reader, &right_reader, [], &mut n_writer);
-        active
-            .ordered_pair()
+        pairs::ordered_pair(&mut active)
             .pair_rows(
                 &Input {
                     shape: &numeric_shape,
@@ -401,4 +398,82 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
     assert_eq!(n_writer.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     assert_bindings(&n_left, &n_calls, &[0, 1]);
     assert_bindings(&n_right, &n_calls, &[0, 1]);
+}
+
+#[test]
+fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
+    let shape = |name: &str| {
+        Shape::from(vec![ShapeColumn {
+            name: name.to_owned().into(),
+            kind: CellKind::Number,
+        }])
+    };
+    let left_shape = shape("first");
+    let right_shape = shape("last");
+    let left = TestTable::from_rows(&left_shape, &[&[11]]);
+    let right = TestTable::from_rows(&right_shape, &[&[12]]);
+    let store = Store::<true>::default();
+    let kit = Recorder::default();
+    let binding = crate::builder::paired_columns(kit.clone());
+    let mut writer = TestWriter::new(&crate::test_dispatch::numeric_shape(3));
+    let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
+    {
+        let lhs = store.read(&left);
+        let rhs = store.read(&right);
+        let mut active = pairs::open(&binding, &lhs, &rhs, [], &mut writer);
+        let mut pair = pairs::ordered_pair(&mut active);
+        let first: ColumnName = "first".to_owned().into();
+        let last: ColumnName = "last".to_owned().into();
+        let column = |side, name: &ColumnName| OutputColumn {
+            name: name.clone(),
+            side,
+            column: name.clone(),
+        };
+        let mut project = |output: &[OutputColumn]| {
+            pair.pair_rows(
+                &Input {
+                    shape: &left_shape,
+                    order: &first,
+                    keys: &[],
+                },
+                &Input {
+                    shape: &right_shape,
+                    order: &last,
+                    keys: &[],
+                },
+                output,
+                Pairing::Nearest(AsOfBound::After),
+                FileScope::All,
+            )
+        };
+        for (side, name, input) in [
+            (Side::Left, &last, &left_shape),
+            (Side::Right, &first, &right_shape),
+        ] {
+            assert_eq!(
+                project(&[column(side, name)]),
+                Err(OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+                    name: name.clone(),
+                    shape: input.clone(),
+                })))
+            );
+        }
+        assert_eq!(
+            project(&[
+                column(Side::Right, &last),
+                column(Side::Left, &first),
+                column(Side::Right, &last),
+            ]),
+            Ok(())
+        );
+    }
+    assert_eq!(writer.finish().rows_as_words(), [[12, 11, 12]]);
+    let calls = PORTS.take().expect("trace started");
+    assert_bindings(&left, &calls, &[0]);
+    assert_bindings(&right, &calls, &[0]);
+    let snapshot = kit.snapshot().expect("projection spans close");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::bind_projection"];
+    assert_eq!(point.calls, 3);
+    assert_eq!(point.outcomes["Succeeded"], 1);
+    assert_eq!(point.outcomes["Failed"], 2);
 }

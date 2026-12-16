@@ -1,7 +1,6 @@
 //! Historical queue answers and exclusive source/reader boundaries for the ordered kernels.
 use super::types::{FileScope, Input, Pairing};
 use crate::cases::Recipe;
-use crate::kernels::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
@@ -80,7 +79,7 @@ pub(crate) fn outcomes(
     {
         let bindings = crate::builder::paired_columns(Off);
         let mut active = pairs::open(&bindings, &left_read, &right_read, [], &mut writer);
-        active.ordered_pair().pair_rows(
+        pairs::ordered_pair(&mut active).pair_rows(
             &left_input,
             &right_input,
             &output,
@@ -345,7 +344,7 @@ fn distinct_ordinals(
         let left_reader = lhs.reader();
         let right_reader = rhs.reader();
         let mut active = pairs::open(&bindings, &left_reader, &right_reader, [], &mut writer);
-        active.ordered_pair().pair_rows(
+        pairs::ordered_pair(&mut active).pair_rows(
             &Input {
                 shape: &left,
                 keys: std::slice::from_ref(&left_key),

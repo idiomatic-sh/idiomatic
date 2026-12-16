@@ -75,6 +75,18 @@ where
     B::Pair::from((worker.pair_policy(), left, right, related, writer))
 }
 
+/// Keep the worker's choice of ordered matcher throughout this loan.
+pub(crate) fn ordered_pair<'a, 'scan: 'a, S>(session: &'a mut S) -> impl OrderedPairServicePort + 'a
+where
+    S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>,
+    S::Matcher: OrderedMatchGroupsServicePort,
+{
+    <S::Matcher as OrderedMatchGroupsServicePort>::Pair::from((
+        session.matcher().group_policy(),
+        session,
+    ))
+}
+
 #[test]
 fn resolves_named_picked_and_sided_columns() {
     let left = Shape::from(vec![ShapeColumn {

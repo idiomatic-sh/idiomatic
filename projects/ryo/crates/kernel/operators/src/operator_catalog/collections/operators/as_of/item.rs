@@ -1,7 +1,6 @@
 //! Catalog and execution behavior for the as-of operator.
 use super::super::ordered_match::types::{FileScope, Input, Pairing};
 use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort;
-use crate::kernels::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::columns::schema::SidedOutput;
@@ -44,7 +43,11 @@ where
     ) -> Result<(), OperatorFault> {
         self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                self.ordered_pair().pair_rows(
+                let mut pair = <Session::Matcher as OrderedMatchGroupsServicePort>::Pair::from((
+                    self.matcher().group_policy(),
+                    &mut *self,
+                ));
+                pair.pair_rows(
                     &Input {
                         shape: left_shape,
                         keys: &arguments.left_on,
