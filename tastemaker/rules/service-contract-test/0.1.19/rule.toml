@@ -1,5 +1,5 @@
 description = "Every service implementation runs a shared behavioral checker over its ServicePort."
-why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. For an imported crate-local port in a file with multiple implementations, call the sibling constructor directly in the factory. A shared checker on the same resolved port may prove an infallible read on that unique product. A nested bound cannot select the product. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer or a read-only slice of the declared element type and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. For a consuming Result, use distinct fresh subjects of the same port from the local factory. Compare a literal or unit success and a named variant of the declared error directly. Independent fixture bindings may prepare the inputs. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. One such transition or one checked observation through a declared nested port establishes the issuing call. This does not establish that the issuer distinguishes all inputs. Test distinct source states at runtime. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. For an opaque Result, observe one declared field through a unique local AsRef view. A consuming selector can instead supply a result service from two fresh factory products. Compare the same operation and field to an independent success and a declared error variant. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
+why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. For an imported crate-local port in a file with multiple implementations, call the sibling constructor directly in the factory. A shared checker on the same resolved port may prove an infallible read on that unique product. A nested bound cannot select the product. For a local session, match the worker’s associated type, the imported session port and the ordered From tuple of a shared worker and one or two mutable resources. Check two distinct inputs against different integer literals, optionally wrapped by the declared result type. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer or a read-only slice of the declared element type and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. For a consuming Result, use distinct fresh subjects of the same port from the local factory. Compare a literal or unit success and a named variant of the declared error directly. Independent fixture bindings may prepare the inputs. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. One such transition or one checked observation through a declared nested port establishes the issuing call. This does not establish that the issuer distinguishes all inputs. Test distinct source states at runtime. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. For an opaque Result, observe one declared field through a unique local AsRef view. A consuming selector can instead supply a result service from two fresh factory products. Compare the same operation and field to an independent success and a declared error variant. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
 query = '''
 param roles: set<string>;
 param declarations: set<string>;
@@ -691,7 +691,12 @@ let complete-prefixes = select site from reader-prefix-sizes where n=9;
 let receiver-variables = select b.checker as checker,b.file as file,b.subject as subject,b.port as port,b.member as member,b.buffer as buffer,t.site as site from bound-readers as b join tokens as t on b.checker=t.owner and b.variable=t.text where t.pos=1;
 let receiver-members = select b.checker as checker,b.file as file,b.subject as subject,b.port as port,b.buffer as buffer,b.site as site from receiver-variables as b join tokens as t on b.site=t.site and b.member=t.text where t.pos=4;
 let called-readers = select b.checker as checker,b.file as file,b.subject as subject,b.port as port,b.buffer as buffer,b.site as site from receiver-members as b join complete-prefixes as c on b.site=c.site;
-let conversion-calls = select b.site as site,t.id as id from called-readers as b join tokens as t on b.site=t.site where t.pos=8;
+let session-prefix-sites = select n.checker as checker,n.file as file,n.port as worker,n.subject as subject,t.site as site from named-workers as n join tokens as t on n.checker=t.owner and n.variable=t.text where t.pos=1;
+let session-prefixes = select s.checker as checker,s.file as file,s.worker as worker,s.subject as subject,s.site as site,t.text as member from session-prefix-sites as s join tokens as t on s.site=t.site where t.pos=4;
+let session-sites = select p.checker as checker,p.file as file,p.worker as worker,p.subject as subject,p.site as site,p.member as member from session-prefixes as p join complete-prefixes as c on p.site=c.site;
+let session-calls = select s.site as site,t.id as id from session-sites as s join tokens as t on s.site=t.site where t.pos=8;
+let reader-conversion-calls = select b.site as site,t.id as id from called-readers as b join tokens as t on b.site=t.site where t.pos=8;
+let conversion-calls = union(left=reader-conversion-calls,right=session-calls);
 let conversion-parts = select c.site as site,e.child as id from conversion-calls as c join "syntax-child" as e on c.id=e.parent;
 let conversion-terms = select c.site as site,t.kind as kind,t.id as id from conversion-parts as c join tree as t on c.id=t.id where not glob_any(t.kind,"{whitespace,comment}");
 let unexpected-terms = select site from conversion-terms where not glob_any(kind,"{l-paren,r-paren,token-tree}");
@@ -2019,7 +2024,149 @@ let imported-worker-subjects = select f.path as path,f.file as file,c.checker as
 let imported-worker-probes = select f.path as path,f.file as file,f.checker as checker,p.port as port,p.service as service,p.operation as operation from imported-worker-subjects as f join imported-worker-products as p on f.path=p.path and f.target=p.target;
 let imported-worker-evidence = select f.path as path,f.file as file,f.service as service,a.port as port,a.operation as operation from imported-worker-probes as f join answers as a on f.checker=a.checker and f.port=a.port and f.operation=a.operation;
 let imported-worker-proof = select v.id as id,w.file as file from complete-values as v join imported-worker-evidence as w on v.path=w.path and v.service=w.service and v.port=w.port and v.method=w.operation;
-let proven = union(left=other-proofs,right=imported-worker-proof);
+let earlier-proofs = union(left=other-proofs,right=imported-worker-proof);
+let session-owners = select r.path as path,r.service as service,r.port as worker from unique-roles as r join primary-impls as i on r.path=i.path and r.port=i.port and r.service=i.service where i.target=concat("super::interface::",r.port);
+let session-roots = antijoin(left=root-constructors,right=guarded,left-on=["id"],right-on=["id"]);
+let session-factory-types = select c.path as path,t.target as target from session-roots as c join explicit-returns as t on c.id=t.id;
+let session-factories = select o.path as path,o.service as service,o.worker as worker from session-owners as o join session-factory-types as t on o.path=t.path where t.target=concat("super::interface::",o.worker);
+let session-constructors = select r.path as path,r.service as service,r.worker as worker from session-factories as r join imported-worker-constructors as c on r.path=c.path where c.target=concat("super::service::",r.service);
+let session-products = select r.path as path,r.service as service,r.worker as worker from session-constructors as r join worker-self as w on r.path=w.path and r.service=w.service;
+let session-generic-lists = select t.path as path,t.alias as alias,e.id as id from reader-types as t join edges as e on t.alias=e.parent where e.kind="generic-param-list";
+let session-lifetimes = select s.path as path,s.alias as alias from session-generic-lists as s join edges as e on s.id=e.parent where e.kind="lifetime-param";
+let session-gats = select t.path as path,t.port as worker,t.member as member,t.definition as definition from reader-types as t join session-lifetimes as l on t.alias=l.alias;
+let session-possible = select p.path as path,p.worker as worker,d.member as member,d.definition as definition,d.name as session,d.bound as port,d.target as target from session-products as p join direct-reader-members as d on p.path=d.path and p.service=d.service and p.worker=d.port where p.service!=d.name;
+let session-assignments = select a.path as path,a.worker as worker,a.member as member,a.definition as definition,a.session as session,a.port as port,a.target as target from session-possible as a join session-gats as g on a.path=g.path and a.worker=g.worker and a.member=g.member and a.definition=g.definition;
+let session-contracts = select a.path as path,a.worker as worker,a.member as member,a.definition as definition,a.session as session,a.port as port,a.target as target from session-assignments as a join member-readers as t on a.path=t.path and a.worker=t.port and a.member=t.member and a.target=t.target;
+let session-packages = select a.path as path,a.worker as worker,a.member as member,a.definition as definition,a.session as session,a.port as port,a.target as target,s.crate as package from session-contracts as a join sources as s on a.path=s.path;
+let session-declarations = select a.path as path,a.worker as worker,a.member as member,a.definition as definition,a.session as session,a.port as port,a.target as target,d.operation as operation from session-packages as a join imported-worker-names as d on a.package=d.package and a.port=d.port where a.target=concat("crate::",d.address,"::",d.port);
+let session-values = select d.path as path,d.worker as worker,d.member as member,d.definition as definition,d.session as session,d.target as target,d.operation as operation,v.id as id from session-declarations as d join complete-values as v on d.path=v.path and d.port=v.port and d.session=v.service and d.operation=v.method;
+let session-inherent = select i.path as path,i.service as session from worker-impl-methods as i join "function" as f on i.id=f.id where f.name="from";
+let session-trait-values = antijoin(left=session-values,right=session-inherent,left-on=["path","session"],right-on=["path","session"]);
+let session-methods = antijoin(left=session-trait-values,right=ambiguous-inspections,left-on=["definition","operation"],right-on=["definition","method"]);
+
+let session-impl-targets = select c.path as path,c.id as impl,c.service as session,e.id as ty from conversion-types as c join edges as e on c.id=e.parent where e.kind="path-type";
+let session-resolved = select i.path as path,i.impl as impl,i.session as session,r.definition as definition from session-impl-targets as i join "resolves" as r on i.ty=r.occurrence;
+let session-identities = select i.path as path,i.impl as impl,i.session as session,i.definition as definition from session-resolved as i join reader-definitions as d on i.path=d.path and i.definition=d.definition and i.session=d.name;
+let session-active = antijoin(left=session-identities,right=guarded,left-on=["impl"],right-on=["id"]);
+let session-for = antijoin(left=session-active,right=shadowed-from,left-on=["path"],right-on=["file"]);
+let session-gen = select i.impl as impl,e.id as id from session-for as i join edges as e on i.impl=e.parent where e.kind="generic-param-list";
+let session-params = select p.impl as impl,e.id as id from session-gen as p join edges as e on p.id=e.parent where e.kind="type-param";
+let session-generics = select s.impl as impl,d.name as variable from session-params as s join "defines" as d on s.id=d.id;
+let session-clauses = select i.impl as impl,e.id as id from session-for as i join edges as e on i.impl=e.parent where e.kind="where-clause";
+let session-predicates = select i.impl as impl,e.id as id from session-clauses as i join edges as e on i.id=e.parent where e.kind="where-pred";
+let session-pred-names = select p.impl as impl,p.id as id,t.target as variable from session-predicates as p join types as t on p.id=t.owner;
+let session-pred-lists = select p.impl as impl,p.variable as variable,e.id as id from session-pred-names as p join edges as e on p.id=e.parent where e.kind="type-bound-list";
+let session-pred-bounds = select p.impl as impl,p.variable as variable,e.id as id from session-pred-lists as p join edges as e on p.id=e.parent where e.kind="type-bound";
+let session-ports = select p.impl as impl,p.variable as variable,t.target as target from session-pred-bounds as p join exact-ports as t on p.id=t.owner;
+let session-bounds = select p.impl as impl,p.variable as variable,p.target as target from session-ports as p join session-generics as g on p.impl=g.impl and p.variable=g.variable;
+let session-typed = select s.path as path,s.impl as impl,s.definition as definition,b.variable as variable,b.target as target from session-for as s join session-bounds as b on s.impl=b.impl;
+
+let session-allowed-from = antijoin(left=conversion-roles,right=shadowed-from,left-on=["path"],right-on=["file"]);
+let session-bound-slots = select b.path as path,b.port as worker,b.member as member,b.bound as id from assoc-bounds as b join session-allowed-from as c on b.bound=c.id;
+let session-declared-tuples = select p.impl as owner,e.id as id from from-payloads as p join edges as e on p.id=e.parent where e.kind="tuple-type";
+let session-blocks = select s.impl as impl,e.id as list from session-for as s join edges as e on s.impl=e.parent where e.kind="assoc-item-list";
+let session-block-methods = select s.impl as impl,m.id as id from session-blocks as s join methods as m on s.list=m.owner;
+let session-froms = select b.impl as impl,b.id as id from session-block-methods as b join "function" as f on b.id=f.id where f.name="from";
+let session-incomplete = axis(from=session-froms,relation="syntax-child",direction=descendant,domain=incomplete-markers);
+let session-complete = antijoin(left=session-froms,right=session-incomplete,left-on=["id"],right-on=["id"]);
+let session-enabled = antijoin(left=session-complete,right=guarded,left-on=["id"],right-on=["id"]);
+let session-parameter-lists = select s.id as owner,e.id as id from session-enabled as s join edges as e on s.id=e.parent where e.kind="param-list";
+let session-inputs = select s.owner as owner,e.id as id from session-parameter-lists as s join edges as e on s.id=e.parent where e.kind="param";
+let session-actual-tuples = select s.owner as owner,e.id as id from session-inputs as s join edges as e on s.id=e.parent where e.kind="tuple-type";
+let session-tuples = union(left=session-declared-tuples,right=session-actual-tuples);
+let session-parts = select t.owner as owner,e.id as id,e.pos as pos from session-tuples as t join edges as e on t.id=e.parent;
+let session-ranks = select p.id as id,r.id as prior from session-parts as p join session-parts as r on p.owner=r.owner where r.pos<=p.pos;
+let session-indexes = group-count(from=session-ranks,keys=["id"],count="rank",distinct="prior");
+let session-arity = group-count(from=session-parts,keys=["owner"],count="n",distinct="id");
+let session-refs = select p.owner as owner,p.id as id,i.rank as slot from session-parts as p join session-indexes as i on p.id=i.id;
+let session-parameters = select p.owner as owner,p.id as id,p.slot as slot from session-refs as p join nodes as n on p.id=n.id where n.kind="ref-type";
+let session-resources = select p.owner as owner,p.id as id,p.slot as slot from session-parameters as p join mut-borrows as m on p.id=m.id where p.slot>1;
+let session-heads = antijoin(left=session-parameters,right=mut-borrows,left-on=["id"],right-on=["id"]);
+let session-first = select p.owner as owner,t.target as variable from session-heads as p join types as t on p.id=t.owner where p.slot=1;
+let session-types-by-slot = select p.owner as owner,p.slot as slot,t.target as kind from session-resources as p join types as t on p.id=t.owner;
+let session-second = select p.owner as owner,p.variable as variable,r.kind as buffer from session-first as p join session-types-by-slot as r on p.owner=r.owner where r.slot=2;
+let session-shapes = select s.owner as owner,s.variable as variable,s.buffer as buffer,a.n as n from session-second as s join session-arity as a on s.owner=a.owner;
+let session-pairs = select owner,variable,buffer,buffer as extra,n from session-shapes where n=2;
+let session-triples = select s.owner as owner,s.variable as variable,s.buffer as buffer,t.kind as extra,s.n as n from session-shapes as s join session-types-by-slot as t on s.owner=t.owner where s.n=3 and t.slot=3;
+let session-signatures = union(left=session-pairs,right=session-triples);
+let session-contract-signatures = select b.path as path,b.worker as worker,b.member as member,s.buffer as buffer,s.extra as extra,s.n as n from session-bound-slots as b join session-signatures as s on b.id=s.owner where s.variable="Self";
+let session-received = select e.impl as impl,s.variable as variable,s.buffer as buffer,s.extra as extra,s.n as n from session-enabled as e join session-signatures as s on e.id=s.owner;
+let session-matched = select s.owner as owner,s.variable as variable,s.buffer as buffer,s.extra as extra,s.n as n from session-signatures as s join session-received as r on s.owner=r.impl and s.variable=r.variable and s.buffer=r.buffer and s.extra=r.extra and s.n=r.n;
+let session-impl-signatures = select t.path as path,t.definition as definition,t.target as target,s.buffer as buffer,s.extra as extra,s.n as n from session-typed as t join session-matched as s on t.impl=s.owner and t.variable=s.variable;
+let session-conversions = select c.path as path,c.worker as worker,c.member as member,i.definition as definition,c.buffer as buffer,c.extra as extra,c.n as n from session-contract-signatures as c join session-impl-signatures as i on c.path=i.path and c.n=i.n and c.buffer=i.buffer and c.extra=i.extra where i.target=concat("super::interface::",c.worker);
+
+let session-selected = select m.path as path,m.worker as worker,m.member as member,m.operation as operation,m.target as target,m.id as id,c.n as n,c.buffer as buffer,c.extra as extra from session-methods as m join session-conversions as c on m.path=c.path and m.definition=c.definition and m.worker=c.worker and m.member=c.member;
+let session-checker-bounds = select b.checker as checker,b.variable as variable,p.target as target from declared-bounds as b join exact-ports as p on b.id=p.owner;
+let session-checker-roles = select w.checker as checker,w.port as worker from named-workers as w join session-checker-bounds as b on w.checker=b.checker and w.variable=b.variable where b.target=concat("super::interface::",w.port);
+let session-checked-sites = select s.checker as checker,s.file as file,s.site as site,s.worker as worker,s.subject as subject,s.member as member from session-sites as s join session-checker-roles as r on s.checker=r.checker and s.worker=r.worker;
+let session-safe-sites = antijoin(left=session-checked-sites,right=shadowed-from,left-on=["file"],right-on=["file"]);
+let session-exits = select owner from statements-and-expressions where kind="return-expr";
+let session-inactive = select c.call as call from checker-sites as c join session-exits as e on c.owner=e.owner;
+let session-single = antijoin(left=factory-calls,right=checker-extras,left-on=["call"],right-on=["call"]);
+let session-invoked = antijoin(left=session-single,right=session-inactive,left-on=["call"],right-on=["call"]);
+let session-executed = antijoin(left=session-safe-sites,right=session-exits,left-on=["checker"],right-on=["owner"]);
+let session-checks = select f.path as path,s.checker as checker,s.file as file,s.site as site,s.worker as worker,s.subject as subject,s.member as member from session-invoked as f join session-executed as s on f.file=s.file;
+let session-invocations = select c.path as path,c.checker as checker,c.file as file,c.site as site,c.worker as worker,c.subject as subject,c.member as member,t.text as operation from session-checks as c join tokens as t on c.site=t.site where t.pos=10;
+let session-candidates = select i.checker as checker,i.file as file,i.site as site,i.subject as subject,s.target as target,s.id as id,s.n as n,s.buffer as buffer,s.extra as extra from session-invocations as i join session-selected as s on i.path=s.path and i.worker=s.worker and i.member=s.member and i.operation=s.operation;
+let session-imported = select c.checker as checker,c.file as file,c.site as site,c.subject as subject,c.id as id,c.n as n,c.buffer as buffer,c.extra as extra from session-candidates as c join imported-worker-import-items as i on c.file=i.file and c.target=i.target;
+let session-unshadowed = antijoin(left=session-imported,right=shadows,left-on=["checker"],right-on=["checker"]);
+let session-direct = antijoin(left=session-unshadowed,right=qualified-sites,left-on=["site"],right-on=["site"]);
+let session-equalities = select c.checker as checker,c.file as file,c.site as site,c.subject as subject,c.id as id,c.n as n,c.buffer as buffer,c.extra as extra from session-direct as c join groups as g on c.site=g.id;
+let session-extension = select site,pos from tuple-values where pos=7 and kind="comma" or pos=8 and text="&" or pos=9 and text="mut" or pos=10 and kind="ident" or pos=11 and kind="r-paren";
+let session-start = select site,pos from valid-components where pos<7;
+let session-valid = union(left=session-start,right=session-extension);
+let session-size = group-count(from=session-valid,keys=["site"],count="n",distinct="pos");
+let session-long = select v.site as site,v.pos as pos,v.text as text from tuple-values as v join session-size as s on v.site=s.site where s.n=11;
+let session-one = select c.site as site,c.subject as subject from session-equalities as c join borrowed-tuples as t on c.site=t.site and c.subject=t.text where c.n=2 and t.pos=2;
+let session-two = select c.site as site,c.subject as subject from session-equalities as c join session-long as t on c.site=t.site and c.subject=t.text where c.n=3 and t.pos=2;
+let session-accepted = union(left=session-one,right=session-two);
+let session-owned = select c.checker as checker,c.file as file,c.site as site,c.id as id,c.n as n,c.buffer as buffer,c.extra as extra from session-equalities as c join session-accepted as a on c.site=a.site;
+let session-supplied = select c.checker as checker,c.file as file,c.site as site,c.id as id,c.n as n,c.buffer as buffer,c.extra as extra,t.text as state from session-owned as c join tuple-values as t on c.site=t.site where t.pos=6;
+let session-buffer-constructors = select b.checker as checker,b.name as name,b.target as target,g.file as file from unique-buffers as b join generic as g on b.checker=g.id;
+let session-buffer-types = select c.checker as checker,c.name as name,i.target as target from session-buffer-constructors as c join imported-worker-import-items as i on c.file=i.file where c.target=concat(i.binding,"::default") or c.target=concat(i.binding,"::from");
+let session-borrowed = select c.checker as checker,c.file as file,c.site as site,c.id as id,c.n as n,c.extra as extra,c.state as state from session-supplied as c join session-buffer-types as b on c.checker=b.checker and c.state=b.name and c.buffer=b.target;
+let session-extras = select c.checker as checker,c.file as file,c.site as site,c.id as id,c.extra as extra,t.text as name from session-borrowed as c join tuple-values as t on c.site=t.site where c.n=3 and t.pos=10 and c.state!=t.text;
+let session-checked-triples = select c.checker as checker,c.file as file,c.site as site,c.id as id from session-extras as c join session-buffer-types as b on c.checker=b.checker and c.name=b.name and c.extra=b.target;
+let session-checked-pairs = select checker,file,site,id from session-borrowed where n=2;
+let session-probes = union(left=session-checked-pairs,right=session-checked-triples);
+
+let session-call-tokens = select p.site as site,t.pos as slot,t.id as id from session-probes as p join tokens as t on p.site=t.site where (t.pos=11 or t.pos=17) and t.kind="token-tree";
+let session-children = select g.site as site,g.slot as slot,e.child as id,e.ordinal as pos from session-call-tokens as g join "syntax-child" as e on g.id=e.parent;
+let session-atoms = select c.site as site,c.slot as slot,c.id as id,c.pos as pos,t.kind as kind,t.text as text from session-children as c join tree as t on c.id=t.id where not glob_any(t.kind,"{whitespace,comment}");
+let session-order = select a.id as id,b.id as prior from session-atoms as a join session-atoms as b on a.site=b.site and a.slot=b.slot where b.pos<=a.pos;
+let session-indices = group-count(from=session-order,keys=["id"],count="rank",distinct="prior");
+let session-elements = select a.site as site,a.slot as slot,i.rank as pos,a.kind as kind,a.text as text from session-atoms as a join session-indices as i on a.id=i.id;
+let session-number-forms = select site,slot,pos from session-elements where pos=1 and kind="l-paren" or pos=2 and kind="int-number" and matches(text,"^(0|[1-9][0-9]*)(_usize)?$") or pos=3 and kind="r-paren";
+let session-number-counts = group-count(from=session-number-forms,keys=["site","slot"],count="n",distinct="pos");
+let session-numbers = select e.site as site,e.slot as slot,e.text as text from session-elements as e join session-number-counts as c on e.site=c.site and e.slot=c.slot where e.pos=2 and c.n=3;
+let session-normalized = replace(from=session-numbers,text="text",pattern="_usize$",replacement="",output="number");
+let session-numeric = select site,number as input from session-normalized where slot=11;
+let session-ref-forms = select site,pos from session-elements where slot=11 and (pos=1 and kind="l-paren" or pos=2 and kind="amp" or pos=3 and kind="ident" or pos=4 and kind="r-paren");
+let session-ref-counts = group-count(from=session-ref-forms,keys=["site"],count="n",distinct="pos");
+let session-ref-names = select e.site as site,e.text as name from session-elements as e join session-ref-counts as c on e.site=c.site where e.slot=11 and e.pos=3 and c.n=4;
+let session-fixtures = select s.checker as checker,s.name as name from single-locals as s join initialized as i on s.stmt=i.stmt;
+let session-named = select p.site as site,p.checker as checker,n.name as name from session-probes as p join session-ref-names as n on p.site=n.site;
+let session-fixed = select n.site as site,n.name as input from session-named as n join session-fixtures as f on n.checker=f.checker and n.name=f.name;
+let session-queries = union(left=session-numeric,right=session-fixed);
+
+let session-plain = select site,pos from tokens where pos=12 and kind="comma" or pos=13 and kind="int-number" and matches(text,"^(0|[1-9][0-9]*)$") or pos=14 and kind="r-paren";
+let session-plain-counts = group-count(from=session-plain,keys=["site"],count="n",distinct="pos");
+let session-integers = select c.site as site,t.text as value from session-plain-counts as c join tokens as t on c.site=t.site where c.n=3 and t.pos=13;
+let session-results = select p.site as site,p.file as file,h.spelling as target from session-probes as p join handle-spellings as h on p.id=h.id;
+let session-primitive = select i.site as site,i.value as value from session-integers as i join session-results as r on i.site=r.site where matches(r.target,"^[iu](8|16|32|64|128|size)$");
+let session-wrapped = select site,pos from tokens where pos=12 and kind="comma" or pos=13 and kind="ident" or (pos=14 or pos=15) and kind="colon" or pos=16 and text="from" or pos=17 and kind="token-tree" or pos=18 and kind="r-paren";
+let session-wrap-counts = group-count(from=session-wrapped,keys=["site"],count="n",distinct="pos");
+let session-wrap-names = select c.site as site,t.text as name from session-wrap-counts as c join tokens as t on c.site=t.site where c.n=7 and t.pos=13;
+let session-wrap-types = select r.site as site,r.file as file,i.binding as name from session-results as r join imported-worker-import-items as i on r.file=i.file and r.target=i.target;
+let session-unmasked = antijoin(left=session-wrap-types,right=conversion-shadows,left-on=["file","name"],right-on=["file","name"]);
+let session-canonical = select t.site as site from session-unmasked as t join session-wrap-names as w on t.site=w.site and t.name=w.name;
+let session-measures = select t.site as site,n.number as value from session-canonical as t join session-normalized as n on t.site=n.site where n.slot=17;
+let session-answers = union(left=session-primitive,right=session-measures);
+let session-observations = select a.site as site,a.value as value,q.input as input from session-answers as a join session-queries as q on a.site=q.site;
+let session-evidence = select p.file as file,p.id as id,p.checker as checker,o.input as input,o.value as value from session-probes as p join session-observations as o on p.site=o.site;
+let session-proof = select s.id as id,s.file as file from session-evidence as s join session-evidence as t on s.checker=t.checker and s.id=t.id where s.value!=t.value and s.input!=t.input;
+
+let proven = union(left=earlier-proofs,right=session-proof);
 
 let coverage = select o.path as path,o.port as port,o.id as id,p.file as file from operations as o join proven as p on o.id=p.id;
 let needed = group-count(from=operations,keys=["path","port"],count="total",distinct="id");
@@ -16472,3 +16619,1320 @@ given.files.'src/meter/interface.rs' = '''
 pub trait CountServicePort { fn count(&self, n: u8) -> u8; }
 '''
 then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-borrow"
+scenario = "An explicitly selected worker issues a different local session over a generic frame."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame;
+use crate::meter::interface::MeasureServicePort;
+pub trait BatchServicePort: AsRef<usize> {
+    type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(seed: usize) -> impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame;
+use super::interface::BatchServicePort;
+use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch {
+    type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a;
+}
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize);
+impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort {
+    fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) }
+}
+impl<S> MeasureServicePort for Meter<'_, S> {
+    fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame;
+use super::interface::BatchServicePort;
+use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9);
+}
+'''
+given.files.'src/memory.rs' = '''
+#[derive(Default)]
+pub struct Frame<S> { pub len: usize, pub data: Vec<S> }
+#[derive(Default)]
+pub struct Budget(pub usize);
+'''
+then.findings = []
+
+[[scenarios]]
+id = "session-two-borrows"
+scenario = "A session can borrow both the selected frame and a second mutable resource."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::{Frame, Budget};
+use crate::meter::interface::MeasureServicePort;
+pub trait BatchServicePort: AsRef<usize> {
+    type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>, &'a mut Budget)> where Self: 'a, S: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(seed: usize) -> impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::{Frame, Budget};
+use super::interface::BatchServicePort;
+use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch {
+    type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a;
+}
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize);
+impl<'a, S, W> From<(&'a W, &'a mut Frame<S>, &'a mut Budget)> for Meter<'a, S> where W: BatchServicePort {
+    fn from(parts: (&'a W, &'a mut Frame<S>, &'a mut Budget)) -> Self { Self(parts.1, *parts.0.as_ref() + parts.2.0) }
+}
+impl<S> MeasureServicePort for Meter<'_, S> {
+    fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::{Frame, Budget};
+use super::interface::BatchServicePort;
+use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let mut frame: Frame<u8> = Frame::default();
+    let mut budget = Budget::default();
+    assert_eq!(W::Session::from((worker, &mut frame, &mut budget)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame, &mut budget)).size(6), 9);
+}
+'''
+given.files.'src/memory.rs' = '''
+#[derive(Default)]
+pub struct Frame<S> { pub len: usize, pub data: Vec<S> }
+#[derive(Default)]
+pub struct Budget(pub usize);
+'''
+then.findings = []
+
+[[scenarios]]
+id = "session-typed"
+scenario = "Two local input fixtures produce distinct literal answers wrapped in the declared result type."
+given.files.'src/meter/interface.rs' = '''
+use crate::units::{Items, Count};
+pub trait MeasureServicePort { fn size(&self, input: &Items) -> Count; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame;
+use crate::meter::interface::MeasureServicePort;
+pub trait BatchServicePort: AsRef<usize> {
+    type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(seed: usize) -> impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::units::{Items, Count};
+use crate::memory::Frame;
+use super::interface::BatchServicePort;
+use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch {
+    type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a;
+}
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize);
+impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort {
+    fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) }
+}
+impl<S> MeasureServicePort for Meter<'_, S> {
+    fn size(&self, input: &Items) -> Count { Count::from(self.0.len + self.1 + input.0) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::units::{Items, Count};
+use crate::memory::Frame;
+use super::interface::BatchServicePort;
+use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let small = Items(2);
+    let large = Items(6);
+    let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(&small), Count::from(5_usize));
+    assert_eq!(W::Session::from((worker, &mut frame)).size(&large), Count::from(9_usize));
+}
+'''
+given.files.'src/memory.rs' = '''
+#[derive(Default)]
+pub struct Frame<S> { pub len: usize, pub data: Vec<S> }
+#[derive(Default)]
+pub struct Budget(pub usize);
+'''
+given.files.'src/units.rs' = '''
+pub struct Items(pub usize);
+#[derive(Debug, PartialEq)]
+pub struct Count(usize);
+impl From<usize> for Count { fn from(n: usize) -> Self { Self(n) } }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "session-early-exit"
+scenario = "A return before the checker makes the invocation unreachable."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { return; check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-early-check"
+scenario = "A checker that returns before the evidence does not prove a method."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { return; let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-extra-input"
+scenario = "The subject cannot be paired with an alternate worker."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3), &fake); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-gated-factory"
+scenario = "A test-only factory cannot select a production policy."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; #[cfg(test)] pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-conditional"
+scenario = "Conditional evidence cannot prove the real subject."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default(); #[cfg(missing)]
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5); #[cfg(missing)]
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-typed-wrong-path"
+scenario = "The result constructor resolves to the method return type."
+given.files.'src/meter/interface.rs' = '''
+use crate::units::{Items, Count}; pub trait MeasureServicePort { fn size(&self, input: &Items) -> Count; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::units::{Items, Count}; use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: &Items) -> Count { Count::from(self.0.len + self.1 + input.0) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::decoy::{Items, Count}; use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let small = Items(2); let large = Items(6); let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(&small), Count::from(5_usize));
+    assert_eq!(W::Session::from((worker, &mut frame)).size(&large), Count::from(9_usize)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-typed-same"
+scenario = "A suffix cannot turn equal answers into a contrast."
+given.files.'src/meter/interface.rs' = '''
+use crate::units::{Items, Count}; pub trait MeasureServicePort { fn size(&self, input: &Items) -> Count; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::units::{Items, Count}; use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: &Items) -> Count { Count::from(self.0.len + self.1 + input.0) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::units::{Items, Count}; use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let small = Items(2); let large = Items(6); let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(&small), Count::from(5_usize));
+    assert_eq!(W::Session::from((worker, &mut frame)).size(&large), Count::from(5)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-typed-dependent"
+scenario = "A typed answer must also be independent of the tested session."
+given.files.'src/meter/interface.rs' = '''
+use crate::units::{Items, Count}; pub trait MeasureServicePort { fn size(&self, input: &Items) -> Count; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::units::{Items, Count}; use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: &Items) -> Count { Count::from(self.0.len + self.1 + input.0) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::units::{Items, Count}; use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let small = Items(2); let large = Items(6); let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(&small), Count::from(5_usize));
+    assert_eq!(W::Session::from((worker, &mut frame)).size(&large), Count::from(frame.len)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-stub"
+scenario = "The actual conversion must be complete."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { todo!() } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-gated"
+scenario = "A gated implementation is not an unconditional conversion."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); #[cfg(test)] impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-shadow"
+scenario = "An inherent conversion can hide the trait method."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<'a, S> Meter<'a, S> { fn from(_: Fake) -> Self { panic!() } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-nongeneric"
+scenario = "A concrete binding of the same spelling is not a generic buffer loan."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-unreachable"
+scenario = "A conditional call is not an active checker invocation."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { if false { check(&super::factory::new(3)); } }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-wrong-factory-return"
+scenario = "The factory must expose the projected worker port."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl OtherServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-same-input"
+scenario = "Identical inputs with different expectations do not contrast."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-foreign-state"
+scenario = "A like-named foreign state is not the declared resource."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::other::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-foreign-conversion"
+scenario = "A bound on a foreign conversion trait is not From."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + other::From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-wrong-param"
+scenario = "A mismatched conversion parameter invalidates the borrow."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a Decoy, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-other-check"
+scenario = "Another helper is not the contract checker."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { other(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-foreign-test-conversion"
+scenario = "The checker must not import another From trait."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort; use crate::foreign::From;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-unused-bound"
+scenario = "A bound on an unused generic does not constrain the borrowed worker."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where S: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-checker"
+scenario = "The checker must use the same declared worker contract."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use crate::other::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-fake"
+scenario = "Calling the checker on a replacement leaves the real worker unused."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { let _unused = super::factory::new(3); check(&Fake); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-unused"
+scenario = "An uncalled helper cannot prove the session."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { let _ = super::factory::new(3); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-other-owner"
+scenario = "A borrowed conversion bound on a foreign worker cannot stand in."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: crate::other::BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-other-state"
+scenario = "The supplied mutable state must have the declared type."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Other::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-swapped"
+scenario = "The owner is the checker argument, not an unrelated worker."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((other, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((other, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-receiver"
+scenario = "A different conversion destination does not prove the selected session."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Other<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-no-contrast"
+scenario = "A repeated read supplies no contrasting evidence."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-derived"
+scenario = "The worker cannot supply its own expected answer."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), W::Session::from((worker, &mut frame)).size(6)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-unrelated"
+scenario = "The asserted method must be a member of the resolved session contract."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).depth(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).depth(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-not-selected"
+scenario = "An unrelated constructor cannot select the worker."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Decoy::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-other-bound"
+scenario = "A different imported session port cannot discharge the method."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::decoy::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-unused-receiver"
+scenario = "Making the right borrow elsewhere cannot validate a helper assertion."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default(); let _ = W::Session::from((worker, &mut frame));
+    assert_eq!(other.size(2), 5); let _ = W::Session::from((worker, &mut frame));
+    assert_eq!(other.size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-wrong-third"
+scenario = "Check the exact third slot of the selected conversion."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::{Frame, Budget}; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>, &'a mut Budget)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::{Frame, Budget}; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>, &'a mut Budget)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>, &'a mut Budget)) -> Self { Self(parts.1, *parts.0.as_ref() + parts.2.0) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::{Frame, Budget}; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default(); let mut budget = Unrelated::default();
+    assert_eq!(W::Session::from((worker, &mut frame, &mut budget)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame, &mut budget)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-missing-third"
+scenario = "The tuple must supply all declared dependencies."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::{Frame, Budget}; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>, &'a mut Budget)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::{Frame, Budget}; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>, &'a mut Budget)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>, &'a mut Budget)) -> Self { Self(parts.1, *parts.0.as_ref() + parts.2.0) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::{Frame, Budget}; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default(); let mut budget = Budget::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-extra-third"
+scenario = "Only the declared number of resources is allowed."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame, &mut extra)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame, &mut extra)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "session-guarded"
+scenario = "An ignored test must not count."
+given.files.'src/meter/interface.rs' = '''
+pub trait MeasureServicePort { fn size(&self, input: u32) -> usize; }
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::memory::Frame; use crate::meter::interface::MeasureServicePort; pub trait BatchServicePort: AsRef<usize> { type Session<'a, S>: MeasureServicePort + From<(&'a Self, &'a mut Frame<S>)> where Self: 'a, S: 'a; }
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort; use super::service::Batch; pub fn new(seed: usize) ->
+impl BatchServicePort { Batch::new(seed) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+pub(super) struct Batch(usize);
+impl Batch { pub(super) fn new(seed: usize) -> Self { Self(seed) } }
+impl AsRef<usize> for Batch { fn as_ref(&self) -> &usize { &self.0 } }
+impl BatchServicePort for Batch { type Session<'a, S> = Meter<'a, S> where Self: 'a, S: 'a; }
+pub(super) struct Meter<'a, S>(&'a mut Frame<S>, usize); impl<'a, S, W> From<(&'a W, &'a mut Frame<S>)> for Meter<'a, S> where W: BatchServicePort { fn from(parts: (&'a W, &'a mut Frame<S>)) -> Self { Self(parts.1, *parts.0.as_ref()) } } impl<S> MeasureServicePort for Meter<'_, S> { fn size(&self, input: u32) -> usize { self.0.len + self.1 + input as usize } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::memory::Frame; use super::interface::BatchServicePort; use crate::meter::interface::MeasureServicePort;
+#[test] #[ignore] fn sizes() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort { let mut frame: Frame<u8> = Frame::default();
+    assert_eq!(W::Session::from((worker, &mut frame)).size(2), 5);
+    assert_eq!(W::Session::from((worker, &mut frame)).size(6), 9); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
