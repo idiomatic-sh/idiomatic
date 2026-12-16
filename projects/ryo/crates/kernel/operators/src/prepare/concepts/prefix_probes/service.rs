@@ -24,7 +24,9 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix::types::{FieldCondition, FieldConstraint, NodeCheck};
 use crate::prepare::concepts::prefix_patterns::schema::MergedRel;
 use crate::prepare::concepts::prefix_patterns::schema::RelationPair;
-use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
+use crate::prepare::concepts::prefix_patterns::schema::{
+    ChainInput, ResolvedInputChain, SwappedOperands,
+};
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
@@ -155,7 +157,7 @@ fn try_build_sibling_probe(rhs: &ChainState, anchor: PrefixReg) -> Option<ProbeS
                 let norm = if lhs == sib {
                     op
                 } else {
-                    prefix_patterns::flip_cmp(op)
+                    Comparator::from(SwappedOperands(op))
                 };
                 if matches!(
                     norm,
@@ -356,7 +358,7 @@ fn resolve_axis_domain(
     direction: AxisPatternDir,
     edges_rel: RelationInput,
     elements_rel: &mut Option<RelationInput>,
-    chains: &[Option<ChainState>],
+    chains: Chains<'_>,
 ) -> Option<ResolvedAxisDomain> {
     if let Some(univ) =
         resolve_universal_axis_domain(graph, bound, direction, edges_rel, *elements_rel)
@@ -369,7 +371,7 @@ fn resolve_axis_domain(
             all_spans: Presence::Absent,
         });
     }
-    let dom_res = prefix_patterns::resolve_input_chain(graph, bound, 2.into(), chains)?;
+    let dom_res = Option::<ResolvedInputChain>::from(ChainInput(graph, bound, 2.into(), chains))?;
     let dom = dom_res.chain;
     if dom.mode != PrefixMaterializeMode::Direct
         || dom.regs.len() != 1
@@ -554,14 +556,15 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
         graph: &BoundGraph,
         bound: &BoundNode,
         args: &AntijoinArguments,
-        Chains(chains): Chains<'_>,
+        chains: Chains<'_>,
     ) -> Lowering<ChainState> {
         let result = (|| {
             if args.left_on.len() != args.right_on.len() || args.left_on.is_empty() {
                 return None;
             }
-            let resolve =
-                |source| prefix_patterns::resolve_input_chain(graph, bound, source, chains);
+            let resolve = |source| {
+                Option::<ResolvedInputChain>::from(ChainInput(graph, bound, source, chains))
+            };
             let mut left = resolve(0.into())?.chain;
             let right_res = resolve(1.into())?;
             let right = right_res.chain;
@@ -609,12 +612,13 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
         graph: &BoundGraph,
         bound: &BoundNode,
         args: &AxisArguments,
-        Chains(chains): Chains<'_>,
+        chains: Chains<'_>,
     ) -> Lowering<ChainState> {
         let result = (|| {
             let direction = map_axis_direction(args.direction)?;
             let mut from =
-                prefix_patterns::resolve_input_chain(graph, bound, 0.into(), chains)?.chain;
+                Option::<ResolvedInputChain>::from(ChainInput(graph, bound, 0.into(), chains))?
+                    .chain;
             if from.mode != PrefixMaterializeMode::Direct
                 || from.dedup == PrefixDedup::Distinct
                 || from.regs.len() >= MAX_PATTERN_REGS
@@ -740,7 +744,7 @@ fn try_probed_sibling_check(
             Option::<PrefixOutCol>::from(PrefixColumnProjection(l_expr.as_ref(), kept.columns)),
             Option::<PrefixOutCol>::from(PrefixColumnProjection(r_expr.as_ref(), probed.columns)),
         ) {
-            (kc, pr, prefix_patterns::flip_cmp(*op))
+            (kc, pr, Comparator::from(SwappedOperands(*op)))
         } else if let (Some(pr), Some(kc)) = (
             Option::<PrefixOutCol>::from(PrefixColumnProjection(l_expr.as_ref(), probed.columns)),
             Option::<PrefixOutCol>::from(PrefixColumnProjection(r_expr.as_ref(), kept.columns)),

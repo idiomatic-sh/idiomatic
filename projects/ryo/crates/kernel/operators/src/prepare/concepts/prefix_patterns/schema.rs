@@ -1,8 +1,10 @@
 //! Source chain resolution for native pattern joins.
-use crate::compare::types::Scalar;
+use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::prepare::concepts::prefix::schema::ChainState;
-use crate::steps::types::RelationInput;
+use crate::prepare::concepts::prefix::schema::Chains;
+use crate::prepare::types::{BoundGraph, BoundNode};
+use crate::steps::types::{RelationInput, SourceOrdinal};
 use ryo_tree::tree_read::types::Presence;
 
 /// Resolved input [`ChainState`] paired with whether it comes directly from a base tree relation.
@@ -51,3 +53,14 @@ impl From<RelationPair> for Option<MergedRel> {
         }
     }
 }
+
+/// Provenance of one physical input in the current prefix compilation.
+pub(crate) struct ChainInput<'a>(
+    pub &'a BoundGraph,
+    pub &'a BoundNode,
+    pub SourceOrdinal,
+    pub Chains<'a>,
+);
+
+/// A comparison whose right-hand operand becomes the left-hand operand.
+pub(crate) struct SwappedOperands(pub Comparator);

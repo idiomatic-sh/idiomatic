@@ -24,7 +24,6 @@ use crate::prepare::concepts::prefix_patterns::schema::Conjunct;
 use crate::prepare::concepts::prefix_patterns::schema::MergedRel;
 use crate::prepare::concepts::prefix_patterns::schema::RelationPair;
 use crate::prepare::concepts::prefix_patterns::schema::ResolvedInputChain;
-use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::concepts::prefix_semijoins::interface::PrefixSemijoinsServicePort;
 use crate::prepare::concepts::prefix_semijoins::schema::ProbedJoinSpec;
 use crate::steps::types::SourceOrdinal;
@@ -456,7 +455,7 @@ fn project_pair_outputs(
 }
 
 /// Collect upstream text-validation buckets for both non-direct inputs of an inner join.
-/// (`resolve_input_chain` already marks any unfiltered base-text source as non-direct.)
+/// Unfiltered base-text sources are already classified as indirect during chain resolution.
 fn collect_inner_upstream_buckets(inputs: &InnerJoinInputs<'_>, merged: &mut ChainState) {
     TextBucketSink {
         kinds: &mut merged.upstream_text_kinds,
@@ -593,12 +592,11 @@ impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort
             } else {
                 PrefixDedup::None
             };
-        prefix_patterns::finalize_multiplicity(
-            &mut merged,
+        Some(ChainState::from((
+            merged,
             inputs.selection.multiplicity,
             prev_dedup,
-        );
-        Some(merged)
+        )))
     }
 
     /// Compile one 2-source `Select` step joining two [`ChainState`]s (inner join or `ProbeMark::Probed`).

@@ -22,7 +22,7 @@ use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServiceP
 use crate::prepare::concepts::prefix_patterns::schema::Conjunct;
 use crate::prepare::concepts::prefix_patterns::schema::MergedRel;
 use crate::prepare::concepts::prefix_patterns::schema::RelationPair;
-use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
+use crate::prepare::concepts::prefix_patterns::schema::{ChainInput, ResolvedInputChain};
 use crate::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort;
 use crate::prepare::concepts::prefix_probes::schema::SiblingPredicates;
 use crate::prepare::concepts::prefix_probes::schema::SiblingSide;
@@ -294,7 +294,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
         graph: &BoundGraph,
         bound: &BoundNode,
         args: &AntijoinArguments,
-        Chains(chains): Chains<'_>,
+        chains: Chains<'_>,
         right_branches: &[ChainState],
     ) -> Lowering<ChainState> {
         let result = (|| {
@@ -304,12 +304,12 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
             {
                 return None;
             }
-            let left_res = prefix_patterns::resolve_input_chain(
+            let left_res = Option::<ResolvedInputChain>::from(ChainInput(
                 graph,
                 bound,
                 SourceOrdinal::from(0_usize),
                 chains,
-            )?;
+            ))?;
             let mut left = left_res.chain;
             if left.mode != PrefixMaterializeMode::Direct {
                 return None;
@@ -470,12 +470,11 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
                 next.checks.push(check);
             }
             next.output_cols = output_cols;
-            prefix_patterns::finalize_multiplicity(
-                &mut next,
+            Some(ChainState::from((
+                next,
                 spec.selection.multiplicity,
                 kept.dedup,
-            );
-            Some(next)
+            )))
         })();
         result.map_or(Lowering::Declined, Lowering::Compiled)
     }

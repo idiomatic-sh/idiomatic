@@ -1,6 +1,6 @@
 //! Core multi-hop tree-pattern state construction, conjunct lowering, and connectivity helpers.
 use super::interface::PrefixPatternsServicePort;
-use super::schema::ResolvedInputChain;
+use super::schema::{ChainInput, ResolvedInputChain, SwappedOperands};
 use super::schema::{Conjunct, PatternSelection};
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
@@ -33,13 +33,15 @@ use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
 
 /// Flip a comparison operator when its operands are swapped (`a < b` <-> `b > a`).
-pub(crate) const fn flip_cmp(op: Comparator) -> Comparator {
-    match op {
-        Comparator::Less => Comparator::Greater,
-        Comparator::LessOrEqual => Comparator::GreaterOrEqual,
-        Comparator::Greater => Comparator::Less,
-        Comparator::GreaterOrEqual => Comparator::LessOrEqual,
-        other @ (Comparator::Equal | Comparator::NotEqual) => other,
+impl From<SwappedOperands> for Comparator {
+    fn from(SwappedOperands(op): SwappedOperands) -> Self {
+        match op {
+            Comparator::Less => Comparator::Greater,
+            Comparator::LessOrEqual => Comparator::GreaterOrEqual,
+            Comparator::Greater => Comparator::Less,
+            Comparator::GreaterOrEqual => Comparator::LessOrEqual,
+            other @ (Comparator::Equal | Comparator::NotEqual) => other,
+        }
     }
 }
 
@@ -178,7 +180,7 @@ fn apply_structural_compare(
         };
         chain.guards.push(PatternGuard::OrdinalLit(
             reg,
-            flip_cmp(op),
+            Comparator::from(SwappedOperands(op)),
             PatternChildOrdinal(lit),
         ));
         return Some(());
@@ -188,7 +190,12 @@ fn apply_structural_compare(
             (reg, idx, op, u64::from(*word))
         }
         (_, _, Scalar::Value(CellKind::Number, word), Some(PrefixOutCol::ChildCount(reg, idx))) => {
-            (reg, idx, flip_cmp(op), u64::from(*word))
+            (
+                reg,
+                idx,
+                Comparator::from(SwappedOperands(op)),
+                u64::from(*word),
+            )
         }
         _ => return None,
     };
@@ -454,8 +461,7 @@ impl<
             let output_cols =
                 project_values(&selection.values, PrefixColMap::Single(&prev.output_cols))?;
             next.output_cols = output_cols.into_boxed_slice();
-            finalize_multiplicity(&mut next, selection.multiplicity, prev.dedup);
-            Some(next)
+            Some(ChainState::from((next, selection.multiplicity, prev.dedup)))
         })();
         result.map_or(Lowering::Declined, Lowering::Compiled)
     }
@@ -463,12 +469,14 @@ impl<
         &self,
         graph: &BoundGraph,
         bound: &BoundNode,
-        Chains(chains): Chains<'_>,
+        chains: Chains<'_>,
     ) -> Lowering<[ResolvedInputChain; 2]> {
         let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::resolve_pair_inputs)).into();
         let start = kit.enter(point);
-        let resolve = |index: SourceOrdinal| resolve_input_chain(graph, bound, index, chains);
+        let resolve = |index: SourceOrdinal| {
+            Option::<ResolvedInputChain>::from(ChainInput(graph, bound, index, chains))
+        };
         let result =
             resolve(0.into()).and_then(|left| resolve(1.into()).map(|right| [left, right]));
         let outcome = if result.is_some() {
@@ -482,16 +490,17 @@ impl<
     }
 }
 /// Set `chain.dedup` and fold unprojected leaf registers into `Exists` checks when `Distinct`.
-pub(crate) fn finalize_multiplicity(
-    chain: &mut ChainState,
-    multiplicity: Multiplicity,
-    prev_dedup: PrefixDedup,
-) {
-    if multiplicity == Multiplicity::Distinct {
-        fold_unprojected_leaves_to_exists(chain);
-        chain.dedup = PrefixDedup::from((&*chain, prev_dedup));
-    } else {
-        chain.dedup = PrefixDedup::None;
+impl From<(ChainState, Multiplicity, PrefixDedup)> for ChainState {
+    fn from(
+        (mut chain, multiplicity, prev_dedup): (ChainState, Multiplicity, PrefixDedup),
+    ) -> Self {
+        chain.dedup = if multiplicity == Multiplicity::Distinct {
+            fold_unprojected_leaves_to_exists(&mut chain);
+            PrefixDedup::from((&chain, prev_dedup))
+        } else {
+            PrefixDedup::None
+        };
+        chain
     }
 }
 
@@ -676,52 +685,49 @@ fn is_base_tree_node(graph: &BoundGraph, src_id: PlanNodeId) -> Presence {
 /// Resolve one input ordinal of `bound` to a [`ResolvedInputChain`].
 /// Single-hop `Base(Tree(Elements | Edges))` nodes are treated as direct tree sources, matching
 /// `native_keyed::resolve_tree_with_budget`.
-pub(crate) fn resolve_input_chain(
-    graph: &BoundGraph,
-    bound: &BoundNode,
-    ordinal: SourceOrdinal,
-    chains: &[Option<ChainState>],
-) -> Option<ResolvedInputChain> {
-    let idx = usize::from(ordinal);
-    let mut resolved = match (bound.producers.get(idx), bound.sources.get(idx)) {
-        (Some(Producer::Relation(rel)), Some(BoundSource::Tree { form, columns, .. })) => {
-            let shape = bound.source_shapes.get(idx)?;
-            let chain = match form {
-                TreeForm::Elements => {
-                    Option::<ChainState>::from(TreeProjection::Elements(*rel, columns, shape))?
+impl From<ChainInput<'_>> for Option<ResolvedInputChain> {
+    fn from(ChainInput(graph, bound, ordinal, Chains(chains)): ChainInput<'_>) -> Self {
+        let idx = usize::from(ordinal);
+        let mut resolved = match (bound.producers.get(idx), bound.sources.get(idx)) {
+            (Some(Producer::Relation(rel)), Some(BoundSource::Tree { form, columns, .. })) => {
+                let shape = bound.source_shapes.get(idx)?;
+                let chain = match form {
+                    TreeForm::Elements => {
+                        Option::<ChainState>::from(TreeProjection::Elements(*rel, columns, shape))?
+                    }
+                    TreeForm::Edges => {
+                        Option::<ChainState>::from(TreeProjection::Edges(*rel, columns, shape))?
+                    }
+                    TreeForm::Places | TreeForm::TokenLinks => return None,
+                };
+                ResolvedInputChain {
+                    chain,
+                    is_direct: Presence::Present,
                 }
-                TreeForm::Edges => {
-                    Option::<ChainState>::from(TreeProjection::Edges(*rel, columns, shape))?
+            }
+            (Some(Producer::Node(src_id)), _) => {
+                let prev = chains
+                    .get(NodeAddress::from(*src_id).0)
+                    .and_then(Option::as_ref)?;
+                ResolvedInputChain {
+                    chain: prev.clone(),
+                    is_direct: is_base_tree_node(graph, *src_id),
                 }
-                TreeForm::Places | TreeForm::TokenLinks => return None,
-            };
-            ResolvedInputChain {
-                chain,
-                is_direct: Presence::Present,
             }
+            _ => return None,
+        };
+        // `native_keyed` declines keyed reads on `Elements` whenever `text` is projected, so any
+        // unfiltered base-text source is pulled in full by the reference evaluator and is not direct.
+        if resolved
+            .chain
+            .regs
+            .iter()
+            .any(|reg| reg.unfiltered_text_source == Presence::Present)
+        {
+            resolved.is_direct = Presence::Absent;
         }
-        (Some(Producer::Node(src_id)), _) => {
-            let prev = chains
-                .get(NodeAddress::from(*src_id).0)
-                .and_then(Option::as_ref)?;
-            ResolvedInputChain {
-                chain: prev.clone(),
-                is_direct: is_base_tree_node(graph, *src_id),
-            }
-        }
-        _ => return None,
-    };
-    // `native_keyed` declines keyed reads on `Elements` whenever `text` is projected, so any
-    // unfiltered base-text source is pulled in full by the reference evaluator and is not direct.
-    if resolved
-        .chain
-        .regs
-        .iter()
-        .any(|reg| reg.unfiltered_text_source == Presence::Present)
-    {
-        resolved.is_direct = Presence::Absent;
+        Some(resolved)
     }
-    Some(resolved)
 }
 
 /// Keep column order and literal values for either single-source selection strategy.
