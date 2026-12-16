@@ -1,12 +1,15 @@
 //! Compare the ordinary worker with an independent, always-proceeding stop policy.
 #![cfg(test)]
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::operator_catalog::types::ProjectArguments;
 use crate::prepare::types::PreparedNode;
-use crate::run::interface::RunServicePort as _;
+use crate::run::interface::RunServicePort;
 use crate::run::types::{ColoringFingerprint, FrameColoring, FrameSlot, SlotColoring};
+use crate::stops::types::StopAnswer;
 use crate::test_dispatch::Proceed;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
+use crate::test_worker::Work;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::worker_write::interface::WorkerWriteServicePort as _;
 use crate::{
@@ -20,11 +23,13 @@ use crate::{
     run::types::NodeTable, test_operations, test_worker,
 };
 use instrumentation::Off;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::tables::interface::TablesServicePort;
 use ryo_table::tables::types::WorkerShare;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::collections::HashSet;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex};
@@ -480,4 +485,108 @@ fn restricted_protection_restores_the_original_projection() -> Result<(), Operat
     work.worker.release_frame_nodes(&[node]);
     assert!(matches!(work.worker.table(node), NodeTable::Absent));
     Ok(())
+}
+
+/// Use two projection steps so the stop decision has an indirect dependency
+/// on the request seed, beyond the immediate stored-row check.
+fn seeded_projection() -> (
+    Shape,
+    Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
+) {
+    let schema = Shape::from(vec![ShapeColumn {
+        name: "name".to_owned().into(),
+        kind: CellKind::Symbol,
+    }]);
+    let base = OperatorCall::Base(0.into());
+    let project = OperatorCall::Project(ProjectArguments {
+        from: 0.into(),
+        columns: vec!["name".to_owned().into()],
+    });
+    let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[
+            (&base, &[PlanInput::Relation(0.into())]),
+            (&project, &[PlanInput::Node(0.into())]),
+            (&project, &[PlanInput::Node(1.into())]),
+        ],
+        std::slice::from_ref(&schema),
+        vec![TestTable::from_rows(&schema, &[&[91]])],
+        Off,
+    )
+    .unwrap();
+    work.worker
+        .seed(0.into(), TestTable::from_rows(&schema, &[]));
+    assert_eq!(stop(&mut work), StopAnswer::Empty);
+    (schema, work)
+}
+
+fn stop(
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
+) -> StopAnswer {
+    file_run::new(&mut work.worker, &mut work.input, &mut work.context)
+        .stopped(&work.plan, work.node)
+}
+
+/// A request-wide seed survives restriction. The caller's cached indirect
+/// stop must describe the new seed, even when a second restriction wrote it.
+#[test]
+fn a_seed_changed_in_a_nested_restriction_invalidates_outer_stops() {
+    let (schema, mut work) = seeded_projection();
+    work.worker.with_restricted_frame(|inner| {
+        inner.with_restricted_frame(|nested| {
+            nested.seed(0.into(), TestTable::from_rows(&schema, &[&[48]]));
+        });
+    });
+    let NodeTable::Materialized(seed) = work.worker.table(0.into()) else {
+        panic!("request seed must persist");
+    };
+    assert_eq!(seed.rows_as_words(), [[48]]);
+    assert_eq!(stop(&mut work), StopAnswer::Proceed);
+    let NodeTable::Materialized(table) = test_worker::execute(&mut work).unwrap() else {
+        panic!("expected the new seed to reach the projection");
+    };
+    assert_eq!(table.rows_as_words(), [[48]]);
+}
+
+#[test]
+fn ending_the_request_invalidates_stops_derived_from_its_seed() {
+    let (_, mut work) = seeded_projection();
+    work.worker.request_ended();
+    assert!(matches!(work.worker.table(0.into()), NodeTable::Absent));
+    assert_eq!(stop(&mut work), StopAnswer::Proceed);
+    assert_eq!(
+        published(test_worker::execute(&mut work).unwrap()).unwrap(),
+        [[91]]
+    );
+}
+
+/// A parent can already have private changes when a nested restriction resets
+/// request state. Independent frame protection must unwind one level at a time.
+#[test]
+fn nested_reset_preserves_each_callers_protections_and_releases_the_shared_seed() {
+    let (_, mut work) = seeded_projection();
+    let root = 0.into();
+    let outer = 1.into();
+    let inner = 2.into();
+    work.worker.protect(&[root]);
+    work.worker.with_restricted_frame(|first| {
+        first.protect(&[root, outer]);
+        first.with_restricted_frame(|second| {
+            assert!(second.frame().scratch.protected.contains(&root));
+            assert!(second.frame().scratch.protected.contains(&outer));
+            second.request_ended();
+            assert!(second.frame().scratch.protected.is_empty());
+            second.protect(&[inner]);
+        });
+        assert!(first.frame().scratch.protected.contains(&root));
+        assert!(first.frame().scratch.protected.contains(&outer));
+        assert!(!first.frame().scratch.protected.contains(&inner));
+        assert!(matches!(first.table(root), NodeTable::Absent));
+    });
+    assert!(work.worker.frame().scratch.protected.contains(&root));
+    assert!(!work.worker.frame().scratch.protected.contains(&outer));
+    assert!(!work.worker.frame().scratch.protected.contains(&inner));
+    assert!(matches!(work.worker.table(root), NodeTable::Absent));
+    assert_eq!(stop(&mut work), StopAnswer::Proceed);
 }
