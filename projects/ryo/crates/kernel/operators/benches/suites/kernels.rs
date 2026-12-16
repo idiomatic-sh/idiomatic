@@ -949,6 +949,12 @@ physical_operation!(
     "kernel.scan-selection",
     "ryo_operators::kernels::concepts::selection_scan::service::scan"
 );
+physical_operation!(
+    SelectionPair,
+    BandReplay,
+    "kernel.select-pair",
+    "ryo_operators::kernels::concepts::selection_paths::service::run_select_pair"
+);
 physical_operation!(@bind Item, AxisReplay, "item.axis");
 physical_operation!(@bind Item, CaptureReplay, "item.capture");
 physical_operation!(@bind Item, AntijoinReplay, "item.antijoin");

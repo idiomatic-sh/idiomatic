@@ -1,0 +1,96 @@
+//! A declined pair leaves the same writer and projection state ready for a general scan.
+use super::interface::SelectionPathsServicePort;
+use crate::compare::types::Scalar;
+use crate::kernels::concepts::band::schema::{BandHandled, PairPhase};
+use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
+use crate::kernels::schema::SelectScratch;
+use crate::operator_catalog::collections::operators::select::types::{
+    Candidates, Multiplicity, Selection,
+};
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::{OperatorCall, OperatorName, SelectArguments};
+use crate::run::interface::RunServicePort as _;
+use crate::test_tables::{TestTable, TestWriter};
+use crate::{test_dispatch, test_kernels, test_operations};
+use instrumentation::Off;
+use ryo_table::table::types::{CellKind, KeyReach};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use std::ops::Index;
+
+fn check(
+    mut paths: impl SelectionPathsServicePort,
+    mut rejected: impl SelectionPathsServicePort,
+    args: &SelectArguments,
+) {
+    let mut recipe = Selection {
+        admission: None,
+        candidates: Candidates::All,
+        multiplicity: Multiplicity::All,
+        condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
+        values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Number)],
+    };
+    let spec = SelectSpec {
+        select: &recipe,
+        args,
+        bucketed: [None, None],
+        phase: PairPhase::CrossFile,
+        reaches: [KeyReach::EveryPiece; 2],
+    };
+    assert_eq!(paths.empty_input(), ScanInputs::Ready);
+    assert_eq!(paths.run_select_pair(spec), Ok(BandHandled::Fallback));
+    assert_eq!(paths.run_select_general(spec), Ok(()));
+    recipe.values[0] = Scalar::Column(1.into(), 0.into(), CellKind::Number);
+    assert_eq!(
+        rejected.run_select_general(SelectSpec {
+            select: &recipe,
+            args,
+            bucketed: [None, None],
+            phase: PairPhase::CrossFile,
+            reaches: [KeyReach::EveryPiece; 2],
+        }),
+        Err(OperatorFault::MissingInput)
+    );
+}
+
+#[test]
+fn a_declined_pair_and_failed_projection_do_not_publish_extra_rows() {
+    let [mut work, mut invalid] =
+        [(); 2].map(|()| test_operations::workload(OperatorName::Select, 4, Off).unwrap());
+    let bound = Index::index(work.plan.as_ref(), work.node);
+    let OperatorCall::Select(args) = &bound.call else {
+        panic!("expected a select")
+    };
+    let shape = test_dispatch::numeric_shape(1);
+    let table = TestTable::from_rows(&shape, &[&[7], &[2], &[7]]);
+    let [mut writer, mut rejected] = [(); 2].map(|()| TestWriter::new(&shape));
+    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let state = &mut work.worker.frame_mut().scratch;
+    let other = &mut invalid.worker.frame_mut().scratch;
+    check(
+        super::factory::new(
+            &Off,
+            &worker,
+            &[table.reader()],
+            &mut work.context,
+            &mut writer,
+            SelectScratch {
+                seen: &mut state.projected,
+                answers: &mut state.answers,
+            },
+        ),
+        super::factory::new(
+            &Off,
+            &worker,
+            &[table.reader()],
+            &mut invalid.context,
+            &mut rejected,
+            SelectScratch {
+                seen: &mut other.projected,
+                answers: &mut other.answers,
+            },
+        ),
+        args,
+    );
+    assert_eq!(rejected.finish().rows_as_words(), Vec::<Vec<u64>>::new());
+    assert_eq!(writer.finish().rows_as_words(), [[7], [2], [7]]);
+}

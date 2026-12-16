@@ -21,7 +21,8 @@ use suites::compare::CompareReplay;
 use suites::kernel_prepare::ReplacementReplay;
 use suites::kernels::{
     AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, FirstRows, Install,
-    IsolatedReplay, Pair, ProjectReplay, Projection, ResolveInput, SelectReplay, SelectionScan,
+    IsolatedReplay, Pair, ProjectReplay, Projection, ResolveInput, SelectReplay, SelectionPair,
+    SelectionScan,
 };
 use suites::operator_catalog::CatalogReplay;
 use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget};
@@ -244,6 +245,7 @@ fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), Replay
         bind_scan,
     )?;
     suite.run_with::<IsolatedReplay<BandReplay, SelectionScan>, _>(&band, bind_scan)?;
+    suite.run_with::<IsolatedReplay<BandReplay, SelectionPair>, _>(&band, bind_scan)?;
     suite.run_with::<IsolatedReplay<BandReplay, Projection>, _>(&band, bind_scan)?;
     Ok(())
 }
