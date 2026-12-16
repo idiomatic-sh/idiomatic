@@ -47,7 +47,7 @@ where
 {
     assert_eq!(driver.prefix().has_matchers(&work.plan), Presence::Absent);
     let frame = &mut FileBuffers::from(Store::<false>::default());
-    crate::file_run::interface_test::check(
+    crate::file_run::service_test::check(
         &mut D::Demand::from((driver, &mut *frame, &mut work.input, &mut work.context)),
         &work.plan,
         work.node,

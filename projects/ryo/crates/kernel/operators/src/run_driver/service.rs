@@ -7,17 +7,20 @@ use crate::file_run::interface::FileRunServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort as _;
+use crate::prepare::types::BoundNode;
+use crate::prepare::types::Producer;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::evaluate::service as evaluate;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::inputs::service as inputs;
-use crate::run::concepts::inputs::service::{
-    fill_and_read_fact, lent_relation, read_filled_fact, read_held,
-};
+use crate::run::types::OperatorsPoint;
+use std::cell::OnceCell;
+
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
 use crate::run::types::Publication;
 use crate::run::types::RunPhase;
@@ -30,7 +33,7 @@ use crate::stops::types::StopAnswer;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;
 use instrumentation::MeasurementCount;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::{CellWord, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -142,7 +145,7 @@ where
             evaluate::bound_node(program, node)
                 .map_err(|_err| OperatorFault::NotRun)?
                 .call,
-            crate::operator_catalog::types::OperatorCall::AsOf(_)
+            OperatorCall::AsOf(_)
         ) {
             return Err(OperatorFault::WrongOperation);
         }
@@ -283,30 +286,34 @@ where
         mut self,
         program: &PreparedProgram,
         producer: PlanNodeId,
-        slot: &'t std::cell::OnceCell<Store::Table>,
+        slot: &'t OnceCell<Store::Table>,
     ) -> Result<Option<Store::Reader<'t>>, OperatorFault>
     where
         Store: 't,
     {
-        let reader = if let Some(source) = lent_relation(
+        let reader = if let Some(source) = inputs::lent_relation(
             program,
             producer,
             &self.buffers.scratch,
             &self.inputs.phase(),
         ) {
             if self.buffers.scratch.fills.contains(&source.relation) {
-                read_filled_fact(self.buffers, self.inputs, source, slot)?
+                inputs::read_filled_fact(self.buffers, self.inputs, source, slot)?
             } else {
                 let fill = self
                     .driver
                     .instruments
                     .enter(crate::run::constants::FILL.into());
-                let filled =
-                    fill_and_read_fact(self.buffers, self.inputs, self.resources, source, slot);
-                let rows_filled = filled.as_ref().map_or(
-                    RowCount::from(0),
-                    ryo_table::stored_read::interface::StoredReadServicePort::rows,
+                let filled = inputs::fill_and_read_fact(
+                    self.buffers,
+                    self.inputs,
+                    self.resources,
+                    source,
+                    slot,
                 );
+                let rows_filled = filled
+                    .as_ref()
+                    .map_or(RowCount::from(0), StoredReadServicePort::rows);
                 self.driver
                     .instruments
                     .leave(fill, &rows_out_count(rows_filled));
@@ -317,7 +324,7 @@ where
             match self.buffers.table(producer) {
                 NodeTable::Empty => return Ok(None),
                 NodeTable::Absent => return Err(OperatorFault::NotRun),
-                NodeTable::Materialized(tbl) => read_held(&self.buffers.store, slot, tbl)?,
+                NodeTable::Materialized(tbl) => inputs::read_held(&self.buffers.store, slot, tbl)?,
             }
         };
 
@@ -328,12 +335,12 @@ where
         mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
-        bound: &crate::prepare::types::BoundNode,
+        bound: &BoundNode,
         lifetime: StepScope,
         excluded: Option<&[CellWord]>,
     ) -> Result<(), OperatorFault> {
-        let frame_slots = [const { std::cell::OnceCell::new() }; 2];
-        let primary_reader = if let Some(&crate::prepare::types::Producer::Node(producer)) =
+        let frame_slots = [const { OnceCell::new() }; 2];
+        let primary_reader = if let Some(&Producer::Node(producer)) =
             crate::prepare::concepts::stop_meta::service::frame_gate_producer(program, bound)
         {
             let Some(reader) =
@@ -376,7 +383,7 @@ where
         let kernel_start = self
             .driver
             .instruments
-            .enter(crate::run::types::OperatorsPoint::Kernel(step.as_ref().as_ref().name).into());
+            .enter(OperatorsPoint::Kernel(step.as_ref().as_ref().name).into());
         let run = KernelRun {
             program,
             node,

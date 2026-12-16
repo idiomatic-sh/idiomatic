@@ -3,6 +3,8 @@
 mod active_kernel;
 #[path = "compare/allocations_suite.rs"]
 mod compare;
+#[path = "file_run/allocations_suite.rs"]
+mod file_run;
 #[path = "kernel_prepare/allocations_suite.rs"]
 mod kernel_prepare;
 #[path = "kernels/allocations_suite.rs"]

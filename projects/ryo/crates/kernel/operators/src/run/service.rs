@@ -5,7 +5,7 @@ use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, 
 use super::types::{NativeExtent, PrefixPassInput};
 use crate::compare::types::AnswerBank;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::file_run::FileRunService;
+use crate::file_run::service::FileRunService;
 use crate::kernels::schema::GraphScratch;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;

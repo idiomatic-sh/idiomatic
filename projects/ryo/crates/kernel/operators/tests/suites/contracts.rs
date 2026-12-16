@@ -3,6 +3,8 @@
 mod active_kernel;
 #[path = "compare/contracts_suite.rs"]
 mod compare;
+#[path = "file_run/contracts_suite.rs"]
+mod file_run;
 #[path = "kernel_prepare/contracts_suite.rs"]
 mod kernel_prepare;
 #[path = "kernels/contracts_suite.rs"]
