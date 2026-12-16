@@ -11,6 +11,7 @@ use crate::compare::constants::DYNAMIC_PATTERN_CACHE_CAP;
 use crate::compare::constants::{FALSE, TRUE};
 use crate::compare::schema::FileDecision;
 use crate::compare::schema::MembershipHit;
+use crate::compare::schema::{CachedVerdict, SymbolAddress};
 use crate::compare::schema::{
     DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell, WordSpelling,
 };
@@ -24,7 +25,6 @@ use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::scalar_match::interface::ScalarMatchServicePort;
-use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
@@ -96,7 +96,15 @@ impl<
     {
         Ok(match term {
             Scalar::Column(source, col, kind) => {
-                ScalarCell(*kind, read_row_cell(columns, rows, *source, *col)?)
+                let table = usize::from(*source);
+                let index = usize::try_from(u32::from(*col))
+                    .map_err(|_overflow| OperatorFault::MissingInput)?;
+                let cursor = columns
+                    .get(table)
+                    .and_then(|source_columns| source_columns.get(index))
+                    .ok_or(OperatorFault::MissingInput)?;
+                let row = *rows.get(table).ok_or(OperatorFault::MissingInput)?;
+                ScalarCell(*kind, cursor.at(row))
             }
             Scalar::Value(kind, word) => ScalarCell(*kind, *word),
             Scalar::And(left, right) => ScalarCell::from(
@@ -453,30 +461,26 @@ impl<
                 let Some(pages) = bank.matchers.get_mut(slot.0) else {
                     return ScalarCell::from(self.matched(value.0, value.1, test));
                 };
-                let evaluate = || {
-                    self.binder
-                        .evaluate_bound(test, TextBytes::from(&dictionary[id]))
-                };
-                let lookup = if raw_id < base_count {
-                    let offset = SymbolOffset(usize::try_from(raw_id).unwrap_or(usize::MAX));
-                    lookup_slab(&mut pages.base, offset, evaluate)
+                let (slab, address) = if raw_id < base_count {
+                    (&mut pages.base, SymbolAddress::from(raw_id))
                 } else {
-                    let was_clean = pages.local.slots.is_empty() && pages.last_file.is_none();
-                    let offset =
-                        SymbolOffset(usize::try_from(raw_id - base_count).unwrap_or(usize::MAX));
-                    let result = lookup_slab(&mut pages.local, offset, evaluate);
-                    if was_clean {
+                    if pages.local.slots.is_empty() && pages.last_file.is_none() {
                         bank.dirty_local.push(slot);
                     }
-                    result
+                    (&mut pages.local, SymbolAddress::from(raw_id - base_count))
                 };
-                if lookup.fill == CacheFill::Evaluated {
-                    #[cfg(test)]
-                    {
-                        pages.evaluations.0 += 1;
-                    }
+                if let CachedVerdict::Known(outcome) = CachedVerdict::from((&*slab, address)) {
+                    return ScalarCell::from(outcome);
                 }
-                return ScalarCell::from(lookup.outcome == PredicateOutcome::Holds);
+                let outcome = self
+                    .binder
+                    .evaluate_bound(test, TextBytes::from(&dictionary[id]));
+                store_verdict(slab, address, outcome);
+                #[cfg(test)]
+                {
+                    pages.evaluations.0 += 1;
+                }
+                return ScalarCell::from(outcome);
             }
             if value.0 == CellKind::File
                 && let Some(pages) = bank.matchers.get_mut(slot.0)
@@ -615,51 +619,17 @@ impl<
     }
 }
 
-/// Invert a cached predicate outcome when a page exception bit is set.
-fn flip_outcome(outcome: PredicateOutcome) -> PredicateOutcome {
-    match outcome {
-        PredicateOutcome::Holds => PredicateOutcome::Fails,
-        PredicateOutcome::Fails => PredicateOutcome::Holds,
-    }
-}
-
-/// Symbol offset indexed inside a [`crate::compare::types::PageSlab`].
-#[derive(Clone, Copy)]
-struct SymbolOffset(usize);
-
-/// Whether a [`crate::compare::types::PageSlab`] lookup served a cached verdict or evaluated the matcher.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CacheFill {
-    /// Verdict was already stored in the 2-bit page slab.
-    Hit,
-    /// Matcher ran for an unseen symbol and populated the 2-bit slot.
-    Evaluated,
-}
-
-/// Outcome and cache status returned by [`lookup_slab`].
-#[derive(Clone, Copy)]
-struct LookupVerdict {
-    /// Predicate verdict for the queried symbol.
-    outcome: PredicateOutcome,
-    /// Whether the underlying matcher ran on this lookup.
-    fill: CacheFill,
-}
-
-/// Look up or populate one 2-bit verdict in a sparse 512-symbol `PageSlab`.
-fn lookup_slab(
+/// Record a miss, allocating the exception bitmap only when a page has both outcomes.
+fn store_verdict(
     slab: &mut PageSlab,
-    id: SymbolOffset,
-    test: impl FnOnce() -> PredicateOutcome,
-) -> LookupVerdict {
-    let page = id.0 / 512;
-    let word = (id.0 % 512) / 64;
-    let bit = 1_u64 << (id.0 % 64);
+    SymbolAddress { page, word, bit }: SymbolAddress,
+    answer: PredicateOutcome,
+) {
     if slab.slots.len() <= page {
         slab.slots.resize(page + 1, PageSlot(0));
     }
     let slot = slab.slots.get(page).copied().unwrap_or_default().0;
     if slot == 0 {
-        let answer = test();
         let mut seen = PageBits::default();
         if let Some(slot_word) = seen.0.get_mut(word) {
             slot_word.0 = bit;
@@ -674,49 +644,20 @@ fn lookup_slab(
         {
             *dest = PageSlot(encoded);
         }
-        return LookupVerdict {
-            outcome: answer,
-            fill: CacheFill::Evaluated,
-        };
+        return;
     }
     let slot_idx = usize::try_from(slot).unwrap_or(1).saturating_sub(1);
-    let Some(entry) = slab.tested.get(slot_idx) else {
-        return LookupVerdict {
-            outcome: test(),
-            fill: CacheFill::Evaluated,
-        };
+    let Some(entry) = slab.tested.get_mut(slot_idx) else {
+        return;
     };
-    if entry.seen.0.get(word).is_some_and(|bits| bits.0 & bit != 0) {
-        let opposite = entry.exceptions.is_some_and(|index| {
-            let exc_idx = usize::try_from(index.get()).unwrap_or(1).saturating_sub(1);
-            slab.exceptions
-                .get(exc_idx)
-                .and_then(|bits| bits.0.get(word))
-                .is_some_and(|bits| bits.0 & bit != 0)
-        });
-        let outcome = if opposite {
-            flip_outcome(entry.default)
-        } else {
-            entry.default
-        };
-        return LookupVerdict {
-            outcome,
-            fill: CacheFill::Hit,
-        };
-    }
-    let default = entry.default;
-    let exceptions = entry.exceptions;
-    let answer = test();
-    if answer != default {
-        let exc_idx = if let Some(index) = exceptions {
+    if answer != entry.default {
+        let exc_idx = if let Some(index) = entry.exceptions {
             usize::try_from(index.get()).unwrap_or(1).saturating_sub(1)
         } else {
             let next_idx = slab.exceptions.len();
             slab.exceptions.push(PageBits::default());
-            if let Ok(encoded) = u32::try_from(next_idx + 1)
-                && let Some(page_entry) = slab.tested.get_mut(slot_idx)
-            {
-                page_entry.exceptions = NonZeroU32::new(encoded);
+            if let Ok(encoded) = u32::try_from(next_idx + 1) {
+                entry.exceptions = NonZeroU32::new(encoded);
             }
             next_idx
         };
@@ -728,16 +669,8 @@ fn lookup_slab(
             bits.0 |= bit;
         }
     }
-    if let Some(slot_word) = slab
-        .tested
-        .get_mut(slot_idx)
-        .and_then(|page_entry| page_entry.seen.0.get_mut(word))
-    {
+    if let Some(slot_word) = entry.seen.0.get_mut(word) {
         slot_word.0 |= bit;
-    }
-    LookupVerdict {
-        outcome: answer,
-        fill: CacheFill::Evaluated,
     }
 }
 
@@ -784,30 +717,6 @@ impl<
             },
         )
     }
-}
-
-/// Read a single cell from the opened source column cursors.
-fn read_row_cell<C>(
-    columns: &[Vec<C>],
-    rows: &[RowNumber],
-    source: SourceOrdinal,
-    column: ColumnNumber,
-) -> Result<CellWord, OperatorFault>
-where
-    C: ColumnRead,
-{
-    let index =
-        usize::try_from(u32::from(column)).map_err(|_overflow| OperatorFault::MissingInput)?;
-    let Some(cursor) = columns
-        .get(usize::from(source))
-        .and_then(|table| table.get(index))
-    else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let Some(&row) = rows.get(usize::from(source)) else {
-        return Err(OperatorFault::MissingInput);
-    };
-    Ok(cursor.at(row))
 }
 
 /// Store a freshly compiled dynamic pattern into `answers` under its bounded base/local map.

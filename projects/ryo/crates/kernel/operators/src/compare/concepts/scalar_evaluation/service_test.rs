@@ -9,8 +9,8 @@ use crate::compare::schema::{
     DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell, WordSpelling,
 };
 use crate::compare::types::{
-    AnswerBank, AnswerScope, BoundComparison, Comparator, DynamicPatternKey, LiteralWord,
-    Membership, Scalar, SymbolSet,
+    AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundComparison, Comparator,
+    DynamicPatternKey, LiteralWord, Membership, Scalar, SymbolSet,
 };
 use crate::match_binding::interface::MatchBindingServicePort as _;
 use crate::operands::types::FileDomain;
@@ -421,4 +421,45 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
     );
     assert_eq!(accepting.evaluate_file(&predicate, 1_u64.into()), Ok(yes));
     assert_eq!(binder.0.get(), 2);
+}
+
+#[test]
+fn symbol_answers_reuse_positive_and_negative_verdicts_across_pages() {
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
+    let entries: Vec<_> = (0_u32..=1025)
+        .map(|i| {
+            let text = format!("{i:04}");
+            let id = dictionaries.intern(&mut dictionary, text.as_bytes().into());
+            (id, i.is_multiple_of(2))
+        })
+        .collect();
+    let mut words = Context {
+        dictionaries,
+        dictionary,
+        rendered: BTreeMap::new(),
+        bytes: vec![],
+    };
+    let worker = crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let predicate = worker
+        .bind(Function::Matches, b"[02468]$".as_slice().into())
+        .expect("even digit suffix");
+    let mut evaluator = super::factory::values(&Off, &FunctionItems, &worker, &mut words);
+    let mut bank = AnswerBank::default();
+    bank.matchers.push(AnswerPages::default());
+    for &(id, expected) in entries.iter().chain(entries.iter().rev()) {
+        let cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(id)).into());
+        assert_eq!(
+            evaluator.test_scalar(
+                &predicate,
+                cell,
+                AnswerScope::Worker(AnswerSlot(0)),
+                Some(&mut bank)
+            ),
+            ScalarCell::from(expected)
+        );
+    }
+    assert_eq!(bank.matchers[0].evaluations.0, entries.len());
+    assert_eq!(bank.dirty_local.len(), 1);
+    assert!(bank.matchers[0].local.tested.len() >= 3);
 }

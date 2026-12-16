@@ -1,5 +1,5 @@
 //! Data contracts for prepared scalar cells and borrowed spellings.
-use super::types::{BlockIndex, DynamicPatternKey, SymbolSet};
+use super::types::{BlockIndex, DynamicPatternKey, PageSlab, SymbolSet};
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::compare::types::{LiteralText, PredicateOutcome, Scalar};
 use crate::operator_catalog::errors::OperatorFault;
@@ -156,4 +156,60 @@ pub enum FileDecision<'a> {
     Proceed,
     /// The first rejecting term, in authored order.
     Rejected(&'a Scalar),
+}
+
+/// Bitmap address of a symbol relative to its dictionary layer.
+#[derive(Clone, Copy)]
+pub(crate) struct SymbolAddress {
+    /// Index into the sparse table of pages.
+    pub page: usize,
+    /// Index of the 64-bit lane in a 512-symbol page.
+    pub word: usize,
+    /// One symbol's mask within the lane.
+    pub bit: u64,
+}
+
+impl From<u32> for SymbolAddress {
+    fn from(offset: u32) -> Self {
+        let index = usize::try_from(offset).unwrap_or(usize::MAX);
+        Self {
+            page: index / 512,
+            word: (index % 512) / 64,
+            bit: 1_u64 << (index % 64),
+        }
+    }
+}
+
+/// A cache lookup only reads the page. Its caller decides how to evaluate a miss.
+pub(crate) enum CachedVerdict {
+    /// The symbol has not been evaluated in this layer.
+    Missing,
+    /// The stored outcome, including any per-symbol exception.
+    Known(PredicateOutcome),
+}
+
+impl From<(&PageSlab, SymbolAddress)> for CachedVerdict {
+    fn from((slab, SymbolAddress { page, word, bit }): (&PageSlab, SymbolAddress)) -> Self {
+        let Some(slot) = slab.slots.get(page).and_then(|slot| slot.0.checked_sub(1)) else {
+            return Self::Missing;
+        };
+        let Some(entry) = slab.tested.get(usize::try_from(slot).unwrap_or(usize::MAX)) else {
+            return Self::Missing;
+        };
+        if entry.seen.0.get(word).is_none_or(|bits| bits.0 & bit == 0) {
+            return Self::Missing;
+        }
+        let opposite = entry.exceptions.is_some_and(|index| {
+            let exc_idx = usize::try_from(index.get()).unwrap_or(1).saturating_sub(1);
+            slab.exceptions
+                .get(exc_idx)
+                .and_then(|bits| bits.0.get(word))
+                .is_some_and(|bits| bits.0 & bit != 0)
+        });
+        Self::Known(match (entry.default, opposite) {
+            (PredicateOutcome::Holds, true) => PredicateOutcome::Fails,
+            (PredicateOutcome::Fails, true) => PredicateOutcome::Holds,
+            (outcome, false) => outcome,
+        })
+    }
 }
