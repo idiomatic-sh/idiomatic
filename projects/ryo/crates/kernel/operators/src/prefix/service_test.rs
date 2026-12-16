@@ -250,6 +250,7 @@ where
         field_words: &[],
         text_kinds: &[TextCarriage::Omitted],
     };
+    check_selection_epochs(service, &active, &input);
     let mut buffers = FileBuffers::from(Store::<false>::default());
     W::Selection::from((service, &mut buffers.scratch)).activate_root(&empty, 0.into());
     assert!(buffers.scratch.prefix.is_none());
@@ -297,6 +298,29 @@ where
     assert_eq!(scratch.states[0].epoch, PrefixEpoch(1));
 }
 
+fn check_selection_epochs<W: PrefixServicePort>(
+    service: &W,
+    program: &PreparedProgram,
+    input: &PrefixPassInput<'_>,
+) {
+    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let cold = W::Selection::from((service, &mut buffers.scratch));
+    crate::prefix_pass::factory::new(cold, |_| panic!("cold pass resolved an inactive matcher"))
+        .execute_active_pass(program, input);
+    let scratch = buffers.scratch.prefix.as_deref_mut().unwrap();
+    assert_eq!(scratch.active_epoch, PrefixEpoch(1));
+    assert_eq!(scratch.active_list, Vec::<PrefixMatcherId>::new());
+    assert_eq!(scratch.states.len(), 0);
+    scratch.active_epoch = PrefixEpoch(u32::MAX);
+    scratch.active_marks = vec![PrefixEpoch(1), PrefixEpoch(u32::MAX)];
+    scratch.active_list.push(PrefixMatcherId(1));
+    W::Selection::from((service, &mut buffers.scratch)).begin_active_selection();
+    let wrapped = buffers.scratch.prefix.as_deref().unwrap();
+    assert_eq!(wrapped.active_epoch, PrefixEpoch(1));
+    assert_eq!(wrapped.active_marks, [PrefixEpoch(0), PrefixEpoch(0)]);
+    assert_eq!(wrapped.active_list, Vec::<PrefixMatcherId>::new());
+}
+
 #[test]
 fn shared_prefix_contract_distinguishes_matchers_from_bound_nodes() {
     let tree = crate::builder::empty_tree();
@@ -328,6 +352,6 @@ fn shared_prefix_contract_distinguishes_matchers_from_bound_nodes() {
     );
     assert_eq!(
         points["ryo_operators::prefix::service::activate_nodes"].calls,
-        2
+        3
     );
 }

@@ -19,6 +19,7 @@ fn resolve_owner_before_publishing() {
     unique[0] = 42;
     work.input.tables[1] =
         TestTable::from_rows(&crate::test_operations::schema(), &[&expected[0], &unique]);
+    assert!(!expected.contains(&unique));
     expected.push(unique);
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::evaluation(&mut work, &slots);

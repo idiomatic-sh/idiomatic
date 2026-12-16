@@ -87,7 +87,7 @@ pub struct PrefixKindDispatch {
 }
 
 /// Reusable worker-local scratch for single-pass syntax prefix execution and lazy materialization.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct PrefixScratch {
     /// Active per-file epoch (bumped in O(1) at file end).
     pub(crate) file_epoch: PrefixEpoch,

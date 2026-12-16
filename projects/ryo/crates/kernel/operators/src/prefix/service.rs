@@ -1,6 +1,9 @@
 //! Public and internal orchestration entry points for fused single-pass syntax prefix execution.
 use super::interface::{PrefixSelectionServicePort, PrefixServicePort};
-use super::types::{MatcherEvalStatus, PrefixEpoch};
+use super::types::{
+    MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScratch, PrefixSuspendDepth,
+    SpanEpochs,
+};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -9,7 +12,7 @@ use crate::prefix::types::PrefixResolution;
 use crate::prefix_file::interface::PrefixFileServicePort;
 use crate::prefix_pass::interface::PrefixPassServicePort;
 use crate::prepare::concepts::prefix::types::{
-    MatcherPlan, PrefixMatcherId, PrefixMaterializeMode, SyntaxPrefixProgram,
+    MatcherPlan, PrefixFingerprint, PrefixMatcherId, PrefixMaterializeMode, SyntaxPrefixProgram,
 };
 use crate::prepare::types::{Gate, PreparedProgram, Producer};
 use crate::run::concepts::prefix_eval::interface::ActivePassServicePort as _;
@@ -33,10 +36,39 @@ use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
 use instrumentation::Instruments;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
+
+// The first selection must be distinguishable from every unseen matcher,
+// even when a pass creates scratch before any roots have been activated.
+impl Default for PrefixScratch {
+    fn default() -> Self {
+        Self {
+            file_epoch: PrefixEpoch::default(),
+            evaluated_fingerprint: PrefixFingerprint::default(),
+            // Zero is the unseen mark, including before the first explicit selection.
+            active_epoch: PrefixEpoch(1),
+            suspended_depth: PrefixSuspendDepth::default(),
+            states: Vec::default(),
+            active_marks: Vec::default(),
+            active_list: Vec::default(),
+            hit_positions: Vec::default(),
+            multi_hits: Vec::default(),
+            kind_active: Vec::default(),
+            pattern_active: Vec::default(),
+            union_active: Vec::default(),
+            span_epochs: SpanEpochs::default(),
+            desc_stack: Vec::default(),
+            dispatch_cache: PrefixKindDispatch::default(),
+            root_cache_fp: PrefixFingerprint::default(),
+            root_matchers: FxHashMap::default(),
+            walk_stack: Vec::default(),
+            walk_visited: FxHashSet::default(),
+        }
+    }
+}
 
 /// Mark one [`PrefixMatcherId`] active in disjoint active-set fields for the current file.
 #[inline]
@@ -316,10 +348,6 @@ impl<'a, I: Instruments, A: PrefixEvalServicePort, T, P, R> PrefixSelectionServi
             return;
         }
         let scratch = self.buffers.prefix.get_or_insert_default().as_mut();
-        // A fresh allocation missed the selection reset. Reserve zero for unseen matchers.
-        if scratch.active_epoch.0 == 0 {
-            scratch.active_epoch = PrefixEpoch(1);
-        }
         if scratch.root_cache_fp != prefix.fingerprint {
             scratch.root_matchers.clear();
             scratch.root_cache_fp = prefix.fingerprint;
@@ -357,31 +385,33 @@ impl<'a, I: Instruments, A: PrefixEvalServicePort, T, P, R> PrefixSelectionServi
         let _old = scratch.root_matchers.insert(root, discovered);
     }
     fn activate_nodes(&mut self, program: &PreparedProgram, active_nodes: &[PlanNodeId]) {
-        self.begin_active_selection();
-        let prefix = &program.as_ref().prefix;
-        if prefix.matchers.is_empty() {
-            return;
-        }
-        let scratch = self.buffers.prefix.get_or_insert_default().as_mut();
-        // A fresh allocation missed the selection reset. Reserve zero for unseen matchers.
-        if scratch.active_epoch.0 == 0 {
-            scratch.active_epoch = PrefixEpoch(1);
-        }
-        for &node in active_nodes {
-            if let Some(mid) = prefix
-                .node_to_matcher
-                .get(NodeAddress::from(node).0)
-                .copied()
-                .flatten()
-            {
-                mark_matcher_active_fields(
-                    &mut scratch.active_marks,
-                    &mut scratch.active_list,
-                    scratch.active_epoch,
-                    mid,
-                );
-            }
-        }
+        let instruments = self.instruments;
+        instruments.measure(
+            concat!(module_path!(), stringify!(::activate_nodes)).into(),
+            || {
+                self.begin_active_selection();
+                let prefix = &program.as_ref().prefix;
+                if prefix.matchers.is_empty() {
+                    return;
+                }
+                let scratch = self.buffers.prefix.get_or_insert_default().as_mut();
+                for &node in active_nodes {
+                    if let Some(mid) = prefix
+                        .node_to_matcher
+                        .get(NodeAddress::from(node).0)
+                        .copied()
+                        .flatten()
+                    {
+                        mark_matcher_active_fields(
+                            &mut scratch.active_marks,
+                            &mut scratch.active_list,
+                            scratch.active_epoch,
+                            mid,
+                        );
+                    }
+                }
+            },
+        );
     }
 }
 /// Installing the resolver consumes the selection and keeps the same worker loan.
@@ -420,11 +450,7 @@ impl<I: Instruments, A: PrefixEvalServicePort, T, P, F: FnMut(RelationInput) -> 
         input: &PrefixPassInput<'_>,
     ) {
         // The empty selection must expire any matches from the previous pass.
-        let instruments = self.instruments;
-        instruments.measure(
-            concat!(module_path!(), stringify!(::activate_nodes)).into(),
-            || self.activate_nodes(program, active_nodes),
-        );
+        self.activate_nodes(program, active_nodes);
         self.execute_active_pass(program, input);
     }
 }
