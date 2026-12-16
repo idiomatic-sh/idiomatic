@@ -1,9 +1,7 @@
-//! Owned rows and select expressions become shared plan storage exactly once.
+//! Authored rows become shared plan storage exactly once.
 use super::types::{RowsArguments, SharedRows};
-use crate::compare::types::{PlanConstant, PlanExpression};
-use crate::operands::types::{ConstantRow, SelectItem, SharedItems};
+use crate::operands::types::ConstantRow;
 use std::ptr;
-use std::sync::Arc;
 
 #[test]
 fn shared_rows_retain_one_copy_of_the_authored_table() {
@@ -18,23 +16,4 @@ fn shared_rows_retain_one_copy_of_the_authored_table() {
     assert!(ptr::eq(shared.as_ref(), second.as_ref()));
     drop(shared);
     assert_eq!(second.as_ref(), &table);
-}
-
-#[test]
-fn existing_selection_storage_is_reused_in_order() {
-    let literal = PlanExpression::Literal(PlanConstant::Text("v".to_owned().into()));
-    let original = Arc::<[SelectItem]>::from([
-        SelectItem {
-            name: "last".to_owned().into(),
-            value: literal.clone(),
-        },
-        SelectItem {
-            name: "first".to_owned().into(),
-            value: literal,
-        },
-    ]);
-    let shared = SharedItems::from(Arc::clone(&original));
-    assert!(ptr::eq(shared.as_ref(), original.as_ref()));
-    let copied = SharedItems::from(original.to_vec());
-    assert_eq!(copied.as_ref(), original.as_ref());
 }

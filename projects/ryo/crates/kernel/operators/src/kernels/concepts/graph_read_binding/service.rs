@@ -1,13 +1,12 @@
 //! Physical graph reads deduplicate columns within each source loan.
 use super::interface::{GraphReadBindingServicePort, GraphReaderServicePort};
+use super::schema::GraphColumn;
 use super::types::{GraphBuffers, GraphInput, GraphKeys, GraphRequest};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 
 use instrumentation::Instruments;
 use ryo_table::table::errors::TableError;
-use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::ColumnName;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 /// Immutable reader policy shared across table loans.
@@ -65,16 +64,6 @@ impl<'a, 'r, I: Instruments, G: GraphReadBindingServicePort<Kit = I>, T: TableCo
     }
 }
 
-/// Resolve a typed column while retaining its name and shape on failure.
-fn ordinal(shape: &Shape, name: &ColumnName) -> Result<ColumnNumber, TableError> {
-    ColumnNumber::try_from((shape, name.as_ref().into())).map_err(|_missing| {
-        TableError::NoSuchColumn {
-            name: name.clone(),
-            shape: shape.clone(),
-        }
-    })
-}
-
 impl<'r, I: Instruments, T: TableColumnsServicePort> GraphReaderServicePort
     for GraphReaderService<'_, 'r, GraphReadBindingService<I>, T>
 {
@@ -96,15 +85,15 @@ impl<'r, I: Instruments, T: TableColumnsServicePort> GraphReaderServicePort
             let positions = match buffers {
                 GraphBuffers::Index { positions, kinds } => {
                     for name in partitions {
-                        positions.push(ordinal(shape, name)?);
+                        positions.push(GraphColumn::try_from((shape, name))?.into());
                     }
                     kinds.extend(positions.iter().map(|&column| source.kind(column)));
                     positions.as_slice()
                 }
                 GraphBuffers::Components => &[],
             };
-            let origin = ordinal(shape, start)?;
-            let destination = ordinal(shape, end)?;
+            let origin = GraphColumn::try_from((shape, start))?.into();
+            let destination = GraphColumn::try_from((shape, end))?.into();
             let endpoints = [source.kind(origin), source.kind(destination)];
             if components && endpoints[0] != endpoints[1] {
                 return Err(TableError::ShapesDiffer);
@@ -120,7 +109,7 @@ impl<'r, I: Instruments, T: TableColumnsServicePort> GraphReaderServicePort
             Ok(GraphInput {
                 origin: source.open_column(&mut opened, origin),
                 destination: source.open_column(&mut opened, destination),
-                keys: GraphKeys(source.bind_columns(&mut opened, positions)),
+                keys: GraphKeys::from(source.bind_columns(&mut opened, positions)),
                 endpoints,
             })
         })

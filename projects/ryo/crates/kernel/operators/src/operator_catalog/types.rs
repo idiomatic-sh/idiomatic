@@ -424,7 +424,7 @@ pub struct RowsArguments {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SharedRows(pub(super) RowStorage);
 
-/// Internal allocation owner. The original capture format includes this type name.
+/// The catalog schema shares the row allocation. Captures preserve this wrapper name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct RowStorage(pub(super) Arc<RowsArguments>);
 

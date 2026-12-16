@@ -1,17 +1,10 @@
 //! The closed operator vocabulary shared by names, calls, dispatch and instrumentation.
 use super::types::{OperatorName, RowStorage, RowsArguments, SharedRows};
-use crate::operands::types::{SelectItem, SharedItems};
 use std::sync::Arc;
 
 impl From<RowsArguments> for SharedRows {
     fn from(value: RowsArguments) -> Self {
         Self(RowStorage(Arc::new(value)))
-    }
-}
-
-impl From<Vec<SelectItem>> for SharedItems {
-    fn from(items: Vec<SelectItem>) -> Self {
-        Self::from(Arc::<[SelectItem]>::from(items))
     }
 }
 

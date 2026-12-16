@@ -510,7 +510,7 @@ impl<'r, G: GraphReadBindingServicePort, T: TableColumnsServicePort> GraphIndexS
                     partitions,
                 })
                 .map_err(GraphFault::Table)?;
-            if keys.0.as_ref().len() != partitions.len()
+            if keys.as_ref().len() != partitions.len()
                 || scratch.partition_kinds.len() != partitions.len()
                 || edges.partition_columns.len() != partitions.len()
             {
@@ -596,7 +596,7 @@ impl<G: GraphReadBindingServicePort, T: TableColumnsServicePort> ComponentEdgesS
                         }
                     })?;
                 let last = last_row(self.source.rows())?;
-                if kinds[0] != kinds[1] || !keys.0.as_ref().is_empty() {
+                if kinds[0] != kinds[1] || !keys.as_ref().is_empty() {
                     return Err(GraphFault::ShapeMismatch);
                 }
                 Ok(last

@@ -248,17 +248,11 @@ pub enum SelectedColumns {
 
 /// Select expressions shared between plan records.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SharedItems(Arc<[SelectItem]>);
+pub struct SharedItems(pub(super) Arc<[SelectItem]>);
 
 impl AsRef<[SelectItem]> for SharedItems {
     fn as_ref(&self) -> &[SelectItem] {
         &self.0
-    }
-}
-
-impl From<Arc<[SelectItem]>> for SharedItems {
-    fn from(items: Arc<[SelectItem]>) -> Self {
-        Self(items)
     }
 }
 

@@ -1,5 +1,4 @@
 //! Data contracts for graph partitions borrowing key cells from edge rows.
-use crate::kernels::concepts::columns::schema::BoundCursors;
 use crate::kernels::concepts::graph_read_binding::types::GraphKeys;
 use hashbrown::HashTable;
 use rustc_hash::FxHasher;
@@ -7,18 +6,6 @@ use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::{CellKind, RowNumber};
 use std::hash::Hasher as _;
-
-impl<C> AsRef<[C]> for GraphKeys<C> {
-    fn as_ref(&self) -> &[C] {
-        self.0.as_ref()
-    }
-}
-
-impl<C> From<Vec<C>> for GraphKeys<C> {
-    fn from(keys: Vec<C>) -> Self {
-        Self(BoundCursors::Wide(keys))
-    }
-}
 
 /// Full hash of the original row's partition columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

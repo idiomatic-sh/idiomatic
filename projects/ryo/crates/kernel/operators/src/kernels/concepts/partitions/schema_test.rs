@@ -63,7 +63,7 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
     let columns = GraphColumns {
         state: (),
         destination: reader.column(1.into()),
-        keys: GraphKeys(keys),
+        keys: GraphKeys::from(keys),
         endpoints: [CellKind::Node, CellKind::Node],
     };
     let out_shape = Shape::from(vec![
