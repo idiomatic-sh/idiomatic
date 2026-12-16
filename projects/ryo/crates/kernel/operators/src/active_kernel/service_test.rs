@@ -2,7 +2,11 @@
 use super::interface::ActiveKernelServicePort;
 use crate::kernels::service_test;
 use crate::kernels::types::KernelOutcome;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::TableHandle;
+use crate::run::types::WriterSlot;
+use ryo_replay::{Capture, OperationId, RecordingKit};
+use std::path::Path;
 
 use crate::operator_catalog::types::OperatorName;
 use crate::run::interface::RunServicePort as _;
@@ -141,4 +145,49 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
     let dispatch = &points["ryo_operators::kernels::concepts::kernel_execution::service::execute"];
     assert_eq!(dispatch.calls, 3);
     assert_eq!(dispatch.outcomes["Failed"], 3);
+}
+
+#[test]
+fn active_span_leaves_the_component_dispatch_to_extend() {
+    let capture = Capture::load(&Capture::manifest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kernels/extend"),
+    ))
+    .unwrap();
+    let mut work = crate::test_operations::workload(OperatorName::Extend, 6, Off).unwrap();
+    let node = Index::index(work.plan.as_ref(), work.node);
+    let step = node.binding.as_ref().unwrap();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
+    let _slot = buffers.store.ensure_output_slot(
+        &mut buffers.scratch,
+        WriterSlot::Output(work.node),
+        &node.shape,
+    );
+    let frame_slots = [const { OnceCell::new() }; 2];
+    let run = KernelRun {
+        program: &work.plan,
+        node: work.node,
+        excluded: None,
+        frame_slots: &frame_slots,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let recorder = RecordingKit::default();
+    let worker = test_worker::kernels(ryo_symbols::factory::new(Off), recorder.component());
+    let result = service_test::open(
+        &worker,
+        driver,
+        &mut work.input,
+        &mut work.context,
+        buffers,
+        run,
+    )
+    .kernel(step);
+    assert_eq!(result.answer, Ok(()));
+    let NodeTable::Materialized(TableHandle::Owned(table)) = result.output else {
+        panic!("extend must publish its result");
+    };
+    assert_eq!(table.rows_as_words().len(), 6);
+    recorder
+        .verify_points(&capture, OperationId::new("item.extend"))
+        .unwrap();
 }
