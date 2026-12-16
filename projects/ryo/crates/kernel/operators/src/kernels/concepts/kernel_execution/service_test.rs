@@ -40,13 +40,15 @@ fn projection(
 fn only_the_prepared_worker_publishes_its_rows() {
     let mut ready = projection(&[&[3], &[8], &[3]]);
     let mut missing = projection(&[&[42]]);
-    let mut first = evaluation(&mut ready, &[const { OnceCell::new() }; 2]);
+    let ready_slots = [const { OnceCell::new() }; 2];
+    let mut first = evaluation(&mut ready, &ready_slots);
     let _slot = first.buffers.store.ensure_output_slot(
         &mut first.buffers.scratch,
         WriterSlot::Output(first.node),
         &first.program.as_ref()[first.node].shape,
     );
-    let mut second = evaluation(&mut missing, &[const { OnceCell::new() }; 2]);
+    let missing_slots = [const { OnceCell::new() }; 2];
+    let mut second = evaluation(&mut missing, &missing_slots);
     let words = ryo_symbols::factory::new(Off);
     let owner = service_test::worker(words, Off);
     check(
