@@ -1,6 +1,7 @@
 //! Unit proofs for `run::concepts::prefix_materialize::service` suspension and empty guards.
 #![cfg(test)]
 use super::types::{KindPositions, MatchSource, PendingMatcher, WriteSpec};
+use crate::compare::service_test::Calls;
 use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
@@ -242,6 +243,12 @@ fn check(service: &impl PrefixMaterializeServicePort<Kit = Recorder>) {
     );
     let buffers = work.worker.frame_mut();
     assert_eq!(buffers.store.pooled_tables(), 0);
+    let projection =
+        "ryo_operators::operator_catalog::collections::operators::project::item::project";
+    assert_eq!(
+        writer(service, &mut buffers.store, &mut work.context).operation_observer(),
+        &Calls(projection, 0)
+    );
     let projected = check_writer(
         &mut writer(service, &mut buffers.store, &mut work.context),
         &mut buffers.scratch,
@@ -258,6 +265,10 @@ fn check(service: &impl PrefixMaterializeServicePort<Kit = Recorder>) {
         &mut writer(service, &mut buffers.store, &mut work.context),
         &mut buffers.scratch,
         work.node,
+    );
+    assert_eq!(
+        writer(service, &mut buffers.store, &mut work.context).operation_observer(),
+        &Calls(projection, 2)
     );
 }
 
@@ -370,7 +381,6 @@ fn bound_prefix_writer_retains_the_observer_and_distinct_policy() {
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
     let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
     let kit = Recorder::default();
-    let (groups, calls) = grouping::traced(Projection::FirstTwo);
     let mut store = Store::<false>::default();
     let mut file = Context {
         dictionaries: ryo_symbols::factory::new(Off),
@@ -378,14 +388,21 @@ fn bound_prefix_writer_retains_the_observer_and_distinct_policy() {
         dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
     };
-    let worker = super::factory::new(kit, pass, patterns, groups);
-    let bound = writer(&worker, &mut store, &mut file);
-    check_projection(&bound, worker.observer());
-    assert_eq!(calls.first_rows.load(Ordering::Relaxed), 1);
+    for (choice, expected) in [
+        (Projection::All, &[0_u32, 1, 3, 4][..]),
+        (Projection::FirstTwo, &[0_u32, 1][..]),
+    ] {
+        let (groups, calls) = grouping::traced(choice);
+        let worker = super::factory::new(kit.clone(), pass.clone(), patterns.clone(), groups);
+        let bound = writer(&worker, &mut store, &mut file);
+        check_projection(&bound, worker.observer(), expected);
+        assert_eq!(calls.first_rows.load(Ordering::Relaxed), 1);
+    }
 }
 fn check_projection(
     writer: &(impl GroupWorkerServicePort + ObservationServicePort<Kit = Recorder>),
     kit: &Recorder,
+    expected: &[u32],
 ) {
     assert!(ptr::eq(writer.operation_observer(), kit));
     let shape = test_dispatch::numeric_shape(1);
@@ -398,7 +415,10 @@ fn check_projection(
             (0_u32..5).map(Into::into),
             &mut output,
         );
-    assert_eq!(selected, [0.into(), 1.into()]);
+    assert_eq!(
+        selected.iter().copied().map(u32::from).collect::<Vec<_>>(),
+        expected
+    );
 }
 
 #[test]

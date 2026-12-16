@@ -1,5 +1,6 @@
 //! Verify demanded node evaluation helpers and step counts.
 use super::interface::EvaluateServicePort;
+use crate::compare::service_test::Calls;
 use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
@@ -13,6 +14,7 @@ use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
+use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::schema::NodePhase;
 use crate::run::types::{FileBuffers, KnownStop, NativeExtent, Publication, StopEpoch};
@@ -354,21 +356,26 @@ impl PartialEq<Publications> for WorkerStorage<TestTable, Shape> {
     }
 }
 
+const OUTPUT_ROWS: &str = "ryo_operators::run::concepts::worker_recipe::service::output_rows";
+
 #[test]
 fn only_overwriting_a_live_slot_invalidates_cached_stop_answers() {
+    let observed = Recorder::default();
     check(&super::factory::new(
         Off,
         crate::run::concepts::worker_recipe::factory::new(ScanRecorder {
             scope: "recipe-only",
-            events: Recorder::default(),
+            events: observed.clone(),
         }),
     ));
+    assert_eq!(observed, Calls(OUTPUT_ROWS, 1));
 }
 
 fn check(
     evaluator: &impl EvaluateServicePort<Recipes: WorkerRecipeServicePort<Kit = ScanRecorder>>,
 ) {
     assert_eq!(evaluator.recipes().observer().scope, "recipe-only");
+    assert_eq!(evaluator.recipes().observer().events, Calls(OUTPUT_ROWS, 0));
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let shape = crate::test_dispatch::numeric_shape(1);
     let local = TestTable::from_rows(&shape, &[&[5], &[3]]);
@@ -376,6 +383,8 @@ fn check(
     let node = PlanNodeId::from(0);
     let per_file = Publication(NodeTable::Materialized(TableHandle::Owned(local)));
     let cross_file = Publication(NodeTable::Materialized(TableHandle::Lent(shared)));
+    check_recipe_rows(evaluator.recipes(), &mut buffers, &per_file);
+    assert_eq!(evaluator.recipes().observer().events, Calls(OUTPUT_ROWS, 1));
     let first = Publications {
         frame: vec![(
             node,
@@ -428,6 +437,19 @@ fn check(
     assert_eq!(buffers.store.pooled_tables(), 1);
 
     check_rollover(evaluator);
+}
+
+fn check_recipe_rows<W>(
+    recipes: &W,
+    buffers: &mut FileBuffers<Store>,
+    publication: &Publication<TestTable>,
+) where
+    W: WorkerRecipeServicePort,
+{
+    assert_eq!(
+        W::Session::from((recipes, buffers)).output_rows(publication),
+        2_usize.into()
+    );
 }
 
 fn check_rollover(evaluator: &impl EvaluateServicePort) {

@@ -68,19 +68,15 @@ where
     assert!(std::ptr::eq(saved.as_ref(), cached.as_ref()));
     let shape = test_dispatch::numeric_shape(1);
     let rows = TestTable::from_rows(&shape, &[&[5], &[9]]);
+    let empty = Publication(NodeTable::Empty);
+    let materialized = Publication(NodeTable::Materialized(TableHandle::Lent(rows.clone())));
     assert_eq!(
-        usize::from(
-            W::Session::from((worker, &mut buffers)).output_rows(&Publication(NodeTable::Empty))
-        ),
-        0
+        W::Session::from((worker, &mut buffers)).output_rows(&empty),
+        RowCount::from(0_usize)
     );
     assert_eq!(
-        usize::from(
-            W::Session::from((worker, &mut buffers)).output_rows(&Publication(
-                NodeTable::Materialized(TableHandle::Lent(rows.clone()))
-            ))
-        ),
-        2
+        W::Session::from((worker, &mut buffers)).output_rows(&materialized),
+        RowCount::from(2_usize)
     );
     buffers.scratch.temporaries.push(rows);
     buffers
