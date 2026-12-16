@@ -10,7 +10,7 @@ use crate::kernels::concepts::select_order;
 use crate::operator_catalog::concepts::columns::service_test::ScanRecorder;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
-use crate::run::concepts::{evaluate, inputs, native_keyed, native_tables, writers};
+use crate::run::concepts::{inputs, native_keyed, native_tables, writers};
 use crate::run::types::{FileBuffers, NodeTable, Publication};
 use crate::test_tables::Store;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -39,7 +39,7 @@ fn independent_policy_sets_keep_their_own_installations_and_probes() {
     );
     let left = factory::new(
         Off,
-        evaluate::factory::new(first.clone()),
+        builder::evaluator(first.clone()),
         inputs::factory::new(Off, tables.clone()),
         native_keyed::factory::new(Off, tables.clone()),
         select_order::factory::new(Off),
@@ -48,7 +48,7 @@ fn independent_policy_sets_keep_their_own_installations_and_probes() {
     );
     let right = factory::new(
         Off,
-        evaluate::factory::new(second.clone()),
+        builder::evaluator(second.clone()),
         inputs::factory::new(Off, tables.clone()),
         native_keyed::factory::new(Off, tables),
         select_order::factory::new(Off),
