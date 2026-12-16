@@ -1,7 +1,7 @@
 //! Check edge order and reuse through the selected reader.
+use super::interface::ComponentEdgesServicePort;
 use super::interface::GraphIndexServicePort;
-use crate::kernels::concepts::component_edges::interface::ComponentEdgesServicePort;
-use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
+use super::interface::GraphReadBindingServicePort;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::test_dispatch;

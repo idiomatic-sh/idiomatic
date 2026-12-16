@@ -39,7 +39,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort as _;
-use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::keyed::factory as keyed;
 use crate::kernels::concepts::keyed::interface::KeyedServicePort as _;
 use crate::kernels::concepts::keyed::schema::{

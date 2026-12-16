@@ -2,10 +2,10 @@
 use super::interface::TraversalServicePort;
 use super::service as traversal;
 use crate::cases;
-use crate::kernels::concepts::component_edges::interface::ComponentEdgesServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
-use crate::kernels::concepts::graph_index::interface_test as graph_reads;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface::ComponentEdgesServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::concepts::storage::schema::{Components, DirectedEdge, Vertex};
 use crate::kernels::schema::Endpoints;
 use crate::kernels::schema::Search;

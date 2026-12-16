@@ -1,9 +1,9 @@
 //! Direct proof of worker graph reuse on disjoint tables.
 use super::schema::{Destinations, Endpoints, GraphScratch};
-use crate::kernels::concepts::component_edges::interface::ComponentEdgesServicePort as _;
-use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
-use crate::kernels::concepts::graph_index::interface_test as graph_reads;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface::ComponentEdgesServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::concepts::traversal::service::SeededWalk;
 
 use crate::kernels::schema::Destinations as KernelsDestinations;

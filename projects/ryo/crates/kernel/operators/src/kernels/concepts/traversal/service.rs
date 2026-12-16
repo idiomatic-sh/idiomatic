@@ -2,9 +2,9 @@
 use super::interface::TraversalServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
-use crate::kernels::concepts::component_edges::interface::ComponentEdgesServicePort;
-use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort;
+use crate::kernels::concepts::graph_read_binding::interface::ComponentEdgesServicePort;
+use crate::kernels::concepts::graph_read_binding::interface::GraphIndexServicePort;
 use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
 use crate::kernels::concepts::partitions::schema::{GraphColumns, PartitionProbe, PartitionRow};
 use crate::kernels::concepts::storage::schema::{

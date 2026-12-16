@@ -1,10 +1,10 @@
 //! Observe each indexed endpoint read, the stored edges, and the actual emitted component rows.
 use super::schema::{Components, DirectedEdge, GraphFault, Vertex};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
-use crate::kernels::concepts::component_edges::interface::ComponentEdgesServicePort as _;
-use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
-use crate::kernels::concepts::graph_index::interface_test as graph_reads;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface::ComponentEdgesServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::concepts::partitions::schema::PartitionProbe;
 use crate::kernels::concepts::partitions::schema::Partitions;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
