@@ -309,7 +309,7 @@ impl<S: Tables> InputStoreServicePort for S {
             else {
                 return Ok(reader);
             };
-            state.pending_loans.swap_remove(index);
+            let _resolved = state.pending_loans.swap_remove(index);
         }
         if usize::from(reader.rows()) == 0 {
             let rel_ord = u32::from(source.relation);
