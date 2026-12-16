@@ -679,7 +679,7 @@ impl<W: InternServicePort, C: CompareServicePort + EvaluationBindingServicePort 
             .map(|(name, term)| {
                 let mut evaluator = service.evaluation()(context);
                 let file = 1_u64.into();
-                let value = evaluator.evaluate_row(term, columns, &[], &mut answers)?;
+                let value = evaluator.row_evaluator()(columns, &mut answers)(term, &[])?;
                 let holds = PredicateOutcome::from(value) == PredicateOutcome::Holds;
                 let accepted = matches!(
                     evaluator.file_rejection(term, file, FileDomain::General),

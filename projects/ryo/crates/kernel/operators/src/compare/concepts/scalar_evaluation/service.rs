@@ -1,9 +1,9 @@
 //! Evaluate worker cells with a borrowed file dictionary and the selected scalar dispatch.
-use super::interface::ScalarEvaluationServicePort;
+use super::interface::{RowConstructorServicePort, ScalarEvaluationServicePort};
 use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
-use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
+use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
@@ -28,6 +28,7 @@ use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::scalar_match::interface::ScalarMatchServicePort;
+use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{BodyMatch, TextBytes, TextCount, TextId};
@@ -87,119 +88,15 @@ impl<
     W: ScalarWordsServicePort,
 > ScalarEvaluationServicePort for ScalarEvaluationService<'_, I, F, B, W>
 {
-    /// Evaluate one bound expression against row cursors with the selected predicate binder.
-    fn evaluate_row<Col>(
-        &mut self,
-        term: &Scalar,
-        columns: &[Vec<Col>],
-        rows: &[RowNumber],
-        answers: &mut AnswerBank,
-    ) -> Result<ScalarCell, OperatorFault>
+    fn row_evaluator<'a, C>(&'a mut self) -> impl RowConstructorServicePort<'a, C>
     where
-        Col: ColumnRead,
+        C: ColumnRead + 'a,
     {
-        Ok(match term {
-            Scalar::Column(source, col, kind) => {
-                let table = usize::from(*source);
-                let index = usize::try_from(u32::from(*col))
-                    .map_err(|_overflow| OperatorFault::MissingInput)?;
-                let cursor = columns
-                    .get(table)
-                    .and_then(|source_columns| source_columns.get(index))
-                    .ok_or(OperatorFault::MissingInput)?;
-                let row = *rows.get(table).ok_or(OperatorFault::MissingInput)?;
-                ScalarCell(*kind, cursor.at(row))
-            }
-            Scalar::Value(kind, word) => ScalarCell(*kind, *word),
-            Scalar::And(left, right) => ScalarCell::from(
-                PredicateOutcome::from(self.evaluate_row(left, columns, rows, answers)?)
-                    == PredicateOutcome::Holds
-                    && PredicateOutcome::from(self.evaluate_row(right, columns, rows, answers)?)
-                        == PredicateOutcome::Holds,
-            ),
-            Scalar::Or(left, right) => ScalarCell::from(
-                PredicateOutcome::from(self.evaluate_row(left, columns, rows, answers)?)
-                    == PredicateOutcome::Holds
-                    || PredicateOutcome::from(self.evaluate_row(right, columns, rows, answers)?)
-                        == PredicateOutcome::Holds,
-            ),
-            Scalar::Not(value) => ScalarCell::from(
-                PredicateOutcome::from(self.evaluate_row(value, columns, rows, answers)?)
-                    == PredicateOutcome::Fails,
-            ),
-            Scalar::Compare(op, left, right) => {
-                let lv = self.evaluate_row(left, columns, rows, answers)?;
-                let rv = self.evaluate_row(right, columns, rows, answers)?;
-                self.compare_cells(*op, left, right, lv, rv)
-            }
-            Scalar::Member(left, items, neg) => {
-                let subject = self.evaluate_row(left, columns, rows, answers)?;
-                let mut hit = false;
-                for entry in items {
-                    let alt = self.evaluate_row(entry, columns, rows, answers)?;
-                    if self.order_cells(subject, alt) == Some(Ordering::Equal) {
-                        hit = true;
-                        break;
-                    }
-                }
-                ScalarCell::from(hit == (*neg == Membership::Inside))
-            }
-            Scalar::MemberSet(left, kind, set, neg) => {
-                let subject = self.evaluate_row(left, columns, rows, answers)?;
-                self.evaluate_member_set(subject, *kind, set, *neg)
-            }
-            Scalar::Test(test, left, scope) => {
-                let value = self.evaluate_row(left, columns, rows, answers)?;
-                self.test_scalar(test, value, *scope, Some(answers))
-            }
-            Scalar::RejectedPattern(pattern, reason, arguments) => {
-                for argument in arguments {
-                    let _value = self.evaluate_row(argument, columns, rows, answers)?;
-                }
-                return Err(OperatorFault::InvalidPattern(Box::new(
-                    InvalidPatternFault {
-                        pattern: pattern.clone(),
-                        reason: reason.as_ref().clone(),
-                    },
-                )));
-            }
-            Scalar::Call(function, arguments) => {
-                let item = self.scalar_function(*function)?;
-                match FunctionKind::from(item) {
-                    FunctionKind::MakeText => {
-                        let mut values = Vec::with_capacity(arguments.len());
-                        for argument in arguments {
-                            values.push(self.evaluate_row(argument, columns, rows, answers)?);
-                        }
-                        self.make_text(item, &values)?
-                    }
-                    FunctionKind::Predicate => {
-                        let [left_arg, right_arg] = arguments.as_slice() else {
-                            return Err(OperatorFault::WrongBinding);
-                        };
-                        let left = self.evaluate_row(left_arg, columns, rows, answers)?;
-                        let right = self.evaluate_row(right_arg, columns, rows, answers)?;
-                        let mode = PredicateMode::from(item);
-                        if mode == PredicateMode::TextOnly
-                            && Option::<TextId>::from(right).is_none()
-                        {
-                            return Ok(ScalarCell::from(false));
-                        }
-                        // The selected capability determines cache eligibility. Key and bind
-                        // by the requested name so the binder applies the mapping only once.
-                        if matches!(mode, PredicateMode::Pattern | PredicateMode::Patterns) {
-                            return self.evaluate_dynamic_pattern(*function, left, right, answers);
-                        }
-                        let test = self
-                            .binder
-                            .bind_expression(*function, self.spelling(right).0.as_ref().into())?;
-                        ScalarCell::from(self.matched(left.0, left.1, &test))
-                    }
-                }
-            }
-        })
+        move |columns, answers| {
+            let mut scan = RowScan::new(self.binder, self, columns, answers);
+            move |term: &Scalar, rows: &[RowNumber]| scan.evaluate_row(term, rows)
+        }
     }
-
     /// Evaluate one file-constant expression using `file` for every column and pure literal binding.
     fn evaluate_file(
         &mut self,
@@ -720,6 +617,161 @@ impl<
                     .evaluate_bound(test, self.spelling(value).0.as_ref().into())
             },
         )
+    }
+}
+
+/// Retain the open readers and cache for all expressions on a scan.
+struct RowScan<'a, B, S, C> {
+    /// Use the same binder for row and file expressions.
+    binder: &'a B,
+    /// Worker holding the file dictionary and scalar choices.
+    scan: &'a mut S,
+    /// Source cursors in plan order.
+    columns: &'a [Vec<C>],
+    /// Shared predicate results for this worker.
+    answers: &'a mut AnswerBank,
+}
+impl<'a, B, S, C> RowScan<'a, B, S, C> {
+    /// Borrow the resources together before visiting a row.
+    pub(super) const fn new(
+        binder: &'a B,
+        scan: &'a mut S,
+        columns: &'a [Vec<C>],
+        answers: &'a mut AnswerBank,
+    ) -> Self {
+        Self {
+            binder,
+            scan,
+            columns,
+            answers,
+        }
+    }
+}
+impl<
+    B: ExpressionBindingServicePort,
+    S: ScalarValuesServicePort + ScalarDispatchServicePort,
+    C: ColumnRead,
+> RowScan<'_, B, S, C>
+{
+    /// Resolve the selected source and column before reading the supplied position.
+    fn column(
+        &self,
+        source: SourceOrdinal,
+        col: ColumnNumber,
+        kind: CellKind,
+        rows: &[RowNumber],
+    ) -> Result<ScalarCell, OperatorFault> {
+        let table = usize::from(source);
+        let index =
+            usize::try_from(u32::from(col)).map_err(|_overflow| OperatorFault::MissingInput)?;
+        let cursor = self
+            .columns
+            .get(table)
+            .and_then(|source_columns| source_columns.get(index))
+            .ok_or(OperatorFault::MissingInput)?;
+        let row = *rows.get(table).ok_or(OperatorFault::MissingInput)?;
+        Ok(ScalarCell(kind, cursor.at(row)))
+    }
+    /// Evaluate one bound expression, preserving left-to-right short circuiting.
+    fn evaluate_row(
+        &mut self,
+        term: &Scalar,
+        rows: &[RowNumber],
+    ) -> Result<ScalarCell, OperatorFault> {
+        Ok(match term {
+            Scalar::Column(source, col, kind) => self.column(*source, *col, *kind, rows)?,
+            Scalar::Value(kind, word) => ScalarCell(*kind, *word),
+            Scalar::And(left, right) => ScalarCell::from(
+                PredicateOutcome::from(self.evaluate_row(left, rows)?) == PredicateOutcome::Holds
+                    && PredicateOutcome::from(self.evaluate_row(right, rows)?)
+                        == PredicateOutcome::Holds,
+            ),
+            Scalar::Or(left, right) => ScalarCell::from(
+                PredicateOutcome::from(self.evaluate_row(left, rows)?) == PredicateOutcome::Holds
+                    || PredicateOutcome::from(self.evaluate_row(right, rows)?)
+                        == PredicateOutcome::Holds,
+            ),
+            Scalar::Not(value) => ScalarCell::from(
+                PredicateOutcome::from(self.evaluate_row(value, rows)?) == PredicateOutcome::Fails,
+            ),
+            Scalar::Compare(op, left, right) => {
+                let lv = self.evaluate_row(left, rows)?;
+                let rv = self.evaluate_row(right, rows)?;
+                self.scan.compare_cells(*op, left, right, lv, rv)
+            }
+            Scalar::Member(left, items, neg) => {
+                let subject = self.evaluate_row(left, rows)?;
+                let mut hit = false;
+                for entry in items {
+                    let alt = self.evaluate_row(entry, rows)?;
+                    if self.scan.order_cells(subject, alt) == Some(Ordering::Equal) {
+                        hit = true;
+                        break;
+                    }
+                }
+                ScalarCell::from(hit == (*neg == Membership::Inside))
+            }
+            Scalar::MemberSet(left, kind, set, neg) => {
+                let subject = self.evaluate_row(left, rows)?;
+                self.scan.evaluate_member_set(subject, *kind, set, *neg)
+            }
+            Scalar::Test(test, left, scope) => {
+                let value = self.evaluate_row(left, rows)?;
+                self.scan
+                    .test_scalar(test, value, *scope, Some(self.answers))
+            }
+            Scalar::RejectedPattern(pattern, reason, arguments) => {
+                for argument in arguments {
+                    let _value = self.evaluate_row(argument, rows)?;
+                }
+                return Err(OperatorFault::InvalidPattern(Box::new(
+                    InvalidPatternFault {
+                        pattern: pattern.clone(),
+                        reason: reason.as_ref().clone(),
+                    },
+                )));
+            }
+            Scalar::Call(function, arguments) => {
+                let item = self.scan.scalar_function(*function)?;
+                match FunctionKind::from(item) {
+                    FunctionKind::MakeText => {
+                        let mut values = Vec::with_capacity(arguments.len());
+                        for argument in arguments {
+                            values.push(self.evaluate_row(argument, rows)?);
+                        }
+                        self.scan.make_text(item, &values)?
+                    }
+                    FunctionKind::Predicate => {
+                        let [left_arg, right_arg] = arguments.as_slice() else {
+                            return Err(OperatorFault::WrongBinding);
+                        };
+                        let left = self.evaluate_row(left_arg, rows)?;
+                        let right = self.evaluate_row(right_arg, rows)?;
+                        let mode = PredicateMode::from(item);
+                        if mode == PredicateMode::TextOnly
+                            && Option::<TextId>::from(right).is_none()
+                        {
+                            return Ok(ScalarCell::from(false));
+                        }
+                        // The selected capability determines cache eligibility. Key and bind
+                        // by the requested name so the binder applies the mapping only once.
+                        if matches!(mode, PredicateMode::Pattern | PredicateMode::Patterns) {
+                            return self.scan.evaluate_dynamic_pattern(
+                                *function,
+                                left,
+                                right,
+                                self.answers,
+                            );
+                        }
+                        let test = self.binder.bind_expression(
+                            *function,
+                            self.scan.spelling(right).0.as_ref().into(),
+                        )?;
+                        ScalarCell::from(self.scan.matched(left.0, left.1, &test))
+                    }
+                }
+            }
+        })
     }
 }
 

@@ -12,11 +12,13 @@ use ops::compare::concepts::evaluation_binding::interface::{
 use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use ops::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
 use ops::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
-use ops::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
+use ops::compare::concepts::scalar_evaluation::interface::{
+    RowConstructorServicePort, ScalarEvaluationServicePort,
+};
 use ops::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use ops::compare::schema::FileDecision;
 use ops::compare::schema::ScalarCell;
-use ops::compare::types::{AnswerBank, BoundComparison, PredicateOutcome, Scalar};
+use ops::compare::types::{BoundComparison, PredicateOutcome, Scalar};
 use ops::match_binding::interface::MatchBindingServicePort as _;
 use ops::operands::types::FileDomain;
 use ops::scalar_match::interface::ScalarMatchServicePort;
@@ -939,20 +941,19 @@ impl<E> ScalarMatchServicePort for AcceptPredicates<E> {
     }
 }
 impl<E: ScalarEvaluationServicePort> ScalarEvaluationServicePort for AcceptPredicates<E> {
-    fn evaluate_row<C>(
-        &mut self,
-        term: &Scalar,
-        columns: &[Vec<C>],
-        rows: &[RowNumber],
-        answers: &mut AnswerBank,
-    ) -> Result<ScalarCell, OperatorFault>
+    fn row_evaluator<'a, C>(&'a mut self) -> impl RowConstructorServicePort<'a, C>
     where
-        C: ColumnReadServicePort,
+        C: ColumnReadServicePort + 'a,
     {
-        if matches!(term, Scalar::Call(Function::StartsWith, _)) {
-            return Ok(ScalarCell::from(true));
+        move |columns, answers| {
+            let mut evaluate = self.0.row_evaluator()(columns, answers);
+            move |term: &Scalar, rows: &[RowNumber]| {
+                if matches!(term, Scalar::Call(Function::StartsWith, _)) {
+                    return Ok(ScalarCell::from(true));
+                }
+                evaluate(term, rows)
+            }
         }
-        self.0.evaluate_row(term, columns, rows, answers)
     }
     fn evaluate_file(
         &mut self,

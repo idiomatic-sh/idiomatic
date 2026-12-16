@@ -505,14 +505,11 @@ impl<C: CompareServicePort + EvaluationBindingServicePort + 'static, W: InternSe
             let (_, table) =
                 crate::fixtures::source(&[vec![word]], &["text".into()], &["Symbol".into()], 1)?;
             let reader = table.reader();
-            let value = service.evaluation()(&mut context)
-                .evaluate_row(
-                    &row,
-                    &[vec![reader.column(0.into())]],
-                    &[0.into()],
-                    &mut AnswerBank::default(),
-                )
-                .map_err(crate::fixtures::err)?;
+            let value = service.evaluation()(&mut context).row_evaluator()(
+                &[vec![reader.column(0.into())]],
+                &mut AnswerBank::default(),
+            )(&row, &[0.into()])
+            .map_err(crate::fixtures::err)?;
             if name != answer.name
                 || (PredicateOutcome::from(value) == PredicateOutcome::Holds) != answer.holds
             {

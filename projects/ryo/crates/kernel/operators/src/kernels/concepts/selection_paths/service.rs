@@ -216,9 +216,7 @@ where
         let answers = &mut *scratch.answers;
         let mut evaluator = self.owner.evaluation()(resources);
         let groups = self.owner.row_groups();
-        let eval = |term: &Scalar, rows: &[RowNumber]| {
-            evaluator.evaluate_row(term, &columns, rows, answers)
-        };
+        let eval = evaluator.row_evaluator()(&columns, answers);
         let ctx = PairContext {
             columns: &columns,
             bucketed: spec.bucketed,
@@ -326,9 +324,7 @@ where
                 let mut fields = Vec::new();
                 let answers = &mut *scratch.answers;
                 let mut evaluator = self.owner.evaluation()(resources);
-                let eval = |term: &Scalar, rows: &[RowNumber]| {
-                    evaluator.evaluate_row(term, &columns, rows, answers)
-                };
+                let eval = evaluator.row_evaluator()(&columns, answers);
                 let ctx = PairContext {
                     columns: &columns,
                     bucketed: spec.bucketed,
@@ -416,9 +412,7 @@ where
         let projected = unique
             .as_deref()
             .map(|keys| <O::Groups as RowGroupsServicePort>::Keys::from((groups, keys)));
-        let mut eval = |term: &Scalar, rows: &[RowNumber]| {
-            evaluator.evaluate_row(term, &columns, rows, scratch.answers)
-        };
+        let mut eval = evaluator.row_evaluator()(&columns, scratch.answers);
         let outcome = (|| -> Result<(), OperatorFault> {
             while let Some(current) = scan.next_candidate(last_hit) {
                 if !plan.checks.is_empty()

@@ -13,7 +13,7 @@ use crate::compare::types::{
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault::WrongBinding;
-use crate::test_tables::TestCursor;
+use crate::test_tables::{TestCursor, TestTable};
 use crate::test_worker::Context;
 use crate::{
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort as _,
@@ -26,6 +26,7 @@ use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::types::CellKind;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
@@ -145,13 +146,21 @@ fn check(
     let mut bank = AnswerBank::default();
     let columns: &[Vec<TestCursor<'_>>] = &[];
     assert_eq!(
-        service.evaluate_row(&seven, columns, &[], &mut bank),
+        service.row_evaluator()(columns, &mut bank)(&seven, &[]),
         Ok(high)
     );
     assert_eq!(
-        service.evaluate_row(&bad, columns, &[], &mut bank),
+        service.row_evaluator()(columns, &mut bank)(&bad, &[]),
         Err(WrongBinding)
     );
+    let input = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[1], &[7]]);
+    let table = input.reader();
+    let sources = [vec![table.column(0.into())]];
+    let column = Scalar::Column(0.into(), 0.into(), CellKind::Number);
+    let mut rows = service.row_evaluator()(&sources, &mut bank);
+    assert_eq!(rows(&column, &[1.into()]), Ok(high));
+    assert_eq!(rows(&column, &[]), Err(OperatorFault::MissingInput));
+    assert_eq!(rows(&column, &[0.into()]), Ok(low));
 }
 
 #[test]
@@ -276,7 +285,7 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
     {
         let mut rejected = super::factory::new(&Off, &items, &binder, &mut words);
         assert_eq!(
-            rejected.evaluate_row(&predicate, columns, &[], &mut answers),
+            rejected.row_evaluator()(columns, &mut answers)(&predicate, &[]),
             Err(WrongBinding)
         );
         assert_eq!(
@@ -290,14 +299,14 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
         let mut rejecting = super::factory::new(&Off, &items, &overridden, &mut words);
         let no = ScalarCell(CellKind::Flag, 0_u64.into());
         assert_eq!(
-            rejecting.evaluate_row(&predicate, columns, &[], &mut answers),
+            rejecting.row_evaluator()(columns, &mut answers)(&predicate, &[]),
             Ok(no)
         );
         assert_eq!(rejecting.evaluate_file(&predicate, 1_u64.into()), Ok(no));
     }
     let mut accepting = super::factory::new(&Off, &items, &worker, &mut words);
     assert_eq!(
-        accepting.evaluate_row(&predicate, columns, &[], &mut answers),
+        accepting.row_evaluator()(columns, &mut answers)(&predicate, &[]),
         Ok(yes)
     );
     assert_eq!(accepting.evaluate_file(&predicate, 1_u64.into()), Ok(yes));

@@ -9,19 +9,10 @@ use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::types::{CellWord, RowNumber};
 /// Resolve, order and test values without passing the dictionary between operations.
 pub trait ScalarEvaluationServicePort: ScalarMatchServicePort {
-    /// Resolve a row against the worker's current columns and answer cache.
-    ///
-    /// # Errors
-    /// Returns the original binding or evaluation error for invalid operands.
-    fn evaluate_row<Col>(
-        &mut self,
-        term: &Scalar,
-        columns: &[Vec<Col>],
-        rows: &[RowNumber],
-        answers: &mut AnswerBank,
-    ) -> Result<ScalarCell, OperatorFault>
+    /// Open one scan over the supplied column readers and reusable worker answers.
+    fn row_evaluator<'a, C>(&'a mut self) -> impl RowConstructorServicePort<'a, C>
     where
-        Col: ColumnRead;
+        C: ColumnRead + 'a;
     /// Evaluate a file-constant term independently of row state.
     ///
     /// # Errors
@@ -35,4 +26,19 @@ pub trait ScalarEvaluationServicePort: ScalarMatchServicePort {
         file: CellWord,
         file_domain: FileDomain,
     ) -> FileDecision<'a>;
+}
+
+/// Bind column readers once and supply only the expression and positions per row.
+pub trait RowConstructorServicePort<'a, C: 'a>:
+    FnOnce(&'a [Vec<C>], &'a mut AnswerBank) -> Self::Evaluate
+{
+    /// The evaluator owns the scan borrows until its final invocation.
+    type Evaluate: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'a;
+}
+impl<'a, C: 'a, F, T> RowConstructorServicePort<'a, C> for F
+where
+    F: FnOnce(&'a [Vec<C>], &'a mut AnswerBank) -> T,
+    T: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'a,
+{
+    type Evaluate = T;
 }
