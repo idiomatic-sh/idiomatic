@@ -1,5 +1,5 @@
 //! Construct the observer-backed stop service.
-use super::compare::affix_rows;
+use super::compare;
 use crate::builder::{Context, Work};
 use ryo_operators::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use ryo_operators::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
@@ -467,7 +467,7 @@ impl<C: CompareServicePort + EvaluationBindingServicePort + 'static, W: InternSe
         capture: &Capture,
         (service, dictionaries, kit): (C, W, RecordingKit),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (rows, answers) = affix_rows(capture)?;
+        let (rows, answers) = compare::affix_rows(capture)?;
         let expected: Self::Expected =
             serde_json::from_slice(capture.file("file-decisions.capture")?)
                 .map_err(crate::fixtures::err)?;
