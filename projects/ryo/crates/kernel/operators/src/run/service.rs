@@ -273,7 +273,7 @@ where
         if state.projected.slots.len() > SOFT_CAP_DISTINCT_SLOTS {
             state.projected = DistinctRows::default();
         }
-        shrink_graph_scratch(&mut state.graph);
+        state.graph.trim_after_file();
         let graph_cap = Count::from(SOFT_CAP_GRAPH);
         shrink_worklist(&mut state.worklist, graph_cap);
         shrink_ordered_dfs(&mut state.ordered_walk, graph_cap);
@@ -611,78 +611,81 @@ where
     }
 }
 
-/// Shrink oversized graph scratch buffers back to soft caps at file boundaries.
-fn shrink_graph_scratch(graph: &mut GraphScratch) {
-    let edge_cap = Count::from(SOFT_CAP_GRAPH_EDGES);
-    let graph_cap = Count::from(SOFT_CAP_GRAPH);
-    let adj_cap = Count::from(SOFT_CAP_GRAPH_ADJ);
+impl GraphScratch {
+    /// Keep small graph allocations warm and bound oversized buffers at file end.
+    fn trim_after_file(&mut self) {
+        let edge_cap = Count::from(SOFT_CAP_GRAPH_EDGES);
+        let graph_cap = Count::from(SOFT_CAP_GRAPH);
+        let adj_cap = Count::from(SOFT_CAP_GRAPH_ADJ);
 
-    if graph.edges.groups.groups.capacity() > SOFT_CAP_GRAPH_EDGES {
-        graph.edges.groups.groups.clear();
-        graph
-            .edges
-            .groups
-            .groups
-            .shrink_to(SOFT_CAP_GRAPH_EDGES, |entry| entry.hash.0);
-    }
-    if graph.edges.starts.capacity() > SOFT_CAP_GRAPH_EDGES {
-        graph.edges.starts.clear();
-        graph.edges.starts.shrink_to(SOFT_CAP_GRAPH_EDGES);
-    }
-    shrink_vec(&mut graph.edges.start_order, edge_cap);
-    if graph.edges.outgoing.capacity() > SOFT_CAP_GRAPH_EDGES {
-        graph.edges.outgoing.clear();
-        graph.edges.outgoing.shrink_to(SOFT_CAP_GRAPH_EDGES);
-    } else {
-        for list in &mut graph.edges.outgoing {
-            shrink_vec(list, adj_cap);
+        shrink_vec(&mut self.edges.partition_columns, graph_cap);
+        shrink_vec(&mut self.partition_kinds, graph_cap);
+        if self.edges.groups.groups.capacity() > SOFT_CAP_GRAPH_EDGES {
+            self.edges.groups.groups.clear();
+            self.edges
+                .groups
+                .groups
+                .shrink_to(SOFT_CAP_GRAPH_EDGES, |entry| entry.hash.0);
         }
-    }
-    if graph.edges.fixed.capacity() > SOFT_CAP_GRAPH_EDGES {
-        graph.edges.fixed.clear();
-        graph.edges.fixed.shrink_to(SOFT_CAP_GRAPH_EDGES);
-    }
-    shrink_vec(&mut graph.walk.stack, graph_cap);
-    if graph.walk.visited.capacity() > SOFT_CAP_GRAPH {
-        graph.walk.visited.clear();
-        graph.walk.visited.shrink_to(SOFT_CAP_GRAPH);
-    }
-    shrink_vec(&mut graph.walk.touched, graph_cap);
-    shrink_vec(&mut graph.walk.found, graph_cap);
-    if graph.runs.capacity() > SOFT_CAP_GRAPH {
-        graph.runs.clear();
-        graph.runs.shrink_to(SOFT_CAP_GRAPH);
-    }
-    shrink_vec(&mut graph.reached_rows, graph_cap);
+        if self.edges.starts.capacity() > SOFT_CAP_GRAPH_EDGES {
+            self.edges.starts.clear();
+            self.edges.starts.shrink_to(SOFT_CAP_GRAPH_EDGES);
+        }
+        shrink_vec(&mut self.edges.start_order, edge_cap);
+        if self.edges.outgoing.capacity() > SOFT_CAP_GRAPH_EDGES {
+            self.edges.outgoing.clear();
+            self.edges.outgoing.shrink_to(SOFT_CAP_GRAPH_EDGES);
+        } else {
+            for list in &mut self.edges.outgoing {
+                shrink_vec(list, adj_cap);
+            }
+        }
+        if self.edges.fixed.capacity() > SOFT_CAP_GRAPH_EDGES {
+            self.edges.fixed.clear();
+            self.edges.fixed.shrink_to(SOFT_CAP_GRAPH_EDGES);
+        }
+        shrink_vec(&mut self.walk.stack, graph_cap);
+        if self.walk.visited.capacity() > SOFT_CAP_GRAPH {
+            self.walk.visited.clear();
+            self.walk.visited.shrink_to(SOFT_CAP_GRAPH);
+        }
+        shrink_vec(&mut self.walk.touched, graph_cap);
+        shrink_vec(&mut self.walk.found, graph_cap);
+        if self.runs.capacity() > SOFT_CAP_GRAPH {
+            self.runs.clear();
+            self.runs.shrink_to(SOFT_CAP_GRAPH);
+        }
+        shrink_vec(&mut self.reached_rows, graph_cap);
 
-    let comp = &mut graph.components;
-    if comp.slots.capacity() > SOFT_CAP_GRAPH {
-        comp.slots.clear();
-        comp.slots.shrink_to(SOFT_CAP_GRAPH);
-    }
-    shrink_vec(&mut comp.nodes, graph_cap);
-    if comp.forward.capacity() > SOFT_CAP_GRAPH {
-        comp.forward.clear();
-        comp.forward.shrink_to(SOFT_CAP_GRAPH);
-    } else {
-        for list in &mut comp.forward {
-            shrink_vec(list, adj_cap);
+        let comp = &mut self.components;
+        if comp.slots.capacity() > SOFT_CAP_GRAPH {
+            comp.slots.clear();
+            comp.slots.shrink_to(SOFT_CAP_GRAPH);
         }
-    }
-    if comp.reverse.capacity() > SOFT_CAP_GRAPH {
-        comp.reverse.clear();
-        comp.reverse.shrink_to(SOFT_CAP_GRAPH);
-    } else {
-        for list in &mut comp.reverse {
-            shrink_vec(list, adj_cap);
+        shrink_vec(&mut comp.nodes, graph_cap);
+        if comp.forward.capacity() > SOFT_CAP_GRAPH {
+            comp.forward.clear();
+            comp.forward.shrink_to(SOFT_CAP_GRAPH);
+        } else {
+            for list in &mut comp.forward {
+                shrink_vec(list, adj_cap);
+            }
         }
+        if comp.reverse.capacity() > SOFT_CAP_GRAPH {
+            comp.reverse.clear();
+            comp.reverse.shrink_to(SOFT_CAP_GRAPH);
+        } else {
+            for list in &mut comp.reverse {
+                shrink_vec(list, adj_cap);
+            }
+        }
+        shrink_vec(&mut comp.visited, graph_cap);
+        shrink_vec(&mut comp.cyclic, graph_cap);
+        shrink_vec(&mut comp.finish, graph_cap);
+        shrink_vec(&mut comp.walk, graph_cap);
+        shrink_vec(&mut comp.pending, graph_cap);
+        shrink_vec(&mut comp.members, graph_cap);
     }
-    shrink_vec(&mut comp.visited, graph_cap);
-    shrink_vec(&mut comp.cyclic, graph_cap);
-    shrink_vec(&mut comp.finish, graph_cap);
-    shrink_vec(&mut comp.walk, graph_cap);
-    shrink_vec(&mut comp.pending, graph_cap);
-    shrink_vec(&mut comp.members, graph_cap);
 }
 
 impl<'a, D, S, I, P, R> From<(&'a mut RunService<D, S, I>, &'a mut P, &'a mut R)>

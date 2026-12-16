@@ -26,7 +26,7 @@ use crate::{
 use instrumentation::Off;
 use rustc_hash::FxHasher;
 use ryo_relations::catalog::types::Relation;
-use ryo_table::table::types::{Count, RowHit, RowNumber};
+use ryo_table::table::types::{CellKind, Count, RowHit, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use std::hash::Hasher as _;
 use std::sync::Arc;
@@ -390,6 +390,34 @@ fn released_address(call: &PortCall) -> Option<usize> {
         Some(*id)
     } else {
         None
+    }
+}
+
+#[test]
+fn file_end_bounds_graph_partition_buffers_and_keeps_small_allocations() {
+    let mut worker = FileBuffers::from(Store::<false>::default());
+    for size in [8, SOFT_CAP_GRAPH, SOFT_CAP_GRAPH * 4, 8] {
+        let graph = &mut worker.scratch.graph;
+        graph.edges.partition_columns.resize(size, 0.into());
+        graph.partition_kinds.resize(size, CellKind::Number);
+        let before = (
+            graph.edges.partition_columns.capacity(),
+            graph.partition_kinds.capacity(),
+        );
+        worker.ended();
+        let retained = &worker.scratch.graph;
+        let after = (
+            retained.edges.partition_columns.capacity(),
+            retained.partition_kinds.capacity(),
+        );
+        if size > SOFT_CAP_GRAPH {
+            assert!(
+                after.0 <= SOFT_CAP_GRAPH && after.1 <= SOFT_CAP_GRAPH,
+                "retained {after:?} for {size} partition columns"
+            );
+        } else {
+            assert_eq!(after, before);
+        }
     }
 }
 
