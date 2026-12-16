@@ -1,7 +1,8 @@
 //! Bind a worker to its catalog, selection and execution policies.
 use super::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use super::interface::KernelsServicePort;
-use super::types::KernelLoanService;
+use super::types::{DispatchFrame, KernelOutcome, KernelRun};
+use crate::active_kernel::interface::ActiveKernelServicePort;
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::evaluation_binding::interface::{
@@ -31,6 +32,7 @@ use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServiceP
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
 use crate::prepare::types::PreparedProgram;
+use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
 
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -234,7 +236,7 @@ impl<
 {
     type Selection = <Self as ScalarBindingsServicePort>::Selection;
     type Active<'a, D, P, R>
-        = KernelLoanService<'a, Self, D, Store, P, R>
+        = KernelLoanService<'a, I, Self, D, Store, P, R>
     where
         Self: 'a,
         Store: 'a,
@@ -502,5 +504,99 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
         <<Policies::Scans as ScanBindingsServicePort>::Unary as GroupWorkerServicePort>::Groups;
     fn row_groups(&self) -> &Self::Groups {
         self.policies.scans().single_source().row_groups()
+    }
+}
+
+/// Give the selected native worker exclusive access to a single dispatch.
+pub(super) struct KernelLoanService<'a, I, K, D, S: Tables, P, R> {
+    /// Observer chosen by the worker that bound this step.
+    kit: &'a I,
+    /// Selected execution and input policies.
+    worker: &'a K,
+    /// The driver, inputs and buffers stay borrowed through publication.
+    frame: DispatchFrame<'a, D, S, P, R>,
+}
+impl<'a, I: Instruments, K, D, S: Tables, P, R> KernelLoanService<'a, I, K, D, S, P, R> {
+    /// Bind the selected worker and its recorder for one execution.
+    pub(super) const fn new(
+        kit: &'a I,
+        worker: &'a K,
+        frame: DispatchFrame<'a, D, S, P, R>,
+    ) -> Self {
+        Self { kit, worker, frame }
+    }
+}
+impl<'a, I: Instruments, K, D, S, P, R> ActiveKernelServicePort<'a, S>
+    for KernelLoanService<'a, I, K, D, S, P, R>
+where
+    K: ExecutionBindingServicePort + ObservationServicePort,
+    D: RunDriverServicePort<S>,
+    S: Tables + 'a,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
+    fn kernel(self, step: &PreparedStep) -> KernelOutcome<S::Table> {
+        let worker = self.worker;
+        let loan = self.frame;
+        let run = loan.run;
+        let mut frame = Evaluation {
+            driver: loan.driver,
+            program: run.program,
+            node: run.node,
+            buffers: loan.buffers,
+            inputs: loan.inputs,
+            resources: loan.resources,
+            excluded: run.excluded,
+            frame_slots: run.frame_slots,
+            primary_reader: loan.primary_reader,
+            rows_in: run.rows_in,
+            output: run.output,
+        };
+        crate::active_kernel::factory::new::<S, _, _>(self.kit, move |request| {
+            let answer = worker.execution(&mut frame).execute(request);
+            KernelOutcome {
+                answer,
+                rows_in: frame.rows_in,
+                output: frame.output,
+            }
+        })
+        .kernel(step)
+    }
+}
+
+impl<'a, I: Instruments, K: ObservationServicePort<Kit = I>, D, S: Tables + 'a, P, R>
+    From<(
+        &'a K,
+        &'a D,
+        &'a mut P,
+        &'a mut R,
+        &'a mut FileBuffers<S>,
+        Option<S::Reader<'a>>,
+        KernelRun<'a, S>,
+    )> for KernelLoanService<'a, I, K, D, S, P, R>
+{
+    fn from(
+        (worker, driver, inputs, resources, buffers, primary_reader, run): (
+            &'a K,
+            &'a D,
+            &'a mut P,
+            &'a mut R,
+            &'a mut FileBuffers<S>,
+            Option<S::Reader<'a>>,
+            KernelRun<'a, S>,
+        ),
+    ) -> Self {
+        Self::new(
+            worker.operation_observer(),
+            worker,
+            DispatchFrame {
+                driver,
+                inputs,
+                resources,
+                buffers,
+                primary_reader,
+                run,
+            },
+        )
     }
 }

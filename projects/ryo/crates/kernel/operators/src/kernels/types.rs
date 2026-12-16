@@ -167,10 +167,3 @@ pub(crate) struct DispatchFrame<'a, D, S: Tables, P, R> {
     /// Plan and publication state retained through execution.
     pub(crate) run: KernelRun<'a, S>,
 }
-/// Native execution policy bound to one dispatch.
-pub(super) struct KernelLoanService<'a, K, D, S: Tables, P, R> {
-    /// Selected worker.
-    pub(super) worker: &'a K,
-    /// Exclusive execution state.
-    pub(super) frame: DispatchFrame<'a, D, S, P, R>,
-}

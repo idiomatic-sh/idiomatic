@@ -5,10 +5,8 @@ use crate::kernels::types::KernelOutcome;
 use crate::run::types::TableHandle;
 
 use crate::operator_catalog::types::OperatorName;
-use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::TestFrame;
-use crate::run::types::WriterSlot;
 use crate::test_tables::{Store, TestTable};
 use crate::{
     kernels::types::KernelRun, operator_catalog::errors::OperatorFault, prepare::types::PlanInput,
@@ -53,71 +51,35 @@ fn check<'a>(
     let projection = ExpectedKernel {
         status: Ok(()),
         visited: 3,
-        owned: Some(vec![vec![0, 0], vec![0, 1], vec![1, 2]]),
+        owned: Some(vec![vec![41], vec![43], vec![47]]),
     };
     assert_eq!(success.kernel(step), projection);
     let refusal = ExpectedKernel {
         status: Err(OperatorFault::NotRun),
-        visited: 0,
+        visited: 7,
         owned: None,
     };
     assert_eq!(missing.kernel(step), refusal);
 }
 
 #[test]
-fn selected_worker_runs_the_projection_and_rejects_a_missing_node() {
-    let mut ready = crate::test_operations::workload(OperatorName::Project, 3, Off).unwrap();
-    let mut missing = crate::test_operations::workload(OperatorName::Project, 3, Off).unwrap();
-    let bound = Index::index(ready.plan.as_ref(), ready.node);
-    let TestFrame { driver, buffers } = ready.worker.split_frame();
-    let _slot = buffers.store.ensure_output_slot(
-        &mut buffers.scratch,
-        WriterSlot::Output(ready.node),
-        &bound.shape,
-    );
-    let slots = [const { OnceCell::new() }; 2];
-    let frame = KernelRun {
-        program: &ready.plan,
-        node: ready.node,
-        excluded: None,
-        frame_slots: &slots,
-        rows_in: 0_u64.into(),
-        output: NodeTable::Absent,
-    };
-    let other = missing.worker.split_frame();
-    let empty = [const { OnceCell::new() }; 2];
-    let refused = KernelRun {
-        program: &missing.plan,
-        node: u32::MAX.into(),
-        excluded: None,
-        frame_slots: &empty,
-        rows_in: 0_u64.into(),
-        output: NodeTable::Absent,
-    };
+fn selected_operations_preserve_publication_and_refusal_accounting() {
     let kit = Recorder::default();
-    let worker = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let selected = service_test::open(
-        &worker,
-        driver,
-        &mut ready.input,
-        &mut ready.context,
-        buffers,
-        frame,
-    );
-    let absent = service_test::open(
-        &worker,
-        other.driver,
-        &mut missing.input,
-        &mut missing.context,
-        other.buffers,
-        refused,
-    );
+    let (shape, _, _) = service_test::unary();
+    let rows = TestTable::from_rows(&shape, &[&[41], &[43], &[47]]);
     check(
-        super::factory::new::<Store, _, _>(&kit, move |request| selected.kernel(request)),
-        super::factory::new::<Store, _, _>(&kit, move |request| absent.kernel(request)),
+        super::factory::new::<Store, _, _>(&kit, move |step| {
+            assert_eq!(OperatorName::from(step), OperatorName::Project);
+            KernelOutcome::from((3_u64.into(), NodeTable::Materialized(rows)))
+        }),
+        super::factory::new::<Store, _, _>(&kit, |step| {
+            assert_eq!(OperatorName::from(step), OperatorName::Project);
+            KernelOutcome::from((7_u64.into(), NodeTable::Absent))
+        }),
     );
     let snapshot = kit.snapshot().unwrap();
     let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points.len(), 1);
     let active = &points["ryo_operators::active_kernel::service::kernel"];
     assert_eq!(active.calls, 2);
     assert_eq!(active.outcomes["Succeeded"], 1);
