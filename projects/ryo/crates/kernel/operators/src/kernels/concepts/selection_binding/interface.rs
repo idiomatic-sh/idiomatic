@@ -9,8 +9,9 @@ pub trait SelectionBindingServicePort {
     type Band: BandBindingServicePort;
     /// Return the caller's two-source implementation.
     fn bands(&self) -> &Self::Band;
-    /// Bind one file-local reader set without changing the selected worker.
-    fn bind<'scan, P>(&'scan self, paths: P) -> impl SelectionScanServicePort<'scan> + 'scan
+    /// Construct the caller-selected scan over a single set of borrowed paths.
+    type Scan<'scan, P>: SelectionScanServicePort<'scan> + From<(&'scan Self, P)> + 'scan
     where
+        Self: 'scan,
         P: SelectionPathsServicePort + 'scan;
 }

@@ -48,7 +48,7 @@ use crate::kernels::concepts::select_uniqueness::{
     schema::BoundProjectionFacts, types::RowDelivery,
 };
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
-use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
+use crate::kernels::concepts::selection_paths::service::SelectionPathsService;
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::prepare::types::PreparedProgram;
@@ -82,7 +82,7 @@ use crate::kernels::concepts::select::service as select_kernel;
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
-use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort as _;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::concepts::subgraph::interface::SubgraphServicePort as _;
@@ -507,28 +507,17 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
 where
     Self: ObservationServicePort + EvaluationBindingServicePort,
 {
-    fn selection<'scan, S, W, R>(
-        &'scan self,
-        inputs: &'scan [S],
-        resources: &'scan mut R,
-        writer: &'scan mut W,
-        scratch: SelectScratch<'scan>,
-    ) -> impl SelectionScanServicePort<'scan> + 'scan
-    where
-        S: TableRead,
-        W: ProjectionWriterServicePort,
-        R: FileResourcesServicePort,
-    {
-        let paths = crate::kernels::concepts::selection_paths::factory::new(
-            self.operation_observer(),
-            self,
-            inputs,
-            resources,
-            writer,
-            scratch,
-        );
-        self.policies.scans().selection().bind(paths)
+    type Binding = <Policies::Scans as ScanBindingsServicePort>::Selection;
+    fn selection(&self) -> &Self::Binding {
+        self.policies.scans().selection()
     }
+    type Paths<'a, S, W, R>
+        = SelectionPathsService<'a, <Self as ObservationServicePort>::Kit, Self, S, W, R>
+    where
+        Self: 'a,
+        S: TableRead + 'a,
+        W: ProjectionWriterServicePort + 'a,
+        R: FileResourcesServicePort + 'a;
 }
 
 impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
@@ -975,19 +964,13 @@ where
             .source_shapes
             .get(source)
             .ok_or(OperatorFault::MissingInput)?;
-        let filtered = self.run.buffers.store.gather_keys(
-            &mut self.run.buffers.scratch,
-            shape,
-            selected,
-            term.column,
-            keys,
-        )?;
-        let bound = evaluate::bound_node(self.run.program, id)?;
-        let step = if let Some(found) =
-            self.run
-                .buffers
+        let buffers = &mut *self.run.buffers;
+        let filtered =
+            buffers
                 .store
-                .cached_recipe(&mut self.run.buffers.scratch, id, bound)
+                .gather_keys(&mut buffers.scratch, shape, selected, term.column, keys)?;
+        let bound = evaluate::bound_node(self.run.program, id)?;
+        let step = if let Some(found) = buffers.store.cached_recipe(&mut buffers.scratch, id, bound)
         {
             found
         } else {
@@ -999,17 +982,16 @@ where
                 self.run.inputs.kind_words(),
                 self.run.resources.symbols(),
             )?;
-            self.run
-                .buffers
+            buffers
                 .store
-                .store_recipe(&mut self.run.buffers.scratch, id, bound, built)?
+                .store_recipe(&mut buffers.scratch, id, bound, built)?
         };
         let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
-            self.run.buffers.store.release(filtered);
+            buffers.store.release(filtered);
             return Err(OperatorFault::WrongOperation);
         };
         let result = {
-            let state = &mut self.run.buffers.scratch;
+            let state = &mut buffers.scratch;
             let slot_res = state
                 .prepared
                 .get(&id)
@@ -1025,30 +1007,38 @@ where
                             slot.get()
                         };
                         if let Some(input) = table {
-                            next_readers.push(self.run.buffers.store.read(input));
+                            next_readers.push(buffers.store.read(input));
                         }
                     }
-                    let mut out = self.run.buffers.store.lazy_writer_from(prepared, 0.into());
+                    let mut out = buffers.store.lazy_writer_from(prepared, 0.into());
                     let scratch = SelectScratch {
                         seen: &mut state.projected,
                         answers: &mut state.answers,
                     };
-                    let outcome = self
-                        .owner
-                        .selection(&next_readers, self.run.resources, &mut out, scratch)
-                        .select_rows(SelectSpec {
-                            select: selection,
-                            args: selection_key.arguments,
-                            bucketed: [None, None],
-                            phase: PairPhase::SingleFile,
-                            reaches: [KeyReach::EveryPiece; 2],
-                        });
+                    let paths = O::Paths::from((
+                        self.owner,
+                        next_readers.as_slice(),
+                        self.run.resources,
+                        &mut out,
+                        scratch,
+                    ));
+                    let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((
+                        self.owner.selection(),
+                        paths,
+                    ))
+                    .select_rows(SelectSpec {
+                        select: selection,
+                        args: selection_key.arguments,
+                        bucketed: [None, None],
+                        phase: PairPhase::SingleFile,
+                        reaches: [KeyReach::EveryPiece; 2],
+                    });
                     writers::finish_lazy_table(out, outcome)
                 }
                 Err(fault) => Err(fault),
             }
         };
-        self.run.buffers.store.release(filtered);
+        buffers.store.release(filtered);
         result.map(Some)
     }
 
@@ -1091,16 +1081,19 @@ where
                 seen: &mut state.projected,
                 answers: &mut state.answers,
             };
-            let answer = self
-                .owner
-                .selection(sources, self.run.resources, &mut out, scratch)
-                .select_rows(SelectSpec {
-                    select,
-                    args,
-                    bucketed,
-                    phase,
-                    reaches,
-                });
+            let paths =
+                O::Paths::from((self.owner, sources, self.run.resources, &mut out, scratch));
+            let answer = <O::Binding as SelectionBindingServicePort>::Scan::from((
+                self.owner.selection(),
+                paths,
+            ))
+            .select_rows(SelectSpec {
+                select,
+                args,
+                bucketed,
+                phase,
+                reaches,
+            });
             if let Some(start) = band {
                 self.kit.leave(start, &[]);
             }
@@ -1358,10 +1351,18 @@ where
             seen: &mut st.projected,
             answers: &mut st.answers,
         };
-        let outcome = self
-            .owner
-            .selection(&readers, self.run.resources, &mut out, scratch)
-            .select_rows(spec);
+        let paths = O::Paths::from((
+            self.owner,
+            readers.as_slice(),
+            self.run.resources,
+            &mut out,
+            scratch,
+        ));
+        let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((
+            self.owner.selection(),
+            paths,
+        ))
+        .select_rows(spec);
         writers::finish_lazy_table(out, outcome)
     }
 
@@ -1634,10 +1635,18 @@ where
                 seen: &mut st.projected,
                 answers: &mut st.answers,
             };
-            let outcome = self
-                .owner
-                .selection(&[filtered_read], self.run.resources, &mut out, scratch)
-                .select_rows(spec);
+            let paths = O::Paths::from((
+                self.owner,
+                std::slice::from_ref(&filtered_read),
+                self.run.resources,
+                &mut out,
+                scratch,
+            ));
+            let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((
+                self.owner.selection(),
+                paths,
+            ))
+            .select_rows(spec);
             self.owner.finish_lazy(out, outcome)
         }
     }

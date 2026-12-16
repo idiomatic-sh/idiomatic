@@ -2,14 +2,14 @@
 use super::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
-use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
+use crate::kernels::concepts::selection_scan::service::SelectionScanService;
 use instrumentation::Instruments;
 
 /// A selection strategy shares its recorder and pair policy across requests.
 #[derive(Clone)]
 pub(super) struct SelectionBindingService<I, B> {
     /// Observer selected by the composition root.
-    kit: I,
+    pub(super) kit: I,
     /// Chosen dispatch for two source readers.
     bands: B,
 }
@@ -28,10 +28,9 @@ impl<I: Instruments, B: BandBindingServicePort> SelectionBindingServicePort
     fn bands(&self) -> &B {
         &self.bands
     }
-    fn bind<'scan, P>(&'scan self, paths: P) -> impl SelectionScanServicePort<'scan> + 'scan
+    type Scan<'scan, P>
+        = SelectionScanService<'scan, I, P>
     where
-        P: SelectionPathsServicePort + 'scan,
-    {
-        crate::kernels::concepts::selection_scan::factory::new(&self.kit, paths)
-    }
+        Self: 'scan,
+        P: SelectionPathsServicePort + 'scan;
 }

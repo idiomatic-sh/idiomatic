@@ -6,6 +6,7 @@ use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
+use crate::kernels::concepts::selection_paths::service::SelectionPathsService;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
@@ -51,11 +52,15 @@ impl SelectionBindingServicePort for GeneralOnly {
     fn bands(&self) -> &RejectPair {
         panic!("the general path must not request a band binding")
     }
-    fn bind<'scan, P>(&'scan self, paths: P) -> impl SelectionScanServicePort<'scan> + 'scan
+    type Scan<'a, P>
+        = GeneralScan<'a, P>
     where
-        P: SelectionPathsServicePort + 'scan,
-    {
-        GeneralScan(&self.0, paths)
+        P: SelectionPathsServicePort + 'a;
+}
+
+impl<'a, P> From<(&'a GeneralOnly, P)> for GeneralScan<'a, P> {
+    fn from((binding, paths): (&'a GeneralOnly, P)) -> Self {
+        Self(&binding.0, paths)
     }
 }
 
@@ -146,8 +151,16 @@ fn product(
         seen: &mut state.projected,
         answers: &mut state.answers,
     };
-    worker
-        .selection(&readers, &mut work.context, &mut writer, scratch)
-        .scan(spec)?;
+    crate::test_kernels::selection(
+        worker.selection(),
+        SelectionPathsService::from((
+            &worker,
+            readers.as_slice(),
+            &mut work.context,
+            &mut writer,
+            scratch,
+        )),
+    )
+    .scan(spec)?;
     Ok(writer.finish().rows_as_words())
 }

@@ -191,7 +191,7 @@ where
 }
 
 /// A single scan borrows all tables and the file's reusable projection buffers.
-pub(super) struct SelectionPathsService<'scan, I, O, S, W, R>
+pub(crate) struct SelectionPathsService<'scan, I, O, S, W, R>
 where
     W: ProjectionWriterServicePort,
 {

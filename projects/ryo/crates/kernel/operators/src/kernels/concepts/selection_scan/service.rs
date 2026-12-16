@@ -7,7 +7,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
 
 /// A selection strategy over one set of opened paths.
-pub(super) struct SelectionScanService<'a, I, P> {
+pub(crate) struct SelectionScanService<'a, I, P> {
     /// Recorder selected before the scan opened.
     kit: &'a I,
     /// Paths with shared state and file-local projection.

@@ -1,7 +1,7 @@
 //! Execute a selection with bound readers, writer, file state, and projection scratch.
 pub(crate) mod factory;
 pub mod interface;
-mod service;
+pub(crate) mod service;
 pub mod types;
 
 #[cfg(test)]

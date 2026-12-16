@@ -5,10 +5,10 @@ use crate::kernels::concepts::band_worker::interface::BandWorkerServicePort;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::schema::SelectScratch;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use instrumentation::Instruments;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
-use super::interface::SelectionPathsServicePort;
 use super::service::SelectionPathsService;
 
 /// Bind the worker supplying scalar evaluation and pair processing.
@@ -19,7 +19,7 @@ pub(crate) fn new<'scan, I, O, S, W, R>(
     resources: &'scan mut R,
     writer: &'scan mut W,
     scratch: SelectScratch<'scan>,
-) -> impl SelectionPathsServicePort + 'scan
+) -> SelectionPathsService<'scan, I, O, S, W, R>
 where
     I: Instruments,
     O: FlatEvalServicePort + EvaluationBindingServicePort + BandWorkerServicePort,
@@ -28,4 +28,35 @@ where
     R: FileResourcesServicePort,
 {
     SelectionPathsService::new(kit, owner, inputs, resources, writer, scratch)
+}
+
+impl<'a, O, S, W, R> From<(&'a O, &'a [S], &'a mut R, &'a mut W, SelectScratch<'a>)>
+    for SelectionPathsService<'a, O::Kit, O, S, W, R>
+where
+    O: ObservationServicePort
+        + FlatEvalServicePort
+        + EvaluationBindingServicePort
+        + BandWorkerServicePort,
+    S: TableRead,
+    W: ProjectionWriterServicePort,
+    R: FileResourcesServicePort,
+{
+    fn from(
+        (owner, inputs, resources, writer, scratch): (
+            &'a O,
+            &'a [S],
+            &'a mut R,
+            &'a mut W,
+            SelectScratch<'a>,
+        ),
+    ) -> Self {
+        new(
+            owner.operation_observer(),
+            owner,
+            inputs,
+            resources,
+            writer,
+            scratch,
+        )
+    }
 }

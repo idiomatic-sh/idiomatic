@@ -6,7 +6,7 @@ use crate::compare::types::SourceAlias;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
-use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort as _;
+use crate::kernels::concepts::selection_paths::service::SelectionPathsService;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
 use crate::kernels::schema::SelectScratch;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
@@ -61,7 +61,16 @@ fn projects_the_bound_source_in_encounter_order() {
         seen: &mut state.projected,
         answers: &mut state.answers,
     };
-    let service = worker.selection(&readers, &mut work.context, &mut writer, scratch);
+    let service = crate::test_kernels::selection(
+        worker.selection(),
+        SelectionPathsService::from((
+            &worker,
+            readers.as_slice(),
+            &mut work.context,
+            &mut writer,
+            scratch,
+        )),
+    );
     assert_eq!(service.empty_input(), ScanInputs::Ready);
     assert_eq!(service.scan(spec), Ok(()));
     assert_eq!(writer.finish().rows_as_words(), [[8], [2], [8]]);
@@ -72,11 +81,15 @@ fn projects_the_bound_source_in_encounter_order() {
         seen: &mut state.projected,
         answers: &mut state.answers,
     };
-    let empty_scan = worker.selection(
-        &empty_readers,
-        &mut work.context,
-        &mut empty_writer,
-        empty_scratch,
+    let empty_scan = crate::test_kernels::selection(
+        worker.selection(),
+        SelectionPathsService::from((
+            &worker,
+            empty_readers.as_slice(),
+            &mut work.context,
+            &mut empty_writer,
+            empty_scratch,
+        )),
     );
     assert_eq!(empty_scan.empty_input(), ScanInputs::Empty(0.into()));
     assert_eq!(empty_scan.select_rows(spec), Ok(()));
@@ -167,39 +180,48 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
     let bad_state = &mut bad.worker.frame_mut().scratch;
     let vacant_state = &mut vacant.worker.frame_mut().scratch;
     check(
-        binding.bind(crate::kernels::concepts::selection_paths::factory::new(
-            &Off,
-            &worker,
-            &readers,
-            &mut good.context,
-            &mut output,
-            SelectScratch {
-                seen: &mut good_state.projected,
-                answers: &mut good_state.answers,
-            },
-        )),
-        binding.bind(crate::kernels::concepts::selection_paths::factory::new(
-            &Off,
-            &worker,
-            &readers,
-            &mut bad.context,
-            &mut refused,
-            SelectScratch {
-                seen: &mut bad_state.projected,
-                answers: &mut bad_state.answers,
-            },
-        )),
-        binding.bind(crate::kernels::concepts::selection_paths::factory::new(
-            &Off,
-            &worker,
-            &pair,
-            &mut vacant.context,
-            &mut skipped,
-            SelectScratch {
-                seen: &mut vacant_state.projected,
-                answers: &mut vacant_state.answers,
-            },
-        )),
+        crate::test_kernels::selection(
+            &binding,
+            crate::kernels::concepts::selection_paths::factory::new(
+                &Off,
+                &worker,
+                &readers,
+                &mut good.context,
+                &mut output,
+                SelectScratch {
+                    seen: &mut good_state.projected,
+                    answers: &mut good_state.answers,
+                },
+            ),
+        ),
+        crate::test_kernels::selection(
+            &binding,
+            crate::kernels::concepts::selection_paths::factory::new(
+                &Off,
+                &worker,
+                &readers,
+                &mut bad.context,
+                &mut refused,
+                SelectScratch {
+                    seen: &mut bad_state.projected,
+                    answers: &mut bad_state.answers,
+                },
+            ),
+        ),
+        crate::test_kernels::selection(
+            &binding,
+            crate::kernels::concepts::selection_paths::factory::new(
+                &Off,
+                &worker,
+                &pair,
+                &mut vacant.context,
+                &mut skipped,
+                SelectScratch {
+                    seen: &mut vacant_state.projected,
+                    answers: &mut vacant_state.answers,
+                },
+            ),
+        ),
     );
     assert_eq!(output.finish().rows_as_words(), [[17], [11]]);
     assert_eq!(refused.finish().rows_as_words(), Vec::<Vec<u64>>::new());

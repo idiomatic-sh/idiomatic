@@ -17,6 +17,8 @@ use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServic
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
@@ -592,4 +594,13 @@ fn bind(
         Off,
     )
     .prepare(graph, &[], symbols)
+}
+
+/// Open the chosen scan without requiring tests to name its private type.
+pub(crate) fn selection<'a, B, P>(binding: &'a B, paths: P) -> B::Scan<'a, P>
+where
+    B: SelectionBindingServicePort,
+    P: SelectionPathsServicePort + 'a,
+{
+    B::Scan::from((binding, paths))
 }
