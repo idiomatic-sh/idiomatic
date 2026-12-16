@@ -9,7 +9,7 @@ use crate::compare::constants::{
 };
 use crate::compare::types::AnswerBank;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::file_run::service::FileRunService;
+use crate::file_run::types::FileLoan;
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
@@ -568,8 +568,16 @@ where
     fn prefix(&self) -> &Self::Prefix {
         self.driver.prefix()
     }
+    type Kit = I;
+    type Demand<'a, P, R>
+        = D::Demand<'a, P, R>
+    where
+        Self: 'a,
+        S: 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
     type File<'a, P, R>
-        = FileRunService<'a, I, D::Demand<'a, P, R>>
+        = FileLoan<'a, I, D::Demand<'a, P, R>>
     where
         Self: 'a,
         S: 'a,
@@ -673,7 +681,7 @@ fn shrink_graph_scratch(graph: &mut GraphScratch) {
 }
 
 impl<'a, D, S, I, P, R> From<(&'a mut RunService<D, S, I>, &'a mut P, &'a mut R)>
-    for FileRunService<'a, I, D::Demand<'a, P, R>>
+    for FileLoan<'a, I, D::Demand<'a, P, R>>
 where
     S: Tables,
     D: RunDriverServicePort<S>,
@@ -685,7 +693,7 @@ where
         (worker, inputs, resources): (&'a mut RunService<D, S, I>, &'a mut P, &'a mut R),
     ) -> Self {
         let demand = D::Demand::from((&worker.driver, &mut worker.frame, inputs, resources));
-        Self::new(&worker.instruments, demand)
+        Self::from((&worker.instruments, demand))
     }
 }
 

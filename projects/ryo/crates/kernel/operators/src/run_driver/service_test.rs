@@ -2,18 +2,10 @@
 use super::interface::RunDriverServicePort;
 use crate::compare::service_test::Calls;
 use crate::file_run::interface::FileRunServicePort as _;
-use crate::operator_catalog::types::OperatorCall;
+use crate::file_run::service_test as files;
 use crate::prefix::interface::PrefixServicePort as _;
-use crate::prefix::types::{
-    MatcherEvalStatus, MatcherFileState, PrefixHitOffset, PrefixResolution,
-};
-use crate::prepare::concepts::prefix::types::{
-    MatcherPlan, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
-    PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
-};
-use crate::prepare::types::PlanInput;
+use crate::prefix::types::{MatcherEvalStatus, PrefixResolution};
 use crate::run::interface::RunServicePort;
-use crate::run::types::{NativeExtent, TextCarriage};
 use crate::test_tables::Store;
 use crate::test_worker::Work;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -25,7 +17,6 @@ use crate::{
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort;
-use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::Presence;
 use std::sync::Arc;
@@ -89,7 +80,7 @@ where
     W: RunServicePort<Store>,
 {
     let frame = &mut FileBuffers::from(Store::<false>::default());
-    crate::file_run::service_test::check(
+    files::project(
         &mut D::Demand::from((driver, &mut *frame, &mut work.input, &mut work.context)),
         &work.plan,
         work.node,
@@ -152,15 +143,13 @@ fn check_exclusion<D>(driver: &D) -> Result<(), OperatorFault>
 where
     D: RunDriverServicePort<Store>,
 {
-    let mut work = test_operations::workload(OperatorName::AsOf, 3, Off)?;
+    let mut work = files::matcher()?;
     let mut frame = FileBuffers::from(Store::<false>::default());
-    assert_eq!(
-        D::Demand::from((driver, &mut frame, &mut work.input, &mut work.context)).as_of_excluding(
-            &work.plan,
-            work.node,
-            &[1.into()]
-        ),
-        Ok(())
+    files::seed_match(&mut frame, MatcherEvalStatus::HitsOwn);
+    files::check(
+        &mut D::Demand::from((driver, &mut frame, &mut work.input, &mut work.context)),
+        &work.plan,
+        work.node,
     );
     let NodeTable::Materialized(rows) = frame.table(work.node) else {
         panic!("missing retained keys");
@@ -173,81 +162,33 @@ fn check_matcher<D>(driver: &D) -> Result<(), OperatorFault>
 where
     D: RunDriverServicePort<Store>,
 {
-    let mut work = test_worker::restore_graph(
-        test_worker::empty_tree(),
-        ryo_symbols::factory::new(Off),
-        &[(
-            &OperatorCall::Base(0.into()),
-            &[PlanInput::Relation(0.into())],
-        )],
-        &[crate::test_dispatch::numeric_shape(1)],
-        Vec::new(),
-        Off,
-    )?;
-    work.input.extent = NativeExtent::Own;
-    work.input.text_policy = vec![TextCarriage::Omitted, TextCarriage::Carries];
-    work.context.bytes.clear();
-    {
-        let writer = work.input.tree.writer(2.into());
-        writer.enter_node(0.into(), 0.into(), 0.into());
-        writer.token(1.into(), 0.into(), 0.into(), 1.into());
-        writer.leave_node(1.into());
-        let _root = writer.finished();
-    }
-
+    let mut work = files::matcher()?;
     let mut frame = FileBuffers::from(Store::<false>::default());
-    let scratch = frame.scratch.prefix.get_or_insert_default();
-    scratch.hit_positions.push(1.into());
-    scratch.states.push(MatcherFileState {
-        epoch: scratch.file_epoch,
-        status: MatcherEvalStatus::EmptyOwn,
-        hit_end: PrefixHitOffset(1),
-        ..Default::default()
-    });
-    let prefix = &mut work.plan.0.prefix;
-    prefix.node_to_matcher = Box::from([Some(PrefixMatcherId(0))]);
-    prefix.node_to_binding = Box::from([Some(PrefixNodeBinding {
-        matcher: PrefixMatcherId(0),
-        output: Box::from([PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)]),
-        dedup: PrefixDedup::None,
-        mode: PrefixMaterializeMode::Direct,
-    })]);
-    prefix.matchers = Box::from([PrefixMatcher {
-        relation: 0.into(),
-        edges_relation: None,
-        plan: MatcherPlan::SingleNode {
-            required_kinds: Box::default(),
-            condition: PrefixCondition::Always,
-            reads_base_text: Presence::Present,
-            needs_text: Presence::Present,
-            needs_span: Presence::Absent,
-        },
-    }]);
-
+    files::seed_match(&mut frame, MatcherEvalStatus::EmptyOwn);
     assert_eq!(driver.prefix().has_matchers(&work.plan), Presence::Present);
     {
         let mut service = D::Demand::from((driver, &mut frame, &mut work.input, &mut work.context));
         assert_eq!(
-            service.is_known_empty(&work.plan, work.node),
+            service.is_known_empty(&work.plan, 0.into()),
             Presence::Present
         );
         assert!(matches!(
-            service.try_materialize(&work.plan, work.node),
+            service.try_materialize(&work.plan, 0.into()),
             Ok(PrefixResolution::Ready(NodeTable::Empty))
         ));
-        assert_eq!(service.run(&work.plan, work.node), Ok(()));
-        assert_eq!(service.stopped(&work.plan, work.node), StopAnswer::Empty);
+        assert_eq!(service.run(&work.plan, 0.into()), Ok(()));
+        assert_eq!(service.stopped(&work.plan, 0.into()), StopAnswer::Empty);
     }
     // A live hit requires source bytes for the token's nonempty span.
     frame.scratch.prefix.as_mut().unwrap().states[0].status = MatcherEvalStatus::HitsOwn;
     let mut service = D::Demand::from((driver, &mut frame, &mut work.input, &mut work.context));
     assert_eq!(
-        service.is_known_empty(&work.plan, work.node),
+        service.is_known_empty(&work.plan, 0.into()),
         Presence::Absent
     );
-    assert!(matches!(
-        service.try_materialize(&work.plan, work.node),
+    assert_eq!(
+        service.try_materialize(&work.plan, 0.into()),
         Err(OperatorFault::InvalidSpan)
-    ));
+    );
     Ok(())
 }

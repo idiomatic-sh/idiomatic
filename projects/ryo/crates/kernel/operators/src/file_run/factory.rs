@@ -1,5 +1,6 @@
 //! Borrow a worker and both file ports together.
 use super::interface::FileRunServicePort;
+use super::service::FileRunService;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::interface::RunServicePort;
@@ -17,5 +18,6 @@ where
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
-    W::File::from((worker, inputs, resources))
+    let loan = W::File::from((worker, inputs, resources)).into();
+    FileRunService::new(loan.observer, loan.demand)
 }

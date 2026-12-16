@@ -1,6 +1,7 @@
 //! Kernel invocation without access to the worker's internal frame.
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort;
+use crate::file_run::types::FileLoan;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
@@ -11,6 +12,7 @@ use crate::run::types::TestFrame;
 #[cfg(test)]
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::worker_frame::interface::WorkerFrameServicePort;
+use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Evaluate a prepared graph with worker-local buffers.
@@ -91,9 +93,18 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
     type Prefix: PrefixServicePort;
     /// Borrow the configured syntax worker.
     fn prefix(&self) -> &Self::Prefix;
-    /// A simultaneous loan of the worker, input source and file resources.
-    type File<'a, P, R>: FileRunServicePort<Table = S::Table>
-        + From<(&'a mut Self, &'a mut P, &'a mut R)>
+    /// Observer for the outer request, independent of recursive demand instrumentation.
+    type Kit: Instruments;
+    /// The operation chosen by this worker for recursive producer demands.
+    type Demand<'a, P, R>: FileRunServicePort<Table = S::Table> + 'a
+    where
+        Self: 'a,
+        S: 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+    /// Borrow the observer and the selected demand together, keeping the frame private.
+    type File<'a, P, R>: From<(&'a mut Self, &'a mut P, &'a mut R)>
+        + Into<FileLoan<'a, Self::Kit, Self::Demand<'a, P, R>>>
         + 'a
     where
         Self: 'a,
