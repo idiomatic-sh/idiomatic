@@ -275,6 +275,17 @@ where
     assert_eq!(scanned.active_list, [PrefixMatcherId(0)]);
     assert_eq!(scanned.states[0].status, MatcherEvalStatus::EmptyOwn);
     assert_eq!(scanned.states[0].epoch, PrefixEpoch(1));
+    // A warm worker can switch to a matcher-free program even when
+    // execution is driven by roots rather than an explicit node list.
+    let mut none = W::Selection::from((service, &mut buffers.scratch));
+    none.begin_active_selection();
+    none.activate_root(&empty, 0.into());
+    crate::prefix_pass::factory::new(none, |_| panic!("unexpected relation"))
+        .execute_active_pass(&empty, &input);
+    let retired = buffers.scratch.prefix.as_deref().unwrap();
+    assert_eq!(retired.active_list, Vec::<PrefixMatcherId>::new());
+    assert_eq!(retired.file_epoch, PrefixEpoch(2));
+    assert_eq!(retired.states[0].epoch, PrefixEpoch(1));
     let next_selection = W::Selection::from((service, &mut buffers.scratch));
     crate::prefix_pass::factory::new(next_selection, |_| {
         panic!("empty selection resolved a relation")
@@ -282,7 +293,7 @@ where
     .run_prefix_pass(&active, &[], &input);
     let scratch = buffers.scratch.prefix.as_deref().unwrap();
     assert_eq!(scratch.active_list, Vec::<PrefixMatcherId>::new());
-    assert_eq!(scratch.file_epoch, PrefixEpoch(2));
+    assert_eq!(scratch.file_epoch, PrefixEpoch(3));
     assert_eq!(scratch.states[0].epoch, PrefixEpoch(1));
 }
 
@@ -300,5 +311,23 @@ fn shared_prefix_contract_distinguishes_matchers_from_bound_nodes() {
     );
     let unions = prefix_union::factory::new(Off, patterns.clone(), tables.clone());
     let scan = prefix_eval::factory::new(Off, pass, patterns.clone(), unions.clone());
-    check(&super::factory::new(Off, scan, patterns, tables, unions));
+    let kit = Recorder::default();
+    check(&super::factory::new(
+        kit.clone(),
+        scan,
+        patterns,
+        tables,
+        unions,
+    ));
+    let recorded = kit.snapshot().unwrap();
+    let points = &recorded.threads[&std::thread::current().id()].points;
+    // Repeating the same root uses the cached discovery on the second visit.
+    assert_eq!(
+        points["ryo_operators::prefix::service::discover_root_matchers"].calls,
+        1
+    );
+    assert_eq!(
+        points["ryo_operators::prefix::service::activate_nodes"].calls,
+        2
+    );
 }
