@@ -1,7 +1,7 @@
 //! Verify scalar expression binding resolves columns, literals, and patterns.
 use self::literals::fixtures::CompilerRequest;
 use super::interface::BindingServicePort;
-use super::schema::{BoundColumns, BoundSelect, SelectBindStep, SelectBinder};
+use crate::compare::concepts::binding::schema::{BoundColumns, SelectBindStep, SelectBinder};
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort as _;
 use crate::compare::service_test::Calls;
 
@@ -247,13 +247,25 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     );
 }
 
-impl TryFrom<SelectBindStep> for CompilerRequest {
-    type Error = BoundSelect;
-    fn try_from(step: SelectBindStep) -> Result<Self, Self::Error> {
+impl From<&SelectBindStep> for CompilerRequest {
+    fn from(step: &SelectBindStep) -> Self {
         match step {
-            SelectBindStep::Done(bound) => Err(bound),
-            SelectBindStep::NeedGlobs(patterns) => Ok(Self::Globs(patterns)),
-            SelectBindStep::NeedLiteral(function, literal) => Ok(Self::Literal(function, literal)),
+            SelectBindStep::Done(bound) => Self::Completed {
+                value: if let Scalar::Value(kind, word) = bound.condition {
+                    Some(ScalarCell(kind, word))
+                } else {
+                    None
+                },
+                width: match &bound.columns {
+                    BoundColumns::All => None,
+                    BoundColumns::Items(items) => Some(items.len()),
+                },
+                admission: bound.admission.as_deref().cloned(),
+            },
+            SelectBindStep::NeedGlobs(patterns) => Self::Globs(patterns.clone()),
+            SelectBindStep::NeedLiteral(function, literal) => {
+                Self::Literal(*function, literal.clone())
+            }
         }
     }
 }
@@ -311,14 +323,14 @@ fn check(service: &impl BindingServicePort, words: &Recorder) {
                 &[],
                 &mut symbols
             )
-            .map(|step| CompilerRequest::try_from(step).expect("pending compilation")),
+            .map(|step| CompilerRequest::from(&step)),
         Err(OperatorFault::WrongBinding)
     );
     let mut active = SelectBinder::from(&args);
     assert_eq!(
         service
             .bind_select_step(&mut active, None.into(), &[], &mut symbols)
-            .map(|step| CompilerRequest::try_from(step).expect("pending compilation")),
+            .map(|step| CompilerRequest::from(&step)),
         Ok(CompilerRequest::Globs(vec![
             "a*".to_owned().into(),
             "*ha".to_owned().into()
@@ -332,7 +344,7 @@ fn check(service: &impl BindingServicePort, words: &Recorder) {
                 &[],
                 &mut symbols
             )
-            .map(|step| CompilerRequest::try_from(step).expect("pending compilation")),
+            .map(|step| CompilerRequest::from(&step)),
         Err(OperatorFault::NotRun)
     );
     assert!(active.admission.is_none());
@@ -341,7 +353,7 @@ fn check(service: &impl BindingServicePort, words: &Recorder) {
     assert_eq!(
         service
             .bind_select_step(&mut deferred, None.into(), &[], &mut symbols)
-            .map(|step| CompilerRequest::try_from(step).expect("pending compilation")),
+            .map(|step| CompilerRequest::from(&step)),
         Ok(CompilerRequest::Globs(vec![
             "a*".to_owned().into(),
             "*ha".to_owned().into()
@@ -355,7 +367,7 @@ fn check(service: &impl BindingServicePort, words: &Recorder) {
                 &[],
                 &mut symbols
             )
-            .map(|step| CompilerRequest::try_from(step).expect("pending compilation")),
+            .map(|step| CompilerRequest::from(&step)),
         Err(OperatorFault::SourceNotText)
     );
     assert!(deferred.admission.is_none());
@@ -365,15 +377,16 @@ fn check(service: &impl BindingServicePort, words: &Recorder) {
         ..args
     };
     let mut all = SelectBinder::from(&every);
-    let Ok(SelectBindStep::Done(BoundSelect {
-        condition: Scalar::Value(kind, word),
-        columns: BoundColumns::All,
-        admission: None,
-    })) = service.bind_select_step(&mut all, None.into(), &[], &mut symbols)
-    else {
-        panic!("an unfiltered selection binds every row without a predicate");
-    };
-    assert_eq!((kind, word), (CellKind::Flag, 1_u64.into()));
+    assert_eq!(
+        service
+            .bind_select_step(&mut all, None.into(), &[], &mut symbols)
+            .map(|step| CompilerRequest::from(&step)),
+        Ok(CompilerRequest::Completed {
+            value: Some(ScalarCell(CellKind::Flag, 1_u64.into())),
+            width: None,
+            admission: None
+        })
+    );
 }
 
 /// Test binding with the supplied dictionary and scalar services.

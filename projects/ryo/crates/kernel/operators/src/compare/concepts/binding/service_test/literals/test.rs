@@ -106,7 +106,7 @@ fn check_traversal(
     assert_eq!(
         service
             .bind_select_step(&mut binder, None.into(), &[], words)
-            .map(|step| CompilerRequest::try_from(step).expect("pending literal")),
+            .map(|step| CompilerRequest::from(&step)),
         Ok(CompilerRequest::Literal(
             Function::Matches,
             "^s".to_owned().into()

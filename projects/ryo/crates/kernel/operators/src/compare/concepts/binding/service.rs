@@ -1,13 +1,12 @@
 // ignore: idiomatic.arch/file-length - scalar expression binder state machine (descend/resume/finish across PlanExpression variants) is one cohesive unit; splitting would drill mutable BindingState across files
 //! Bind source-column references and scalar calls once before scanning rows.
 use super::interface::BindingServicePort;
-use super::schema::BindingReply;
-use super::schema::{
-    BindFrame, BoundColumns, BoundSelect, SelectBindStep, SelectBinder, SelectStage,
-};
 #[cfg(test)]
 use super::service_test::PureBinder;
 use crate::compare::collections::functions::interface::FunctionKind;
+use crate::compare::concepts::binding::schema::{
+    BindFrame, BindingReply, BoundColumns, BoundSelect, SelectBindStep, SelectBinder, SelectStage,
+};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 #[cfg(test)]
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;

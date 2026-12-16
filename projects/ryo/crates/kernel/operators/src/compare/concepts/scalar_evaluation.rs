@@ -1,5 +1,5 @@
 //! Worker-bound comparison, spelling and file rejection.
-pub mod factory;
+pub(crate) mod factory;
 pub mod interface;
 mod service;
 #[cfg(test)]
