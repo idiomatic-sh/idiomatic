@@ -3,7 +3,7 @@ use super::interface::WorkerRecipeServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
-use crate::run::concepts::recipe_session::types::RecipeLookup;
+use crate::run::concepts::recipe_session::schema::RecipeLookup;
 use crate::run::types::FileBuffers;
 use crate::steps::types::NodeAddress;
 use crate::test_tables::Store;

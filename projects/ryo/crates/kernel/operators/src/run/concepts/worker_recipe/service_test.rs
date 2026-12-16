@@ -10,7 +10,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort;
-use crate::run::concepts::recipe_session::types::{RecipeHandle, RecipeLookup};
+use crate::run::concepts::recipe_session::schema::{RecipeHandle, RecipeLookup};
 use crate::run::interface::RunServicePort;
 use crate::run::types::{FileBuffers, NodeTable, Publication, TableHandle};
 use crate::run_driver::interface::RunDriverServicePort;

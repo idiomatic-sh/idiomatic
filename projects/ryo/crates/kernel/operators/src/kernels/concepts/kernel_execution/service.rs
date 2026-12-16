@@ -32,7 +32,7 @@ use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::InputCount;
 use crate::run::concepts::inputs::schema::RelationSource;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
-use crate::run::concepts::recipe_session::types::RecipeLookup;
+use crate::run::concepts::recipe_session::schema::RecipeLookup;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::Publication;

@@ -1,5 +1,5 @@
 //! Operations available while one worker owns a frame.
-use super::types::{RecipeHandle, RecipeLookup};
+use super::schema::{RecipeHandle, RecipeLookup};
 use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;

@@ -1,5 +1,5 @@
 //! Retaining a prepared operation shares its original allocation.
-use super::types::RecipeHandle;
+use super::schema::RecipeHandle;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::operator_catalog::types::OperatorName;
 use crate::{test_kernels, test_operations};

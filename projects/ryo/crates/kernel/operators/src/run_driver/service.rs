@@ -24,7 +24,7 @@ use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePor
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::RelationSource;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
-use crate::run::concepts::recipe_session::types::RecipeLookup;
+use crate::run::concepts::recipe_session::schema::RecipeLookup;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::schema::NodePhase;
 use crate::run::types::FrameSlot;

@@ -9,7 +9,7 @@ use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort;
-use crate::run::concepts::recipe_session::types::{RecipeHandle, RecipeLookup};
+use crate::run::concepts::recipe_session::schema::{RecipeHandle, RecipeLookup};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::{FileBuffers, NodeTable, Publication, WriterSlot};
 use crate::steps::types::NodeAddress;
