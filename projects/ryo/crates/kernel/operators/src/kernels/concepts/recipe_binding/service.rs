@@ -7,13 +7,13 @@ use crate::compare::interface::CompareServicePort;
 use crate::compare::schema::WorkerFork;
 use crate::compare::schema::{GlobPatternList, PatternBytes};
 use crate::compare::types::{BoundComparison, BoundPredicate, Function, LiteralText, Scalar};
+use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::recipe::types::RecipeScope;
 use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use crate::kernels::types::KernelRun;
 use crate::kernels::types::PreparedStep;
-use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::prepare::types::PreparedNode;
@@ -273,7 +273,7 @@ impl<
     B: Resolver,
     C: CompareServicePort,
     S: SelectionCompilerServicePort,
-    R: OperatorRecipeServicePort<Call>,
+    R: RecipeServicePort<Call>,
 > RecipeBindingServicePort for RecipeBindingService<'_, I, B, C, S, R>
 {
     fn bind(

@@ -1,6 +1,9 @@
 //! The historical file-three fixture using the worker's physical native table reader.
+use super::super::interface::OperatorsItem as _;
+use super::types::BaseTable;
 use crate::cases::Recipe;
 use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorName;
@@ -19,6 +22,7 @@ use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use std::cell::OnceCell;
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/tree_cells/service_test.rs";
 
@@ -154,4 +158,39 @@ fn operator_contract() {
         crate::test_operations::schema(),
         Recipe::Read,
     );
+}
+
+#[test]
+fn base_binding_rejects_multiple_relation_schemas() {
+    let relation = 0.into();
+    let item = super::factory::new(&relation);
+    let input = crate::test_operations::schema();
+    assert_eq!(
+        item.prepare(&[&input, &input]).unwrap_err(),
+        OperatorFault::ShapeMismatch
+    );
+}
+
+#[test]
+fn base_ownership_depends_on_temporary_growth_before_row_count() {
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let finish = |slot: OnceCell<u32>, rows: usize, after: usize| {
+        worker.finish_base(slot, rows.into(), 2_usize.into(), after.into())
+    };
+    assert!(matches!(
+        finish(OnceCell::new(), 1, 2),
+        Err(OperatorFault::NotRun)
+    ));
+    assert!(matches!(
+        finish(OnceCell::from(7), 0, 3),
+        Ok(BaseTable::Promote(7))
+    ));
+    assert!(matches!(
+        finish(OnceCell::from(8), 0, 2),
+        Ok(BaseTable::Empty)
+    ));
+    assert!(matches!(
+        finish(OnceCell::from(9), 1, 2),
+        Ok(BaseTable::Lend(9))
+    ));
 }

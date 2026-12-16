@@ -84,26 +84,32 @@ macro_rules! dispatch {
         fn identity(call: &OperatorCall) -> OperatorName {
             match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).name(),)+ }
         }
-        impl OperatorBindings<OperatorCall> for OperatorItems {
-            fn sources(&self, call: &OperatorCall) -> StepInputs {
-                match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).inputs(),)+ }
-            }
-            fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape,OperatorFault> {
-                match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).shape(inputs),)+ }
-            }
-            fn bind_item(&self, call: &OperatorCall, inputs: &[&Shape])
-                -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault> {
-                match call {
-                    $(OperatorCall::$variant(arguments) => {
-                        let item = operators::$module::factory::new(arguments);
-                        item.prepare(inputs)
-                    },)+
-                }
+    }
+}
+/// Bind the selected item directly for each typed catalog operation.
+macro_rules! bindings {
+    ($( $variant:ident($arguments:ident) => $module:ident, $word:literal; )+) => {
+        fn sources(&self, call: &OperatorCall) -> StepInputs {
+            match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).inputs(),)+ }
+        }
+        fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape,OperatorFault> {
+            match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).shape(inputs),)+ }
+        }
+        fn bind_item(&self, call: &OperatorCall, inputs: &[&Shape])
+            -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault> {
+            match call {
+                $(OperatorCall::$variant(arguments) => {
+                    let item = operators::$module::factory::new(arguments);
+                    item.prepare(inputs)
+                },)+
             }
         }
     }
 }
 crate::operator_catalog::schema::collection!(dispatch);
+impl OperatorBindings<OperatorCall> for OperatorItems {
+    crate::operator_catalog::schema::collection!(bindings);
+}
 impl<I: Instruments, Ops: OperatorBindings<OperatorCall>> OperatorCatalogServicePort
     for OperatorCatalogService<I, Ops>
 {

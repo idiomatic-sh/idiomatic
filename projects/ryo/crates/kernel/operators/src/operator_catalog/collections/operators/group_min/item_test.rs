@@ -1,5 +1,7 @@
 //! Signed group order with stable ties, repeated rows and independent partitions.
+use super::super::interface::OperatorsItem as _;
 use crate::cases::Recipe;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::{
     operator_catalog::types::GroupOrderArguments, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorName,
@@ -13,6 +15,10 @@ fn minimum_keeps_all_signed_ties_in_input_order() {
         keys: vec!["0".to_owned().into()],
         order: "1".to_owned().into(),
     };
+    assert_eq!(
+        super::factory::new(&arguments).shape(&[]),
+        Err(OperatorFault::MissingInput)
+    );
     let call = OperatorCall::GroupMin(arguments);
     let rows: &[&[u64]] = &[
         &[1, 5, 50],

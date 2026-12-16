@@ -6,13 +6,15 @@ use std::cell::OnceCell;
 
 /// Publish a ready base table according to its ownership and row count.
 pub(crate) trait BaseKernelServicePort {
-    /// Publish a ready base table according to its ownership and row count.
+    /// Cover the ownership decision and the subsequent publication.
+    #[must_use = "hold the guard through publication"]
+    fn base_span(&self) -> impl Drop + '_;
+    /// Choose how to publish a ready base table from its ownership and row count.
     fn finish_base<T>(
         &self,
         slot: OnceCell<T>,
         rows: RowCount,
         mark: Count,
         temporaries: Count,
-        publish: impl FnOnce(BaseTable<T>),
-    ) -> Result<(), OperatorFault>;
+    ) -> Result<BaseTable<T>, OperatorFault>;
 }

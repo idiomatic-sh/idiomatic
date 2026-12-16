@@ -1,9 +1,7 @@
 //! Calls on each catalog item and its own typed arguments.
-use crate::kernels::types::PreparedStep;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SelectedRecipe};
-use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 
 /// Row-free operations supplied by each private kernel item.
@@ -164,22 +162,4 @@ pub trait OperatorBindings<Call> {
     /// # Errors
     /// Returns the selected operator’s preparation fault.
     fn bind_item(&self, call: &Call, inputs: &[&Shape]) -> Result<SelectedRecipe, OperatorFault>;
-}
-
-/// Bind a typed operator through the collection chosen by the worker.
-pub(crate) trait OperatorRecipeServicePort<Call> {
-    /// Materialize the selected item's exact output with this worker's dictionary.
-    fn bind_selected(
-        &self,
-        selection: SelectedRecipe,
-        symbols: &mut Dictionary,
-    ) -> Result<PreparedStep, OperatorFault>;
-
-    /// Compile the recipe for an ordinary catalog call.
-    fn bind_item(
-        &self,
-        call: &Call,
-        inputs: &[&Shape],
-        symbols: &mut Dictionary,
-    ) -> Result<PreparedStep, OperatorFault>;
 }

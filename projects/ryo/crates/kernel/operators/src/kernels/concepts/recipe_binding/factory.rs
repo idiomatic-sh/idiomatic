@@ -7,12 +7,12 @@ use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServic
 use crate::compare::interface::CompareServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
+use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use crate::kernels::service::KernelsService;
 use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::collections::operators::interface::OperatorBindings;
-use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
@@ -29,7 +29,7 @@ where
     W: KernelBindingServicePort
         + ObservationServicePort
         + SelectionCompilerServicePort
-        + OperatorRecipeServicePort<OperatorCall>,
+        + RecipeServicePort<OperatorCall>,
 {
     RecipeBindingService::new(
         worker.operation_observer(),

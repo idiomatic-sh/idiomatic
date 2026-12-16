@@ -20,6 +20,7 @@ use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServ
 use crate::kernels::concepts::keyed::schema::{SelectProbe, SelectedKey};
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
+use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
@@ -28,7 +29,6 @@ use crate::kernels::types::KernelRun;
 use crate::kernels::types::PreparedStep;
 use crate::kernels::types::SelectionPolicies;
 use crate::kernels::types::{Evaluation, KernelOutcome};
-use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort;
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
@@ -72,7 +72,7 @@ pub(crate) fn worker<I, Words>(
     kit: I,
 ) -> impl KernelsServicePort<Store, Selection = FunctionItems>
 + KernelsServicePort<Store<true>, Selection = FunctionItems>
-+ OperatorRecipeServicePort<OperatorCall>
++ RecipeServicePort<OperatorCall>
 + SelectionCompilerServicePort
 + PairedBindingServicePort
 + OrderedSetsBindingServicePort

@@ -2,9 +2,9 @@
 use super::super::interface::OperatorsItem;
 use crate::cases::Recipe;
 use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::operands::types::ConstantRow;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorName;
@@ -37,7 +37,7 @@ fn literal_width_before_intern() {
     let fixture_words = ryo_symbols::factory::new(Off);
     let arguments = literals(&["one", "two"], &[&["old", "again"], &["wrong"]]);
     let mut symbols = fixture_words.layer(&FrozenDictionary::default());
-    let result = OperatorRecipeServicePort::bind_item(
+    let result = RecipeServicePort::bind_item(
         &crate::test_kernels::worker(fixture_words.clone(), Off),
         &OperatorCall::Rows(arguments),
         &[],
@@ -233,5 +233,17 @@ fn item_contract_rejects_an_altered_selected_spelling() {
             .downcast_ref::<String>()
             .expect("spelling mismatch")
             .contains("selected row spelling")
+    );
+}
+
+#[test]
+fn literal_tables_reject_upstream_schemas() {
+    let rows = literals(&["name"], &[&["value"]]);
+    let item = super::factory::new(&rows);
+    let upstream = crate::test_operations::schema();
+    assert_eq!(item.shape(&[&upstream]), Err(OperatorFault::ShapeMismatch));
+    assert_eq!(
+        item.prepare(&[&upstream]).unwrap_err(),
+        OperatorFault::ShapeMismatch
     );
 }

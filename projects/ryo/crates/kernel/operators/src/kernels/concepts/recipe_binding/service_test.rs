@@ -1,7 +1,7 @@
 //! Verify recipe binding, recovery from invalid shapes and worker instrumentation.
 use super::interface::RecipeBindingServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
-use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort as _;
+use crate::kernels::concepts::recipe::interface::RecipeServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName, RowsArguments};
 use instrumentation::Off;

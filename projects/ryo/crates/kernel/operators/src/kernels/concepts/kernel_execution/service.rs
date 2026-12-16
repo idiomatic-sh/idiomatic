@@ -2117,17 +2117,17 @@ where
                 let slot = OnceCell::new();
                 let rows = self.pull_ready(owner, 0.into(), &slot)?.rows();
                 let temporaries = self.run.buffers.scratch.temporaries.len().into();
-                self.owner
-                    .finish_base(slot, rows, mark, temporaries, |table| match table {
-                        BaseTable::Promote(result) => {
-                            drop(self.run.buffers.scratch.temporaries.pop());
-                            self.run.output = self.run.buffers.store.publish_output(Some(result));
-                        }
-                        BaseTable::Lend(result) => {
-                            self.run.output = NodeTable::Materialized(TableHandle::Lent(result));
-                        }
-                        BaseTable::Empty => self.run.output = NodeTable::Empty,
-                    })?;
+                let _publication = self.owner.base_span();
+                match self.owner.finish_base(slot, rows, mark, temporaries)? {
+                    BaseTable::Promote(result) => {
+                        drop(self.run.buffers.scratch.temporaries.pop());
+                        self.run.output = self.run.buffers.store.publish_output(Some(result));
+                    }
+                    BaseTable::Lend(result) => {
+                        self.run.output = NodeTable::Materialized(TableHandle::Lent(result));
+                    }
+                    BaseTable::Empty => self.run.output = NodeTable::Empty,
+                }
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {

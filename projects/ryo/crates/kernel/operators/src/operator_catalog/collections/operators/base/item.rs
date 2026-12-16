@@ -34,7 +34,11 @@ impl OperatorsItem for BaseItem<'_> {
     fn shape(&self, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         Ok(<&Shape>::try_from(InputShapes(inputs))?.clone())
     }
-    fn prepare(&self, _: &[&Shape]) -> Result<SelectedRecipe, OperatorFault> {
+    fn prepare(&self, inputs: &[&Shape]) -> Result<SelectedRecipe, OperatorFault> {
+        // Worker binding may already have resolved the relation's single schema.
+        if inputs.len() > 1 {
+            return Err(OperatorFault::ShapeMismatch);
+        }
         Ok(SelectedRecipe::Ready(
             (self.name(), BoundOperation::Read).into(),
         ))
@@ -42,28 +46,25 @@ impl OperatorsItem for BaseItem<'_> {
 }
 
 impl<Owner: ObservationServicePort> BaseKernelServicePort for Owner {
-    /// Publish a ready base table according to its ownership and row count.
+    fn base_span(&self) -> impl Drop + '_ {
+        self.operation_observer()
+            .span(concat!(module_path!(), stringify!(::run)).into())
+    }
+
     fn finish_base<T>(
         &self,
         slot: OnceCell<T>,
         rows: RowCount,
         mark: Count,
         temporaries: Count,
-        publish: impl FnOnce(BaseTable<T>),
-    ) -> Result<(), OperatorFault> {
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                let Some(result) = slot.into_inner() else {
-                    return Err(OperatorFault::NotRun);
-                };
-                publish(if usize::from(temporaries) > usize::from(mark) {
-                    BaseTable::Promote(result)
-                } else if usize::from(rows) == 0 {
-                    BaseTable::Empty
-                } else {
-                    BaseTable::Lend(result)
-                });
-                Ok(())
-            })
+    ) -> Result<BaseTable<T>, OperatorFault> {
+        let result = slot.into_inner().ok_or(OperatorFault::NotRun)?;
+        Ok(if usize::from(temporaries) > usize::from(mark) {
+            BaseTable::Promote(result)
+        } else if usize::from(rows) == 0 {
+            BaseTable::Empty
+        } else {
+            BaseTable::Lend(result)
+        })
     }
 }

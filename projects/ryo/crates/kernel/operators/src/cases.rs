@@ -6,10 +6,9 @@ use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::service_test::registration::test::{self, ScalarCase};
 use crate::compare::types::MadeText;
+use crate::kernels::concepts::recipe::interface::RecipeServicePort as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operator_catalog::collections::operators::interface::{
-    OperatorRecipeServicePort as _, OperatorsItem,
-};
+use crate::operator_catalog::collections::operators::interface::OperatorsItem;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::{
     compare::types::{Function, PredicateOutcome},

@@ -90,47 +90,6 @@ fn compare(left: &Key, right: &Key) -> Ordering {
     }
 }
 
-/// Resolve a non-identical word with the formatting rules of its declared sort mode.
-fn prepared(
-    resources: &mut impl FileResourcesServicePort,
-    kind: CellKind,
-    how: OrderKind,
-    word: CellWord,
-) -> Key {
-    let number = u64::from(word);
-    if number == u64::MAX {
-        return Key::Null;
-    }
-    if how == OrderKind::Number {
-        return Key::Number(number.cast_signed().into());
-    }
-    let bytes = match kind {
-        CellKind::Symbol => {
-            let [first, second, third, fourth, ..] = number.to_le_bytes();
-            let id = u32::from_le_bytes([first, second, third, fourth]);
-            <&[u8]>::from(TextBytes::from(&resources.symbols()[id.into()])).to_vec()
-        }
-        CellKind::File => <&[u8]>::from(resources.path(word)).to_vec(),
-        CellKind::Number => number.cast_signed().to_string().into_bytes(),
-        CellKind::Node | CellKind::Flag | CellKind::Span => number.to_string().into_bytes(),
-    };
-    match how {
-        OrderKind::Text => Key::Text(SortBytes(bytes.into())),
-        OrderKind::Natural | OrderKind::NaturalFolded => {
-            let original = SortText(String::from_utf8_lossy(&bytes).into());
-            if how == OrderKind::NaturalFolded {
-                Key::Folded {
-                    lower: SortText(original.0.to_lowercase().into()),
-                    original,
-                }
-            } else {
-                Key::Natural(original)
-            }
-        }
-        OrderKind::Number => Key::Number(number.cast_signed().into()),
-    }
-}
-
 /// Rank and change from the previous physical position within the same partition.
 struct Ranking {
     /// Zero-based sort rank.
@@ -172,6 +131,41 @@ where
         let io = self.active_io();
         let resources = io.resources;
         let source = io.source;
+        // Resolve only non-identical words against this file's symbols and paths.
+        let mut prepared = |kind: CellKind, how: OrderKind, word: CellWord| -> Key {
+            let number = u64::from(word);
+            if number == u64::MAX {
+                return Key::Null;
+            }
+            if how == OrderKind::Number {
+                return Key::Number(number.cast_signed().into());
+            }
+            let bytes = match kind {
+                CellKind::Symbol => {
+                    let [first, second, third, fourth, ..] = number.to_le_bytes();
+                    let id = u32::from_le_bytes([first, second, third, fourth]);
+                    <&[u8]>::from(TextBytes::from(&resources.symbols()[id.into()])).to_vec()
+                }
+                CellKind::File => <&[u8]>::from(resources.path(word)).to_vec(),
+                CellKind::Number => number.cast_signed().to_string().into_bytes(),
+                CellKind::Node | CellKind::Flag | CellKind::Span => number.to_string().into_bytes(),
+            };
+            match how {
+                OrderKind::Text => Key::Text(SortBytes(bytes.into())),
+                OrderKind::Natural | OrderKind::NaturalFolded => {
+                    let original = SortText(String::from_utf8_lossy(&bytes).into());
+                    if how == OrderKind::NaturalFolded {
+                        Key::Folded {
+                            lower: SortText(original.0.to_lowercase().into()),
+                            original,
+                        }
+                    } else {
+                        Key::Natural(original)
+                    }
+                }
+                OrderKind::Number => Key::Number(number.cast_signed().into()),
+            }
+        };
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
@@ -220,9 +214,9 @@ where
                             continue;
                         }
                         let left_key =
-                            left_cache.get_or_init(|| prepared(resources, *kind, *mode, first));
+                            left_cache.get_or_init(|| prepared(*kind, *mode, first));
                         let right_key =
-                            right_cache.get_or_init(|| prepared(resources, *kind, *mode, second));
+                            right_cache.get_or_init(|| prepared(*kind, *mode, second));
                         let order = compare(left_key, right_key);
                         if order != Ordering::Equal {
                             return if *direction == SortDirection::Descending {

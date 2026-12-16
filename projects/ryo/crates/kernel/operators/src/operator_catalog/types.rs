@@ -422,21 +422,15 @@ pub struct RowsArguments {
 
 /// Literal rows shared between plan records.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SharedRows(RowStorage);
+pub struct SharedRows(pub(super) RowStorage);
 
 /// Internal allocation owner. The original capture format includes this type name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct RowStorage(Arc<RowsArguments>);
+pub(super) struct RowStorage(pub(super) Arc<RowsArguments>);
 
 impl AsRef<RowsArguments> for SharedRows {
     fn as_ref(&self) -> &RowsArguments {
         &self.0.0
-    }
-}
-
-impl From<RowsArguments> for SharedRows {
-    fn from(value: RowsArguments) -> Self {
-        Self(RowStorage(Arc::new(value)))
     }
 }
 

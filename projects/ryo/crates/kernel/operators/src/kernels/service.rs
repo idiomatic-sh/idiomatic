@@ -38,6 +38,7 @@ use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
@@ -54,7 +55,7 @@ use crate::operator_catalog::types::{OperatorCall, OperatorName, SelectedRecipe}
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
-use operators::interface::{OperatorBindings, OperatorRecipeServicePort, OperatorSelection};
+use operators::interface::{OperatorBindings, OperatorSelection};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextBytes;
@@ -149,7 +150,7 @@ impl<
     Binder: BindingServicePort,
     Ops: OperatorBindings<OperatorCall>,
     Fns,
-> OperatorRecipeServicePort<OperatorCall>
+> RecipeServicePort<OperatorCall>
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn bind_item(

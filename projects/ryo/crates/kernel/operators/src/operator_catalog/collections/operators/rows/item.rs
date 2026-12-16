@@ -23,7 +23,10 @@ impl OperatorsItem for RowsItem<'_> {
     fn inputs(&self) -> StepInputs {
         StepInputs(Vec::new())
     }
-    fn shape(&self, _: &[&Shape]) -> Result<Shape, OperatorFault> {
+    fn shape(&self, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
+        if !inputs.is_empty() {
+            return Err(OperatorFault::ShapeMismatch);
+        }
         let rows = self.0.as_ref();
         Ok(rows
             .columns
@@ -35,7 +38,10 @@ impl OperatorsItem for RowsItem<'_> {
             .collect::<Vec<_>>()
             .into())
     }
-    fn prepare(&self, _: &[&Shape]) -> Result<SelectedRecipe, OperatorFault> {
+    fn prepare(&self, inputs: &[&Shape]) -> Result<SelectedRecipe, OperatorFault> {
+        if !inputs.is_empty() {
+            return Err(OperatorFault::ShapeMismatch);
+        }
         Ok(SelectedRecipe::Rows(self.0.clone()))
     }
 }

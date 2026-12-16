@@ -1,5 +1,11 @@
 //! The closed operator vocabulary shared by names, calls, dispatch and instrumentation.
-use crate::operator_catalog::types::OperatorName;
+use crate::operator_catalog::types::{OperatorName, RowStorage, RowsArguments, SharedRows};
+
+impl From<RowsArguments> for SharedRows {
+    fn from(value: RowsArguments) -> Self {
+        Self(RowStorage(value.into()))
+    }
+}
 
 /// Static ordered slice of query-language operator identities.
 pub(crate) type OperatorList = &'static [OperatorName];
