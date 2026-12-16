@@ -183,6 +183,7 @@ impl<'a, Prefix, S: WorkerTablesServicePort, P, R>
     }
 }
 impl StopFileServicePort for SelectedNode<'_> {
+    type Selection = FunctionItems;
     fn stopped(&mut self, _: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
         if node == *self.0 {
             StopAnswer::Empty
@@ -193,7 +194,7 @@ impl StopFileServicePort for SelectedNode<'_> {
 }
 
 #[test]
-fn external_decision_selects_one_empty_node_without_demanding_the_file() {
+fn external_decision_applies_only_to_the_caller_selected_node() {
     let mut work = crate::producer::projection(Off, 8, true);
     let base = PlanNodeId::from(0);
     assert_ne!(work.node, base);

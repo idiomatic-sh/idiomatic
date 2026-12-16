@@ -15,7 +15,7 @@ pub trait DecisionServicePort: Send + Sync {
     /// Vocabulary used by the selected evaluator.
     type Selection;
     /// One exclusive frame borrow throughout the recursive check.
-    type File<'a, Prefix, S, P, R>: StopFileServicePort
+    type File<'a, Prefix, S, P, R>: StopFileServicePort<Selection = Self::Selection>
         + From<(
             &'a Self::Policy,
             &'a Prefix,

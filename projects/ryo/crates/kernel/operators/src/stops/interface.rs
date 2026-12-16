@@ -11,10 +11,10 @@ pub trait StopsServicePort<S: WorkerTablesServicePort>: Send + Sync {
     type Selection;
     /// Syntax worker shared by active scans and lazy probes.
     type Prefix: PrefixServicePort;
-    /// Policy that can borrow the live frame.
+    /// Configuration borrowed by each file loan.
     type Decision;
     /// Loan selected at worker assembly for this prefix and storage backend.
-    type File<'a, P, R>: StopFileServicePort
+    type File<'a, P, R>: StopFileServicePort<Selection = Self::Selection>
         + From<(
             &'a Self::Decision,
             &'a Self::Prefix,

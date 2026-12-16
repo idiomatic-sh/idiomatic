@@ -386,7 +386,7 @@ impl<
 impl<
     I: Instruments,
     Prefix: PrefixServicePort,
-    E: EvaluationBindingServicePort,
+    E: EvaluationBindingServicePort + ScalarBindingsServicePort,
     B: SetsBindingServicePort,
     S: Tables,
     P: PlanInputsServicePort<S>,
@@ -394,6 +394,7 @@ impl<
 > StopFileServicePort
     for DecisionService<&DecisionPolicy<I, E, B>, DecisionFrame<'_, Prefix, S, P, R>>
 {
+    type Selection = E::Selection;
     fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
         let instruments = &self.policy.instruments;
         let start = instruments.enter(crate::stops::constants::STOP.into());
