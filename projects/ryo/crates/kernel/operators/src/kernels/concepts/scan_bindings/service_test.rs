@@ -24,6 +24,7 @@ use crate::kernels::types::Evaluation;
 use crate::kernels::types::SelectScratch;
 use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::collections::operators::base::types::BaseWriter;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
@@ -94,6 +95,10 @@ fn scans_reach_the_independently_selected_policies() {
     let (single, unary_calls) = grouping::traced(Projection::All);
     let [paired, axis, sets, selection, partitions, worklist] =
         std::array::from_fn(|_| Recorder::default());
+    let set_observer = ScanRecorder {
+        scope: "sets",
+        events: sets.clone(),
+    };
     check(&super::factory::new(
         Off,
         TraversalPolicies {
@@ -123,7 +128,7 @@ fn scans_reach_the_independently_selected_policies() {
                     Off,
                     crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
                 ),
-                crate::run::concepts::row_groups::factory::new(Off),
+                crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
                 CompositeProbeReader::default(),
             ),
             calls: Arc::default(),
@@ -131,16 +136,15 @@ fn scans_reach_the_independently_selected_policies() {
         },
         TracePolicy {
             inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
-                ScanRecorder {
-                    scope: "sets",
-                    events: sets.clone(),
-                },
+                set_observer.clone(),
                 builder::paired_columns(Off),
                 crate::run::concepts::writers::factory::new(Off),
-                outputs::new::<_, BaseWriter, RowsWriter, UnionWriter>(ScanRecorder {
-                    scope: "sets",
-                    events: sets.clone(),
-                }),
+                outputs::new(
+                    set_observer,
+                    BaseWriter::default(),
+                    RowsWriter::default(),
+                    UnionWriter::default(),
+                ),
             ),
             calls: Arc::default(),
             limit: 2,

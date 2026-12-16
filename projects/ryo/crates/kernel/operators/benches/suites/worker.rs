@@ -36,6 +36,7 @@ use ryo_operators::operands::types::OutputColumn;
 use ryo_operators::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
+use ryo_operators::operator_catalog::collections::operators::project::types::ProjectWriter;
 use ryo_operators::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use ryo_operators::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use ryo_operators::operator_catalog::concepts::paired_columns::interface::{
@@ -415,7 +416,10 @@ pub(super) fn paired(
         ryo_operators::operator_catalog::concepts::paired_columns::factory::new(
             services.clone(),
             Scan(matcher, kit.clone()),
-            ryo_operators::run::concepts::row_groups::factory::new(services),
+            ryo_operators::run::concepts::row_groups::factory::new(
+                services,
+                ProjectWriter::default(),
+            ),
             CompositeProbeReader::default(),
         ),
         kit,

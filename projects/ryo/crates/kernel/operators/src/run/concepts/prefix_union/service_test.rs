@@ -7,6 +7,7 @@ use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
 use crate::frame_owner::types::FrameLoan;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort as _;
@@ -64,7 +65,7 @@ fn prescreen_union_settles_empty_and_propagates_fallback() {
         Off,
         pass,
         patterns.clone(),
-        crate::run::concepts::row_groups::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
     );
     check(&super::factory::new(Recorder::default(), patterns, tables));
 }
@@ -255,7 +256,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         kit.clone(),
         pass,
         patterns.clone(),
-        crate::run::concepts::row_groups::factory::new(kit.clone()),
+        crate::run::concepts::row_groups::factory::new(kit.clone(), ProjectWriter::default()),
     );
     let owner = super::factory::new(kit.clone(), patterns, tables);
     let columns = HitColumns {
@@ -386,7 +387,7 @@ fn hits_own_text_uses_the_active_file_dictionary_for_the_union_cell() {
         Off,
         pass,
         patterns.clone(),
-        crate::run::concepts::row_groups::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
     );
     let owner = super::factory::new(Off, patterns, tables);
     let result = writer(&owner, worker, &mut work.context)
@@ -511,7 +512,7 @@ fn overlapping_all_kind_branches_emit_one_row_per_distinct_position() {
         Off,
         pass,
         patterns.clone(),
-        crate::run::concepts::row_groups::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
     );
     let owner = super::factory::new(Off, patterns, tables);
     let result = writer(&owner, worker, &mut work.context)

@@ -35,7 +35,9 @@ use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryService;
 
 use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
-use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
+use crate::operator_catalog::concepts::projection_binding::interface::{
+    ProjectionBindingServicePort, ProjectionOutput,
+};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
@@ -243,7 +245,7 @@ where
         let BoundOperation::Columns(columns) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
-        <Worker::Groups as ProjectionBindingServicePort>::Projection::from((
+        <<Worker::Groups as ProjectionBindingServicePort>::Output as ProjectionOutput>::Writer::from((
             self.owner,
             self.source,
             &mut *self.writer,

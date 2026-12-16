@@ -7,6 +7,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::frame_owner::types::FrameLoan;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prefix::types::{
@@ -494,7 +495,7 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
     let pass = prefix_match::factory::new(kit.clone(), work.input.tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
     let patterns = super::factory::new(kit.clone(), pass.clone(), walk);
-    let groups = row_groups::factory::new(kit.clone());
+    let groups = row_groups::factory::new(kit.clone(), ProjectWriter::default());
     let tables = prefix_materialize::factory::new(kit.clone(), pass, patterns.clone(), groups);
     let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables);
     assert_eq!(

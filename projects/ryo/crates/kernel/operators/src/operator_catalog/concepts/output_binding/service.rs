@@ -1,31 +1,26 @@
 //! Bind the physical output operations to the recorder selected for this worker.
-use super::interface::OutputBindingServicePort;
 use super::interface::{BaseOutput, RowsOutput, UnionOutput};
+use super::interface::{OutputBindingServicePort, OutputPolicies};
 use crate::observation::interface::ObservationServicePort;
 use instrumentation::Instruments;
-use std::marker::PhantomData;
 
 /// Output operations selected once at the composition root.
 #[derive(Clone)]
 pub(super) struct OutputBindingService<I, B, R, U> {
-    /// Shared by the table, literal and union writers.
-    instruments: I,
-    /// Base publication policy.
-    base: PhantomData<B>,
-    /// Literal emission policy.
-    rows: PhantomData<R>,
-    /// Set union policy.
-    union: PhantomData<U>,
+    /// The selected families and their shared observer.
+    policies: OutputPolicies<I, B, R, U>,
 }
 
 impl<I: Instruments, B, R, U> OutputBindingService<I, B, R, U> {
     /// Retain the caller's observer without constructing another recorder.
-    pub(super) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I, base: B, rows: R, union: U) -> Self {
         Self {
-            instruments,
-            base: PhantomData,
-            rows: PhantomData,
-            union: PhantomData,
+            policies: OutputPolicies {
+                observer: instruments,
+                base,
+                rows,
+                union,
+            },
         }
     }
 }
@@ -33,21 +28,21 @@ impl<I: Instruments, B, R, U> OutputBindingService<I, B, R, U> {
 impl<I: Instruments, B, R, U> ObservationServicePort for OutputBindingService<I, B, R, U> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
-        &self.instruments
+        &self.policies.observer
     }
 }
 
 impl<I: Instruments, B, R, U> OutputBindingServicePort for OutputBindingService<I, B, R, U>
 where
-    B: BaseOutput<I>,
-    R: RowsOutput<I>,
-    U: UnionOutput<I>,
+    B: BaseOutput<OutputPolicies<I, B, R, U>>,
+    R: RowsOutput<OutputPolicies<I, B, R, U>>,
+    U: UnionOutput<OutputPolicies<I, B, R, U>>,
 {
-    type OutputPolicy = I;
-    fn output_policy(&self) -> &I {
-        self.instruments.measure_leaf(
+    type OutputPolicy = OutputPolicies<I, B, R, U>;
+    fn output_policy(&self) -> &Self::OutputPolicy {
+        self.policies.observer.measure_leaf(
             concat!(module_path!(), stringify!(::output_policy)).into(),
-            || &self.instruments,
+            || &self.policies,
         )
     }
     type Base = B;

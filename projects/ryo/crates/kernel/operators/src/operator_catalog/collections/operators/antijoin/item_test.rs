@@ -8,6 +8,7 @@ use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use crate::kernels::concepts::composite_probe_binding::interface::CompositeProbeBindingServicePort;
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateRowsServicePort as _;
 use crate::operator_catalog::concepts::candidate_cursor::schema::{CandidatePlan, CandidateStep};
@@ -896,7 +897,7 @@ fn selected_reader_controls_composite_matches_and_skew_fallback() -> Result<(), 
         Off,
         crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
     );
-    let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let groups = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
     let exact = crate::operator_catalog::concepts::paired_columns::factory::new(
         Off,
         &matcher,
@@ -965,7 +966,7 @@ fn single_key_filters_nulls_on_tiny_postings_and_reversed_scans() -> Result<(), 
             Off,
             crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
         ),
-        crate::run::concepts::row_groups::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
         DistinctNulls(7.into()),
     );
     let mut store = Store::<false>::default();
@@ -1035,7 +1036,7 @@ fn a_clean_file_key_can_be_elided_only_when_it_matches_itself() -> Result<(), Op
                 Off,
                 crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
             ),
-            crate::run::concepts::row_groups::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             DistinctNulls(7.into()),
         );
         let rows: [&[u64]; 3] = [&[file, 9], &[file, 7], &[file, 8]];

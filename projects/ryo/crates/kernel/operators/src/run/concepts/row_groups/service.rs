@@ -1,9 +1,8 @@
 //! Group rows by projected keys, preserving encounter order.
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::observation::interface::ObservationServicePort;
-use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
-use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
-use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::projection_binding::interface::{
+    ProjectionBindingServicePort, ProjectionOutput,
+};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -17,7 +16,6 @@ use rustc_hash::FxHasher;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellWord, DirectSlice, RowHit, RowNumber};
-use ryo_table::table_columns::interface::TableColumnsServicePort;
 use std::hash::Hasher as _;
 
 impl DistinctRows {
@@ -43,37 +41,36 @@ impl DistinctRows {
 
 /// Grouping strategy selected before opening input rows.
 #[derive(Clone)]
-pub(super) struct RowGroupsService<I, C> {
-    /// No row streams at setup. A projection borrows its exact ordered cursors.
-    columns: C,
+pub(super) struct RowGroupsService<I, B> {
     /// Recorder shared with the enclosing worker.
     instruments: I,
+    /// Projection policy on the worker, or borrowed columns on a key scan.
+    binding: B,
 }
-impl<I: Instruments> RowGroupsService<I, ()> {
-    /// Retain the caller's observer.
-    pub(super) const fn new(instruments: I) -> Self {
+impl<I: Instruments, P: ProjectionOutput> RowGroupsService<I, P> {
+    /// Retain the caller's observer and projection choice.
+    pub(super) const fn new(instruments: I, projection: P) -> Self {
         Self {
             instruments,
-            columns: (),
+            binding: projection,
         }
     }
 }
-impl<I: Instruments> ObservationServicePort for RowGroupsService<I, ()> {
+impl<I: Instruments, P: ProjectionOutput> ObservationServicePort for RowGroupsService<I, P> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
 }
-impl<I: Instruments> ProjectionBindingServicePort for RowGroupsService<I, ()> {
-    type Projection<'a, Worker, Source, Writer>
-        = ProjectWriter<'a, Worker, Source, Writer>
-    where
-        Self: 'a,
-        Worker: GroupWorkerServicePort<Groups = Self> + ObservationServicePort + 'a,
-        Source: TableColumnsServicePort + 'a,
-        Writer: RowWriteServicePort + 'a;
+impl<I, P: ProjectionOutput> AsRef<P> for RowGroupsService<I, P> {
+    fn as_ref(&self) -> &P {
+        &self.binding
+    }
 }
-impl<I: Instruments> RowGroupsServicePort for RowGroupsService<I, ()> {
+impl<I: Instruments, P: ProjectionOutput> ProjectionBindingServicePort for RowGroupsService<I, P> {
+    type Output = P;
+}
+impl<I: Instruments, P: ProjectionOutput> RowGroupsServicePort for RowGroupsService<I, P> {
     fn reset_distinct(&self, keys: &mut DistinctRows) {
         keys.clear();
     }
@@ -204,15 +201,16 @@ impl From<AggregateCount> for CellWord {
     }
 }
 
-impl<'a, I, C> From<(&'a RowGroupsService<I, ()>, &'a [C])> for RowGroupsService<&'a I, &'a [C]>
+impl<'a, I, P, C> From<(&'a RowGroupsService<I, P>, &'a [C])> for RowGroupsService<&'a I, &'a [C]>
 where
     I: Instruments,
+    P: ProjectionOutput,
     C: ColumnRead,
 {
-    fn from((worker, columns): (&'a RowGroupsService<I, ()>, &'a [C])) -> Self {
+    fn from((worker, columns): (&'a RowGroupsService<I, P>, &'a [C])) -> Self {
         Self {
             instruments: &worker.instruments,
-            columns,
+            binding: columns,
         }
     }
 }
@@ -235,7 +233,7 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I
     where
         T: Default,
     {
-        let columns = self.columns;
+        let columns = self.binding;
         let entries = &mut groups.entries;
         let entry = groups.buckets.entry(
             hash.0,
@@ -264,7 +262,7 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I
 
     /// Hash the selected source columns in projection order.
     fn row_hash(&self, row: RowNumber) -> GroupHash {
-        hash_cells(self.columns.iter().map(|column| column.at(row)))
+        hash_cells(self.binding.iter().map(|column| column.at(row)))
     }
 
     /// Test a projected key from another table against the original retained row for each hash.
@@ -273,7 +271,7 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I
         keys: &DistinctRows,
         probe: impl ExactSizeIterator<Item = CellWord> + Clone,
     ) -> RowHit {
-        let stored = self.columns;
+        let stored = self.binding;
         if stored.len() != probe.len() || keys.len == 0 || keys.slots.is_empty() {
             return RowHit::Miss;
         }
@@ -302,7 +300,7 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I
     /// keys; full cell comparison on hash match for multi-column keys).
     #[inline]
     fn first(&self, keys: &mut DistinctRows, row: RowNumber) -> Occurrence {
-        let columns = self.columns;
+        let columns = self.binding;
         match columns {
             [c0] => insert_single_bijective(keys, c0.at(row), row),
             [c0, c1] => {
@@ -404,7 +402,7 @@ impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I
 
         keys.clear();
         output.clear();
-        let columns = self.columns;
+        let columns = self.binding;
         match columns {
             [c0] => {
                 if let DirectSlice::Contiguous(s0) = c0.direct_slice() {

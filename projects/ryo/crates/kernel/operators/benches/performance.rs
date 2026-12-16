@@ -2,6 +2,7 @@
 use divan::Divan;
 use instrumentation::{Instruments, Off};
 use ordered_study::Study;
+use ryo_operators::operator_catalog::collections::operators::project::types::ProjectWriter;
 use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::run::concepts::{row_groups, writers};
 use ryo_operators::scalar_selection;
@@ -210,7 +211,7 @@ fn replay() -> Result<(), ReplayError> {
         &run_dir, bind_scan,
     )?;
     suite.run_corpus_matrix_with::<RowGroupsReplay, _>(&run_dir, |kit| {
-        (kit, row_groups::factory::new(Off))
+        (kit, row_groups::factory::new(Off, ProjectWriter::default()))
     })?;
     transfer_replays(&mut suite, &run_dir)?;
     suite.run_corpus_matrix_with::<BoundItemReplay<true>, _>(&run_dir, bind_scan)?;

@@ -20,6 +20,7 @@ use crate::kernels::types::SelectionPolicies;
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::base::types::BaseWriter;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
 use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
@@ -337,7 +338,7 @@ fn execute(
         crate::kernels::concepts::unary_binding::factory::new(
             Off,
             ryo_symbols::factory::new(Off),
-            crate::run::concepts::row_groups::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             crate::kernels::concepts::graph_index_binding::factory::new(
                 Off,
                 crate::kernels::concepts::graph_read_binding::factory::new(Off),
@@ -382,12 +383,12 @@ pub(crate) fn with_worklist(
                 Off,
                 paired,
                 crate::run::concepts::writers::factory::new(Off),
-                crate::operator_catalog::concepts::output_binding::factory::new::<
-                    _,
-                    BaseWriter,
-                    RowsWriter,
-                    UnionWriter,
-                >(Off),
+                crate::operator_catalog::concepts::output_binding::factory::new(
+                    Off,
+                    BaseWriter::default(),
+                    RowsWriter::default(),
+                    UnionWriter::default(),
+                ),
             ),
             selection_policy(),
             crate::kernels::concepts::partition_binding::factory::new(Off),
@@ -407,7 +408,7 @@ fn execute_with_bindings(
     let unary = crate::kernels::concepts::unary_binding::factory::new(
         Off,
         ryo_symbols::factory::new(Off),
-        crate::run::concepts::row_groups::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
         crate::kernels::concepts::graph_index_binding::factory::new(
             Off,
             crate::kernels::concepts::graph_read_binding::factory::new(Off),
@@ -552,12 +553,12 @@ fn policies(
                 Off,
                 paired,
                 crate::run::concepts::writers::factory::new(Off),
-                crate::operator_catalog::concepts::output_binding::factory::new::<
-                    _,
-                    BaseWriter,
-                    RowsWriter,
-                    UnionWriter,
-                >(Off),
+                crate::operator_catalog::concepts::output_binding::factory::new(
+                    Off,
+                    BaseWriter::default(),
+                    RowsWriter::default(),
+                    UnionWriter::default(),
+                ),
             ),
             selection,
             crate::kernels::concepts::partition_binding::factory::new(Off),

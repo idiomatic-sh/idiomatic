@@ -3,6 +3,7 @@ use super::interface::WorklistKernelServicePort;
 use super::interface::WorklistKernelSessionServicePort as _;
 use crate::kernels::concepts::execution_policies::service_test as execution;
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::collections::operators::worklist::item_test;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
@@ -353,7 +354,7 @@ fn worker_routes_the_entire_worklist_to_the_supplied_frontier() {
         crate::kernels::concepts::unary_binding::factory::new(
             Off,
             ryo_symbols::factory::new(Off),
-            crate::run::concepts::row_groups::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             crate::kernels::concepts::graph_index_binding::factory::new(
                 Off,
                 crate::kernels::concepts::graph_read_binding::factory::new(Off),

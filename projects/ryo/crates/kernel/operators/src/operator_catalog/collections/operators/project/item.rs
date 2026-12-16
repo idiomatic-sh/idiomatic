@@ -10,6 +10,7 @@ use crate::operator_catalog::concepts::paired_columns::schema::{
     DeclaredFieldIndices, SelectedFields,
 };
 use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
+use crate::operator_catalog::concepts::projection_binding::interface::ProjectionOutput;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ProjectArguments;
@@ -47,7 +48,17 @@ fn bind_recipe(
     Ok(BoundOperation::Columns(Vec::from(indices).into()))
 }
 
-impl<Owner, Source, Writer> ProjectKernelServicePort for ProjectWriter<'_, Owner, Source, Writer>
+impl ProjectionOutput for ProjectWriter {
+    type Writer<'a, Worker, Source, Writer>
+        = ProjectWriter<&'a Worker, &'a Source, &'a mut Writer>
+    where
+        Self: 'a,
+        Worker: GroupWorkerServicePort<Groups: AsRef<Self>> + ObservationServicePort + 'a,
+        Source: TableColumnsServicePort + 'a,
+        Writer: RowWriteServicePort + 'a;
+}
+
+impl<Owner, Source, Writer> ProjectKernelServicePort for ProjectWriter<&Owner, &Source, &mut Writer>
 where
     Owner: ObservationServicePort + GroupWorkerServicePort,
     Source: TableColumnsServicePort,
@@ -77,7 +88,7 @@ where
 }
 
 impl<'a, Owner, Source, Writer> From<(&'a Owner, &'a Source, &'a mut Writer)>
-    for ProjectWriter<'a, Owner, Source, Writer>
+    for ProjectWriter<&'a Owner, &'a Source, &'a mut Writer>
 {
     fn from((owner, source, writer): (&'a Owner, &'a Source, &'a mut Writer)) -> Self {
         Self(owner, source, writer)

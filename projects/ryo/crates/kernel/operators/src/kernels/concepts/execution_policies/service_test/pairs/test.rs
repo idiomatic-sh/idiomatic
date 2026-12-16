@@ -10,6 +10,7 @@ use crate::operator_catalog::collections::operators::base::types::BaseWriter;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
 use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
@@ -87,15 +88,15 @@ fn traversal_and_membership_use_their_own_selected_readers() {
                 inner: crate::run::concepts::writers::factory::new(Off),
                 calls: Arc::clone(&outputs),
             },
-            crate::operator_catalog::concepts::output_binding::factory::new::<
-                _,
-                BaseWriter,
-                RowsWriter,
-                UnionWriter,
-            >(ScanRecorder {
-                scope: "sets",
-                events: loans.clone(),
-            }),
+            crate::operator_catalog::concepts::output_binding::factory::new(
+                ScanRecorder {
+                    scope: "sets",
+                    events: loans.clone(),
+                },
+                BaseWriter::default(),
+                RowsWriter::default(),
+                UnionWriter::default(),
+            ),
         ),
         calls: Arc::clone(&frames),
     };
@@ -172,12 +173,12 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
         Off,
         direct.clone(),
         crate::run::concepts::writers::factory::new(Off),
-        crate::operator_catalog::concepts::output_binding::factory::new::<
-            _,
-            BaseWriter,
-            RowsWriter,
-            UnionWriter,
-        >(Off),
+        crate::operator_catalog::concepts::output_binding::factory::new(
+            Off,
+            BaseWriter::default(),
+            RowsWriter::default(),
+            UnionWriter::default(),
+        ),
     );
     let NodeTable::Materialized(rows) = run(OperatorName::AsOf, direct.clone(), normal).unwrap()
     else {
@@ -187,7 +188,7 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
     let rejected = crate::operator_catalog::concepts::paired_columns::factory::new(
         Off,
         RefuseGroups(Off),
-        crate::run::concepts::row_groups::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
         CompositeProbeReader::default(),
     );
     let calls = Arc::new(AtomicUsize::default());
@@ -201,15 +202,15 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
             },
             rejected,
             crate::run::concepts::writers::factory::new(Off),
-            crate::operator_catalog::concepts::output_binding::factory::new::<
-                _,
-                BaseWriter,
-                RowsWriter,
-                UnionWriter,
-            >(ScanRecorder {
-                scope: "sets",
-                events: loans.clone(),
-            }),
+            crate::operator_catalog::concepts::output_binding::factory::new(
+                ScanRecorder {
+                    scope: "sets",
+                    events: loans.clone(),
+                },
+                BaseWriter::default(),
+                RowsWriter::default(),
+                UnionWriter::default(),
+            ),
         ),
         calls: Arc::clone(&calls),
     };

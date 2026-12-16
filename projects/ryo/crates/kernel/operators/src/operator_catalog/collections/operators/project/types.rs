@@ -1,11 +1,12 @@
-//! Inputs and destination for a single projection.
+//! Bind a projection to a worker, an open source and a destination.
 
-/// Gather distinct projections through the worker's selected grouping policy.
-pub(crate) struct ProjectWriter<'a, Owner, Source, Writer>(
+/// The selected projection borrows its worker and both table ports only while active.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ProjectWriter<Owner = (), Source = (), Writer = ()>(
     /// Worker providing the grouping policy and observer.
-    pub(super) &'a Owner,
+    pub(super) Owner,
     /// Open input columns.
-    pub(super) &'a Source,
+    pub(super) Source,
     /// Active destination of the selected rows.
-    pub(super) &'a mut Writer,
+    pub(super) Writer,
 );

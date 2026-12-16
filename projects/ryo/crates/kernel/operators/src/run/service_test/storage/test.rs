@@ -2,6 +2,7 @@
 #![cfg(test)]
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, DistinctSlot, GroupHash};
 use crate::run::concepts::row_groups::service_test as grouping;
@@ -106,7 +107,7 @@ fn stored_side() {
     let right = [asked_read.column(0.into())];
     let mut keys = DistinctRows::default();
     let mut retained = Vec::new();
-    let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let groups = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
     let projected = grouping::project_keys(&groups, &left);
     let selected = projected.first_rows(&mut keys, (0..4_u32).map(Into::into), &mut retained);
     assert_eq!(selected.len(), 3);
@@ -468,7 +469,7 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
 #[test]
 fn retained_projection_starts_fresh_in_the_next_file() {
     let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
-    let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let groups = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
     let shape = test_dispatch::numeric_shape(1);
     let table = TestTable::from_rows(&shape, &[&[5], &[5], &[6]]);
     let reader = table.reader();

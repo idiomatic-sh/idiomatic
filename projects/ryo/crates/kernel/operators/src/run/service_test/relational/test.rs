@@ -1,5 +1,6 @@
 //! Group aggregation in the operator worker.
 #![cfg(test)]
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::schema::Groups;
 use crate::run::concepts::row_groups::service_test as grouping;
@@ -40,7 +41,7 @@ fn groups_read_each_key_cell_once_per_insert_and_compare() {
     let hits = Cell::new(0);
     let keys = [CountingGroupCursor(&hits); 3];
     let mut groups = Groups::<()>::default();
-    let grouping = crate::run::concepts::row_groups::factory::new(Off);
+    let grouping = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
     let projected = grouping::project_keys(&grouping, &keys);
     for row in 0_u32..1000 {
         assert_eq!(

@@ -10,6 +10,7 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, OrderedMatchRows,
 };
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;
@@ -136,7 +137,7 @@ fn check(
         side,
         column: "id".to_owned().into(),
     });
-    let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let groups = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
     let binding = crate::operator_catalog::concepts::paired_columns::factory::new(
         Off,
         owner,
@@ -217,7 +218,7 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         ]);
         let left = TestTable::from_rows(&shape, rows);
         let right = TestTable::from_rows(&right_shape, &[&[1, 3]]);
-        let groups = crate::run::concepts::row_groups::factory::new(Off);
+        let groups = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
         let binding = crate::operator_catalog::concepts::paired_columns::factory::new(
             pair_kit.clone(),
             &owner,
@@ -377,7 +378,7 @@ fn selected_merger_controls_the_rows_written_from_the_bound_pair() {
     let kit = Recorder::default();
     let keys = crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone());
     let owner = super::factory::new(Off, FirstMatch(keys));
-    let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let groups = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
     let binding = crate::operator_catalog::concepts::paired_columns::factory::new(
         Off,
         &owner,

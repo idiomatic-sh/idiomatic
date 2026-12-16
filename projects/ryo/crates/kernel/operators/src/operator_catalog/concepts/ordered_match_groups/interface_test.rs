@@ -1,6 +1,7 @@
 //! A borrowed matcher must select the original policy for every column loan.
 use super::interface::OrderedMatchGroupsServicePort as _;
 use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use instrumentation::Off;
@@ -16,7 +17,7 @@ fn borrowing_the_policy_preserves_the_workers_selection() {
     let binding = crate::operator_catalog::concepts::paired_columns::factory::new(
         Off,
         &owner,
-        crate::run::concepts::row_groups::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
         CompositeProbeReader::default(),
     );
     let shape = crate::test_dispatch::numeric_shape(1);

@@ -45,6 +45,7 @@ use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort
 use ryo_operators::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::kernels::types::SelectionPolicies;
+use ryo_operators::operator_catalog::collections::operators::project::types::ProjectWriter;
 use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::types::OperatorCall;
@@ -117,7 +118,7 @@ pub(crate) fn paired_columns(
     ops::operator_catalog::concepts::paired_columns::factory::new(
         kit.clone(),
         matcher,
-        ops::run::concepts::row_groups::factory::new(kit),
+        ops::run::concepts::row_groups::factory::new(kit, ProjectWriter::default()),
         CompositeProbeReader::default(),
     )
 }
@@ -132,7 +133,7 @@ pub(crate) fn execution(
         ops::kernels::concepts::unary_binding::factory::new(
             kit.clone(),
             words,
-            ops::run::concepts::row_groups::factory::new(kit.clone()),
+            ops::run::concepts::row_groups::factory::new(kit.clone(), ProjectWriter::default()),
             ops::kernels::concepts::graph_index_binding::factory::new(
                 kit.clone(),
                 ops::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
@@ -177,12 +178,12 @@ pub(crate) fn execution_with_scans(
                 kit.clone(),
                 paired,
                 writers.clone(),
-                ops::operator_catalog::concepts::output_binding::factory::new::<
-                    _,
-                    BaseWriter,
-                    RowsWriter,
-                    UnionWriter,
-                >(kit.clone()),
+                ops::operator_catalog::concepts::output_binding::factory::new(
+                    kit.clone(),
+                    BaseWriter::default(),
+                    RowsWriter::default(),
+                    UnionWriter::default(),
+                ),
             ),
             selection,
             ops::kernels::concepts::partition_binding::factory::new(kit),
@@ -847,7 +848,7 @@ where
             kit.clone(),
             pass.clone(),
             patterns.clone(),
-            ops::run::concepts::row_groups::factory::new(kit.clone()),
+            ops::run::concepts::row_groups::factory::new(kit.clone(), ProjectWriter::default()),
         );
         let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables.clone());
         let scan = prefix_eval::factory::new(kit.clone(), pass, patterns.clone(), unions.clone());

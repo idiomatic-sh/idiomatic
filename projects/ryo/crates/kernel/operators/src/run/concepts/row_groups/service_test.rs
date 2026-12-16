@@ -5,7 +5,9 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort;
 use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
-use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
+use crate::operator_catalog::concepts::projection_binding::interface::{
+    ProjectionBindingServicePort, ProjectionOutput,
+};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort;
 use crate::run::concepts::row_groups::schema::{
@@ -51,7 +53,7 @@ fn single_column_distinct_bijection_distinguishes_upper_32_bits() {
     ];
     let col = SliceColumn(&words);
     let kit = Recorder::default();
-    let service = super::factory::new(kit.clone());
+    let service = super::factory::new(kit.clone(), ProjectWriter::default());
     let columns = [col];
     let kernels = project_keys(&service, &columns);
     let mut keys = DistinctRows::default();
@@ -94,7 +96,7 @@ fn single_column_distinct_bijection_distinguishes_upper_32_bits() {
 #[test]
 fn encounter_order_and_collisions_preserve_the_original_row() {
     let kit = Recorder::default();
-    let service = super::factory::new(kit.clone());
+    let service = super::factory::new(kit.clone(), ProjectWriter::default());
     check(&service);
     let snapshot = kit.snapshot().expect("group observer closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::row_groups::service::first_rows"];
@@ -231,8 +233,6 @@ pub(crate) struct GroupCalls {
 #[derive(Clone)]
 struct TracedGroups<G> {
     inner: G,
-    calls: Arc<GroupCalls>,
-    projection: Projection,
 }
 
 pub(crate) fn traced(
@@ -244,9 +244,13 @@ pub(crate) fn traced(
     let calls = Arc::new(GroupCalls::default());
     (
         TracedGroups {
-            inner: super::factory::new(Off),
-            calls: Arc::clone(&calls),
-            projection,
+            inner: super::factory::new(
+                Off,
+                TracedOutput {
+                    calls: Arc::clone(&calls),
+                    projection,
+                },
+            ),
         },
         calls,
     )
@@ -257,12 +261,27 @@ impl<G: RowGroupsServicePort> ObservationServicePort for TracedGroups<G> {
         self.inner.operation_observer()
     }
 }
-impl<G: RowGroupsServicePort> ProjectionBindingServicePort for TracedGroups<G> {
-    type Projection<'a, Worker, Source, Writer>
+impl<G: ProjectionBindingServicePort> ProjectionBindingServicePort for TracedGroups<G> {
+    type Output = G::Output;
+}
+impl<G: ProjectionBindingServicePort> AsRef<G::Output> for TracedGroups<G> {
+    fn as_ref(&self) -> &G::Output {
+        self.inner.as_ref()
+    }
+}
+
+#[derive(Clone)]
+struct TracedOutput {
+    calls: Arc<GroupCalls>,
+    projection: Projection,
+}
+
+impl ProjectionOutput for TracedOutput {
+    type Writer<'a, Worker, Source, Writer>
         = TracedProjection<'a, Worker, Source, Writer>
     where
         Self: 'a,
-        Worker: GroupWorkerServicePort<Groups = Self> + ObservationServicePort + 'a,
+        Worker: GroupWorkerServicePort<Groups: AsRef<Self>> + ObservationServicePort + 'a,
         Source: TableColumnsServicePort + 'a,
         Writer: RowWriteServicePort + 'a;
 }
@@ -275,11 +294,10 @@ impl<'a, Worker, Source, Writer> From<(&'a Worker, &'a Source, &'a mut Writer)>
         Self(owner, source, writer)
     }
 }
-impl<G, Worker, Source, Writer> ProjectKernelServicePort
+impl<Worker, Source, Writer> ProjectKernelServicePort
     for TracedProjection<'_, Worker, Source, Writer>
 where
-    G: RowGroupsServicePort,
-    Worker: GroupWorkerServicePort<Groups = TracedGroups<G>> + ObservationServicePort,
+    Worker: GroupWorkerServicePort<Groups: AsRef<TracedOutput>> + ObservationServicePort,
     Source: TableColumnsServicePort,
     Writer: RowWriteServicePort,
 {
@@ -290,7 +308,7 @@ where
         kept: &mut Vec<RowNumber>,
     ) -> Result<(), OperatorFault> {
         let Self(owner, source, writer) = self;
-        let policy = owner.row_groups();
+        let policy = owner.row_groups().as_ref();
         let _previous = policy.calls.projections.fetch_add(1, Ordering::Relaxed);
         if matches!(policy.projection, Projection::Refuse) {
             return Err(OperatorFault::WrongBinding);
@@ -298,7 +316,9 @@ where
         ProjectWriter::from((owner, source, writer)).project(selected, seen, kept)
     }
 }
-impl<G: RowGroupsServicePort> RowGroupsServicePort for TracedGroups<G> {
+impl<G: RowGroupsServicePort + ProjectionBindingServicePort<Output = TracedOutput>>
+    RowGroupsServicePort for TracedGroups<G>
+{
     type Keys<'a, C>
         = TracedKeys<'a, G::Keys<'a, C>>
     where
@@ -312,7 +332,7 @@ impl<G: RowGroupsServicePort> RowGroupsServicePort for TracedGroups<G> {
         groups: &'a mut Groups<T>,
         ordinal: GroupIndex,
     ) -> Result<&'a mut T, OperatorFault> {
-        let _prior = self.calls.data.fetch_add(1, Ordering::Relaxed);
+        let _prior = self.as_ref().calls.data.fetch_add(1, Ordering::Relaxed);
         self.inner.data(groups, ordinal)
     }
     fn first_output_fields<C>(
@@ -326,6 +346,7 @@ impl<G: RowGroupsServicePort> RowGroupsServicePort for TracedGroups<G> {
         C: AsRef<[CellWord]>,
     {
         let _prior = self
+            .as_ref()
             .calls
             .first_output_fields
             .fetch_add(1, Ordering::Relaxed);
@@ -335,18 +356,18 @@ impl<G: RowGroupsServicePort> RowGroupsServicePort for TracedGroups<G> {
 
 struct TracedKeys<'a, K> {
     inner: K,
-    calls: &'a GroupCalls,
-    projection: Projection,
+    policy: &'a TracedOutput,
 }
 
-impl<'a, G: RowGroupsServicePort, C: ColumnRead> From<(&'a TracedGroups<G>, &'a [C])>
-    for TracedKeys<'a, G::Keys<'a, C>>
+impl<'a, G, C> From<(&'a TracedGroups<G>, &'a [C])> for TracedKeys<'a, G::Keys<'a, C>>
+where
+    G: RowGroupsServicePort + ProjectionBindingServicePort<Output = TracedOutput>,
+    C: ColumnRead,
 {
     fn from((worker, columns): (&'a TracedGroups<G>, &'a [C])) -> Self {
         Self {
             inner: G::Keys::from((&worker.inner, columns)),
-            calls: &worker.calls,
-            projection: worker.projection,
+            policy: worker.as_ref(),
         }
     }
 }
@@ -358,9 +379,9 @@ impl<K: GroupKeysServicePort> GroupKeysServicePort for TracedKeys<'_, K> {
         input: impl Iterator<Item = RowNumber>,
         output: &'out mut Vec<RowNumber>,
     ) -> &'out [RowNumber] {
-        let _prior = self.calls.first_rows.fetch_add(1, Ordering::Relaxed);
+        let _prior = self.policy.calls.first_rows.fetch_add(1, Ordering::Relaxed);
         let rows = self.inner.first_rows(keys, input, output);
-        match self.projection {
+        match self.policy.projection {
             Projection::All => rows,
             Projection::Refuse => panic!("a refused projection must not gather keys"),
             Projection::FirstTwo => {
@@ -373,7 +394,7 @@ impl<K: GroupKeysServicePort> GroupKeysServicePort for TracedKeys<'_, K> {
     where
         T: Default,
     {
-        let _prior = self.calls.position.fetch_add(1, Ordering::Relaxed);
+        let _prior = self.policy.calls.position.fetch_add(1, Ordering::Relaxed);
         self.inner.position(groups, row)
     }
     fn position_hashed<T>(
@@ -395,18 +416,18 @@ impl<K: GroupKeysServicePort> GroupKeysServicePort for TracedKeys<'_, K> {
         keys: &DistinctRows,
         probe: impl ExactSizeIterator<Item = CellWord> + Clone,
     ) -> RowHit {
-        let _prior = self.calls.membership.fetch_add(1, Ordering::Relaxed);
+        let _prior = self.policy.calls.membership.fetch_add(1, Ordering::Relaxed);
         self.inner.membership(keys, probe)
     }
     fn first(&self, keys: &mut DistinctRows, row: RowNumber) -> Occurrence {
-        let _prior = self.calls.first.fetch_add(1, Ordering::Relaxed);
+        let _prior = self.policy.calls.first.fetch_add(1, Ordering::Relaxed);
         self.inner.first(keys, row)
     }
 }
 
 #[test]
 fn two_and_three_column_indexes_accept_external_probes_in_projection_order() {
-    let service = super::factory::new(Off);
+    let service = super::factory::new(Off, ProjectWriter::default());
     let fields = [[2_u64, 5], [3, 7], [11, 13]].map(|column| column.map(CellWord::from));
     let columns = fields.each_ref().map(|column| SliceColumn(column));
     for width in [2_usize, 3] {
@@ -443,7 +464,7 @@ fn two_and_three_column_indexes_accept_external_probes_in_projection_order() {
 
 #[test]
 fn simultaneous_projections_retain_their_own_column_order_and_width() {
-    let service = super::factory::new(Off);
+    let service = super::factory::new(Off, ProjectWriter::default());
     let common = [CellWord::from(7); 3];
     let varying = [CellWord::from(1), CellWord::from(2), CellWord::from(1)];
     let fixed = SliceColumn(&common);
@@ -503,7 +524,7 @@ impl ColumnRead for Parity {
 #[test]
 fn translated_keys_preserve_first_positions_even_when_hashes_collide() {
     let columns = [Parity];
-    let worker = super::factory::new(Off);
+    let worker = super::factory::new(Off, ProjectWriter::default());
     let service = project_keys(&worker, &columns);
     check_keys(&service);
 }
@@ -553,7 +574,7 @@ where
 /// Re-entering generation one must invalidate the very first keys stored there.
 #[test]
 fn wrapping_projection_preserves_capacity_without_resurrecting_prior_rows() {
-    let service = super::factory::new(Off);
+    let service = super::factory::new(Off, ProjectWriter::default());
     let words = [CellWord::from(41_u64)];
     let columns = [SliceColumn(&words)];
     let projected = project_keys(&service, &columns);
@@ -573,7 +594,7 @@ fn wrapping_projection_preserves_capacity_without_resurrecting_prior_rows() {
 fn reset_retains_the_limit_and_releases_an_oversized_projection() {
     const ROWS: u32 = 16_384;
     let limit = usize::try_from(ROWS).unwrap();
-    let service = super::factory::new(Off);
+    let service = super::factory::new(Off, ProjectWriter::default());
     let words: Vec<_> = (0..ROWS).map(u64::from).map(CellWord::from).collect();
     let columns = [SliceColumn(&words)];
     let projected = project_keys(&service, &columns);

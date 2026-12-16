@@ -10,6 +10,7 @@ use crate::{builder, fixtures};
 use regex::bytes::Regex;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::operator_catalog::collections::operators::project::types::ProjectWriter;
 use ryo_operators::prefix::factory as prefix_policy;
 use ryo_operators::prefix::interface::{PrefixSelectionServicePort as _, PrefixServicePort as _};
 use ryo_operators::prefix_pass::interface::PrefixPassServicePort as _;
@@ -100,7 +101,7 @@ where
         kit.clone(),
         pass.clone(),
         patterns.clone(),
-        row_groups::factory::new(kit.clone()),
+        row_groups::factory::new(kit.clone(), ProjectWriter::default()),
     );
     let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables.clone());
     let scan = prefix_eval::factory::new(kit.clone(), pass, patterns.clone(), unions.clone());

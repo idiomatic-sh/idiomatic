@@ -23,6 +23,7 @@ use crate::kernels::types::SelectScratch;
 use crate::kernels::types::SelectionPolicies;
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
@@ -151,7 +152,7 @@ fn product(
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     select_rows(
         binding,
-        crate::run::concepts::row_groups::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
         SelectionCase::Product,
     )
 }
@@ -482,7 +483,7 @@ fn cursor_and_compiler_observe_their_own_worker_recorders() {
 #[test]
 fn general_and_pair_dispatch_reuse_the_policy_selected_for_the_scan() {
     let calls = Cell::default();
-    let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let groups = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
     let general = scan_rows(
         GeneralOnly(super::super::selection_policy(), Off),
         groups.clone(),

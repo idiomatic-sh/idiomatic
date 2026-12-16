@@ -1,6 +1,6 @@
 //! A writer binding must retain the observer supplied by the caller.
-use super::interface::OutputBindingServicePort;
 use super::interface::RowsOutput;
+use super::interface::{OutputBindingServicePort, OutputPolicies};
 use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort;
 use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::collections::operators::base::types::BaseWriter;
@@ -15,6 +15,8 @@ use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const POLICY: &str =
     "ryo_operators::operator_catalog::concepts::output_binding::service::output_policy";
@@ -23,26 +25,29 @@ const ROWS: &str = "ryo_operators::operator_catalog::collections::operators::row
 #[test]
 fn output_uses_the_supplied_observer() {
     let kit = Recorder::default();
-    check(
-        &super::factory::new::<_, BaseWriter, RowsWriter, UnionWriter>(ScanRecorder {
+    check(&super::factory::new(
+        ScanRecorder {
             scope: "writer",
             events: kit.clone(),
-        }),
-    );
+        },
+        BaseWriter::default(),
+        RowsWriter::default(),
+        UnionWriter::default(),
+    ));
     assert_eq!(kit, Calls(POLICY, 3));
     assert_eq!(kit, Calls(ROWS, 1));
 }
 
-fn check(
+fn check<B, R, U>(
     service: &(
-         impl OutputBindingServicePort<OutputPolicy = ScanRecorder>
+         impl OutputBindingServicePort<OutputPolicy = OutputPolicies<ScanRecorder, B, R, U>>
          + ObservationServicePort<Kit = ScanRecorder>
      ),
 ) {
     assert_eq!(service.operation_observer().scope, "writer");
-    assert_eq!(service.output_policy().scope, "writer");
+    assert_eq!(service.output_policy().observer.scope, "writer");
     assert!(std::ptr::eq(
-        service.output_policy(),
+        std::ptr::from_ref(&service.output_policy().observer),
         service.operation_observer()
     ));
     assert_eq!(service.operation_observer().events, Calls(ROWS, 0));
@@ -66,25 +71,31 @@ where
 
 /// Reverse the encounter order of a one-column literal fixture.
 #[derive(Clone)]
-struct Reversed;
+struct Reversed(Arc<AtomicUsize>);
 
-struct ReverseRows<'a, W>(&'a ScanRecorder, &'a mut W);
+struct ReverseRows<'a, W>(&'a ScanRecorder, &'a mut W, &'a AtomicUsize);
 
-impl RowsOutput<ScanRecorder> for Reversed {
+impl<B, U> RowsOutput<OutputPolicies<ScanRecorder, B, Self, U>> for Reversed {
     type Writer<'a, W>
         = ReverseRows<'a, W>
     where
+        OutputPolicies<ScanRecorder, B, Self, U>: 'a,
         W: RowWriteServicePort + 'a;
 }
 
-impl<'a, W> From<(&'a ScanRecorder, &'a mut W)> for ReverseRows<'a, W> {
-    fn from((kit, writer): (&'a ScanRecorder, &'a mut W)) -> Self {
-        Self(kit, writer)
+impl<'a, B, U, W> From<(&'a OutputPolicies<ScanRecorder, B, Reversed, U>, &'a mut W)>
+    for ReverseRows<'a, W>
+{
+    fn from(
+        (selected, writer): (&'a OutputPolicies<ScanRecorder, B, Reversed, U>, &'a mut W),
+    ) -> Self {
+        Self(&selected.observer, writer, &selected.rows.0)
     }
 }
 
 impl<W: RowWriteServicePort> RowsKernelServicePort for ReverseRows<'_, W> {
     fn write_rows(self, rows: &[Box<[TextId]>]) {
+        let _prior = self.2.fetch_add(1, Ordering::Relaxed);
         let _span = self.0.span("reverse.rows".into());
         for row in rows.iter().rev() {
             let [id] = row.as_ref() else {
@@ -98,11 +109,18 @@ impl<W: RowWriteServicePort> RowsKernelServicePort for ReverseRows<'_, W> {
 #[test]
 fn only_the_selected_literal_writer_receives_each_loan() {
     let events = Recorder::default();
-    let worker = super::factory::new::<_, BaseWriter, Reversed, UnionWriter>(ScanRecorder {
-        scope: "replacement",
-        events: events.clone(),
-    });
+    let calls = Arc::new(AtomicUsize::new(0));
+    let worker = super::factory::new(
+        ScanRecorder {
+            scope: "replacement",
+            events: events.clone(),
+        },
+        BaseWriter::default(),
+        Reversed(Arc::clone(&calls)),
+        UnionWriter::default(),
+    );
     check_replacement(&worker);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
     assert_eq!(events, Calls("reverse.rows", 2));
     assert_eq!(events, Calls(POLICY, 2));
     assert_eq!(events, Calls(ROWS, 0));

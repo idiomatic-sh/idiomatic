@@ -12,6 +12,16 @@ use ryo_operators::operands::types::{ConstantRow, StepInputs};
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_operators::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorName, RowsArguments, UnionArguments};
 use ryo_operators::steps::types::StepNumber;
+use ryo_operators::{compare::interface::CompareServicePort, compare::types::Function, compare::types::PredicateOutcome, scalar_selection::interface::ScalarSelectionServicePort};
+use ryo_operators::compare::concepts::{evaluation_binding, glob_matching, glob_pattern};
+use ryo_operators::{worker::interface::WorkerServicePort as _, prefix::interface::PrefixServicePort as _};
+use ryo_operators::prepare::concepts::{step_snapshot, prefix_pattern_snapshot, prefix_snapshot};
+use ryo_operators::snapshot;
+use ryo_operators::run::concepts::{prefix_match, prefix_pattern_walk, prefix_pattern_eval, prefix_eval, prefix_materialize, prefix_union};
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
+use ryo_tree::tree_read::types::Presence;
+use ryo_operators::operator_catalog::collections::operators::project::types::ProjectWriter;
 
 let bindings = operator_bindings::factory::new(instrumentation::Off);
 let literals = RowsArguments {
@@ -38,7 +48,6 @@ let call = OperatorCall::Union(UnionArguments {
 assert_eq!(catalog.name(&call), OperatorName::Union);
 assert_eq!(catalog.inputs(&call), StepInputs(vec![first, second]));
 
-use ryo_operators::{compare::interface::CompareServicePort, compare::types::Function, compare::types::PredicateOutcome, scalar_selection::interface::ScalarSelectionServicePort};
 #[derive(Clone)]
 struct UseSuffix;
 impl ScalarSelectionServicePort for UseSuffix {
@@ -50,7 +59,6 @@ impl ScalarSelectionServicePort for UseSuffix {
     }
 }
 
-use ryo_operators::compare::concepts::{evaluation_binding, glob_matching, glob_pattern};
 let patterns = glob_pattern::factory::new(instrumentation::Off);
 let compiler = glob_matching::factory::new(instrumentation::Off, patterns);
 let evaluation = evaluation_binding::factory::new(UseSuffix, compiler, instrumentation::Off);
@@ -60,14 +68,6 @@ assert_eq!(
     compare.holds(&test, b"lib.rs".as_slice().into()),
     PredicateOutcome::Holds
 );
-
-use ryo_operators::{worker::interface::WorkerServicePort as _, prefix::interface::PrefixServicePort as _};
-use ryo_operators::prepare::concepts::{step_snapshot, prefix_pattern_snapshot, prefix_snapshot};
-use ryo_operators::snapshot;
-use ryo_operators::run::concepts::{prefix_match, prefix_pattern_walk, prefix_pattern_eval, prefix_eval, prefix_materialize, prefix_union};
-use ryo_table::table::interface::TableServicePort as _;
-use ryo_tree::trees::interface::TreesServicePort as _;
-use ryo_tree::tree_read::types::Presence;
 
 let kit = instrumentation::Off;
 let tables = ryo_table::factory::new(kit, ryo_table::row_lookup::types::IndexSpare::default());
@@ -84,7 +84,7 @@ let prefix = move |kit: instrumentation::Off| {
     let pass = prefix_match::factory::new(kit, lookup);
     let walk = prefix_pattern_walk::factory::new(kit, pass.clone());
     let patterns = prefix_pattern_eval::factory::new(kit, pass.clone(), walk);
-    let groups = ryo_operators::run::concepts::row_groups::factory::new(kit);
+    let groups = ryo_operators::run::concepts::row_groups::factory::new(kit, ProjectWriter::default());
     let tables = prefix_materialize::factory::new(kit, pass.clone(), patterns.clone(), groups);
     let unions = prefix_union::factory::new(kit, patterns.clone(), tables.clone());
     let scan = prefix_eval::factory::new(kit, pass, patterns.clone(), unions.clone());

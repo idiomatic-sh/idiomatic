@@ -7,6 +7,29 @@ use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort
 use crate::run::types::FileBuffers;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
+/// The observer and writer selections retained together on one worker.
+/// Custom writers borrow these selections through the binding. Construct the binding
+/// with [the factory](super::factory::new) so the observer and selections travel together.
+///
+/// ```compile_fail,E0639
+/// use ryo_operators::operator_catalog::concepts::output_binding::interface::OutputPolicies;
+/// fn bypass<I, B, R, U>(observer: I, base: B, rows: R, union: U) -> OutputPolicies<I, B, R, U> {
+///     OutputPolicies { observer, base, rows, union }
+/// }
+/// ```
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub struct OutputPolicies<I, B, R, U> {
+    /// The caller’s observer is available to all three writers.
+    pub observer: I,
+    /// Publication policy for an already materialized relation.
+    pub base: B,
+    /// Writer for bound symbol literals.
+    pub rows: R,
+    /// Deduplication and projection policy for ordered inputs.
+    pub union: U,
+}
+
 /// Open the operation selected for each kind of set output.
 pub trait OutputBindingServicePort {
     /// State shared across writes on this worker.

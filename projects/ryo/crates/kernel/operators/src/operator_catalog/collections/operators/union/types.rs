@@ -27,10 +27,10 @@ pub enum UnionColumns<'a> {
 }
 
 /// Merge aligned inputs in the selected worker's store.
-#[derive(Clone, Copy, Debug)]
-pub struct UnionWriter<I = (), Destination = (), Sources = ()>(
-    /// The active observer is borrowed from this worker.
-    pub(super) I,
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnionWriter<Worker = (), Destination = (), Sources = ()>(
+    /// An active operation borrows the worker that selected it.
+    pub(super) Worker,
     /// The current destination is borrowed only while writing.
     pub(super) Destination,
     /// Aligned input readers in declaration order.

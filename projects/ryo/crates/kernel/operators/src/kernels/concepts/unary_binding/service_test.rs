@@ -15,6 +15,7 @@ use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePor
 use crate::kernels::concepts::unary_loan::interface::UnaryInputsServicePort as _;
 use crate::kernels::schema::GraphScratch;
 use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
@@ -155,7 +156,7 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
         let native = super::factory::new(
             Off,
             ryo_symbols::factory::new(Off),
-            crate::run::concepts::row_groups::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             crate::kernels::concepts::graph_index_binding::factory::new(
                 Off,
                 crate::kernels::concepts::graph_read_binding::factory::new(Off),
@@ -181,7 +182,10 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
                     kind,
                     RefuseUnary(
                         Arc::clone(&calls),
-                        crate::run::concepts::row_groups::factory::new(Off),
+                        crate::run::concepts::row_groups::factory::new(
+                            Off,
+                            ProjectWriter::default()
+                        ),
                         kind,
                         crate::kernels::concepts::graph_index_binding::factory::new(
                             Off,
@@ -252,7 +256,7 @@ fn graph_items_use_the_selected_dispatch_once_and_propagate_its_refusal() {
         let calls = Arc::new(AtomicUsize::default());
         let selection = RefuseUnary(
             Arc::clone(&calls),
-            crate::run::concepts::row_groups::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             kind,
             crate::kernels::concepts::graph_index_binding::factory::new(
                 Off,
@@ -281,7 +285,7 @@ fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
         let unary = super::factory::new(
             kit.clone(),
             ryo_symbols::factory::new(Off),
-            crate::run::concepts::row_groups::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             crate::kernels::concepts::graph_index_binding::factory::new(
                 kit.clone(),
                 crate::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
@@ -327,7 +331,7 @@ fn independent_graph_observer_owns_the_read_and_index_spans() {
     check(&super::factory::new(
         scan.clone(),
         ryo_symbols::factory::new(Off),
-        crate::run::concepts::row_groups::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
         crate::kernels::concepts::graph_index_binding::factory::new(
             graph.clone(),
             crate::kernels::concepts::graph_read_binding::factory::new(graph.clone()),
@@ -397,7 +401,7 @@ fn native_unary_dispatch_propagates_the_selected_graph_readers_error_once() {
         let unary = super::factory::new(
             Off,
             ryo_symbols::factory::new(Off),
-            crate::run::concepts::row_groups::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             crate::kernels::concepts::graph_index_binding::factory::new(
                 Off,
                 RefuseGraph(Arc::clone(&calls)),
@@ -428,7 +432,7 @@ where
     super::factory::new(
         kit.clone(),
         words,
-        crate::run::concepts::row_groups::factory::new(kit.clone()),
+        crate::run::concepts::row_groups::factory::new(kit.clone(), ProjectWriter::default()),
         crate::kernels::concepts::graph_index_binding::factory::new(
             kit.clone(),
             crate::kernels::concepts::graph_read_binding::factory::new(kit),

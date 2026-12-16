@@ -34,17 +34,19 @@ use op::kernels::concepts::selection_access::types::{
 use op::kernels::interface::KernelsServicePort;
 use op::kernels::types::{BoundCondition, Evaluation};
 use op::operands::types::{NullKeyPolicy, ProbeMark};
+use op::operator_catalog::collections::operators::project::types::ProjectWriter;
 use op::operator_catalog::collections::operators::union::types::UnionSource;
+use op::operator_catalog::concepts::operator_bindings;
 use op::operator_catalog::errors::OperatorFault;
 use op::operator_catalog::types::{AntijoinArguments, AsOfArguments, OrderedMatchArguments};
 use op::plan_inputs::interface::PlanInputsServicePort;
 use op::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use op::prepare::types::{BoundNode, PreparedProgram};
-use op::run::concepts::input_reader::interface::InputReaderServicePort;
 use op::run::concepts::inputs::{interface::InputsServicePort, types::ResolvedInput};
 use op::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use op::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use op::run::concepts::native_probe::interface::NativeProbeServicePort;
+use op::run::concepts::{input_reader::interface::InputReaderServicePort, row_groups};
 use op::run::interface::RunServicePort;
 use op::run::types::{FileBuffers, NodeTable, RunPhase};
 use op::scalar_bindings::interface::ScalarBindingsServicePort as _;
@@ -52,7 +54,6 @@ use op::scalar_selection::interface::ScalarSelectionServicePort;
 use op::steps::types::{PlanNodeId, RelationInput, SourceOrdinal};
 use rustc_hash::FxHashSet;
 use ryo_operators as op;
-use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -64,8 +65,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
 
-/// Record dispatches across the policy boundary. The isolated suite disables
-/// inner spans. In a workflow these timings include the nested production work.
+/// Dispatch timings include nested production work only in workflow replays.
 #[derive(Clone)]
 struct Trace<T> {
     /// Actual service selected by the composition root.
@@ -89,7 +89,7 @@ fn kernels(
             op::kernels::concepts::unary_binding::factory::new(
                 services.clone(),
                 words.clone(),
-                op::run::concepts::row_groups::factory::new(services.clone()),
+                row_groups::factory::new(services.clone(), ProjectWriter::default()),
                 op::kernels::concepts::graph_index_binding::factory::new(
                     services.clone(),
                     op::kernels::concepts::graph_read_binding::factory::new(services.clone()),

@@ -13,6 +13,7 @@ use crate::kernels::concepts::seeded_projection::{
 use crate::kernels::concepts::storage::schema::{DirectedEdge, GraphFault};
 use crate::kernels::concepts::unary_binding;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
@@ -172,7 +173,7 @@ fn successful_indexes_select_publication_for_both_native_graph_operators() {
         let unary = unary_binding::factory::new(
             Off,
             ryo_symbols::factory::new(Off),
-            crate::run::concepts::row_groups::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             Alternate(Arc::clone(&calls), Some(42_u64.into())),
         );
         let NodeTable::Materialized(rows) = unary_binding::service_test::run(kind, unary).unwrap()
@@ -264,7 +265,7 @@ fn selected_index_and_edge_loans_control_native_dispatch() {
         let unary = unary_binding::factory::new(
             Off,
             ryo_symbols::factory::new(Off),
-            crate::run::concepts::row_groups::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             Alternate(Arc::clone(&calls), None),
         );
         let result = unary_binding::service_test::run(kind, unary);

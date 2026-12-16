@@ -8,6 +8,7 @@ use crate::file_resources::types::OpenFileBytes;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix_file::interface::PrefixFileServicePort as _;
@@ -481,7 +482,7 @@ fn shared_prefix_contract_distinguishes_matchers_from_bound_nodes() {
         Off,
         pass.clone(),
         patterns.clone(),
-        row_groups::factory::new(Off),
+        row_groups::factory::new(Off, ProjectWriter::default()),
     );
     let unions = prefix_union::factory::new(Off, patterns.clone(), tables.clone());
     let scan = prefix_eval::factory::new(Off, pass, patterns.clone(), unions.clone());

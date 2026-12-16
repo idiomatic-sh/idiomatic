@@ -2,6 +2,7 @@
 use super::interface::OrderedDfsKernelServicePort;
 use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
@@ -58,7 +59,7 @@ fn reuses_the_open_pair_after_a_missing_root() {
             Off,
             crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
         ),
-        crate::run::concepts::row_groups::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
         CompositeProbeReader::default(),
     );
     let root_table = TestTable::from_rows(&roots, &[&[9]]);

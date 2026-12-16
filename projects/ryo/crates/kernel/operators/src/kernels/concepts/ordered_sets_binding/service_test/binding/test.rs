@@ -11,6 +11,7 @@ use crate::operator_catalog::collections::operators::base::types::BaseWriter;
 use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
 use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::OutputPolicies;
 use crate::operator_catalog::concepts::output_binding::interface_test as outputs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
@@ -65,12 +66,12 @@ fn binding_retries_on_the_same_frame() {
             },
             builder::paired_columns(Off),
             crate::run::concepts::writers::factory::new(Off),
-            crate::operator_catalog::concepts::output_binding::factory::new::<
-                _,
-                BaseWriter,
-                RowsWriter,
-                UnionWriter,
-            >(writes.clone()),
+            crate::operator_catalog::concepts::output_binding::factory::new(
+                writes.clone(),
+                BaseWriter::default(),
+                RowsWriter::default(),
+                UnionWriter::default(),
+            ),
         ),
         &mut frame,
         &step,
@@ -163,15 +164,15 @@ fn binding_and_publication_use_their_own_observers() {
             },
             builder::paired_columns(Off),
             crate::run::concepts::writers::factory::new(Off),
-            crate::operator_catalog::concepts::output_binding::factory::new::<
-                _,
-                BaseWriter,
-                RowsWriter,
-                UnionWriter,
-            >(ScanRecorder {
-                scope: "publication",
-                events: Recorder::default(),
-            }),
+            crate::operator_catalog::concepts::output_binding::factory::new(
+                ScanRecorder {
+                    scope: "publication",
+                    events: Recorder::default(),
+                },
+                BaseWriter::default(),
+                RowsWriter::default(),
+                UnionWriter::default(),
+            ),
         ),
         &mut frame,
         &step,
@@ -183,13 +184,15 @@ fn binding_and_publication_use_their_own_observers() {
     super::super::release_output(&mut frame, mark);
 }
 
-fn check_worker<B, D, P, R>(
+fn check_worker<B, D, P, R, Base, Rows, Union>(
     service: &B,
     frame: &mut Evaluation<'_, D, Store, P, R>,
     rows: &PreparedStep,
 ) where
     B: OrderedSetsBindingServicePort<
-            Outputs: OutputBindingServicePort<OutputPolicy = ScanRecorder>,
+            Outputs: OutputBindingServicePort<
+                OutputPolicy = OutputPolicies<ScanRecorder, Base, Rows, Union>,
+            >,
         > + ObservationServicePort<Kit = ScanRecorder>,
     P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
@@ -201,11 +204,20 @@ fn check_worker<B, D, P, R>(
         rows,
     );
     assert_eq!(service.operation_observer().scope, "binding");
-    assert_eq!(service.outputs().output_policy().scope, "publication");
+    assert_eq!(
+        service.outputs().output_policy().observer.scope,
+        "publication"
+    );
     let bind = "ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets";
     let publish = "ryo_operators::operator_catalog::collections::operators::rows::item::run";
     assert_eq!(service.operation_observer().events, Calls(bind, 1));
-    assert_eq!(service.outputs().output_policy().events, Calls(publish, 1));
+    assert_eq!(
+        service.outputs().output_policy().observer.events,
+        Calls(publish, 1)
+    );
     assert_eq!(service.operation_observer().events, Calls(publish, 0));
-    assert_eq!(service.outputs().output_policy().events, Calls(bind, 0));
+    assert_eq!(
+        service.outputs().output_policy().observer.events,
+        Calls(bind, 0)
+    );
 }

@@ -4,6 +4,7 @@
 use super::interface::{ActivePassServicePort as _, PrefixEvalServicePort};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::types::OpenFileBytes;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::prefix::types::{MatcherEvalStatus, PrefixEpoch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, MatcherPlan, PatternKindDispatch, PrefixAtom, PrefixCondition,
@@ -84,7 +85,7 @@ fn active_pass_records_exact_hits_and_rejects_missing_vocabulary() {
         kit.clone(),
         pass.clone(),
         patterns.clone(),
-        crate::run::concepts::row_groups::factory::new(kit.clone()),
+        crate::run::concepts::row_groups::factory::new(kit.clone(), ProjectWriter::default()),
     );
     let unions =
         crate::run::concepts::prefix_union::factory::new(kit.clone(), patterns.clone(), tables);

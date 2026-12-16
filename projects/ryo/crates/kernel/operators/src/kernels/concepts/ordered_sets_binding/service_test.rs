@@ -17,6 +17,7 @@ use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::concepts::operator_bindings;
+use crate::operator_catalog::concepts::output_binding::interface::OutputPolicies;
 use crate::operator_catalog::concepts::output_binding::{
     interface::OutputBindingServicePort, interface_test as outputs,
 };
@@ -747,29 +748,31 @@ fn published_base_and_failed_read_use_the_chosen_output_worker() {
         },
         crate::builder::paired_columns(Off),
         crate::run::concepts::writers::factory::new(Off),
-        crate::operator_catalog::concepts::output_binding::factory::new::<
-            _,
-            BaseWriter,
-            RowsWriter,
-            UnionWriter,
-        >(ScanRecorder {
-            scope: "outputs",
-            events: writes.clone(),
-        }),
+        crate::operator_catalog::concepts::output_binding::factory::new(
+            ScanRecorder {
+                scope: "outputs",
+                events: writes.clone(),
+            },
+            BaseWriter::default(),
+            RowsWriter::default(),
+            UnionWriter::default(),
+        ),
     ));
     assert_eq!(writes, Calls(BASE, 2));
     assert_eq!(sets, Calls(BASE, 0));
 }
 
-fn check(
+fn check<Base, Rows, Union>(
     service: &(
          impl OrderedSetsBindingServicePort<
-        Outputs: OutputBindingServicePort<OutputPolicy = ScanRecorder>,
+        Outputs: OutputBindingServicePort<
+            OutputPolicy = OutputPolicies<ScanRecorder, Base, Rows, Union>,
+        >,
     > + ObservationServicePort<Kit = ScanRecorder>
      ),
 ) {
     assert_eq!(service.operation_observer().scope, "sets");
-    assert_eq!(service.outputs().output_policy().scope, "outputs");
+    assert_eq!(service.outputs().output_policy().observer.scope, "outputs");
     let mut buffers = FileBuffers::from(Store::<true>::default());
     let rows = 1_usize.into();
     let mark = 0_usize.into();

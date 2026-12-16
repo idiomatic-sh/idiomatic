@@ -4,6 +4,7 @@ use super::types::{KindPositions, MatchSource, PendingMatcher, WriteSpec};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::types::FrameLoan;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -155,7 +156,7 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
         kit.clone(),
         pass,
         patterns.clone(),
-        crate::run::concepts::row_groups::factory::new(kit.clone()),
+        crate::run::concepts::row_groups::factory::new(kit.clone(), ProjectWriter::default()),
     );
     let columns = HitColumns {
         tree: work.input.tree(),

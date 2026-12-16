@@ -7,7 +7,9 @@ use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
 use crate::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
+use crate::operator_catalog::concepts::projection_binding::interface::{
+    ProjectionBindingServicePort, ProjectionOutput,
+};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
@@ -275,11 +277,8 @@ impl<
         let dedup_res = {
             let state = &mut frame.scratch;
             let reader = frame.store.read(&raw_table);
-            G::Projection::from((self.owner, &reader, &mut dedup_out)).project(
-                &selected,
-                &mut state.projected,
-                &mut state.numbers,
-            )
+            <G::Output as ProjectionOutput>::Writer::from((self.owner, &reader, &mut dedup_out))
+                .project(&selected, &mut state.projected, &mut state.numbers)
         };
         frame.store.release(raw_table);
         let dedup_table = dedup_out.finish();

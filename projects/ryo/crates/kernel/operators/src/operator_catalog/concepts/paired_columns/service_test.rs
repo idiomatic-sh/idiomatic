@@ -11,6 +11,7 @@ use crate::operands::types::{AsOfBound, OutputColumn, Side, StepInputs};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::operator_catalog::concepts::paired_columns::schema::{
@@ -310,7 +311,7 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
                         )
                     )
                 ),
-                crate::run::concepts::row_groups::factory::new(Off),
+                crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
                 CompositeProbeReader::default()
             ),
             &left.reader(),
@@ -379,7 +380,7 @@ fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
                 events: events.clone(),
             },
             &matcher,
-            crate::run::concepts::row_groups::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             SkipWord(13.into()),
         ),
         &matcher,
