@@ -11,6 +11,7 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorItems;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::TestFrame;
 use crate::run::types::{NodeTable, TableHandle, WriterSlot};
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -113,7 +114,7 @@ fn check(service: &(impl KernelsServicePort<Store> + OperatorShapeServicePort<Op
             &mut work.context.dictionary,
         )
         .unwrap();
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let _slot = buffers.store.ensure_output_slot(
         &mut buffers.scratch,
         WriterSlot::Output(work.node),

@@ -7,6 +7,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::TestFrame;
 use crate::run::types::WriterSlot;
 use crate::run::types::{NodeTable, TableHandle};
 use crate::test_tables::Store;
@@ -74,7 +75,7 @@ fn check(service: &impl KernelsServicePort<Store>) {
         .expect("bound projection");
     assert_eq!(step.as_ref().name, OperatorName::Project);
     let slots = [const { OnceCell::new() }; 2];
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let missing = KernelRun {
         program: &work.plan,
         node: u32::MAX.into(),

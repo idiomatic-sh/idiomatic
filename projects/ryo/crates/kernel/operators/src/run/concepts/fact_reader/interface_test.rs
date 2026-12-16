@@ -5,6 +5,7 @@ use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::types::FactSource;
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::TestFrame;
 use crate::test_tables::Store;
 use crate::{test_dispatch, test_operations};
 use instrumentation::Off;
@@ -16,7 +17,7 @@ use std::cell::OnceCell;
 fn refused_fill_keeps_the_slot_open_and_a_successful_retry_is_cached() {
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     let kit = Recorder::default();
-    let (_driver, buffers) = work.worker.split_frame();
+    let TestFrame { buffers, .. } = work.worker.split_frame();
     let relation = 0.into();
     let shape = test_dispatch::numeric_shape(usize::from(work.input.tables[0].width()));
     let source = FactSource {

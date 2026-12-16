@@ -18,6 +18,16 @@ use ryo_tree::tree_read::types::FileColumns;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+/// A unit test can inspect the original driver while lending the matching frame.
+#[cfg(test)]
+#[derive(Debug)]
+pub struct TestFrame<'a, D, S: WorkerTablesServicePort> {
+    /// Configured driver on the borrowed worker.
+    pub(crate) driver: &'a D,
+    /// Scratch owned by the same worker.
+    pub(crate) buffers: &'a mut FileBuffers<S>,
+}
+
 /// State of the selected word slot. A vacant slot permits exactly one publication.
 #[must_use = "publish the map when the word slot is vacant"]
 #[derive(Debug)]

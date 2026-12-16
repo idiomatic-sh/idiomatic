@@ -48,6 +48,7 @@ use crate::prepare::types::{FaultRisk, InputNumber, InputSet, LogicalNode, RowFa
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
+use crate::run::types::TestFrame;
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
@@ -407,7 +408,7 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
             let bound = work.plan.0.nodes.last_mut().unwrap();
             assert_eq!(bound.source_shapes.len(), 2);
             bound.source_shapes.truncate(count);
-            let (driver, buffers) = work.worker.split_frame();
+            let TestFrame { driver, buffers } = work.worker.split_frame();
             let expected = if count == 2 {
                 OperatorFault::NotRun
             } else {
@@ -486,7 +487,7 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
     )
     .unwrap();
     let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let mut frame = Evaluation {
         driver,
         program: &work.plan,
@@ -586,7 +587,7 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
         policies,
     );
     let mut traced = crate::test_dispatch::traced(&work.worker, Off);
-    let (driver, buffers) = traced.split_frame();
+    let TestFrame { driver, buffers } = traced.split_frame();
     let source = work.input.tables[0].clone();
     let reader = buffers.store.read(&source);
     // Keys hold shared words. Only the gathered table needs a store release.

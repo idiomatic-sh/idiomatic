@@ -32,6 +32,7 @@ use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::TestFrame;
 use crate::run::types::{NodeTable, Publication, WriterSlot};
 use crate::test_tables::{Store, TestTable, TestWriter};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -276,7 +277,7 @@ where
             &mut work.context.dictionary,
         )
         .unwrap();
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let mut frame = Evaluation {
         driver,
         program: &work.plan,

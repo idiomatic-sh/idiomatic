@@ -12,6 +12,7 @@ use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::Recording;
 use crate::run::types::RunPhase;
+use crate::run::types::TestFrame;
 use crate::test_tables::Store;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
@@ -84,7 +85,7 @@ where
     assert_eq!(service.observer(), &Recording(Snapshot::default()));
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     work.plan.0.nodes.last_mut().unwrap().producers[0] = Producer::Supplied(0.into());
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let mut run = Evaluation {
         driver,
         program: &work.plan,
@@ -140,7 +141,7 @@ where
 fn a_scoped_provider_refusal_does_not_prevent_a_second_fill() {
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     work.input.fail_next_fill = true;
-    let (_driver, buffers) = work.worker.split_frame();
+    let TestFrame { buffers, .. } = work.worker.split_frame();
     let relation = 0.into();
     let refused = crate::relation_fill::factory::new(
         &mut work.input,

@@ -12,6 +12,7 @@ use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::prepare::types::{BoundNode, StepScope};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort;
+use crate::run::types::TestFrame;
 use crate::run::types::WriterSlot;
 use crate::run::types::{NodeTable, TableHandle};
 use crate::run_driver::interface::RunDriverServicePort;
@@ -40,7 +41,7 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
         )
         .expect("prepare kernel step");
     let mut buffers = FileBuffers::from(Store::<false>::default());
-    let (driver, _) = work.worker.split_frame();
+    let TestFrame { driver, .. } = work.worker.split_frame();
     let mut frame = Evaluation {
         driver,
         program: &work.plan,
@@ -80,7 +81,7 @@ fn standard_dispatch_uses_the_bound_recorder_and_preserves_a_missing_primary() {
             &mut work.context.dictionary,
         )
         .unwrap();
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let mut frame = Evaluation {
         driver,
         program: &work.plan,
@@ -138,7 +139,7 @@ fn intersection_advances_from_primary_to_secondary_then_stops_pulling() {
     let left = work.input.tables[0].clone();
     let right = work.input.tables[1].clone();
     let primary = readers.read(&left);
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let mut frame = Evaluation {
         driver,
         program: &work.plan,
@@ -309,7 +310,7 @@ where
     W: InternServicePort,
 {
     let node = &work.plan.0.nodes[NodeAddress::from(work.node).0];
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let _slot = buffers.store.ensure_output_slot(
         &mut buffers.scratch,
         WriterSlot::Output(work.node),

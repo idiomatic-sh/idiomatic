@@ -7,6 +7,8 @@ use crate::prefix::interface::PrefixServicePort;
 #[cfg(test)]
 use crate::run::types::FileBuffers;
 #[cfg(test)]
+use crate::run::types::TestFrame;
+#[cfg(test)]
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::worker_frame::interface::WorkerFrameServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
@@ -108,5 +110,5 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
     fn frame_mut(&mut self) -> &mut FileBuffers<S>;
     /// Check that the selected driver and worker storage are paired.
     #[cfg(test)]
-    fn split_frame(&mut self) -> (&impl RunDriverServicePort<S>, &mut FileBuffers<S>);
+    fn split_frame(&mut self) -> TestFrame<'_, impl RunDriverServicePort<S>, S>;
 }

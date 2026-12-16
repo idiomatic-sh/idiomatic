@@ -3,6 +3,7 @@ use super::interface::ActiveKernelServicePort;
 use crate::active_kernel;
 use crate::kernels::service_test;
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::TestFrame;
 use crate::test_tables::{Store, TestTable};
 use crate::{
     kernels::types::KernelRun, kernels::types::PreparedStep,
@@ -41,7 +42,7 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
     .unwrap();
     let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
     let frame_slots = [const { OnceCell::new() }; 2];
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let kit = Recorder::default();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     for (node, expected) in [

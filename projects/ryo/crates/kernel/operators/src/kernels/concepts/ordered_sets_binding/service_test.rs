@@ -17,6 +17,7 @@ use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort;
+use crate::run::types::TestFrame;
 use crate::run::types::{FileBuffers, TableHandle, WriterSlot};
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
@@ -151,7 +152,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
             Off,
         );
         let mut inputs = Inputs::<_, true>::from(work.input);
-        let (driver, buffers) = paired.split_frame();
+        let TestFrame { driver, buffers } = paired.split_frame();
         let source = buffers.store.read(&left);
         let node = Index::index(work.plan.as_ref(), work.node);
         let OperatorCall::Antijoin(args) = &node.call else {
@@ -219,7 +220,7 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
         input: index.into(),
         reader: tables[index].reader(),
     });
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let mut frame = Evaluation {
         driver,
         program: &work.plan,
@@ -342,7 +343,7 @@ fn ordered_operations_require_their_output_slot() {
                 &mut work.context.dictionary,
             )
             .expect("bound step");
-        let (driver, buffers) = work.worker.split_frame();
+        let TestFrame { driver, buffers } = work.worker.split_frame();
         let mut frame = Evaluation {
             driver,
             program: &work.plan,
@@ -476,7 +477,7 @@ where
     W: InternServicePort,
 {
     let node = Index::index(work.plan.as_ref(), work.node);
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let _slot = buffers.store.ensure_output_slot(
         &mut buffers.scratch,
         WriterSlot::Output(work.node),

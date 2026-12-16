@@ -30,6 +30,8 @@ use crate::run::constants::{
 };
 use crate::run::types::FrameSlot;
 use crate::run::types::FrameSlotEntry;
+#[cfg(test)]
+use crate::run::types::TestFrame;
 use crate::run::types::{
     EmptyRelationMask as RunEmptyRelationMask, FileBuffers, FrameColoring, FrameProtection,
     NodeRows, NodeTable, OverflowEpoch as RunOverflowEpoch, RunCounts, TableHandle,
@@ -588,8 +590,11 @@ where
         &mut self.frame
     }
     #[cfg(test)]
-    fn split_frame(&mut self) -> (&impl RunDriverServicePort<S>, &mut FileBuffers<S>) {
-        (&self.driver, &mut self.frame)
+    fn split_frame(&mut self) -> TestFrame<'_, impl RunDriverServicePort<S>, S> {
+        TestFrame {
+            driver: &self.driver,
+            buffers: &mut self.frame,
+        }
     }
 }
 

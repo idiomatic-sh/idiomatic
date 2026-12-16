@@ -26,6 +26,7 @@ use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::types::NativeExtent;
+use crate::run::types::TestFrame;
 use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -778,7 +779,7 @@ where
     assert_eq!(service.writers().observer(), &Calls(finish, 0));
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     work.plan.0.nodes[NodeAddress::from(work.node).0].producers[0] = Producer::Supplied(0.into());
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let mut run = Evaluation {
         driver,
         program: &work.plan,

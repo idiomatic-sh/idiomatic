@@ -18,6 +18,7 @@ use crate::run::concepts::native_tables::schema::{
 use crate::run::interface::RunServicePort;
 use crate::run::service_test::Recording;
 use crate::run::types::FileBuffers;
+use crate::run::types::TestFrame;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
@@ -246,7 +247,7 @@ where
             Box::new(Scalar::Value(CellKind::Symbol, word.into())),
         )
     };
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let mut run = Evaluation {
         driver,
         program: &work.plan,
@@ -421,7 +422,7 @@ where
     let _root = tree.finished();
     work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
     work.input.extent = NativeExtent::Whole;
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let mut run = Evaluation {
         driver,
         program: &work.plan,

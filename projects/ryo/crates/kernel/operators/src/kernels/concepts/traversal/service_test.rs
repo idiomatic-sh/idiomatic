@@ -14,6 +14,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::TestFrame;
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{
@@ -130,7 +131,7 @@ fn publishes_from_the_bound_physical_readers() {
     ] {
         let mut work = test_operations::workload(kind, 4, Off).unwrap();
         let kernels = crate::kernels::service_test::worker(ryo_symbols::factory::new(Off), Off);
-        let (driver, buffers) = work.worker.split_frame();
+        let TestFrame { driver, buffers } = work.worker.split_frame();
         let node = Index::index(work.plan.as_ref(), work.node);
         let _slot = buffers.store.ensure_output_slot(
             &mut buffers.scratch,

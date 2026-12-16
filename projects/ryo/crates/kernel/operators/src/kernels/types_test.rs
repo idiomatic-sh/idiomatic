@@ -3,6 +3,7 @@ use super::types::{KernelOutcome, KernelRun};
 use crate::active_kernel;
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::TestFrame;
 use crate::{operator_catalog::errors::OperatorFault, test_worker};
 use crate::{run::types::NodeTable, test_probes, test_streams};
 use instrumentation::Off;
@@ -15,7 +16,7 @@ fn kernel_run_roundtrip_preserves_driver_and_selected_result() {
         2,
     );
     let frame_slots = [const { OnceCell::new() }; 2];
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let original = std::ptr::from_ref(driver).cast::<()>();
@@ -36,7 +37,9 @@ fn kernel_run_roundtrip_preserves_driver_and_selected_result() {
     run.output = NodeTable::Empty;
     let outcome = service.kernel(step, run);
     assert_eq!(outcome.answer, Err(OperatorFault::NotRun));
-    let (returned, _) = work.worker.split_frame();
+    let TestFrame {
+        driver: returned, ..
+    } = work.worker.split_frame();
     assert_eq!(std::ptr::from_ref(returned).cast::<()>(), original);
     assert!(matches!(outcome.output, NodeTable::Empty));
     assert_eq!(u64::from(outcome.rows_in), 2);

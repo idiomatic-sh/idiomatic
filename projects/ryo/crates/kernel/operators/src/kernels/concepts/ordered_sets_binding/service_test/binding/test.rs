@@ -12,6 +12,7 @@ use crate::operator_catalog::types::OperatorName;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::TestFrame;
 use crate::run::types::{NodeTable, TableHandle, WriterSlot};
 use crate::test_operations;
 use crate::test_tables::Store;
@@ -32,7 +33,7 @@ fn binding_retries_on_the_same_frame() {
             &mut work.context.dictionary,
         )
         .expect("bound literal rows");
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     let mut frame = Evaluation {
         driver,
         program: &work.plan,

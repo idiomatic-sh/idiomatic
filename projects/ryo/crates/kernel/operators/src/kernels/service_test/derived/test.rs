@@ -7,6 +7,7 @@ use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PreparedNode;
 use crate::prepare::types::PreparedOverview;
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::TestFrame;
 use crate::test_tables::TestTable;
 use crate::{
     cases, kernels::types::KernelRun, operator_catalog::errors::NoColumnNamedFault,
@@ -189,7 +190,7 @@ fn mismatched_recipe_preserves_the_output_slot() {
     .unwrap();
     let binding = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
     let frame_slots = [const { OnceCell::new() }; 2];
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     for (origin, label) in [
         (DISPATCH, "inputs_of_another_kind_are_the_wrong_operation"),
         (BUILD, "inputs_of_another_kind_are_the_wrong_operation"),
