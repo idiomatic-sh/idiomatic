@@ -1,5 +1,5 @@
 description = "Every service implementation runs a shared behavioral checker over its ServicePort."
-why = "For a direct unary mapping between local fieldless enums with multiple variants, prove different requests produce different answers. The checker uses literal variants of the declared types. The production types must resolve directly, without macro expansion or following type aliases. Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. For an imported crate-local port in a file with multiple implementations, call the sibling constructor directly in the factory. A shared checker on the same resolved port may prove an infallible read on that unique product. A nested bound cannot select the product. When one generic type represents both the worker and its loan, require the selected associated type, unique conversion and unique session implementation to agree on a shared observer and exclusive resource. For a local session, match the worker’s associated type, the imported session port and the ordered From tuple of a shared worker and one or two mutable resources. Compare distinct integer inputs or declared tuple fixtures with different integer payloads or enum variants against independent literal answers, optionally wrapped by the declared result type. Default each resource immediately before its probe, or alternate A/B/A on the same resources in consecutive assertions and repeat the first answer. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer or a read-only slice of the declared element type and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. For a consuming Result, use distinct fresh subjects of the same port from the local factory. Compare a literal or unit success and a named variant of the declared error directly. Independent fixture bindings may prepare the inputs. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. One such transition or one checked observation through a declared nested port establishes the issuing call. This does not establish that the issuer distinguishes all inputs. Test distinct source states at runtime. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. For an opaque Result, observe one declared field through a unique local AsRef view. A consuming selector can instead supply a result service from two fresh factory products. Compare the same operation and field to an independent success and a declared error variant. For a worker lending a policy to a fallible session, trace the selected factory and both associated types to the native conversion and the declared result operation. On that same loan and method, require adjacent independent comparisons of a success, a contrasting refusal and the original successful request and answer again. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
+why = "For a direct unary mapping between local fieldless enums with multiple variants, prove different requests produce different answers. The checker uses literal variants of the declared types. The production types must resolve directly, without macro expansion or following type aliases. Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. For an imported crate-local port in a file with multiple implementations, call the sibling constructor directly in the factory. A shared checker on the same resolved port may prove an infallible read on that unique product. A nested bound cannot select the product. When one generic type represents both the worker and its loan, require the selected associated type, unique conversion and unique session implementation to agree on a shared observer and exclusive resource. For a local session, match the worker’s associated type, the imported session port and the ordered From tuple of a shared worker and one or two mutable resources. Compare distinct integer inputs or declared tuple fixtures with different integer payloads or enum variants against independent literal answers, optionally wrapped by the declared result type. Default each resource immediately before its probe, or alternate A/B/A on the same resources in consecutive assertions and repeat the first answer. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer or a read-only slice of the declared element type and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. For a consuming Result, use distinct fresh subjects of the same port from the local factory. Compare a literal or unit success and a named variant of the declared error directly. Independent fixture bindings may prepare the inputs. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. One such transition or one checked observation through a declared nested port establishes the issuing call. This does not establish that the issuer distinguishes all inputs. Test distinct source states at runtime. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. For an opaque Result, observe one declared field through a unique local AsRef view. A consuming selector can instead supply a result service from two fresh factory products. Compare the same operation and field to an independent success and a declared error variant. For a worker lending a policy to a fallible session, trace the selected factory and both associated types to the native conversion and the declared result operation. On that same loan and method, require adjacent independent comparisons of a success, a contrasting refusal and the original successful request and answer again. For extra operations on a private session port, require an independent public factory recovery check first. The private checker can use the same implementation constructor and a bound on the associated session. Compare distinct requests with distinct independent answers, repeating the original success after a refusal. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
 query = '''
 param roles: set<string>;
 param declarations: set<string>;
@@ -2380,7 +2380,13 @@ let policy-factory-paths = select b.file as file,b.call as call,e.id as id from 
 let policy-factory-calls = select b.file as file,b.call as call,c.target as target from policy-factory-paths as b join "static-call" as c on b.id=c.occurrence;
 let policy-factory-tests = select t.path as path,t.file as file,b.call as call from policy-factory-calls as b join test-depths as t on b.file=t.file where concat(t.base,b.target)=concat(t.depth,"super::factory::new");
 let policy-invoked = antijoin(left=policy-factory-tests,right=session-inactive,left-on=["call"],right-on=["call"]);
-let policy-checkers = select f.path as path,w.checker as checker,w.file as file,w.variable as variable,w.target as target,w.worker as worker from policy-invoked as f join policy-unshadowed as w on f.file=w.file;
+let native-suppliers = select c.file as file,c.call as call,i.target as source from policy-factory-calls as c join imported-worker-import-items as i on c.file=i.file where c.target=concat(i.binding,"::new");
+let native-active = antijoin(left=native-suppliers,right=session-inactive,left-on=["call"],right-on=["call"]);
+let native-paths = select t.path as path,c.file as file,t.base as base,t.depth as depth,c.source as source from native-active as c join test-depths as t on c.file=t.file;
+let native-issued = select t.path as path,t.file as file,p.target as target from native-paths as t join policy-concrete as p on t.path=p.path where concat(t.base,t.source)=concat(t.depth,"super::service::",p.service);
+let native-checkers = select f.path as path,w.checker as checker,w.file as file,w.variable as variable,w.target as target,w.worker as worker from native-issued as f join policy-unshadowed as w on f.file=w.file and f.target=w.target;
+let policy-external = select f.path as path,w.checker as checker,w.file as file,w.variable as variable,w.target as target,w.worker as worker from policy-invoked as f join policy-unshadowed as w on f.file=w.file;
+let policy-checkers = union(left=policy-external,right=native-checkers);
 let policy-checks = antijoin(left=policy-checkers,right=session-exits,left-on=["checker"],right-on=["owner"]);
 let policy-unguarded = antijoin(left=policy-checks,right=shadowed-from,left-on=["file"],right-on=["file"]);
 let policy-visible = antijoin(left=policy-unguarded,right=hidden-wrappers,left-on=["file"],right-on=["file"]);
@@ -2406,7 +2412,8 @@ let policy-getters = select m.call as call,w.text as getter from policy-method-w
 let policy-suppliers = select d.stmt as stmt,d.callee as callee,d.id as id,r.name as worker from policy-dispatch as d join refs as r on d.id=r.id;
 let policy-received = select s.stmt as stmt,s.callee as callee,s.worker as worker,g.getter as getter from policy-suppliers as s join policy-getters as g on s.id=g.call;
 let policy-subjects = select b.path as path,b.file as file,b.checker as checker,b.stmt as stmt,b.worker as worker,b.subject as subject,b.target as target,b.variable as variable,p.callee as callee,p.getter as getter from policy-bindings as b join policy-received as p on b.stmt=p.stmt and b.worker=p.worker;
-let policy-checking = select b.path as path,b.file as file,b.checker as checker,b.stmt as stmt,b.worker as worker,b.subject as subject,t.port as port,t.operation as operation,t.id as id from policy-subjects as b join policy-tested as t on b.path=t.path and b.target=t.target and b.getter=t.getter where b.callee=concat(b.variable,"::",t.member,"::from");
+let issued-subjects = select b.path as path,b.file as file,b.checker as checker,b.stmt as stmt,b.worker as worker,b.subject as subject,b.target as target,b.variable as variable,b.callee as callee,b.getter as getter from policy-subjects as b join policy-external as e on b.checker=e.checker;
+let policy-checking = select b.path as path,b.file as file,b.checker as checker,b.stmt as stmt,b.worker as worker,b.subject as subject,t.port as port,t.operation as operation,t.id as id from issued-subjects as b join policy-tested as t on b.path=t.path and b.target=t.target and b.getter=t.getter where b.callee=concat(b.variable,"::",t.member,"::from");
 let policy-anonymous = select occurrence as id,file,target from "static-import" where binding="_";
 let policy-root-imports = axis(from=policy-anonymous,relation="syntax-child",direction=nearest-ancestor,domain=use-nodes);
 let policy-unnamed = select file,target from policy-root-imports;
@@ -2414,11 +2421,28 @@ let policy-names-in-scope = select file,target from imported-worker-import-items
 let policy-in-scope = union(left=policy-unnamed,right=policy-names-in-scope);
 let policy-imported = select c.path as path,c.file as file,c.checker as checker,c.stmt as stmt,c.worker as worker,c.subject as subject,c.operation as operation,c.id as id from policy-checking as c join policy-in-scope as i on c.file=i.file where i.target=concat("super::interface::",c.port);
 
-let policy-blocks = select p.checker as owner,b.id as id from policy-imported as p join blocks as b on p.checker=b.owner;
+let issued-sessions = select b.path as path,b.file as file,b.checker as checker,b.stmt as stmt,b.worker as worker,b.subject as subject,b.variable as variable,b.target as target,b.getter as getter,p.member as member,p.service as service,p.definition as definition from policy-subjects as b join policy-concrete as p on b.path=p.path and b.target=p.target and b.getter=p.getter where b.callee=concat(b.variable,"::",p.member,"::from");
+let native-bounds = select b.path as path,b.file as file,b.checker as checker,b.stmt as stmt,b.worker as worker,b.subject as subject,b.service as service,b.definition as definition,t.target as target from issued-sessions as b join session-checker-bounds as t on b.checker=t.checker where t.variable=concat(b.variable,"::",b.member);
+let native-ports = select b.path as path,b.file as file,b.checker as checker,b.stmt as stmt,b.worker as worker,b.subject as subject,b.service as service,b.definition as definition,b.target as target,p.port as port,p.impl as impl from native-bounds as b join primary-impls as p on b.path=p.path and b.service=p.service and b.target=p.target;
+let native-shaped = select p.path as path,p.file as file,p.checker as checker,p.stmt as stmt,p.worker as worker,p.subject as subject,p.service as service,p.definition as definition,p.target as target,p.port as port,s.first as first,s.second as second,s.shared as shared,s.exclusive as exclusive from native-ports as p join policy-shapes as s on p.impl=s.owner;
+let native-matches = select p.path as path,p.file as file,p.checker as checker,p.stmt as stmt,p.worker as worker,p.subject as subject,p.service as service,p.definition as definition,p.target as target,p.port as port from native-shaped as p join policy-instantiated as i on p.path=i.path and p.definition=i.definition and p.first=i.first and p.second=i.second and p.shared=i.shared and p.exclusive=i.exclusive;
+let native-packages = select m.path as path,m.file as file,m.checker as checker,m.stmt as stmt,m.worker as worker,m.subject as subject,m.service as service,m.definition as definition,m.target as target,m.port as port,s.crate as package from native-matches as m join sources as s on m.path=s.path;
+let loan-visibilities = select e.parent as owner,e.id as id from edges as e where e.kind="visibility";
+let loan-restrictions = select parent as id from edges where kind="visibility-inner";
+let loan-exports = antijoin(left=loan-visibilities,right=loan-restrictions,left-on=["id"],right-on=["id"]);
+let loan-locals = antijoin(left=trait-declarations,right=loan-exports,left-on=["id"],right-on=["owner"]);
+let local-loan-addresses = select m.crate as package,m.address as address,t.port as port from loan-locals as t join module-addresses as m on t.file=m.path;
+let local-loan-methods = select i.package as package,i.address as address,i.port as port,i.operation as operation from imported-worker-names as i join local-loan-addresses as a on i.package=a.package and i.address=a.address and i.port=a.port;
+let native-names = select p.path as path,p.file as file,p.checker as checker,p.stmt as stmt,p.worker as worker,p.subject as subject,p.service as service,p.definition as definition,p.port as port,n.operation as operation from native-packages as p join local-loan-methods as n on p.package=n.package and p.port=n.port where p.target=concat("crate::",n.address,"::",n.port);
+let native-unique = antijoin(left=native-names,right=ambiguous-inspections,left-on=["definition","operation"],right-on=["definition","method"]);
+let native-methods = select p.path as path,p.file as file,p.checker as checker,p.stmt as stmt,p.worker as worker,p.subject as subject,p.operation as operation,o.id as id from native-unique as p join policy-ready as o on p.path=o.path and p.service=o.service and p.port=o.port and p.operation=o.operation;
+
+let loan-probes = union(left=policy-imported,right=native-methods);
+let policy-blocks = select p.checker as owner,b.id as id from loan-probes as p join blocks as b on p.checker=b.owner;
 let policy-binaries = axis(from=policy-blocks,relation="syntax-child",direction=descendant,domain=binary);
 let policy-operators = select b.owner as owner,e.child as id from policy-binaries as b join "syntax-child" as e on b.related=e.parent;
 let policy-reassigned = select a.owner as owner from policy-operators as a join tree as t on a.id=t.id where matches(t.text,"^(=|[+*/%&|^-]=|<<=|>>=)$");
-let policy-stable = antijoin(left=policy-imported,right=policy-reassigned,left-on=["checker"],right-on=["owner"]);
+let policy-stable = antijoin(left=loan-probes,right=policy-reassigned,left-on=["checker"],right-on=["owner"]);
 let policy-bound = select p.checker as checker,p.file as file,p.worker as worker,p.subject as subject,p.operation as operation,p.id as id,l.pos as pos from policy-stable as p join lines as l on p.stmt=l.stmt;
 let policy-assertions = select p.checker as checker,p.file as file,p.worker as worker,p.subject as subject,p.operation as operation,p.id as id,p.pos as pos,g.id as site from policy-bound as p join groups as g on p.checker=g.owner;
 let policy-unqualified = antijoin(left=policy-assertions,right=qualified-sites,left-on=["site"],right-on=["site"]);
@@ -2428,7 +2452,8 @@ let policy-count = group-count(from=policy-pattern,keys=["site"],count="n",disti
 let policy-simple = select site from policy-count where n=8;
 let policy-extra = select site from tokens where pos>8 and (pos!=9 or kind!="r-paren");
 let policy-exact = antijoin(left=policy-simple,right=policy-extra,left-on=["site"],right-on=["site"]);
-let policy-direct = select p.checker as checker,p.file as file,p.worker as worker,p.subject as subject,p.operation as operation,p.id as id,p.site as site from policy-earlier as p join policy-exact as e on p.site=e.site;
+let loan-direct = select p.checker as checker,p.file as file,p.worker as worker,p.subject as subject,p.operation as operation,p.id as id,p.site as site from policy-earlier as p join policy-exact as e on p.site=e.site;
+let policy-direct = select d.checker as checker,d.file as file,d.worker as worker,d.subject as subject,d.operation as operation,d.id as id,d.site as site from loan-direct as d join policy-imported as p on d.checker=p.checker and d.id=p.id;
 let policy-receivers = select p.checker as checker,p.file as file,p.worker as worker,p.subject as subject,p.operation as operation,p.id as id,p.site as site from policy-direct as p join tokens as t on p.site=t.site and p.subject=t.text where t.pos=1;
 let policy-probes = select p.checker as checker,p.file as file,p.worker as worker,p.subject as subject,p.id as id,p.site as site from policy-receivers as p join tokens as t on p.site=t.site and p.operation=t.text where t.pos=3;
 let policy-origins = select checker,worker as name from policy-bound;
@@ -2439,7 +2464,16 @@ let policy-aliases = select s.checker as checker,s.name as name from stores as s
 let policy-forbidden = union(left=policy-origins,right=policy-aliases);
 let policy-cycles = select u.site as site from uses-in-answer as u join policy-forbidden as p on u.checker=p.checker and u.name=p.name;
 let policy-independent = antijoin(left=policy-probes,right=policy-cycles,left-on=["site"],right-on=["site"]);
-let policy-wrappers = select p.site as site,t.pos as slot,t.id as id from policy-independent as p join tokens as t on p.site=t.site where t.pos=4 or t.pos=7;
+let native-syntax = select site,pos from tokens where pos=1 and kind="ident" or pos=2 and kind="dot" or pos=3 and kind="ident" or pos=4 and kind="token-tree" or pos=5 and kind="comma";
+let native-prefix = group-count(from=native-syntax,keys=["site"],count="n",distinct="pos");
+let native-exact = select site from native-prefix where n=5;
+let loan-candidates = select p.checker as checker,p.file as file,p.worker as worker,p.subject as subject,p.operation as operation,p.id as id,p.site as site from policy-earlier as p join native-exact as e on p.site=e.site;
+let native-direct = select d.checker as checker,d.file as file,d.worker as worker,d.subject as subject,d.operation as operation,d.id as id,d.site as site from loan-candidates as d join native-methods as p on d.checker=p.checker and d.id=p.id;
+let native-receivers = select p.checker as checker,p.file as file,p.worker as worker,p.subject as subject,p.operation as operation,p.id as id,p.site as site from native-direct as p join tokens as t on p.site=t.site and p.subject=t.text where t.pos=1;
+let native-probes = select p.checker as checker,p.file as file,p.worker as worker,p.subject as subject,p.id as id,p.site as site from native-receivers as p join tokens as t on p.site=t.site and p.operation=t.text where t.pos=3;
+let native-independent = antijoin(left=native-probes,right=policy-cycles,left-on=["site"],right-on=["site"]);
+let loan-calls = union(left=policy-independent,right=native-independent);
+let policy-wrappers = select p.site as site,t.pos as slot,t.id as id from loan-calls as p join tokens as t on p.site=t.site where t.pos=4 or t.pos=7;
 let policy-parts = select p.site as site,p.slot as slot,e.ordinal as pos,e.child as id from policy-wrappers as p join "syntax-child" as e on p.id=e.parent;
 let policy-relevant = select p.site as site,p.slot as slot,p.pos as pos,p.id as id,t.kind as kind,t.text as text from policy-parts as p join tree as t on p.id=t.id where not glob_any(t.kind,"{l-paren,r-paren,whitespace,comment}");
 let policy-order = select a.id as id,b.id as prior from policy-relevant as a join policy-relevant as b on a.site=b.site and a.slot=b.slot where b.pos<=a.pos;
@@ -2495,8 +2529,80 @@ let policy-difference = union(left=policy-lost,right=policy-added);
 let policy-repeated = antijoin(left=policy-repeats,right=policy-difference,left-on=["first","last"],right-on=["first","last"]);
 let policy-proof = select id,file from policy-repeated;
 
+
+let exercised-policies = select c.path as path,c.id as id,c.file as file from policy-checking as c join policy-proof as p on c.id=p.id and c.file=p.file;
+let issued-policies = select c.path as path,t.session as service,t.target as target,t.member as member,t.getter as getter,t.definition as definition from exercised-policies as c join policy-tested as t on c.id=t.id;
+let native-args = select site,pos,text as input from policy-atoms where slot=4 and glob_any(kind,"{ident,int-number,true-kw,false-kw}");
+let native-unsupported = select site from policy-atoms where slot=4 and not glob_any(kind,"{amp,mut-kw,comma,ident,int-number,true-kw,false-kw}");
+let native-viable = antijoin(left=native-independent,right=native-unsupported,left-on=["site"],right-on=["site"]);
+let native-used = select p.site as site,p.checker as checker,a.input as name from native-viable as p join native-args as a on p.site=a.site;
+let native-coupled = select u.site as site from native-used as u join policy-forbidden as d on u.checker=d.checker and u.name=d.name;
+let native-distinct = antijoin(left=native-viable,right=native-coupled,left-on=["site"],right-on=["site"]);
+let native-tails = select site from tokens where pos>6 and not glob_any(kind,"{r-paren,comma}");
+let native-flat = antijoin(left=native-distinct,right=native-tails,left-on=["site"],right-on=["site"]);
+let native-short = select c.site as site,t.kind as kind,t.text as text from native-flat as c join tokens as t on c.site=t.site where t.pos=6;
+let native-wrapper = select site from tokens where pos=6 and glob_any(text,"{Ok,Err,Some}");
+let native-nested = select t.site as site from tokens as t join native-wrapper as w on t.site=w.site where t.pos=7 and t.kind="token-tree";
+let native-extra = select site from tokens where pos>7 and not glob_any(kind,"{r-paren,comma}");
+let native-only = antijoin(left=native-nested,right=native-extra,left-on=["site"],right-on=["site"]);
+let native-children = select a.site as site,a.kind as kind,a.text as text,a.id as id from policy-atoms as a join native-only as w on a.site=w.site where a.slot=7;
+let native-counts = group-count(from=native-children,keys=["site"],count="n",distinct="id");
+let native-inner = select a.site as site,a.kind as kind,a.text as text from native-children as a join native-counts as n on a.site=n.site where n.n=1;
+let native-single = union(left=native-short,right=native-inner);
+let native-literals = select site from native-single where glob_any(kind,"{int-number,string,true-kw,false-kw,char}");
+let native-identifiers = select p.checker as checker,p.file as file,p.site as site,a.text as name from native-independent as p join native-single as a on p.site=a.site where a.kind="ident";
+let native-locals = select p.site as site,a.pos as pos from native-identifiers as p join answers-at as a on p.checker=a.checker and p.name=a.name;
+let native-fixtures = select p.site as site from native-locals as p join site-lines as l on p.site=l.site where p.pos<l.pos;
+let native-globals = antijoin(left=native-identifiers,right=stores,left-on=["checker","name"],right-on=["checker","name"]);
+let native-constants = select p.site as site from native-globals as p join imported-worker-import-items as i on p.file=i.file and p.name=i.binding where matches(i.binding,"^[A-Z]") and ends_with(i.target,concat("::",i.binding));
+let native-named-answers = union(left=native-fixtures,right=native-constants);
+let native-answers = union(left=native-literals,right=native-named-answers);
+
+let native-absent = select site from native-short where text="None";
+let native-known = union(left=native-answers,right=native-absent);
+let native-replies = select a.site as site,s.text as reply from native-known as a join native-single as s on a.site=s.site;
+let native-expected = select a.site as site,a.reply as reply,t.text as outcome from native-replies as a join tokens as t on a.site=t.site where t.pos=6;
+let native-standard = antijoin(left=native-distinct,right=policy-masked,left-on=["file"],right-on=["file"]);
+let native-clear = antijoin(left=native-standard,right=policy-shadowed,left-on=["checker"],right-on=["checker"]);
+let native-cases = select p.checker as checker,p.file as file,p.subject as subject,p.id as id,p.site as site,r.reply as reply,r.outcome as outcome from native-clear as p join native-expected as r on p.site=r.site;
+let loan-constants = select a.checker as checker,a.name as name,t.child as id from answer-initializers as a join "syntax-child" as t on a.id=t.parent where a.kind="literal";
+let loan-literals = select a.checker as checker,a.name as name,t.text as value from loan-constants as a join tree as t on a.id=t.id where glob_any(t.kind,"{int-number,true-kw,false-kw,string,char}");
+let loan-symbols = select a.checker as checker,a.name as name,r.target as value from answer-initializers as a join references as r on a.id=r.owner where a.kind="path-expr";
+let loan-labels = union(left=loan-literals,right=loan-symbols);
+let loan-replies = select p.checker as checker,p.site as site,p.reply as name from native-cases as p;
+let loan-inputs = select p.checker as checker,p.site as site,a.input as name from native-cases as p join native-args as a on p.site=a.site;
+let loan-names = union(left=loan-replies,right=loan-inputs);
+let loan-named = select p.site as site,p.name as name,t.value as value from loan-names as p join loan-labels as t on p.checker=t.checker and p.name=t.name;
+let loan-direct-names = antijoin(left=loan-names,right=loan-named,left-on=["site","name"],right-on=["site","name"]);
+let loan-unbound = select site,name,name as value from loan-direct-names;
+let loan-normalized = union(left=loan-named,right=loan-unbound);
+let loan-arguments = select a.site as site,a.pos as pos,p.value as input from native-args as a join loan-normalized as p on a.site=p.site and a.input=p.name;
+let loan-outcomes = select a.checker as checker,a.file as file,a.subject as subject,a.id as id,a.site as site,p.value as reply,a.outcome as outcome from native-cases as a join loan-normalized as p on a.site=p.site and a.reply=p.name;
+let native-positions = select p.checker as checker,p.file as file,p.subject as subject,p.id as id,p.site as site,p.reply as reply,p.outcome as outcome,l.pos as pos from loan-outcomes as p join site-lines as l on p.site=l.site;
+let native-pairs = select a.checker as checker,a.file as file,a.id as id,a.site as first,b.site as second,a.pos as prior,b.pos as later,a.outcome as outcome,b.outcome as next from native-positions as a join native-positions as b on a.checker=b.checker and a.subject=b.subject and a.id=b.id where a.pos<b.pos and (a.reply!=b.reply or a.outcome="Ok" and b.outcome="Err" or a.outcome="Err" and b.outcome="Ok");
+let native-first = select p.first as first,p.second as second,a.pos as pos,a.input as input from native-pairs as p join loan-arguments as a on p.first=a.site;
+let native-changes = select p.first as first,p.second as second from native-first as p join loan-arguments as a on p.second=a.site and p.pos=a.pos where p.input!=a.input;
+let native-contrasts = select p.checker as checker,p.file as file,p.id as id,p.first as first,p.second as second,p.prior as prior,p.later as later,p.outcome as outcome,p.next as next from native-pairs as p join native-changes as c on p.first=c.first and p.second=c.second;
+let native-intervening = select p.first as first,p.second as second from native-contrasts as p join lines as l on p.checker=l.checker where p.prior<l.pos and l.pos<p.later;
+let native-adjacent = antijoin(left=native-contrasts,right=native-intervening,left-on=["first","second"],right-on=["first","second"]);
+let native-repeats = select a.id as id,a.file as file,a.first as first,b.second as last from native-adjacent as a join native-adjacent as b on a.second=b.first and a.id=b.id where a.outcome="Ok" and b.outcome="Err" and b.next="Ok";
+let native-before = select p.first as first,p.last as last,t.slot as slot,t.pos as pos,t.kind as kind,t.text as text from native-repeats as p join policy-atoms as t on p.first=t.site;
+let native-after = select p.first as first,p.last as last,t.slot as slot,t.pos as pos,t.kind as kind,t.text as text from native-repeats as p join policy-atoms as t on p.last=t.site;
+let native-lost = antijoin(left=native-before,right=native-after,left-on=["first","last","slot","pos","kind","text"],right-on=["first","last","slot","pos","kind","text"]);
+let native-added = antijoin(left=native-after,right=native-before,left-on=["first","last","slot","pos","kind","text"],right-on=["first","last","slot","pos","kind","text"]);
+let native-difference = union(left=native-lost,right=native-added);
+let native-repeated = antijoin(left=native-repeats,right=native-difference,left-on=["first","last"],right-on=["first","last"]);
+
+let native-recoveries = select a.id as id,a.file as file from native-repeated as a join policy-results as r on a.id=r.id;
+let native-values = select a.id as id,a.file as file from native-adjacent as a join complete-values as v on a.id=v.id;
+let native-reads = antijoin(left=native-values,right=fallible,left-on=["id"],right-on=["id"]);
+let applied-sessions = select s.file as file,s.stmt as stmt from issued-sessions as s join issued-policies as p on s.path=p.path and s.service=p.service and s.target=p.target and s.getter=p.getter and s.member=p.member and s.definition=p.definition;
+let applied-methods = select m.file as file,m.id as id from native-methods as m join applied-sessions as s on m.stmt=s.stmt;
+let internal-probes = union(left=native-reads,right=native-recoveries);
+let native-proof = intersection(left=internal-probes,right=applied-methods);
 let base-proof = union(left=earlier-proofs,right=session-proof);
-let unfiltered-proof = union(left=base-proof,right=policy-proof);
+let original-checks = union(left=base-proof,right=policy-proof);
+let unfiltered-proof = union(left=original-checks,right=native-proof);
 let nonchoice-proof = antijoin(left=unfiltered-proof,right=choice-methods,left-on=["id"],right-on=["id"]);
 let validated-choice = intersection(left=unfiltered-proof,right=choice-proof);
 let proven = union(left=nonchoice-proof,right=validated-choice);
@@ -21637,3 +21743,677 @@ fn check<W>(worker: &W, words: &mut (), binder: &()) where W: EngineServicePort 
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "loan-unsupported-proofs"
+scenario = "No private method is proven by a substitute receiver, a mismatched bound, an aliased answer, a repeated constant or a failed recovery. Each test module isolates one incorrect checker."
+given.files.'src/worker/interface.rs' = '''
+use crate::read::interface::ReadServicePort;
+pub trait WorkerServicePort {
+    type Policy<'a> where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_>;
+    type Session<'a, B, W>: ReadServicePort + From<(Self::Policy<'a>, &'a mut W, &'a B)> where Self: 'a, B: 'a, W: 'a;
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub trait ReadServicePort { fn read(&mut self, n: u8) -> Result<u8, u8>; }
+'''
+given.files.'src/read/factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::service::ReadService;
+pub fn new(seed: u8, bias: u8) -> impl WorkerServicePort { ReadService::new(seed, bias) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort;
+use crate::detail::interface::DetailServicePort;
+pub(super) struct ReadService<I, F, B = (), W = ()>(I, F, B, W);
+impl<I, F> ReadService<I, F> { pub(super) fn new(seed: I, bias: F) -> Self { Self(seed, bias, (), ()) } }
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>> WorkerServicePort for ReadService<I, F> {
+    type Policy<'a> = (&'a I, &'a F) where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_> { (&self.0, &self.1) }
+    type Session<'a, B, W> = ReadService<&'a I, &'a F, &'a B, &'a mut W> where Self: 'a, B: 'a, W: 'a;
+}
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)> for ReadService<&'a I, &'a F, &'a B, &'a mut W> {
+    fn from(((seed, bias), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self { Self(seed, bias, binder, words) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> ReadServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn read(&mut self, n: u8) -> Result<u8, u8> { n.checked_add((*self.0).into() + (*self.1).into()).ok_or(n) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> DetailServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn adjust(&self, input: u8) -> u8 { input + (*self.0).into() }
+    fn checked(&self, input: u8) -> Result<u8,u8> { input.checked_add((*self.1).into()).ok_or(input) }
+    fn next(&self, input: u8) -> Option<u8> { input.checked_add((*self.1).into()) }
+}
+'''
+given.files.'src/detail/interface.rs' = '''
+pub(crate) trait DetailServicePort {
+    fn adjust(&self, input: u8) -> u8;
+    fn checked(&self, input: u8) -> Result<u8,u8>;
+    fn next(&self, input: u8) -> Option<u8>;
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+mod unselected_worker;
+mod other_service;
+mod foreign_bound;
+mod substituted_session;
+mod missing_contrast;
+mod same_request;
+mod same_answer;
+mod derived_answer;
+mod masked_assertion;
+mod no_recovery;
+mod changed_recovery;
+mod different_result;
+mod missing_option;
+mod resource_replaced;
+mod duplicate_constant;
+mod same_input_alias;
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort as _;
+#[test] fn reads() { let worker = super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let mut subject = W::Session::from((worker.policy(), words, binder));
+    assert_eq!(subject.read(3), Ok(6));
+    assert_eq!(subject.read(255), Err(255));
+    assert_eq!(subject.read(3), Ok(6));
+}
+'''
+given.files.'src/read/service_test/unselected_worker.rs' = '''
+// An alternate worker cannot prove the selected implementation.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&alternate, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.adjust(2), 3);
+    assert_eq!(loan.adjust(6), 7);
+}
+'''
+given.files.'src/read/service_test/other_service.rs' = '''
+// A test constructor from another module is unrelated.
+use super::super::standin::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.adjust(2), 3);
+    assert_eq!(loan.adjust(6), 7);
+}
+'''
+given.files.'src/read/service_test/foreign_bound.rs' = '''
+// The bound must resolve to the same session contract.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::different::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.adjust(2), 3);
+    assert_eq!(loan.adjust(6), 7);
+}
+'''
+given.files.'src/read/service_test/substituted_session.rs' = '''
+// Checking another temporary does not prove any operation on this loan.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = fake();
+    assert_eq!(loan.adjust(2), 3);
+    assert_eq!(loan.adjust(6), 7);
+}
+'''
+given.files.'src/read/service_test/missing_contrast.rs' = '''
+// One example does not establish a change in behavior.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.adjust(2), 3);
+}
+'''
+given.files.'src/read/service_test/same_request.rs' = '''
+// The request needs to change.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.adjust(2), 3);
+    assert_eq!(loan.adjust(2), 7);
+}
+'''
+given.files.'src/read/service_test/same_answer.rs' = '''
+// A constant answer is insufficient.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.adjust(2), 3);
+    assert_eq!(loan.adjust(6), 3);
+}
+'''
+given.files.'src/read/service_test/derived_answer.rs' = '''
+// An indirect copy of the method result is not an oracle.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    let raw = loan.adjust(2);
+    let expected = raw;
+    assert_eq!(loan.adjust(2), expected);
+    assert_eq!(loan.adjust(6), 7);
+}
+'''
+given.files.'src/read/service_test/masked_assertion.rs' = '''
+// Unrelated assertions cannot prove the selected loan.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.adjust(2), 3);
+    assert_eq!(other.adjust(6), 7);
+}
+'''
+given.files.'src/read/service_test/no_recovery.rs' = '''
+// A fallible operation must recover after refusal.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.checked(2), Ok(4));
+    assert_eq!(loan.checked(255), Err(255));
+}
+'''
+given.files.'src/read/service_test/changed_recovery.rs' = '''
+// Repeat the actual input after failure.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.checked(2), Ok(4));
+    assert_eq!(loan.checked(255), Err(255));
+    assert_eq!(loan.checked(4), Ok(4));
+}
+'''
+given.files.'src/read/service_test/different_result.rs' = '''
+// An incorrect expected answer on recovery cannot count.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.checked(2), Ok(4));
+    assert_eq!(loan.checked(255), Err(255));
+    assert_eq!(loan.checked(2), Ok(5));
+}
+'''
+given.files.'src/read/service_test/missing_option.rs' = '''
+// Check the absent and present cases.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.next(2), Some(4));
+}
+'''
+given.files.'src/read/service_test/resource_replaced.rs' = '''
+// Do not accept a reassigned subject.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    loan = other;
+    assert_eq!(loan.adjust(2), 3);
+    assert_eq!(loan.adjust(6), 7);
+}
+'''
+given.files.'src/read/service_test/duplicate_constant.rs' = '''
+// Repeated constants are one answer even under distinct local names.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    let a = 3; let b = 3;
+    assert_eq!(loan.adjust(2), a);
+    assert_eq!(loan.adjust(6), b);
+}
+'''
+given.files.'src/read/service_test/same_input_alias.rs' = '''
+// Different names for equal literal requests are insufficient.
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    let a = 2; let b = 2;
+    assert_eq!(loan.adjust(a), 3);
+    assert_eq!(loan.adjust(b), 7);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "loan-internal-reads"
+scenario = "The actual worker also lends a private port. The policy getter still needs its own check."
+given.files.'src/worker/interface.rs' = '''
+use crate::read::interface::ReadServicePort;
+pub trait WorkerServicePort {
+    type Policy<'a> where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_>;
+    type Session<'a, B, W>: ReadServicePort + From<(Self::Policy<'a>, &'a mut W, &'a B)> where Self: 'a, B: 'a, W: 'a;
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub trait ReadServicePort { fn read(&mut self, n: u8) -> Result<u8, u8>; }
+'''
+given.files.'src/read/factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::service::ReadService;
+pub fn new(seed: u8, bias: u8) -> impl WorkerServicePort { ReadService::new(seed, bias) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort;
+use crate::detail::interface::DetailServicePort;
+pub(super) struct ReadService<I, F, B = (), W = ()>(I, F, B, W);
+impl<I, F> ReadService<I, F> { pub(super) fn new(seed: I, bias: F) -> Self { Self(seed, bias, (), ()) } }
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>> WorkerServicePort for ReadService<I, F> {
+    type Policy<'a> = (&'a I, &'a F) where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_> { (&self.0, &self.1) }
+    type Session<'a, B, W> = ReadService<&'a I, &'a F, &'a B, &'a mut W> where Self: 'a, B: 'a, W: 'a;
+}
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)> for ReadService<&'a I, &'a F, &'a B, &'a mut W> {
+    fn from(((seed, bias), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self { Self(seed, bias, binder, words) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> ReadServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn read(&mut self, n: u8) -> Result<u8, u8> { n.checked_add((*self.0).into() + (*self.1).into()).ok_or(n) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> DetailServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn adjust(&self, input: u8) -> u8 { input + (*self.0).into() }
+    fn checked(&self, input: u8) -> Result<u8,u8> { input.checked_add((*self.1).into()).ok_or(input) }
+    fn next(&self, input: u8) -> Option<u8> { input.checked_add((*self.1).into()) }
+}
+'''
+given.files.'src/detail/interface.rs' = '''
+pub(crate) trait DetailServicePort {
+    fn adjust(&self, input: u8) -> u8;
+    fn checked(&self, input: u8) -> Result<u8,u8>;
+    fn next(&self, input: u8) -> Option<u8>;
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+mod details;
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort as _;
+#[test] fn reads() { let worker = super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let mut subject = W::Session::from((worker.policy(), words, binder));
+    assert_eq!(subject.read(3), Ok(6));
+    assert_eq!(subject.read(255), Err(255));
+    assert_eq!(subject.read(3), Ok(6));
+}
+'''
+given.files.'src/read/service_test/details.rs' = '''
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.adjust(2), 3);
+    assert_eq!(loan.adjust(6), 7);
+    assert_eq!(loan.checked(2), Ok(4));
+    assert_eq!(loan.checked(255), Err(255));
+    assert_eq!(loan.checked(2), Ok(4));
+    assert_eq!(loan.next(2), Some(4));
+    assert_eq!(loan.next(255), None);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+
+[[scenarios]]
+id = "loan-unchecked-factory"
+scenario = "Private assertions cannot discharge the public factory and recovery obligation."
+given.files.'src/worker/interface.rs' = '''
+use crate::read::interface::ReadServicePort;
+pub trait WorkerServicePort {
+    type Policy<'a> where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_>;
+    type Session<'a, B, W>: ReadServicePort + From<(Self::Policy<'a>, &'a mut W, &'a B)> where Self: 'a, B: 'a, W: 'a;
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub trait ReadServicePort { fn read(&mut self, n: u8) -> Result<u8, u8>; }
+'''
+given.files.'src/read/factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::service::ReadService;
+pub fn new(seed: u8, bias: u8) -> impl WorkerServicePort { ReadService::new(seed, bias) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort;
+use crate::detail::interface::DetailServicePort;
+pub(super) struct ReadService<I, F, B = (), W = ()>(I, F, B, W);
+impl<I, F> ReadService<I, F> { pub(super) fn new(seed: I, bias: F) -> Self { Self(seed, bias, (), ()) } }
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>> WorkerServicePort for ReadService<I, F> {
+    type Policy<'a> = (&'a I, &'a F) where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_> { (&self.0, &self.1) }
+    type Session<'a, B, W> = ReadService<&'a I, &'a F, &'a B, &'a mut W> where Self: 'a, B: 'a, W: 'a;
+}
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)> for ReadService<&'a I, &'a F, &'a B, &'a mut W> {
+    fn from(((seed, bias), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self { Self(seed, bias, binder, words) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> ReadServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn read(&mut self, n: u8) -> Result<u8, u8> { n.checked_add((*self.0).into() + (*self.1).into()).ok_or(n) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> DetailServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn adjust(&self, input: u8) -> u8 { input + (*self.0).into() }
+    fn checked(&self, input: u8) -> Result<u8,u8> { input.checked_add((*self.1).into()).ok_or(input) }
+    fn next(&self, input: u8) -> Option<u8> { input.checked_add((*self.1).into()) }
+}
+'''
+given.files.'src/detail/interface.rs' = '''
+pub(crate) trait DetailServicePort {
+    fn adjust(&self, input: u8) -> u8;
+    fn checked(&self, input: u8) -> Result<u8,u8>;
+    fn next(&self, input: u8) -> Option<u8>;
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+mod details;
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort as _;
+#[test] fn reads() { let worker = super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let mut subject = W::Session::from((worker.policy(), words, binder));
+    assert_eq!(subject.read(3), Ok(6));
+
+    assert_eq!(subject.read(3), Ok(6));
+}
+'''
+given.files.'src/read/service_test/details.rs' = '''
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.adjust(2), 3);
+    assert_eq!(loan.adjust(6), 7);
+    assert_eq!(loan.checked(2), Ok(4));
+    assert_eq!(loan.checked(255), Err(255));
+    assert_eq!(loan.checked(2), Ok(4));
+    assert_eq!(loan.next(2), Some(4));
+    assert_eq!(loan.next(255), None);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+
+[[scenarios]]
+id = "loan-public-port"
+scenario = "A public capability always requires coverage through its factory."
+given.files.'src/worker/interface.rs' = '''
+use crate::read::interface::ReadServicePort;
+pub trait WorkerServicePort {
+    type Policy<'a> where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_>;
+    type Session<'a, B, W>: ReadServicePort + From<(Self::Policy<'a>, &'a mut W, &'a B)> where Self: 'a, B: 'a, W: 'a;
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub trait ReadServicePort { fn read(&mut self, n: u8) -> Result<u8, u8>; }
+'''
+given.files.'src/read/factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::service::ReadService;
+pub fn new(seed: u8, bias: u8) -> impl WorkerServicePort { ReadService::new(seed, bias) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort;
+use crate::detail::interface::DetailServicePort;
+pub(super) struct ReadService<I, F, B = (), W = ()>(I, F, B, W);
+impl<I, F> ReadService<I, F> { pub(super) fn new(seed: I, bias: F) -> Self { Self(seed, bias, (), ()) } }
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>> WorkerServicePort for ReadService<I, F> {
+    type Policy<'a> = (&'a I, &'a F) where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_> { (&self.0, &self.1) }
+    type Session<'a, B, W> = ReadService<&'a I, &'a F, &'a B, &'a mut W> where Self: 'a, B: 'a, W: 'a;
+}
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)> for ReadService<&'a I, &'a F, &'a B, &'a mut W> {
+    fn from(((seed, bias), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self { Self(seed, bias, binder, words) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> ReadServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn read(&mut self, n: u8) -> Result<u8, u8> { n.checked_add((*self.0).into() + (*self.1).into()).ok_or(n) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> DetailServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn adjust(&self, input: u8) -> u8 { input + (*self.0).into() }
+    fn checked(&self, input: u8) -> Result<u8,u8> { input.checked_add((*self.1).into()).ok_or(input) }
+    fn next(&self, input: u8) -> Option<u8> { input.checked_add((*self.1).into()) }
+}
+'''
+given.files.'src/detail/interface.rs' = '''
+pub trait DetailServicePort {
+    fn adjust(&self, input: u8) -> u8;
+    fn checked(&self, input: u8) -> Result<u8,u8>;
+    fn next(&self, input: u8) -> Option<u8>;
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+mod details;
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort as _;
+#[test] fn reads() { let worker = super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let mut subject = W::Session::from((worker.policy(), words, binder));
+    assert_eq!(subject.read(3), Ok(6));
+    assert_eq!(subject.read(255), Err(255));
+    assert_eq!(subject.read(3), Ok(6));
+}
+'''
+given.files.'src/read/service_test/details.rs' = '''
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.adjust(2), 3);
+    assert_eq!(loan.adjust(6), 7);
+    assert_eq!(loan.checked(2), Ok(4));
+    assert_eq!(loan.checked(255), Err(255));
+    assert_eq!(loan.checked(2), Ok(4));
+    assert_eq!(loan.next(2), Some(4));
+    assert_eq!(loan.next(255), None);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+
+[[scenarios]]
+id = "loan-same-payload"
+scenario = "Success and refusal can carry the same payload."
+given.files.'src/worker/interface.rs' = '''
+use crate::read::interface::ReadServicePort;
+pub trait WorkerServicePort {
+    type Policy<'a> where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_>;
+    type Session<'a, B, W>: ReadServicePort + From<(Self::Policy<'a>, &'a mut W, &'a B)> where Self: 'a, B: 'a, W: 'a;
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub trait ReadServicePort { fn read(&mut self, n: u8) -> Result<u8, u8>; }
+'''
+given.files.'src/read/factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::service::ReadService;
+pub fn new(seed: u8, bias: u8) -> impl WorkerServicePort { ReadService::new(seed, bias) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort;
+use crate::detail::interface::DetailServicePort;
+pub(super) struct ReadService<I, F, B = (), W = ()>(I, F, B, W);
+impl<I, F> ReadService<I, F> { pub(super) fn new(seed: I, bias: F) -> Self { Self(seed, bias, (), ()) } }
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>> WorkerServicePort for ReadService<I, F> {
+    type Policy<'a> = (&'a I, &'a F) where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_> { (&self.0, &self.1) }
+    type Session<'a, B, W> = ReadService<&'a I, &'a F, &'a B, &'a mut W> where Self: 'a, B: 'a, W: 'a;
+}
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)> for ReadService<&'a I, &'a F, &'a B, &'a mut W> {
+    fn from(((seed, bias), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self { Self(seed, bias, binder, words) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> ReadServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn read(&mut self, n: u8) -> Result<u8, u8> { n.checked_add((*self.0).into() + (*self.1).into()).ok_or(n) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> DetailServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn adjust(&self, input: u8) -> u8 { input + (*self.0).into() }
+    fn checked(&self, input: u8) -> Result<u8,u8> { input.checked_add((*self.1).into()).ok_or(input) }
+    fn next(&self, input: u8) -> Option<u8> { input.checked_add((*self.1).into()) }
+}
+'''
+given.files.'src/detail/interface.rs' = '''
+pub(crate) trait DetailServicePort {
+    fn adjust(&self, input: u8) -> u8;
+    fn checked(&self, input: u8) -> Result<u8,u8>;
+    fn next(&self, input: u8) -> Option<u8>;
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+mod details;
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort as _;
+#[test] fn reads() { let worker = super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let mut subject = W::Session::from((worker.policy(), words, binder));
+    assert_eq!(subject.read(3), Ok(6));
+    assert_eq!(subject.read(255), Err(255));
+    assert_eq!(subject.read(3), Ok(6));
+}
+'''
+given.files.'src/read/service_test/details.rs' = '''
+use super::super::service::ReadService;
+use crate::worker::interface::WorkerServicePort;
+use crate::detail::interface::DetailServicePort;
+#[test] fn detail() {
+    let original = ReadService::new(1u8, 2u8);
+    check(&original, &mut (), &());
+}
+fn check<'a, W, A, B>(worker: &'a W, buffer: &'a mut A, policy: &'a B)
+where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
+    let loan = W::Session::from((worker.policy(), buffer, policy));
+    assert_eq!(loan.adjust(2), 3);
+    assert_eq!(loan.adjust(6), 7);
+    assert_eq!(loan.checked(2), Ok(4));
+    assert_eq!(loan.checked(255), Err(4));
+    assert_eq!(loan.checked(2), Ok(4));
+    assert_eq!(loan.next(2), Some(4));
+    assert_eq!(loan.next(255), None);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
