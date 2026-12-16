@@ -93,7 +93,10 @@ pub(crate) fn operator_catalog(
 pub(crate) fn paired_columns(
     kit: impl Instruments,
 ) -> impl PairedBindingServicePort + Clone + Send + Sync {
-    let matcher = ops::operator_catalog::concepts::ordered_match_groups::factory::new(kit.clone());
+    let matcher = ops::operator_catalog::concepts::ordered_match_groups::factory::new(
+        kit.clone(),
+        ops::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone()),
+    );
     ops::kernels::concepts::paired_binding::factory::new(
         matcher,
         ops::run::concepts::row_groups::factory::new(kit),

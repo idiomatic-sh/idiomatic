@@ -4,7 +4,8 @@ use crate::kernels::concepts::columns::interface::ColumnsServicePort as _;
 use crate::kernels::concepts::columns::schema::{OpenedColumns, Pick, ProjectedColumn};
 use crate::operands::types::{AsOfBound, OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
-    FileScope, Input, Matches, NumericKey, OrderedKey, OrderedRow, Pairing, Part,
+    FileScope, Input, Matches, NumericKey, OrderedKey, OrderedMatchRows, OrderedRow, Pairing, Part,
+    SignedWord,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{
@@ -15,9 +16,10 @@ use crate::operator_catalog::concepts::columns::schema::{
 };
 use crate::operator_catalog::concepts::columns::schema::{LowOrdinal, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort as _;
-use crate::operator_catalog::concepts::ordered_match_keys::schema::{Key, SemanticKey};
-use crate::operator_catalog::concepts::ordered_match_keys::service as ordered_match_keys;
+use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
+use crate::operator_catalog::concepts::ordered_match_keys::schema::{
+    Key, KeyCell, KeyFields, SemanticKey,
+};
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -28,7 +30,7 @@ use ryo_symbols::lookup::types::{TextBytes, TextCount};
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::ShapeColumn;
-use ryo_table::table::types::{CellKind, CellWord, ColumnName, RowNumber};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 
 /// One input, with the same opened physical columns used by its output projection.
@@ -46,32 +48,47 @@ type Groups<'a, Cursor> = FxHashMap<Key<'a, Cursor>, Vec<OrderedRow>>;
 /// Ordered row with a semantic comparison over the worker’s dictionary.
 type CompositeKey<'a, Cursor> = OrderedKey<SemanticKey<'a, Cursor>>;
 
-impl<'scan, R: TableColumns> OrderedSource<'_, 'scan, R> {
+impl<'a, 'scan, R: TableColumns> OrderedSource<'a, 'scan, R> {
+    /// Reuse the projection's opened cursors through this input's one grouping pass.
+    pub(super) fn new(
+        rows: &'scan R,
+        input: &'a Input<'a>,
+        opened: OpenedColumns<R::Cursor<'scan>>,
+    ) -> Self {
+        Self {
+            rows,
+            input,
+            opened,
+        }
+    }
     /// Validate the order column before reading the first point.
-    fn points(
-        &mut self,
-    ) -> Result<impl Iterator<Item = OrderedRow> + use<'scan, R>, OperatorFault> {
+    fn points(mut self) -> Result<impl Iterator<Item = OrderedRow> + use<'scan, R>, OperatorFault> {
         let position =
             ColumnNumber::try_from(DeclaredFieldIndex(self.input.shape, self.input.order))?;
         if self.rows.kind(position) != CellKind::Number {
             return Err(OperatorFault::ShapeMismatch);
         }
         let order = self.rows.open_column(&mut self.opened, position);
-        Ok(RowNumbers::try_from(self.rows.rows())?
-            .map(move |row| (u64::from(order.at(row)).cast_signed(), row)))
+        Ok(
+            RowNumbers::try_from(self.rows.rows())?.map(move |row| OrderedRow {
+                order: SignedWord(u64::from(order.at(row)).cast_signed()),
+                row,
+            }),
+        )
     }
 
     /// Pack the signed lexicographic order of two numeric columns into one sortable scalar.
     fn numeric_pair(
-        &mut self,
+        mut self,
         columns: [ColumnNumber; 2],
     ) -> Result<Vec<OrderedKey<NumericKey>>, OperatorFault> {
         let [first, second] = columns.map(|column| self.rows.open_column(&mut self.opened, column));
         let biased = |word| u128::from(u64::from(word) ^ i64::MIN.cast_unsigned());
         let mut ordered = Vec::with_capacity(usize::from(self.rows.rows()));
         for point in self.points()? {
-            let key =
-                NumericKey((biased(first.at(point.1)) << u64::BITS) | biased(second.at(point.1)));
+            let key = NumericKey(
+                (biased(first.at(point.row)) << u64::BITS) | biased(second.at(point.row)),
+            );
             ordered.push(OrderedKey { key, point });
         }
         ordered.sort_unstable();
@@ -80,7 +97,7 @@ impl<'scan, R: TableColumns> OrderedSource<'_, 'scan, R> {
 
     /// Gather order points by symbol identity before sorting the distinct spellings.
     fn symbols(
-        &mut self,
+        mut self,
         column: ColumnNumber,
         ceiling: TextCount,
         side: Side,
@@ -88,7 +105,7 @@ impl<'scan, R: TableColumns> OrderedSource<'_, 'scan, R> {
     ) -> Result<(), OperatorFault> {
         let words = self.rows.open_column(&mut self.opened, column);
         for point in self.points()? {
-            let word = words.at(point.1);
+            let word = words.at(point.row);
             if u64::from(word) >= u64::from(ceiling) {
                 return Err(OperatorFault::ShapeMismatch);
             }
@@ -102,21 +119,17 @@ impl<'scan, R: TableColumns> OrderedSource<'_, 'scan, R> {
     }
 
     /// Resolve a single grouping column once per input row. Dictionary bytes are borrowed.
-    fn single_key<'d>(
-        &mut self,
+    fn single_key(
+        mut self,
         column: ColumnNumber,
         kind: CellKind,
-        dictionary: &'d Dictionary,
-    ) -> Result<Vec<OrderedKey<Part<'d>>>, OperatorFault> {
+        dictionary: &Dictionary,
+    ) -> Result<Vec<OrderedKey<Part<'_>>>, OperatorFault> {
         let cursor = self.rows.open_column(&mut self.opened, column);
         let mut ordered = Vec::with_capacity(usize::from(self.rows.rows()));
         for point in self.points()? {
-            let word = cursor.at(point.1);
-            if kind == CellKind::Symbol && u64::from(word) >= u64::from(TextCount::from(dictionary))
-            {
-                return Err(OperatorFault::ShapeMismatch);
-            }
-            let key = ordered_match_keys::part(dictionary, kind, word);
+            let word = cursor.at(point.row);
+            let key = Part::try_from(KeyCell(dictionary, kind, word))?;
             ordered.push(OrderedKey { key, point });
         }
         ordered.sort_unstable();
@@ -125,21 +138,21 @@ impl<'scan, R: TableColumns> OrderedSource<'_, 'scan, R> {
 
     /// Composite keys refer to their original row. Key width does not change row storage.
     fn composite_keys<'b>(
-        &mut self,
+        self,
         bound: &'b [R::Cursor<'scan>],
         dictionary: &'b Dictionary,
         kinds: &'b [CellKind],
     ) -> Result<Vec<CompositeKey<'b, R::Cursor<'scan>>>, OperatorFault> {
         let mut ordered = Vec::with_capacity(usize::from(self.rows.rows()));
         for point in self.points()? {
-            let key = ordered_match_keys::checked_semantic_key(
-                Key {
+            let key = SemanticKey::try_from(KeyFields {
+                key: Key {
                     columns: bound,
-                    row: point.1,
+                    row: point.row,
                 },
-                dictionary,
+                symbols: dictionary,
                 kinds,
-            )?;
+            })?;
             ordered.push(OrderedKey { key, point });
         }
         ordered.sort_unstable();
@@ -148,7 +161,7 @@ impl<'scan, R: TableColumns> OrderedSource<'_, 'scan, R> {
 
     /// Partition an as-of input by raw equality words, retaining the original group traversal.
     fn groups<'b>(
-        &mut self,
+        self,
         columns: &[ColumnNumber],
         bound: &'b [R::Cursor<'scan>],
         excluded: FileScope<'_>,
@@ -167,7 +180,7 @@ impl<'scan, R: TableColumns> OrderedSource<'_, 'scan, R> {
         };
         for point in self.points()? {
             if filter.is_some_and(|(files, kind, cursor)| {
-                let value = u64::from(cursor.at(point.1));
+                let value = u64::from(cursor.at(point.row));
                 let home = if kind == CellKind::Node {
                     value >> u32::BITS
                 } else {
@@ -179,7 +192,7 @@ impl<'scan, R: TableColumns> OrderedSource<'_, 'scan, R> {
             }
             let key = Key {
                 columns: bound,
-                row: point.1,
+                row: point.row,
             };
             groups.entry(key).or_default().push(point);
         }
@@ -191,7 +204,7 @@ impl<'scan, R: TableColumns> OrderedSource<'_, 'scan, R> {
 fn symbol_groups(
     groups: FxHashMap<CellWord, Matches>,
     dictionary: &Dictionary,
-) -> Result<impl Iterator<Item = (RowNumber, RowNumber)>, OperatorFault> {
+) -> Result<impl Iterator<Item = OrderedMatchRows>, OperatorFault> {
     let mut groups = groups
         .into_iter()
         .map(|(word, group)| {
@@ -214,7 +227,7 @@ fn symbol_groups(
             side.sort_unstable();
             if side
                 .windows(2)
-                .any(|pair| matches!(pair,[first,second] if first.0 == second.0))
+                .any(|pair| matches!(pair,[first,second] if first.order == second.order))
             {
                 return Err(OperatorFault::DuplicateOrder);
             }
@@ -222,31 +235,35 @@ fn symbol_groups(
     }
     Ok(groups.into_iter().flat_map(|(_, group)| {
         let mut remaining = group.right.into_iter().peekable();
-        group.left.into_iter().filter_map(move |(position, row)| {
+        group.left.into_iter().filter_map(move |point| {
             while remaining
-                .next_if(|candidate| candidate.0 <= position)
+                .next_if(|candidate| candidate.order <= point.order)
                 .is_some()
             {}
-            remaining.next().map(|(_, matched)| (row, matched))
+            remaining.next().map(|matched| OrderedMatchRows {
+                left: point.row,
+                right: matched.row,
+            })
         })
     }))
 }
 
 /// Return every right-hand tie at the selected nearest order.
-fn nearest(order: i64, right: &[OrderedRow], bound: AsOfBound) -> &[OrderedRow] {
-    let lower = right.partition_point(|candidate| candidate.0 < order);
-    let upper = right.partition_point(|candidate| candidate.0 <= order);
+fn nearest(order: SignedWord, right: &[OrderedRow], bound: AsOfBound) -> &[OrderedRow] {
+    let lower = right.partition_point(|candidate| candidate.order < order);
+    let upper = right.partition_point(|candidate| candidate.order <= order);
     let index = match bound {
         AsOfBound::After => Some(upper),
         AsOfBound::AtOrAfter => Some(lower),
         AsOfBound::Before => lower.checked_sub(1),
         AsOfBound::AtOrBefore => upper.checked_sub(1),
     };
-    let Some(&(value, _)) = index.and_then(|position| right.get(position)) else {
+    let Some(&OrderedRow { order: value, .. }) = index.and_then(|position| right.get(position))
+    else {
         return &[];
     };
-    let first = right.partition_point(|candidate| candidate.0 < value);
-    let last = right.partition_point(|candidate| candidate.0 <= value);
+    let first = right.partition_point(|candidate| candidate.order < value);
+    let last = right.partition_point(|candidate| candidate.order <= value);
     right.get(first..last).unwrap_or_default()
 }
 
@@ -259,31 +276,37 @@ fn key_kinds(shape: &Shape, keys: &[ColumnName]) -> Result<Vec<CellKind>, Operat
 
 /// Group ordered rows with the observer selected by the caller.
 #[derive(Clone)]
-pub(super) struct OrderedMatchGroupsService<I> {
+pub(super) struct OrderedMatchGroupsService<I, K> {
     /// Shared across all matches in this worker.
     instruments: I,
+    /// Key strategy selected before opening the worker.
+    merger: K,
 }
-impl<I: Instruments> OrderedMatchGroupsService<I> {
+impl<I: Instruments, K: OrderedMatchKeysServicePort> OrderedMatchGroupsService<I, K> {
     /// Install the caller's instruments.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, merger: K) -> Self {
+        Self {
+            instruments,
+            merger,
+        }
     }
 }
-impl<I: Instruments> ObservationServicePort for OrderedMatchGroupsService<I> {
+impl<I: Instruments, K: OrderedMatchKeysServicePort> ObservationServicePort
+    for OrderedMatchGroupsService<I, K>
+{
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
 }
-impl<I: Instruments> OrderedMatchGroupsServicePort for OrderedMatchGroupsService<I> {
+impl<I: Instruments, K: OrderedMatchKeysServicePort> OrderedMatchGroupsServicePort
+    for OrderedMatchGroupsService<I, K>
+{
     fn bind<'a, 'scan, S>(&'a self, session: &'a mut S) -> impl OrderedPairServicePort + 'a
     where
         S: Paired<'scan, 0, Right = <S as Paired<'scan, 0>>::Left>,
     {
-        OrderedPairService {
-            owner: self,
-            session,
-        }
+        super::factory::bind(&self.instruments, &self.merger, session)
     }
 }
 
@@ -295,35 +318,63 @@ struct PairProjection<'w, W, C> {
     picks: Vec<ProjectedColumn<C>>,
 }
 
-impl<W: RowWriteServicePort, C: ColumnReadServicePort> PairProjection<'_, W, C> {
-    /// Read each projected cell on demand without materializing a row buffer.
-    fn write(&mut self, left_row: RowNumber, right_row: RowNumber) {
+impl<'w, W, C> PairProjection<'w, W, C> {
+    /// Bind the writer once and reuse its projected cursor positions for every result.
+    pub(super) const fn new(writer: &'w mut W, picks: Vec<ProjectedColumn<C>>) -> Self {
+        Self { writer, picks }
+    }
+}
+impl<W: RowWriteServicePort, C: ColumnReadServicePort> Extend<OrderedMatchRows>
+    for PairProjection<'_, W, C>
+{
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = OrderedMatchRows>,
+    {
         let pick = |column: ColumnNumber| {
             self.picks
                 .get(usize::try_from(u32::from(column)).unwrap_or(usize::MAX))
         };
 
-        self.writer.append_row(
-            self.picks.len().into(),
-            |column| pick(column).map_or(CellKind::Number, |column| column.kind),
-            |column| {
-                pick(column).map_or_else(CellWord::default, |column| match &column.source {
-                    Pick::Left(cursor) => cursor.at(left_row),
-                    Pick::Right(cursor) => cursor.at(right_row),
-                })
-            },
-        );
+        for OrderedMatchRows {
+            left: left_row,
+            right: right_row,
+        } in iter
+        {
+            self.writer.append_row(
+                self.picks.len().into(),
+                |column| pick(column).map_or(CellKind::Number, |column| column.kind),
+                |column| {
+                    pick(column).map_or_else(CellWord::default, |column| match &column.source {
+                        Pick::Left(cursor) => cursor.at(left_row),
+                        Pick::Right(cursor) => cursor.at(right_row),
+                    })
+                },
+            );
+        }
     }
 }
-
 /// One loan of the selected matcher and the caller's bound columns.
-struct OrderedPairService<'a, I, S> {
-    /// Retain the worker's configured grouping behavior.
-    owner: &'a OrderedMatchGroupsService<I>,
+pub(super) struct OrderedPairService<'a, I, K, S> {
+    /// Recorder selected at the worker edge.
+    kit: &'a I,
+    /// Worker-selected key comparison.
+    merger: &'a K,
     /// Shared projection cursors and the active output sink.
     session: &'a mut S,
 }
-impl<'scan, I: Instruments, S> OrderedPairServicePort for OrderedPairService<'_, I, S>
+impl<'a, I: Instruments, K, S> OrderedPairService<'a, I, K, S> {
+    /// Retain this worker's selections while the active pair is borrowed.
+    pub(super) const fn new(kit: &'a I, merger: &'a K, session: &'a mut S) -> Self {
+        Self {
+            kit,
+            merger,
+            session,
+        }
+    }
+}
+impl<'scan, I: Instruments, K: OrderedMatchKeysServicePort, S> OrderedPairServicePort
+    for OrderedPairService<'_, I, K, S>
 where
     S: Paired<'scan, 0, Right = <S as Paired<'scan, 0>>::Left>,
 {
@@ -349,21 +400,11 @@ where
         )?;
 
         let active = self.session.active_pair();
-        let writer = active.writer;
-        let mut lhs = OrderedSource {
-            rows: active.left,
-            input: left,
-            opened: left_opened,
-        };
-        let mut rhs = OrderedSource {
-            rows: active.right,
-            input: right,
-            opened: right_opened,
-        };
-        let mut projection = PairProjection { writer, picks };
-        let mut emit = |first, second| projection.write(first, second);
+        let mut lhs = OrderedSource::new(active.left, left, left_opened);
+        let mut rhs = OrderedSource::new(active.right, right, right_opened);
+        let mut projection = PairProjection::new(active.writer, picks);
         match pairing {
-            Pairing::Consume(dictionary) => self.owner.operation_observer().measure_result(
+            Pairing::Consume(dictionary) => self.kit.measure_result(
                 concat!(module_path!(), stringify!(::consume_inputs)).into(),
                 || {
                     let kinds = key_kinds(left.shape, left.keys)?;
@@ -378,15 +419,12 @@ where
                             let ceiling = TextCount::from(dictionary);
                             lhs.symbols(*left_key, ceiling, Side::Left, &mut groups)?;
                             rhs.symbols(*right_key, ceiling, Side::Right, &mut groups)?;
-                            for (row, matched) in symbol_groups(groups, dictionary)? {
-                                emit(row, matched);
-                            }
+                            projection.extend(symbol_groups(groups, dictionary)?);
                         }
                         ([left_key], [right_key], [kind]) => {
                             let left_points = lhs.single_key(*left_key, *kind, dictionary)?;
                             let right_points = rhs.single_key(*right_key, *kind, dictionary)?;
-                            self.owner
-                                .merge_keys(&left_points, &right_points, &mut emit)?;
+                            projection.extend(self.merger.merge_keys(&left_points, &right_points)?);
                         }
                         (
                             [left_a, left_b],
@@ -395,8 +433,7 @@ where
                         ) => {
                             let left_points = lhs.numeric_pair([*left_a, *left_b])?;
                             let right_points = rhs.numeric_pair([*right_a, *right_b])?;
-                            self.owner
-                                .merge_keys(&left_points, &right_points, &mut emit)?;
+                            projection.extend(self.merger.merge_keys(&left_points, &right_points)?);
                         }
                         _ => {
                             let left_keys = lhs.rows.bind_columns(&mut lhs.opened, &left_ids);
@@ -405,8 +442,7 @@ where
                                 lhs.composite_keys(left_keys.as_ref(), dictionary, &kinds)?;
                             let right_points =
                                 rhs.composite_keys(right_keys.as_ref(), dictionary, &kinds)?;
-                            self.owner
-                                .merge_keys(&left_points, &right_points, &mut emit)?;
+                            projection.extend(self.merger.merge_keys(&left_points, &right_points)?);
                         }
                     }
                     Ok(())
@@ -427,10 +463,13 @@ where
                 });
                 for (left_rows, mut right_rows) in matched {
                     right_rows.sort_unstable();
-                    for (order, left_row) in left_rows {
-                        for &(_, right_row) in nearest(order, &right_rows, bound) {
-                            emit(left_row, right_row);
-                        }
+                    for position in left_rows {
+                        projection.extend(nearest(position.order, &right_rows, bound).iter().map(
+                            |peer| OrderedMatchRows {
+                                left: position.row,
+                                right: peer.row,
+                            },
+                        ));
                     }
                 }
             }

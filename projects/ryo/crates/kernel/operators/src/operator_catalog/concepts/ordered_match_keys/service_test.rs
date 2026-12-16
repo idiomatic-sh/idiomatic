@@ -1,9 +1,9 @@
 //! Verify semantic key cell ordering and symbol bounds checking.
-use super::interface::OrderedMatchKeysServicePort as _;
-use super::schema::Key;
-use super::service;
-use super::service::part;
-use crate::operator_catalog::collections::operators::ordered_match::types::OrderedKey;
+use super::interface::OrderedMatchKeysServicePort;
+use super::schema::{Key, KeyCell, KeyFields, SemanticKey};
+use crate::operator_catalog::collections::operators::ordered_match::types::{
+    OrderedKey, OrderedMatchRows, OrderedRow, Part, SignedWord,
+};
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -34,46 +34,47 @@ fn orders_symbols_lexically_and_numbers_signed() {
     let alpha = CellWord::from(u64::from(u32::from(
         fixture_words.intern(&mut dict, b"alpha".as_slice().into()),
     )));
-    assert!(part(&dict, CellKind::Symbol, alpha) < part(&dict, CellKind::Symbol, zebra));
+    let part = |kind, word| Part::try_from(KeyCell(&dict, kind, word)).unwrap();
+    assert!(part(CellKind::Symbol, alpha) < part(CellKind::Symbol, zebra));
 
     let neg = CellWord::from((-5_i64).cast_unsigned());
     let pos = CellWord::from(3_u64);
-    assert!(part(&dict, CellKind::Number, neg) < part(&dict, CellKind::Number, pos));
+    assert!(part(CellKind::Number, neg) < part(CellKind::Number, pos));
 
     let words = [zebra, alpha];
     let columns = [SliceColumn(&words)];
     let kinds = [CellKind::Symbol];
-    let first = service::checked_semantic_key(
-        Key {
+    let first = SemanticKey::try_from(KeyFields {
+        key: Key {
             columns: &columns,
             row: 0.into(),
         },
-        &dict,
-        &kinds,
-    )
+        symbols: &dict,
+        kinds: &kinds,
+    })
     .expect("valid symbol");
-    let second = service::checked_semantic_key(
-        Key {
+    let second = SemanticKey::try_from(KeyFields {
+        key: Key {
             columns: &columns,
             row: 1.into(),
         },
-        &dict,
-        &kinds,
-    )
+        symbols: &dict,
+        kinds: &kinds,
+    })
     .expect("valid symbol");
     assert!(second < first);
 
     let bad_words = [CellWord::from(999_u64)];
     let bad_cols = [SliceColumn(&bad_words)];
     assert_eq!(
-        service::checked_semantic_key(
-            Key {
+        SemanticKey::try_from(KeyFields {
+            key: Key {
                 columns: &bad_cols,
                 row: 0.into(),
             },
-            &dict,
-            &kinds,
-        )
+            symbols: &dict,
+            kinds: &kinds
+        })
         .err(),
         Some(OperatorFault::ShapeMismatch)
     );
@@ -82,29 +83,40 @@ fn orders_symbols_lexically_and_numbers_signed() {
 #[test]
 fn merge_keys_rejects_duplicate_orders_before_emitting_from_either_input() {
     let kit = Recorder::default();
-    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
-    let entry = |row: u32, order| OrderedKey {
-        key: 7_i64,
-        point: (order, row.into()),
-    };
-    let duplicate = [entry(0, 2), entry(1, 2)];
-    let left = [entry(3, 1)];
-    let right = [entry(4, 1), entry(5, 3)];
-    let mut pairs = Vec::new();
-    for (first, second) in [(&duplicate[..], &right[..]), (&left[..], &duplicate[..])] {
-        assert_eq!(
-            owner.merge_keys(first, second, |one, two| pairs.push((one, two))),
-            Err(OperatorFault::DuplicateOrder)
-        );
-        assert_eq!(pairs, []);
-    }
-    owner
-        .merge_keys(&left, &right, |one, two| pairs.push((one, two)))
-        .unwrap();
-    assert_eq!(pairs, [(3.into(), 5.into())]);
+    check(&super::factory::new(kit.clone()));
     let snapshot = kit.snapshot().expect("all three merges completed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::ordered_match_keys::service::merge_keys"];
     assert_eq!(point.calls, 3);
     assert_eq!(point.outcomes["Failed"], 2);
     assert_eq!(point.outcomes["Succeeded"], 1);
+}
+
+fn check(service: &impl OrderedMatchKeysServicePort) {
+    let entry = |row: u32, order| OrderedKey {
+        key: 7_i64,
+        point: OrderedRow {
+            order: SignedWord(order),
+            row: row.into(),
+        },
+    };
+    let duplicate = [entry(0, 2), entry(1, 2)];
+    let left = [entry(3, 1)];
+    let right = [entry(4, 1), entry(5, 3)];
+    for (first, second) in [(&duplicate[..], &right[..]), (&left[..], &duplicate[..])] {
+        assert!(matches!(
+            service.merge_keys(first, second),
+            Err(OperatorFault::DuplicateOrder)
+        ));
+    }
+    let pairs = service
+        .merge_keys(&left, &right)
+        .unwrap()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        pairs,
+        [OrderedMatchRows {
+            left: 3.into(),
+            right: 5.into()
+        }]
+    );
 }

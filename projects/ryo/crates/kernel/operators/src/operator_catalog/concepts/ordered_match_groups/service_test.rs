@@ -5,7 +5,11 @@ use crate::operator_catalog::collections::operators::ordered_match::item_test::o
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
+use crate::operator_catalog::collections::operators::ordered_match::types::{
+    OrderedKey, OrderedMatchRows,
+};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operands::types::AsOfBound, operator_catalog::errors::OperatorFault};
@@ -53,7 +57,10 @@ fn equal_reserved_spellings_are_one_key_and_do_not_hide_a_duplicate() {
 #[test]
 fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
     let kit = Recorder::default();
-    let owner = super::factory::new(kit.clone());
+    let owner = super::factory::new(
+        kit.clone(),
+        crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone()),
+    );
     check(&owner);
     let snapshot = kit.snapshot().expect("all grouping spans closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"];
@@ -162,7 +169,10 @@ fn check(owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Ki
 #[test]
 fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
     let kit = Recorder::default();
-    let owner = super::factory::new(kit.clone());
+    let owner = super::factory::new(
+        kit.clone(),
+        crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone()),
+    );
     let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let key: ColumnName = "key".to_owned().into();
     let order: ColumnName = "order".to_owned().into();
@@ -268,4 +278,73 @@ fn check_pair(
         service.pair_rows(left, right, output, pairing, FileScope::All),
         Ok(())
     );
+}
+
+/// A replacement merger that emits only the first eligible pair.
+#[derive(Clone)]
+struct FirstMatch<M>(M);
+impl<M: OrderedMatchKeysServicePort> OrderedMatchKeysServicePort for FirstMatch<M> {
+    fn merge_keys<'a, K>(
+        &'a self,
+        left: &'a [OrderedKey<K>],
+        right: &'a [OrderedKey<K>],
+    ) -> Result<impl Iterator<Item = OrderedMatchRows> + 'a, OperatorFault>
+    where
+        K: Ord + 'a,
+    {
+        Ok(self.0.merge_keys(left, right)?.take(1))
+    }
+}
+
+#[test]
+fn selected_merger_controls_the_rows_written_from_the_bound_pair() {
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let left = TestTable::from_rows(&shape, &[&[7, 3], &[7, 1]]);
+    let right = TestTable::from_rows(&shape, &[&[7, 4], &[7, 2]]);
+    let source = Input {
+        shape: &shape,
+        keys: &["0".to_owned().into()],
+        order: &"1".to_owned().into(),
+    };
+    let output = [Side::Left, Side::Right].map(|side| OutputColumn {
+        name: "order".to_owned().into(),
+        side,
+        column: "1".to_owned().into(),
+    });
+    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let kit = Recorder::default();
+    let keys = crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone());
+    let owner = super::factory::new(Off, FirstMatch(keys));
+    let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let mut writer = TestWriter::new(&shape);
+    {
+        let lhs = left.reader();
+        let rhs = right.reader();
+        let mut session = crate::operator_catalog::concepts::columns::factory::new(
+            &owner,
+            &groups,
+            &lhs,
+            &rhs,
+            [],
+            &mut writer,
+        );
+        owner
+            .bind(&mut session)
+            .pair_rows(
+                &source,
+                &source,
+                &output,
+                Pairing::Consume(&dictionary),
+                FileScope::All,
+            )
+            .unwrap();
+    }
+    assert_eq!(writer.finish().rows_as_words(), [[1, 2]]);
+    let snapshot = kit
+        .snapshot()
+        .expect("shortened iterator closes the original merge span");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    let merge =
+        "ryo_operators::operator_catalog::concepts::ordered_match_keys::service::merge_keys";
+    assert_eq!(points[merge].calls, 1);
 }

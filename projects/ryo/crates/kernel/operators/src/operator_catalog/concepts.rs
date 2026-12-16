@@ -7,7 +7,8 @@ pub mod observation;
 pub(crate) mod ordered_dfs_execution;
 pub(crate) mod ordered_dfs_kernel;
 pub mod ordered_match_groups;
-pub(crate) mod ordered_match_keys;
+/// Merge ordered key streams on the worker.
+pub mod ordered_match_keys;
 pub mod ordered_pair;
 pub(crate) mod row_output;
 pub(crate) mod select_execution;

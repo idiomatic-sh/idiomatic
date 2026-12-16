@@ -248,7 +248,12 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
     assert_eq!(
         crate::kernels::concepts::paired_binding::factory::new(
             Earlier(
-                crate::operator_catalog::concepts::ordered_match_groups::factory::new(kit.clone())
+                crate::operator_catalog::concepts::ordered_match_groups::factory::new(
+                    kit.clone(),
+                    crate::operator_catalog::concepts::ordered_match_keys::factory::new(
+                        kit.clone()
+                    )
+                )
             ),
             crate::run::concepts::row_groups::factory::new(Off)
         )
@@ -265,7 +270,10 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
 #[test]
 fn bound_columns_reuse_readers_and_emit_partitioned_outputs() {
     let kit = Recorder::default();
-    let groups = crate::operator_catalog::concepts::ordered_match_groups::factory::new(kit.clone());
+    let groups = crate::operator_catalog::concepts::ordered_match_groups::factory::new(
+        kit.clone(),
+        crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone()),
+    );
     let shape = crate::test_dispatch::numeric_shape(2);
     let left = TestTable::from_rows(&shape, &[&[13, 5], &[7, 11]]);
     let right = TestTable::from_rows(&shape, &[&[11, 7]]);

@@ -11,11 +11,17 @@ use ryo_table::table::{
 pub(crate) struct KeyHash(pub u64);
 
 /// Signed order and stable input row ordinal.
-pub(crate) type OrderedRow = (i64, RowNumber);
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct OrderedRow {
+    /// Signed position within one key.
+    pub order: SignedWord,
+    /// Physical ordinal used to project the output.
+    pub row: RowNumber,
+}
 
 /// Compare the semantic key first, then the signed order and stable input row.
-#[derive(Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct OrderedKey<K> {
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct OrderedKey<K> {
     /// Value of the grouping projection.
     pub key: K,
     /// The point within the group.
@@ -61,8 +67,8 @@ pub struct Input<'a> {
 pub(crate) struct Spelling<'a>(pub &'a [u8]);
 
 /// The signed interpretation of one numerical cell.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct SignedWord(pub i64);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SignedWord(pub i64);
 
 /// How each input row selects the right-hand rows of the same key.
 #[derive(Clone, Copy, Debug)]
@@ -80,4 +86,13 @@ pub enum FileScope<'a> {
     All,
     /// Require a file or node key and reject missing files and the named identities.
     Excluding(&'a [CellWord]),
+}
+
+/// Source positions emitted by a successful ordered match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OrderedMatchRows {
+    /// Consuming row.
+    pub left: RowNumber,
+    /// Right-hand peer chosen for this key.
+    pub right: RowNumber,
 }

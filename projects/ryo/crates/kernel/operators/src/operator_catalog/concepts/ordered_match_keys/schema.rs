@@ -3,7 +3,7 @@ use crate::operator_catalog::collections::operators::ordered_match::types::KeyHa
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{
     column_read::interface::ColumnReadServicePort as ColumnRead,
-    table::types::{CellKind, RowNumber},
+    table::types::{CellKind, CellWord, RowNumber},
 };
 use std::hash::{Hash, Hasher};
 
@@ -97,5 +97,18 @@ pub(crate) struct SemanticKey<'a, Cursor> {
     /// Dictionary used for both join sides.
     pub symbols: &'a Dictionary,
     /// Kinds bound from the logical source shapes before the scan.
+    pub kinds: &'a [CellKind],
+}
+
+/// A single physical value and the dictionary used to interpret symbols.
+pub(crate) struct KeyCell<'a>(pub &'a Dictionary, pub CellKind, pub CellWord);
+
+/// Borrowed input to the checked semantic key conversion.
+pub(crate) struct KeyFields<'a, C> {
+    /// Source cursors and physical row.
+    pub key: Key<'a, C>,
+    /// Symbol spellings shared by the two inputs.
+    pub symbols: &'a Dictionary,
+    /// Physical kinds in key order.
     pub kinds: &'a [CellKind],
 }

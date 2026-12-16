@@ -35,7 +35,10 @@ fn check(selected: &impl ScanBindingsServicePort) {
 #[test]
 fn paired_membership_uses_the_selected_policy_for_build_probe_and_deduplication() {
     let (groups, calls) = grouping::traced(Projection::All);
-    let matcher = crate::operator_catalog::concepts::ordered_match_groups::factory::new(Off);
+    let matcher = crate::operator_catalog::concepts::ordered_match_groups::factory::new(
+        Off,
+        crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
+    );
     let paired = crate::kernels::concepts::paired_binding::factory::new(matcher, groups);
     let shape = crate::test_dispatch::numeric_shape(1);
     let left = TestTable::from_rows(&shape, &[&[1], &[7], &[7], &[3]]);
