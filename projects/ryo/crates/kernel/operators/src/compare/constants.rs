@@ -24,3 +24,5 @@ pub(crate) const SOFT_CAP_PAGE_SLOTS: usize = 32;
 pub(crate) const SOFT_CAP_TESTED_PAGES: usize = 16;
 /// Exception bitmaps retained after clearing an answer slab.
 pub(crate) const SOFT_CAP_PAGE_EXCEPTIONS: usize = 8;
+/// File-local dynamic matchers retained across worker resets.
+pub(crate) const SOFT_CAP_DYNAMIC_LOCAL: usize = 64;

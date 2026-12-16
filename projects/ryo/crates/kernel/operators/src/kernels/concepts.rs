@@ -61,8 +61,8 @@ pub(crate) mod restricted;
 pub(crate) mod rows_kernel;
 /// Caller-selected physical scan services.
 pub mod scan_bindings;
-/// Select the select policy.
 pub(crate) mod seeded_projection;
+/// Select the select policy.
 pub mod select;
 pub(crate) mod select_kernel;
 pub mod select_order;

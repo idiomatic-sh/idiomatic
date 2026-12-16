@@ -5,7 +5,7 @@ use super::schema::FrameLoan;
 use super::types::OperatorsPoint;
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
 use crate::compare::constants::{
-    SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS, SOFT_CAP_TESTED_PAGES,
+    SOFT_CAP_DYNAMIC_LOCAL, SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS, SOFT_CAP_TESTED_PAGES,
 };
 use crate::compare::types::AnswerBank;
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -429,8 +429,8 @@ fn clear_local(bank: &mut AnswerBank) {
     }
     if !bank.dynamic_local.is_empty() {
         bank.dynamic_local.clear();
-        if bank.dynamic_local.capacity() > 64 {
-            bank.dynamic_local.shrink_to(64);
+        if bank.dynamic_local.capacity() > SOFT_CAP_DYNAMIC_LOCAL {
+            bank.dynamic_local.shrink_to(SOFT_CAP_DYNAMIC_LOCAL);
         }
     }
 }

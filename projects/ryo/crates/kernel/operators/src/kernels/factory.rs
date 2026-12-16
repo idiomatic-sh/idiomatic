@@ -19,6 +19,7 @@ use crate::operator_catalog::collections::operators::interface::{
 };
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort;
 use crate::operator_catalog::types::OperatorCall;
 use instrumentation::Instruments;
@@ -70,14 +71,21 @@ impl<Compare, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServiceP
     TraversalBindingServicePort
     for KernelsService<Compare, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
-    type Ordered<'a, C>
-        = OrderedLoan<'a, C>
+    type Ordered<'a, L, R, W>
+        = OrderedLoan<'a, Self::Pair<'a, L, R, W, 0>>
     where
-        C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a;
-    type Queue<'a, C, K>
-        = QueueLoan<'a, C, K>
+        Self: 'a,
+        L: TableColumnsServicePort + 'a,
+        R: TableColumnsServicePort + 'a,
+        W: RowWriteServicePort + TableWriteServicePort + 'a;
+    /// The lattice can have a different physical reader from either column source.
+    type Queue<'a, L, R, W, K>
+        = QueueLoan<'a, Self::Pair<'a, L, R, W, 0>, K>
     where
-        C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+        Self: 'a,
+        L: TableColumnsServicePort + 'a,
+        R: TableColumnsServicePort + 'a,
+        W: RowWriteServicePort + TableWriteServicePort + 'a,
         K: TableColumnsServicePort + 'a;
 }
 

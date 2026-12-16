@@ -324,7 +324,7 @@ where
     /// Execute a two-source select using sorted-band or pushdown equijoin when eligible.
     fn run_select_pair(&mut self, spec: SelectSpec<'_>) -> Result<BandHandled, OperatorFault> {
         self.kit.measure_result(
-            concat!(module_path!(), stringify!(::run_select_pair)).into(),
+            concat!(module_path!(), "::", stringify!(run_select_pair)).into(),
             || {
                 let select = spec.select;
                 let inputs = self.inputs;
