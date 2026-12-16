@@ -11,6 +11,19 @@ Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool 
 3. Prove the actual production path uses edge-selected dependencies and instruments. Verify each component replay against an independent expected result and prove incorrect answers fail. Exercise whole-program time, CPU and memory attribution. Record what each gate protects and what remains unverified.
 4. Verify the seven workloads, including the full 418-rule Ruff cases, fast and one-file checks. Resolve reference disagreements before claiming parity. Establish quiet one- and ten-worker baselines, then evaluate #194, #195 and #196 separately on the updated stack.
 
+## Local checks for each crate
+
+From `projects/ryo`, follow the [fast checks first](../../../.agents/skills/asymptote/SKILL.md#run-fast-checks-first) workflow. Use `tm check <crate-path>` for filtered reports or `asymptote check --tool tastemaker` for the workspace. The latter has no path target. Run `asymptote check --groups no-compile` for formatting, TM, unused dependencies and dependency policy.
+
+Once the crate has zero findings and suppressions, set `PR_BASE` to the actual PR base branch and run the remaining checks on the same revision.
+
+```sh
+git fetch origin "$PR_BASE"
+GITHUB_BASE_REF="$PR_BASE" asymptote check --groups pr-clippy,pr-test --diff "origin/$PR_BASE"
+```
+
+CI runs all three groups together via `--groups pr`. The PR Clippy scope covers libraries, binaries, tests and examples. The full `cargo-clippy` tool also checks benchmarks.
+
 ## Dependency order across all 25 crates
 
 Use `cargo metadata --locked --no-deps --format-version 1` from `projects/ryo` to confirm the dependency order. Within a crate settle the public contracts first, then wire injected services, then finish behavioral tests and replays. Only edit consumers when their own PR comes up. Keep the existing caller migrations through [8d9f27499](https://github.com/idiomatic-sh/idiomatic/commit/8d9f27499). Record downstream compiler and CI failures against the consuming crate while the stack is open. Keep all gates enabled.

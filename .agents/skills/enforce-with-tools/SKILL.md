@@ -11,7 +11,7 @@ description: Scaffold new components and migrate existing ones with Tastemaker. 
 2. **Generate before editing.** Run `tm scaffold <entry> --at <directory>` with `--set name=value` for each capture. Explicitly scaffold any optional children the instance needs. For a migration, use a disposable copy with the same manifests, assets and lockfiles. Move the old component out of the way **in the copy only**. TM skips existing files. Diff the generated tree against the original. A dry run only lists paths.
 3. **Port behavior into the scaffold.** Fill the generated files in the copy, then transfer the completed replacement to the working tree. Preserve the generated roles. Wire the factory at the composition root. Inject dependencies through constructors. Operations take only runtime data. Carry over tests, instrumentation, replays and independently checked answers. If a required pattern is missing, [fix the assets](#writing-tastemaker-specs-templates-and-rules), [prove the scaffold](#prove-the-scaffold-lifecycle) and inventory violations before migrating.
 4. **Replace the old path.** Switch wiring inside the owning crate, remove the superseded implementation and [verify the replacement in stages](#fast-local-checks-and-full-verification). Record the scaffold command and results in the PR.
-5. When TM exposes a bug or repeated friction, update the [Tastemaker feedback log](../../../tools/perf/e2e-gate/TASTEMAKER.md) in the same PR. Reuse the entry and include a reproduction, impact and verification. Fix confirmed bugs at their source immediately. Queue ergonomics for after Ryo.
+5. When TM exposes a bug or repeated friction, update the [Tastemaker feedback log](../../../tools/perf/e2e-gate/TASTEMAKER.md) in the same PR. Reuse the entry and include a reproduction, impact and verification. Fix confirmed bugs at their source immediately. Track usability improvements separately.
 
 ## Writing Tastemaker specs, templates and rules
 
@@ -34,16 +34,16 @@ Generalize by default. Write each asset for every instance of the design, even w
 | When | Run from the product root |
 |---|---|
 | Rule or template edit | `tm validate rule/<name>@ spec/<owner>@` or `tm validate template/<name>@ spec/<owner>@`. Include affected parents explicitly. Select the owning spec for nested assets. |
-| Implementation edits | Check the affected roles in a verified reduced TM workspace. Compare new and resolved findings. Repeat across related instances. Use `asymptote check --tool cargo-fmt` for formatting in Ryo. |
-| While findings remain | Select [TM alone or the no-compile group](../asymptote/SKILL.md#ryo-checks-during-a-migration). Compile early only to resolve a specific blocker. Explain why and scope that check narrowly. |
+| Implementation edits | Check the affected roles in a verified reduced TM workspace. Compare new and resolved findings. Repeat across related instances. Use the configured formatter. |
+| While findings remain | Select [TM alone or the no-compile group](../asymptote/SKILL.md#run-fast-checks-first). Compile early only to resolve a specific blocker. Explain why and scope that check narrowly. |
 | Crate checkpoint | One owner runs `tm --json check` on a clean, fixed commit. Record the SHA, tool version, exit status, findings, suppressions and delta. Once the crate has zero findings and suppressions, run its complete checks, Clippy, replays, allocation checks and review on that revision. |
-| Every PR | Validate all definitions with `tm validate` before publishing asset changes. Run matching local and remote checks. Confirm CI runs full TM (Ryo’s `pr` group). Report pending or failed checks. Require a full scan and green CI on the same head for compliance. |
+| Every PR | Validate all definitions with `tm validate` before publishing asset changes. Run matching local and remote checks. Confirm CI runs full TM. Report pending or failed checks. Require a full scan and green CI on the same head for compliance. |
 
 **While the scan runs**, leave its worktree untouched. Continue independent work elsewhere. Use separate target directories for concurrent builds at the crate checkpoint. Share results by commit. Split failures for diagnosis, recheck changed inputs and include fixes in the next integrated scan.
 
-**Check the selection.** Validation filters match substrings of `<package>/<kind>/<name>@<version>`. In Ryo, `tm validate spec/language@` selects only that spec. Add `spec/language-crate@` for its parent. Check version counts and use full IDs to disambiguate. Report cached proofs (“kept from an earlier run”) separately from fresh ones.
+**Check the selection.** Validation filters match substrings of `<package>/<kind>/<name>@<version>`. Selecting a child spec does not select its parent. Check version counts and use full IDs to disambiguate. Report cached proofs (“kept from an earlier run”) separately from fresh ones.
 
-**Select packages before compiling.** For one crate run `cargo nextest run --locked --all-features --no-tests=fail -p <package>`. Add `-E` for one test. Run the package’s doctests with `cargo test --locked --all-features -p <package> --doc`. In Ryo, `asymptote check --tool test-language/<language>` already selects one package. Check the manifest before assuming a tool is cheap. Ryo’s `test-cli` and `test-core` use `--workspace -E`, which still builds unrelated test binaries.
+**Select packages before compiling.** For one crate run `cargo nextest run --locked --all-features --no-tests=fail -p <package>`. Add `-E` for one test. Run the package’s doctests with `cargo test --locked --all-features -p <package> --doc`. Inspect the manifest before running a check. A test filter such as `--workspace -E` can still build unrelated test binaries.
 
 **Keep the integration check.** A package build can resolve different Cargo features even when Nextest selects identical tests. Use the focused result for feedback. Run the configured Asymptote checks on the integrated snapshot before claiming coverage.
 
