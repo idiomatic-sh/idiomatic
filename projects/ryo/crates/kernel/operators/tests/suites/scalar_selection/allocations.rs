@@ -16,12 +16,22 @@ fn selection_preserves_scalar_identities_without_allocations() {
     let _profiler = Profiler::builder().testing().build();
     let service = factory::new(Off);
     let before = HeapStats::get();
-    for _ in 0..64 {
+    for _ in 0_u32..64 {
         for function in [
-            Function::StartsWith,
+            Function::Camel,
+            Function::Concat,
             Function::EndsWith,
-            Function::Lower,
+            Function::FloatTextGreaterOrEqual,
             Function::GlobAny,
+            Function::IntegerSuccessor,
+            Function::Kebab,
+            Function::Lower,
+            Function::Matches,
+            Function::NaturalLess,
+            Function::NumericGreaterOrEqual,
+            Function::Pascal,
+            Function::Snake,
+            Function::StartsWith,
         ] {
             assert_eq!(
                 std::hint::black_box(service.select(std::hint::black_box(function))),

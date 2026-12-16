@@ -844,10 +844,7 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
                 builder::prefix(Off, &work.input.tree),
                 &Off,
             ),
-            ryo_operators::run::concepts::evaluate::factory::new(
-                Off,
-                ryo_operators::run::concepts::worker_recipe::factory::new(Off),
-            ),
+            builder::evaluator(Off),
             Off,
         ),
         Store::<false>::default(),
