@@ -176,8 +176,8 @@ where
             || {
                 let projection = DeclaredFieldIndices(shape, &arguments.keys);
                 let keys = source.cursors(&Vec::try_from(projection)?);
-                let order = DeclaredFieldIndex(shape, &arguments.position);
-                let position = source.column(ColumnNumber::try_from(order)?);
+                let position_field = DeclaredFieldIndex(shape, &arguments.position);
+                let position = source.column(ColumnNumber::try_from(position_field)?);
                 let mut comparisons = Vec::with_capacity(arguments.by.len());
                 for comparison in &arguments.by {
                     let id = ColumnNumber::try_from(DeclaredFieldIndex(shape, &comparison.column))?;
