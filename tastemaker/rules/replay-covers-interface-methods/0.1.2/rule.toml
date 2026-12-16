@@ -347,3 +347,38 @@ fn main() { BookServicePort::sell(&book); }
 #[cfg(test)] fn helper() { BookServicePort::sell(&book); }
 '''
 then.findings = []
+
+[[scenarios]]
+id = "unit-only-neighbors"
+scenario = "Only the guarded methods are unit-only. An adjacent method without a guard and a method available in a production feature both require replay coverage."
+given.files.'src/ledger/interface.rs' = '''
+pub trait LedgerServicePort {
+    fn open(&self);
+    #[cfg(test)]
+    fn inspect(&self);
+    fn close(&mut self);
+    #[cfg(test)]
+    fn seed(&mut self);
+    #[cfg(any(test, feature = "audit"))] fn report(&self);
+    #[cfg(test)]
+    fn split(&mut self);
+}
+'''
+given.files.'src/ledger/service.rs' = '''
+impl LedgerServicePort for Ledger {
+    fn open(&self) {}
+    #[cfg(test)]
+    fn inspect(&self) {}
+    fn close(&mut self) {}
+    #[cfg(test)]
+    fn seed(&mut self) {}
+    #[cfg(any(test, feature = "audit"))] fn report(&self) {}
+    #[cfg(test)]
+    fn split(&mut self) {}
+}
+'''
+given.files.'benches/performance.rs' = 'fn main() { ledger.open(); }'
+then.findings = [
+  { path = 'src/ledger/interface.rs', line = 5 },
+  { path = 'src/ledger/interface.rs', line = 8 },
+]
