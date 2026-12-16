@@ -3,6 +3,7 @@
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::{ColoringFingerprint, FrameColoring, FrameSlot, SlotColoring};
 use crate::test_dispatch::Proceed;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
@@ -419,5 +420,64 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
     };
     assert_eq!(Arc::as_ptr(next.as_ref()).addr(), recycled);
     assert_eq!(next.rows_as_words(), loan.rows_as_words());
+    Ok(())
+}
+
+/// Moving a slot inside a restricted evaluation cannot change the meaning of
+/// the restored outer rows, even if the inner operation returns normally.
+#[test]
+fn restricted_recoloring_restores_the_original_projection() -> Result<(), OperatorFault> {
+    let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
+    let NodeTable::Materialized(original) = test_worker::execute(&mut work)? else {
+        panic!("projection missing");
+    };
+    let node = work.node;
+    work.worker.with_restricted_frame(|temporary| {
+        temporary.set_coloring(FrameColoring::Colored(Arc::new(SlotColoring {
+            fingerprint: ColoringFingerprint(17),
+            node_to_slot: Box::from([FrameSlot(1)]),
+            slot_count: 2_usize.into(),
+        })));
+        assert!(matches!(temporary.table(node), NodeTable::Absent));
+    });
+    let NodeTable::Materialized(restored) = work.worker.table(node) else {
+        panic!("temporary coloring hid the original projection");
+    };
+    assert!(Arc::ptr_eq(original.as_ref(), restored.as_ref()));
+    Ok(())
+}
+
+/// A nested operation can protect its own output. This must not remap the
+/// caller's slot on panic or release it when that temporary goes away.
+#[test]
+fn restricted_protection_restores_the_original_projection() -> Result<(), OperatorFault> {
+    let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
+    work.worker
+        .set_coloring(FrameColoring::Colored(Arc::new(SlotColoring {
+            fingerprint: ColoringFingerprint(18),
+            node_to_slot: Box::from([FrameSlot(0)]),
+            slot_count: 1_usize.into(),
+        })));
+    let NodeTable::Materialized(original) = test_worker::execute(&mut work)? else {
+        panic!("projection missing");
+    };
+    let node = work.node;
+    let failure = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        work.worker.with_restricted_frame(|temporary| {
+            temporary.protect(&[node]);
+            panic!("abort protected restriction");
+        });
+    }))
+    .unwrap_err();
+    assert_eq!(
+        failure.downcast_ref::<&str>(),
+        Some(&"abort protected restriction")
+    );
+    let NodeTable::Materialized(restored) = work.worker.table(node) else {
+        panic!("temporary protection hid the original projection");
+    };
+    assert!(Arc::ptr_eq(original.as_ref(), restored.as_ref()));
+    work.worker.release_frame_nodes(&[node]);
+    assert!(matches!(work.worker.table(node), NodeTable::Absent));
     Ok(())
 }
