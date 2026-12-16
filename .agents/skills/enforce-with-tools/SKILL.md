@@ -10,7 +10,7 @@ description: Scaffold new components and migrate existing ones with Tastemaker. 
 1. **Resolve the role.** From the product root, run `tm explain <path>` on the target or a sibling. Use the pinned entry that owns the whole component and its proofs.
 2. **Generate before editing.** Run `tm scaffold <entry> --at <directory>` with `--set name=value` for each capture. Explicitly scaffold any optional children the instance needs. For a migration, use a disposable copy with the same manifests, assets and lockfiles. Move the old component out of the way **in the copy only**. TM skips existing files. Diff the generated tree against the original. A dry run only lists paths.
 3. **Port behavior into the scaffold.** Fill the generated files in the copy, then transfer the completed replacement to the working tree. Preserve the generated roles. Wire the factory at the composition root. Inject dependencies through constructors. Operations take only runtime data. Carry over tests, instrumentation, replays and independently checked answers. If a required pattern is missing, [fix the assets](#writing-tastemaker-specs-templates-and-rules), [prove the scaffold](#prove-the-scaffold-lifecycle) and inventory violations before migrating.
-4. **Replace the old path.** Switch wiring inside the owning crate, remove the superseded implementation and verify the replacement alone. [Run the checks](#fast-local-checks-and-full-verification), including compilation, tests and replays. Record the scaffold command and results in the PR.
+4. **Replace the old path.** Switch wiring inside the owning crate, remove the superseded implementation and [verify the replacement in stages](#fast-local-checks-and-full-verification). Record the scaffold command and results in the PR.
 5. When TM exposes a bug or repeated friction, update the [Tastemaker feedback log](../../../tools/perf/e2e-gate/TASTEMAKER.md) in the same PR. Reuse the entry and include a reproduction, impact and verification. Fix confirmed bugs at their source immediately. Queue ergonomics for after Ryo.
 
 ## Writing Tastemaker specs, templates and rules
@@ -29,13 +29,14 @@ Generalize by default. Write each asset for every instance of the design, even w
 
 ## Fast local checks and full verification
 
-**Keep editing while checks run.** Split independent crates or specs across worktrees. Give each change one owner. Run focused checks after each edit and one full local scan per integrated batch. Keep CI on every PR.
+**Run several fast cycles before compiling.** Group findings by cause. Split independent work across worktrees with one owner per change. Keep editing while slower checks run. A progress commit does not restart the full suite.
 
 | When | Run from the product root |
 |---|---|
 | Rule or template edit | `tm validate rule/<name>@ spec/<owner>@` or `tm validate template/<name>@ spec/<owner>@`. Include affected parents explicitly. Select the owning spec for nested assets. |
-| Implementation edit | Run focused tests and the [relevant Asymptote tools](../asymptote/SKILL.md). In Ryo, use `asymptote check --tool cargo-fmt --tool cargo-clippy` for formatting and Clippy. |
-| Integration | One owner runs `tm --json check` on a clean, fixed commit to validate definitions and check files. Record the SHA, tool version, exit status, findings, suppressions and delta. |
+| Implementation edits | Check the affected roles in a verified reduced TM workspace. Compare new and resolved findings. Repeat across related instances. Use `asymptote check --tool cargo-fmt` for formatting in Ryo. |
+| After several cycles | Compile the affected package and run its focused tests. Check earlier for a specific type question or to reproduce a defect before fixing it. |
+| Crate checkpoint | One owner runs `tm --json check` on a clean, fixed commit. Record the SHA, tool version, exit status, findings, suppressions and delta. Run the complete crate checks, Clippy, replays, allocation checks and review on that revision. |
 | Every PR | Validate all definitions with `tm validate` before publishing asset changes. Run matching local and remote checks. Confirm CI runs full TM (Ryo’s `pr` group). Report pending or failed checks. Require a full scan and green CI on the same head for compliance. |
 
 **While the scan runs**, leave its worktree untouched. Run tests, replays and review in parallel elsewhere, using separate build directories for concurrent builds. Share results by commit. Split failures for diagnosis, recheck changed inputs and include fixes in the next integrated scan.

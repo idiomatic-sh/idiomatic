@@ -9,11 +9,24 @@ description: Run Asymptote checks and ratchet the project's checked-in baseline 
 
 Install the pinned CLI with `uv run --script tools/install.py --profile pull-request`. Use the tool IDs and groups in the project manifest. Repeat `--tool` to focus on several checks during development.
 
-For a stacked PR, set `PR_BASE` to the PR's base branch. Start with a clean working tree to reproduce CI.
+During a [Tastemaker migration](../enforce-with-tools/SKILL.md#fast-local-checks-and-full-verification), repeat the fast checks across related edits before compiling one package. Inspect `asymptote.toml` before choosing a tool.
 
 ```sh
-asymptote check --root projects/ryo --tool cargo-fmt --tool cargo-clippy
-asymptote check --root projects/ryo --tool tastemaker
+# No compilation. Pair formatting with focused TM checks.
+asymptote check --root projects/ryo --tool cargo-fmt
+
+# PR Clippy. Check workspace libraries, binaries, tests and examples.
+asymptote check --root projects/ryo --tool cargo-clippy-pr
+
+# Full Clippy. Check all targets including benchmarks.
+asymptote check --root projects/ryo --tool cargo-clippy
+```
+
+Choose the Clippy scope needed at the checkpoint. Both invoke the compiler with all features. `--no-deps` limits linting and can still build dependencies. The PR group separately selects `clippy-benches` for benchmark changes. The release group also checks default features.
+
+For a stacked PR, set `PR_BASE` to the PR's base branch. Start with a clean working tree to reproduce CI. Ryo's `--tool tastemaker` scans the workspace.
+
+```sh
 git fetch origin "$PR_BASE"
 asymptote check --root projects/ryo --groups pr --diff "origin/$PR_BASE" --format github
 ```
@@ -84,9 +97,9 @@ Start with `asymptote --help` and `asymptote check --help` using the repositoryâ
 | When | Command | What runs |
 | --- | --- | --- |
 | After saving | `asymptote check src/lib.rs --groups edit` | Checks matching the supplied paths or a quoted Git glob such as `'src/**/*.rs'` |
-| While editing since the last commit | `asymptote check --diff working-tree --groups local` | Fast lint and tests for changes on disk since HEAD, including nonignored untracked files |
+| While editing since the last commit | `asymptote check --diff working-tree --groups local` | Configured local checks for changes on disk since HEAD, including nonignored untracked files |
 | After staging | `asymptote check --diff staged --groups commit` | Checks against staged contents, also available through a mapped `--hook pre-commit` |
-| After each commit or on a PR | `asymptote check --diff HEAD~1 --groups local` or `asymptote check --diff origin/main --groups ci` | Fast checks for the latest commit or CI checks for committed changes since the merge base |
+| After each commit or on a PR | `asymptote check --diff HEAD~1 --groups local` or `asymptote check --diff origin/main --groups ci` | Local checks for the latest commit or CI checks for committed changes since the merge base |
 | Full suite | `asymptote check` | Every declared check once, even on a clean tree. In CI, `--groups ci` runs the full lint and test suites and any API, integration, replay or performance checks the project assigns to that group. |
 
 ## Adding a check
