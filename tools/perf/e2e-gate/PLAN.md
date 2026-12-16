@@ -55,6 +55,13 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · grouping ownership, planner replays and comparison contracts** · 2026-12-16
+
+- Full scan at [7e6cc3e62](https://github.com/idiomatic-sh/idiomatic/commit/7e6cc3e62) recorded 6,524 findings and 26 suppressions. Operators fell from 1,069 to 909 compared with 12d1f1dab, with 195 removed and 35 added. That includes net reductions of 51 replay-method, 32 factory-call, 20 service-contract and 20 operation-parameter findings. Two file-length suppressions remain in Operators. The focused scan missed 21 findings at the same revision.
+- Subsequent [1de9d1a61](https://github.com/idiomatic-sh/idiomatic/commit/1de9d1a61) reduced the focused count from 888 to 872. The group_keys scaffold identified the contract boundary. The row grouping worker now chooses the key projection through its associated type. Tests check simultaneous projections of different widths, reversed ordering and the selected worker. Tests also exercise live and initial refusal of a glob selection. Added planner, reader and catalog dispatch checks. Verified the captured planning graph uses the same symbol factory, and the timings of parent operations include nested work.
+- Opus caught a redundant recorder argument. The file decision now derives it solely from the worker. Two TM kit checks still require a direct construction proof. Nine column reader findings became visible in the focused view. Next reconcile these with the full scan, handle remaining ownership and test-checker work. No new suppressions or caller changes.
+- Strict Clippy, 3,238 replay checks, 860 unit, 20 allocation, 35 contract, 6 positive and 39 negative doc tests, exact diagnostics, strict rustdoc and Asymptote formatting passed locally. The [earlier CI run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49711314296) failed with 468 language-interface errors. The [prior head](https://github.com/idiomatic-sh/idiomatic/actions/runs/49714580637) was still running. Remote checks for this update are pending.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · paired row streams, worker selection and stop binding** · 2026-12-16
 
 - [7e6cc3e62](https://github.com/idiomatic-sh/idiomatic/commit/7e6cc3e62) reduced focused Operators findings from 936 to 888 with 83 removals and 35 additions. Two file-length suppressions remain. A separate full scan is running against that commit. The focused scan cannot establish workspace totals.
