@@ -16,14 +16,14 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// ```compile_fail,E0271
 /// use instrumentation::Off;
 /// use ryo_operators::kernels::interface::KernelsServicePort;
-/// use ryo_operators::compare::types::FunctionItems;
+/// use ryo_operators::compare::concepts::scalar_selection;
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// struct OtherSelection;
 /// fn mismatched<Store: WorkerTablesServicePort, K: KernelsServicePort<Store, Selection = OtherSelection>>(kernels: K,prefix:impl ryo_operators::prefix::interface::PrefixServicePort) {
 ///     use ryo_operators::compare::concepts::{glob_matching, glob_pattern};
 ///     let patterns = glob_pattern::factory::new(Off);
 ///     let compiler = glob_matching::factory::new(Off, patterns);
-///     let evaluation = ryo_operators::compare::concepts::evaluation_binding::factory::new(FunctionItems, compiler, Off);
+///     let evaluation = ryo_operators::compare::concepts::evaluation_binding::factory::new(scalar_selection::factory::new(Off), compiler, Off);
 ///     let sets = ryo_operators::stops::concepts::sets::factory::new(Off);
 ///     let decision = ryo_operators::stops::concepts::decision::factory::new(evaluation, sets, Off);
 ///     let stops = ryo_operators::stops::factory::new::<_, Store, _, _>(decision, prefix, &Off);

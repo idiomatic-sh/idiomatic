@@ -35,8 +35,8 @@ use ops::run::interface::RunServicePort;
 use ops::snapshot;
 use ryo_operators as ops;
 use ryo_operators::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
+use ryo_operators::compare::concepts::scalar_selection;
 use ryo_operators::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
-use ryo_operators::compare::types::FunctionItems;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::file_resources::types::OpenFileBytes;
@@ -212,7 +212,7 @@ where
 pub(crate) fn kernels<I, Words>(
     dictionaries: Words,
     kit: I,
-) -> impl KernelsServicePort<Store, Selection = FunctionItems>
+) -> impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync>
 where
     I: Instruments,
     Words: InternServicePort,
@@ -235,13 +235,16 @@ pub(crate) fn configured_kernels<Ops>(
     select: impl SelectServicePort,
     uniqueness: impl SelectUniquenessServicePort,
     policies: impl ExecutionPoliciesServicePort,
-) -> impl KernelsServicePort<Store, Selection = FunctionItems>
+) -> impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync>
 where
     Ops: OperatorBindingsServicePort + Clone + Send + Sync,
 {
     ryo_operators::kernels::factory::new(
         &ops::operator_catalog::factory::new(items, kit.clone()),
-        ryo_operators::compare::factory::new(evaluation(FunctionItems, &kit), kit.clone()),
+        ryo_operators::compare::factory::new(
+            evaluation(scalar_selection::factory::new(kit.clone()), &kit),
+            kit.clone(),
+        ),
         binder,
         kit.clone(),
         SelectionPolicies {
@@ -552,7 +555,7 @@ where
     Words: InternServicePort,
 {
     let (file_tree, scan) = file_tree;
-    let selected = evaluation(FunctionItems, &kit);
+    let selected = evaluation(scalar_selection::factory::new(kit.clone()), &kit);
     with_evaluation(
         (file_tree, dictionaries, scan),
         steps,

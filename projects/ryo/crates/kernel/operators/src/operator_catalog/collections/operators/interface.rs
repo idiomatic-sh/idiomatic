@@ -26,7 +26,12 @@ use ryo_table::table::schema::Shape;
 /// #         self.0.prepare(p, n, shapes, kinds, words)
 /// #     }
 /// # }
-/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort, K: KernelPrepareServicePort> KernelsServicePort<S> for MissingKernel<K> { type Selection = (); }
+/// # use ryo_operators::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
+/// # impl<K: ScalarBindingsServicePort> ScalarBindingsServicePort for MissingKernel<K> {
+/// #     type Selection = K::Selection;
+/// #     fn selected_functions(&self) -> &Self::Selection { self.0.selected_functions() }
+/// # }
+/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort, K: KernelPrepareServicePort + ScalarBindingsServicePort> KernelsServicePort<S> for MissingKernel<K> {}
 /// ```
 ///
 /// The selected execution must implement the operation on the scoped loan.

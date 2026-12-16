@@ -1,6 +1,7 @@
 //! Route each operation to its selected binder and executor.
 use super::interface::{KernelPrepareServicePort, OperatorShapeServicePort};
 use crate::active_kernel::interface::ActiveKernelServicePort;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::{DispatchFrame, KernelOutcome, KernelRun, PreparedStep};
@@ -85,6 +86,15 @@ impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
     }
 }
 
+impl<K: ScalarBindingsServicePort, X, I> ScalarBindingsServicePort
+    for KernelPrepareService<K, X, I>
+{
+    type Selection = K::Selection;
+    fn selected_functions(&self) -> &Self::Selection {
+        self.primary.selected_functions()
+    }
+}
+
 impl<
     I: Instruments,
     Store: Tables,
@@ -92,7 +102,6 @@ impl<
     X: KernelsServicePort<Store, Selection = K::Selection>,
 > KernelsServicePort<Store> for KernelPrepareService<K, X, I>
 {
-    type Selection = K::Selection;
     type Active<'a, D, P, R>
         = RoutedKernelService<'a, K, X, I, D, P, R, Store>
     where

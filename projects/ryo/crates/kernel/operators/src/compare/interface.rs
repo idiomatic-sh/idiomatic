@@ -13,7 +13,7 @@ pub trait CompareServicePort {
     /// use ryo_operators::{compare::interface::CompareServicePort, compare::types::Function};
     /// use ryo_operators::compare::concepts::{evaluation_binding, glob_matching, glob_pattern};
     /// let compiler = glob_matching::factory::new(Off, glob_pattern::factory::new(Off));
-    /// let items = ryo_operators::compare::types::FunctionItems;
+    /// let items = ryo_operators::compare::concepts::scalar_selection::factory::new(Off);
     /// let evaluation = evaluation_binding::factory::new(items, compiler, Off);
     /// let compare = ryo_operators::compare::factory::new(evaluation, Off);
     /// assert!(compare.bind(Function::GlobAny, b"a*".as_slice().into()).is_ok());
@@ -24,7 +24,7 @@ pub trait CompareServicePort {
     /// use ryo_operators::{compare::types::Comparator, compare::interface::CompareServicePort};
     /// use ryo_operators::compare::concepts::{evaluation_binding, glob_matching, glob_pattern};
     /// let compiler = glob_matching::factory::new(Off, glob_pattern::factory::new(Off));
-    /// let items = ryo_operators::compare::types::FunctionItems;
+    /// let items = ryo_operators::compare::concepts::scalar_selection::factory::new(Off);
     /// let evaluation = evaluation_binding::factory::new(items, compiler, Off);
     /// let compare = ryo_operators::compare::factory::new(evaluation, Off);
     /// let _ = compare.bind(Comparator::Equal, b"a".as_slice().into());
@@ -35,7 +35,7 @@ pub trait CompareServicePort {
     /// use ryo_operators::{compare::types::Comparator, compare::interface::CompareServicePort};
     /// use ryo_operators::compare::concepts::{evaluation_binding, glob_matching, glob_pattern};
     /// let compiler = glob_matching::factory::new(Off, glob_pattern::factory::new(Off));
-    /// let items = ryo_operators::compare::types::FunctionItems;
+    /// let items = ryo_operators::compare::concepts::scalar_selection::factory::new(Off);
     /// let evaluation = evaluation_binding::factory::new(items, compiler, Off);
     /// let compare = ryo_operators::compare::factory::new(evaluation, Off);
     /// let _ = compare.bind(Comparator::Less, b"a".as_slice().into());

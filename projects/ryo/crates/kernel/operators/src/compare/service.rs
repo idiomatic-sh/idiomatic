@@ -8,7 +8,6 @@ use super::concepts::evaluation_binding::interface::{
 };
 use super::concepts::glob_pattern::types::TextGlobProgram;
 use super::concepts::scalar_words::interface::ScalarWordsServicePort;
-use super::types::FunctionItems;
 use crate::compare::schema::WorkerFork;
 use crate::compare::types::{Comparator, FoldChain, Membership, MembershipList, PredicateChain};
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
@@ -58,12 +57,6 @@ impl From<AliasName> for String {
 impl From<PlanExpression> for SharedExpression {
     fn from(value: PlanExpression) -> Self {
         Self::from(ExpressionTree(Arc::new(value)))
-    }
-}
-
-impl ScalarSelectionServicePort for FunctionItems {
-    fn select(&self, function: Function) -> Function {
-        function
     }
 }
 

@@ -1,6 +1,7 @@
 //! A kernel worker binds recipes and constructs the corresponding execution.
 use super::types::KernelRun;
 use crate::active_kernel::interface::ActiveKernelServicePort;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -32,9 +33,9 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// drop((first, second));
 /// # }
 /// ```
-pub trait KernelsServicePort<S: WorkerTablesServicePort>: KernelPrepareServicePort {
-    /// Scalar vocabulary selected for this worker.
-    type Selection;
+pub trait KernelsServicePort<S: WorkerTablesServicePort>:
+    KernelPrepareServicePort + ScalarBindingsServicePort
+{
     /// Bind the worker's execution policy to one exclusive set of file resources.
     type Active<'a, D, P, R>: ActiveKernelServicePort<'a, S>
         + From<(

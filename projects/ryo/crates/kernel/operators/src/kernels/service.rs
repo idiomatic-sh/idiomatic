@@ -14,7 +14,6 @@ use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServiceP
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::interface::CompareServicePort;
-use crate::compare::types::FunctionItems;
 use crate::compare::types::PredicateOutcome;
 use crate::compare::types::Scalar;
 use crate::compare::types::{BoundComparison, Function};
@@ -69,16 +68,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Concrete kernel set shared by all nodes of one graph.
 #[derive(Clone, Debug)]
-pub(super) struct KernelsService<
-    C,
-    I,
-    Binder,
-    Select,
-    Uniqueness,
-    Policies,
-    Ops,
-    Fns = FunctionItems,
-> {
+pub(super) struct KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns> {
     /// Services retained for every kernel invocation.
     policies: Policies,
     /// Candidate planning and access policy for this worker.
@@ -233,7 +223,6 @@ impl<
         Fns,
     >
 {
-    type Selection = <Self as ScalarBindingsServicePort>::Selection;
     type Active<'a, D, P, R>
         = KernelLoanService<'a, I, Self, D, Store, P, R>
     where

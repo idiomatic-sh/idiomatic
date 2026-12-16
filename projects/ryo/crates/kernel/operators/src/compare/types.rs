@@ -536,10 +536,6 @@ impl AsRef<str> for RegexReason {
     }
 }
 
-/// The standard scalar selection preserves every authored function.
-#[derive(Clone, Copy, Debug)]
-pub struct FunctionItems;
-
 /// A bound list may contain row expressions as well as literal values.
 pub(super) struct MembershipList {
     /// Value tested against this list.
