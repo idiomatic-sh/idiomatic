@@ -55,6 +55,13 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · Keyed probes, grouped rows, ordered matching and worklist execution** · 2026-12-16
+
+- [cda971e1d](https://github.com/idiomatic-sh/idiomatic/commit/cda971e1d) binds readers and scratch at the worker boundary. Missing antijoin input must release exactly the held left table. Worklist has separate lattice and execution replays. The usage example now supplies the grouping policy.
+- Local focused TM fell from 1,276 to 1,207. Implementing a service on Shape incorrectly classified 301 schema references as service construction. Typed schema conversions preserve first-match and missing-column diagnostics. Full workspace scan started separately. [CI on 361677177](https://github.com/idiomatic-sh/idiomatic/actions/runs/49691308171) still running at publication.
+- Locally passed 810 unit, 19 allocation, 32 contract, 6 positive and 38 negative documentation tests with all expected diagnostics, strict Clippy and rustdoc, Asymptote formatting and 2,652 replay audit checks. This counts checks on registered cases. The new restricted executor still needs its own capture evidence.
+- Opus reviewed all six changes. Production frame construction supplies the owner recorder. Open review work includes keeping the item timer around early worklist refusals, protecting row group internals and testing policy substitution beyond projection. Keep downstream edits in their own PRs.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · Cursor and projection measurements** · 2026-12-16
 
 - Published baseline at `1778752f2` had 1,388 focused findings. Local focused TM at `ff11224a9` had 1,276 and three suppressions (132 findings removed, 20 introduced). This scan preceded the recorder exit fix. The last full workspace scan at `413069161` had 7,081 findings and 28 suppressions, including 1,466 findings in Operators and zero in Relations. Full and isolated scopes differ.
