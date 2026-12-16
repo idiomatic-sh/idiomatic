@@ -6,7 +6,7 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
 };
 use crate::operator_catalog::concepts::columns::schema::LowOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
-use instrumentation::{Instruments, outcome_literal};
+use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextCount};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
@@ -121,7 +121,8 @@ impl<I: Instruments> OrderedMatchKeysServicePort for OrderedMatchKeysService<I> 
                 matches!(pair, [first, second] if first.key == second.key
                     && first.point.order == second.point.order)
             }) {
-                self.kit.outcome(point, outcome_literal(b"Failed"));
+                self.kit
+                    .outcome(point, instrumentation::outcome_literal(b"Failed"));
                 return Err(OperatorFault::DuplicateOrder);
             }
         }
@@ -150,7 +151,8 @@ impl<I: Instruments> OrderedMatchKeysServicePort for OrderedMatchKeysService<I> 
             if pair.is_none()
                 && let Some(_span) = active.take()
             {
-                self.kit.outcome(point, outcome_literal(b"Succeeded"));
+                self.kit
+                    .outcome(point, instrumentation::outcome_literal(b"Succeeded"));
             }
             pair
         }))

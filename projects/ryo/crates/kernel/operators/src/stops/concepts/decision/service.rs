@@ -71,7 +71,7 @@ impl<
 {
     type Selection = E::Selection;
     type File<'a, Prefix, S, P, R>
-        = DecisionService<'a, I, Prefix, Self, S, P, R>
+        = DecisionService<'a, Prefix, Self, S, P, R>
     where
         Self: 'a,
         Prefix: PrefixServicePort + 'a,
@@ -80,11 +80,9 @@ impl<
         R: FileResourcesServicePort + 'a;
 }
 /// One exclusive frame borrow throughout a recursive stop check.
-pub(super) struct DecisionService<'a, I, Prefix, W, S: Tables, P, R> {
+pub(super) struct DecisionService<'a, Prefix, W, S: Tables, P, R> {
     /// Worker retaining the selected scalar evaluator and read-only probes.
     owner: &'a W,
-    /// Recorder shared with the policy.
-    instruments: &'a I,
     /// Match lazy file prefixes.
     prefix: &'a Prefix,
     /// Active memo and table storage.
@@ -94,9 +92,9 @@ pub(super) struct DecisionService<'a, I, Prefix, W, S: Tables, P, R> {
     /// File path and symbol dictionary.
     resources: &'a mut R,
 }
-impl<'a, I: Instruments, Prefix, W: ObservationServicePort<Kit = I>, S: Tables, P, R>
+impl<'a, Prefix, W: ObservationServicePort, S: Tables, P, R>
     From<(&'a W, &'a Prefix, &'a mut FileBuffers<S>, &'a P, &'a mut R)>
-    for DecisionService<'a, I, Prefix, W, S, P, R>
+    for DecisionService<'a, Prefix, W, S, P, R>
 {
     fn from(
         (owner, prefix, buffers, inputs, resources): (
@@ -107,32 +105,24 @@ impl<'a, I: Instruments, Prefix, W: ObservationServicePort<Kit = I>, S: Tables, 
             &'a mut R,
         ),
     ) -> Self {
-        Self::new(
-            owner,
-            owner.operation_observer(),
-            prefix,
-            buffers,
-            inputs,
-            resources,
-        )
+        Self::new(owner, prefix, buffers, inputs, resources)
     }
 }
-impl<'a, I: Instruments, Prefix, W: ObservationServicePort<Kit = I>, S: Tables, P, R>
-    DecisionService<'a, I, Prefix, W, S, P, R>
+impl<'a, Prefix, W: ObservationServicePort, S: Tables, P, R>
+    DecisionService<'a, Prefix, W, S, P, R>
 {
     /// Borrow one worker frame for the selected policies.
     pub(super) fn new(
         owner: &'a W,
-        instruments: &'a I,
         prefix: &'a Prefix,
         buffers: &'a mut FileBuffers<S>,
         inputs: &'a P,
         resources: &'a mut R,
     ) -> Self {
+        let instruments = owner.operation_observer();
         let start = instruments.enter(crate::stops::constants::BIND.into());
         let file = Self {
             owner,
-            instruments,
             prefix,
             buffers,
             inputs,
@@ -150,7 +140,7 @@ impl<
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> DecisionService<'_, I, Prefix, DecisionFactory<I, E, B>, S, P, R>
+> DecisionService<'_, Prefix, DecisionFactory<I, E, B>, S, P, R>
 {
     /// Stop only when an existing result is logically or physically empty.
     fn stored_stop(&self, node: PlanNodeId) -> StopAnswer {
@@ -387,10 +377,11 @@ impl<
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> DecisionServicePort for DecisionService<'_, I, Prefix, DecisionFactory<I, E, B>, S, P, R>
+> DecisionServicePort for DecisionService<'_, Prefix, DecisionFactory<I, E, B>, S, P, R>
 {
     fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
-        let start = self.instruments.enter(crate::stops::constants::STOP.into());
+        let instruments = self.owner.operation_observer();
+        let start = instruments.enter(crate::stops::constants::STOP.into());
         let decision = match self.inputs.phase() {
             RunPhase::AfterLastFile(_) => StopAnswer::Proceed,
             RunPhase::File(file) => {
@@ -424,14 +415,14 @@ impl<
                 }
             }
         };
-        self.instruments.outcome(
+        instruments.outcome(
             crate::stops::constants::STOP.into(),
             match decision {
                 StopAnswer::Empty => crate::stops::constants::EMPTY.into(),
                 StopAnswer::Proceed => crate::stops::constants::PROCEED.into(),
             },
         );
-        self.instruments.leave(start, &[]);
+        instruments.leave(start, &[]);
         decision
     }
 }

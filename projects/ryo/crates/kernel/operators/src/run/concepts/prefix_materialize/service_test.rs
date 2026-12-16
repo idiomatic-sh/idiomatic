@@ -24,7 +24,6 @@ use crate::run::concepts::prefix_materialize::interface::{
 };
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::row_groups::schema::DistinctRows;
-use crate::run::concepts::row_groups::service_test::project_keys;
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::FileBuffers;
@@ -378,10 +377,11 @@ fn check_projection(
     let table = TestTable::from_rows(&shape, &[&[4], &[2], &[4], &[3], &[1]]);
     let reader = table.reader();
     let mut output = Vec::new();
-    let selected = project_keys(writer.row_groups(), &[reader.column(0.into())]).first_rows(
-        &mut DistinctRows::default(),
-        (0_u32..5).map(Into::into),
-        &mut output,
-    );
+    let selected = grouping::project_keys(writer.row_groups(), &[reader.column(0.into())])
+        .first_rows(
+            &mut DistinctRows::default(),
+            (0_u32..5).map(Into::into),
+            &mut output,
+        );
     assert_eq!(selected, [0.into(), 1.into()]);
 }
