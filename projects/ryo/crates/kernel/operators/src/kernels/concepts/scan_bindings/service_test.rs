@@ -29,13 +29,14 @@ use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::prepare::types::StepScope;
-use crate::run::concepts::node_publication::interface::NodePublicationServicePort as _;
+use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::ScanRecorder;
+use crate::run::service_test::publisher;
 use crate::run::types::TestFrame;
 use crate::run::types::{NodeTable, Publication, WriterSlot};
 use crate::test_tables::{Store, TestTable, TestWriter};
@@ -346,8 +347,7 @@ where
         .rows(&step),
         Ok(())
     );
-    builder::evaluator(Off).install(
-        frame.buffers,
+    publisher(&builder::evaluator(Off), frame.buffers).install(
         frame.node,
         Publication(frame.output),
         StepScope::PerFile,

@@ -1,8 +1,10 @@
 //! The worker and its borrowed frame must expose identical table lifetimes.
 use super::super::test_worker;
 use crate::prepare::types::StepScope;
-use crate::run::concepts::node_publication::{factory, interface::NodePublicationServicePort as _};
+use crate::run::concepts::node_publication::factory;
+use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::interface::RunServicePort;
+use crate::run::service_test::publisher;
 use crate::run::types::WordBindingSlot;
 use crate::run::types::{
     ColoringFingerprint, FileBuffers, FrameColoring, FrameSlot, NodeRows, NodeTable, Publication,
@@ -66,12 +68,11 @@ where
     let request = 2.into();
     let bound = service.as_ref().bound(&slot);
     service.seed(request, bound);
-    factory::new(Off, crate::run::concepts::worker_recipe::factory::new(Off)).install(
+    publisher(
+        &factory::new(Off, crate::run::concepts::worker_recipe::factory::new(Off)),
         frame(service),
-        source,
-        Publication(NodeTable::Empty),
-        StepScope::PerFile,
-    );
+    )
+    .install(source, Publication(NodeTable::Empty), StepScope::PerFile);
     assert!(matches!(service.rows(source), NodeRows::Empty));
     assert!(matches!(service.rows(projected), NodeRows::Absent));
     service.clear_file_memo();

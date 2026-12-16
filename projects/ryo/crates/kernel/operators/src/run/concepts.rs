@@ -24,6 +24,7 @@ pub mod prefix_pattern_eval;
 pub mod prefix_pattern_walk;
 /// Combine syntax alternatives.
 pub mod prefix_union;
+pub mod publication_session;
 pub mod recipe_session;
 pub(in crate::run) mod request_seed;
 pub mod row_groups;

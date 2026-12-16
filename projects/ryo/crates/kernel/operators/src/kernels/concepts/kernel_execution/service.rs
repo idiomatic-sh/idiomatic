@@ -95,6 +95,7 @@ use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::native_keyed::schema::NativePartner;
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
 use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
+use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort;
 use crate::run::types::NativeExtent;
@@ -1302,8 +1303,7 @@ where
             }
             NodeTable::Materialized(table) => table,
             NodeTable::Empty => {
-                self.evaluator.install(
-                    self.run.buffers,
+                Eval::Session::from((self.evaluator, &mut *self.run.buffers)).install(
                     entry.entry_id,
                     Publication(NodeTable::Empty),
                     StepScope::PerFile,
@@ -1332,8 +1332,7 @@ where
                 }
             }
         };
-        self.evaluator.install(
-            self.run.buffers,
+        Eval::Session::from((self.evaluator, &mut *self.run.buffers)).install(
             entry.entry_id,
             Publication(installed),
             StepScope::PerFile,

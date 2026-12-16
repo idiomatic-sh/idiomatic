@@ -7,10 +7,11 @@ use crate::kernels::concepts::partition_binding::schema::SlotAvailability;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
 use crate::kernels::concepts::select_order;
 use crate::prepare::types::StepScope;
-use crate::run::concepts::node_publication::interface::NodePublicationServicePort as _;
+use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::concepts::{inputs, native_keyed, native_tables, writers};
 use crate::run::service_test::Calls;
 use crate::run::service_test::ScanRecorder;
+use crate::run::service_test::publisher;
 use crate::run::types::{FileBuffers, NodeTable, Publication};
 use crate::test_tables::Store;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -78,8 +79,7 @@ fn check(service: &impl ExecutionPoliciesServicePort) {
         availability(scans.partitions(), &frame, node),
         SlotAvailability::Vacant
     );
-    service.evaluator().install(
-        &mut frame,
+    publisher(service.evaluator(), &mut frame).install(
         node,
         Publication(NodeTable::Empty),
         StepScope::PerFile,

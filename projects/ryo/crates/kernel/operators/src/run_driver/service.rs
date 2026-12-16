@@ -23,6 +23,7 @@ use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePor
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::ProducerLoan;
 use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
+use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::recipe_session::schema::RecipeLookup;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
@@ -298,8 +299,7 @@ where
             return Err(fault.clone());
         }
         if self.stopped(program, node) == StopAnswer::Empty {
-            self.driver.evaluator.install(
-                self.buffers,
+            E::Session::from((&self.driver.evaluator, &mut *self.buffers)).install(
                 node,
                 Publication(NodeTable::Empty),
                 lifetime,
@@ -316,9 +316,11 @@ where
                 NodeTable::Empty => NodeTable::Empty,
                 NodeTable::Absent => NodeTable::Absent,
             };
-            self.driver
-                .evaluator
-                .install(self.buffers, node, Publication(output), lifetime);
+            E::Session::from((&self.driver.evaluator, &mut *self.buffers)).install(
+                node,
+                Publication(output),
+                lifetime,
+            );
             self.buffers
                 .store
                 .count_run(&mut self.buffers.scratch, node);
@@ -375,8 +377,7 @@ where
             Option::<&Producer>::from(FrameGate(program, bound))
         {
             let Some(reader) = self.gate(program, producer, &frame_slots[0])? else {
-                self.driver.evaluator.install(
-                    self.buffers,
+                E::Session::from((&self.driver.evaluator, &mut *self.buffers)).install(
                     node,
                     Publication(NodeTable::Empty),
                     lifetime,
@@ -455,9 +456,11 @@ where
         if matches!(publication.0, NodeTable::Absent) {
             return Err(OperatorFault::NotRun);
         }
-        self.driver
-            .evaluator
-            .install(self.buffers, node, publication, lifetime);
+        E::Session::from((&self.driver.evaluator, &mut *self.buffers)).install(
+            node,
+            publication,
+            lifetime,
+        );
         self.buffers
             .store
             .count_run(&mut self.buffers.scratch, node);

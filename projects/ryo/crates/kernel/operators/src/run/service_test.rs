@@ -7,7 +7,7 @@ use crate::prefix::interface::{PrefixSelectionServicePort as _, PrefixServicePor
 use crate::prefix::types::PrefixEpoch;
 use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::types::{PreparedProgram, StepScope};
-use crate::run::concepts::node_publication::interface::NodePublicationServicePort as _;
+use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::Publication;
 use crate::run::types::WordBindingSlot;
@@ -42,9 +42,11 @@ use ryo_table::table::types::{
 };
 use ryo_tree::tree_read::types::Presence;
 
+use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
+use crate::run::types::FileBuffers;
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::sync::Arc;
 use tables::TestTable;
@@ -652,8 +654,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     let table_b = TestTable::from_rows(&shape, &[&[2]]);
 
     // Node 0 writes Empty into shared FrameSlot(0); node 1 sharing FrameSlot(0) still sees Absent.
-    builder::evaluator(Off).install(
-        buffers,
+    publisher(&builder::evaluator(Off), buffers).install(
         PlanNodeId::from(0_u32),
         Publication(NodeTable::Empty),
         StepScope::PerFile,
@@ -673,14 +674,12 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
         buffers.rows(PlanNodeId::from(0_u32)),
         NodeRows::Absent
     ));
-    builder::evaluator(Off).install(
-        buffers,
+    publisher(&builder::evaluator(Off), buffers).install(
         PlanNodeId::from(1_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(table_b))),
         StepScope::PerFile,
     );
-    builder::evaluator(Off).install(
-        buffers,
+    publisher(&builder::evaluator(Off), buffers).install(
         PlanNodeId::from(2_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(table_a))),
         StepScope::PerFile,
@@ -729,8 +728,7 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
 
     // Case 1: protect node 0 BEFORE install, then release node 0 and install slot-mate node 1.
     buffers.protect(&[PlanNodeId::from(0_u32)]);
-    builder::evaluator(Off).install(
-        buffers,
+    publisher(&builder::evaluator(Off), buffers).install(
         PlanNodeId::from(0_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(
             TestTable::from_rows(&shape, &[&[11]]),
@@ -738,8 +736,7 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
         StepScope::PerFile,
     );
     buffers.release_frame_nodes(&[PlanNodeId::from(0_u32)]);
-    builder::evaluator(Off).install(
-        buffers,
+    publisher(&builder::evaluator(Off), buffers).install(
         PlanNodeId::from(1_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(
             TestTable::from_rows(&shape, &[&[22]]),
@@ -764,8 +761,7 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
 
     // Case 2: install node 1 into colored slot, then protect AFTER install, then overwrite with node 0.
     buffers.request_ended();
-    builder::evaluator(Off).install(
-        buffers,
+    publisher(&builder::evaluator(Off), buffers).install(
         PlanNodeId::from(1_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(
             TestTable::from_rows(&shape, &[&[33]]),
@@ -773,8 +769,7 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
         StepScope::PerFile,
     );
     buffers.protect(&[PlanNodeId::from(1_u32)]);
-    builder::evaluator(Off).install(
-        buffers,
+    publisher(&builder::evaluator(Off), buffers).install(
         PlanNodeId::from(0_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(
             TestTable::from_rows(&shape, &[&[44]]),
@@ -1018,4 +1013,13 @@ fn check_split_cleanup(
         service.frame().scratch.prefix.as_ref().unwrap().file_epoch,
         PrefixEpoch(13)
     );
+}
+
+/// Open the worker's publication session for a fixture with an opaque policy.
+pub(crate) fn publisher<'a, E, S>(policy: &'a E, frame: &'a mut FileBuffers<S>) -> E::Session<'a, S>
+where
+    E: NodePublicationServicePort,
+    S: Tables,
+{
+    E::Session::from((policy, frame))
 }

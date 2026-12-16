@@ -29,6 +29,7 @@ use crate::prepare::types_test as prepared;
 use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
+use crate::run::service_test::publisher;
 use crate::run::types::NativeExtent;
 use crate::run::types::TestFrame;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
@@ -54,7 +55,7 @@ use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
-use crate::run::concepts::node_publication::interface::NodePublicationServicePort as _;
+use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
 use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writers::interface::WritersServicePort;
@@ -879,9 +880,7 @@ where
         availability(service.scans().partitions(), run.buffers, work.node),
         SlotAvailability::Vacant
     );
-    service
-        .evaluator()
-        .install(run.buffers, work.node, publication, StepScope::PerFile);
+    publisher(service.evaluator(), run.buffers).install(work.node, publication, StepScope::PerFile);
     assert_eq!(
         availability(service.scans().partitions(), run.buffers, work.node),
         SlotAvailability::Occupied

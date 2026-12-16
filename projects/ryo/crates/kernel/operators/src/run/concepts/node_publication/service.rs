@@ -3,6 +3,7 @@ use super::interface::NodePublicationServicePort;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort;
+use crate::run::concepts::publication_session::interface::PublicationSessionServicePort;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::schema::SlotReplacement;
 use crate::run::types::FrameSlotEntry;
@@ -41,17 +42,34 @@ impl<I: Instruments, W: WorkerRecipeServicePort> NodePublicationServicePort
     fn recipes(&self) -> &W {
         &self.recipes
     }
-    fn install<S>(
-        &self,
-        buffers: &mut FileBuffers<S>,
-        node: PlanNodeId,
-        publication: Publication<S::Table>,
-        scope: StepScope,
-    ) where
-        S: Tables,
-    {
+    type Session<'a, S>
+        = PublicationSessionService<'a, I, W, S>
+    where
+        Self: 'a,
+        S: Tables + 'a;
+}
+
+/// Borrow the configured observer and exclusive frame without cloning either.
+pub(super) struct PublicationSessionService<'a, I, W, S: Tables> {
+    /// Retain the selected policy throughout this loan.
+    worker: &'a NodePublicationService<I, W>,
+    /// The only frame this session can publish into.
+    buffers: &'a mut FileBuffers<S>,
+}
+impl<'a, I, W, S: Tables> From<(&'a NodePublicationService<I, W>, &'a mut FileBuffers<S>)>
+    for PublicationSessionService<'a, I, W, S>
+{
+    fn from((worker, buffers): (&'a NodePublicationService<I, W>, &'a mut FileBuffers<S>)) -> Self {
+        Self { worker, buffers }
+    }
+}
+impl<I: Instruments, W, S: Tables> PublicationSessionServicePort<S>
+    for PublicationSessionService<'_, I, W, S>
+{
+    fn install(&mut self, node: PlanNodeId, publication: Publication<S::Table>, scope: StepScope) {
+        let buffers = &mut *self.buffers;
         let value = publication.0;
-        let kit = &self.instruments;
+        let kit = &self.worker.instruments;
         let point = OperatorsPoint::Install.into();
         let start = kit.enter(point);
 

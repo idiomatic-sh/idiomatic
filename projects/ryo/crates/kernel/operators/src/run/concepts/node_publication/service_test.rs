@@ -11,6 +11,7 @@ use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
+use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::schema::NodePhase;
@@ -365,9 +366,10 @@ fn only_overwriting_a_live_slot_invalidates_cached_stop_answers() {
     assert_eq!(observed, Calls(OUTPUT_ROWS, 1));
 }
 
-fn check(
-    evaluator: &impl NodePublicationServicePort<Recipes: WorkerRecipeServicePort<Kit = ScanRecorder>>,
-) {
+fn check<E>(evaluator: &E)
+where
+    E: NodePublicationServicePort<Recipes: WorkerRecipeServicePort<Kit = ScanRecorder>>,
+{
     assert_eq!(evaluator.recipes().observer().scope, "recipe-only");
     assert_eq!(evaluator.recipes().observer().events, Calls(OUTPUT_ROWS, 0));
     let mut buffers = FileBuffers::from(Store::<false>::default());
@@ -391,14 +393,14 @@ fn check(
     };
     assert_eq!(buffers.scratch.known_epoch, StopEpoch(1));
     assert_ne!(buffers.scratch, first);
-    evaluator.install(&mut buffers, node, per_file, StepScope::PerFile);
+    E::Session::from((evaluator, &mut buffers)).install(node, per_file, StepScope::PerFile);
     assert_eq!(buffers.scratch, first);
     let both = Publications {
         constants: BTreeMap::from([(node, Published::Lent(vec![vec![17]]))]),
         ..first
     };
     assert_ne!(buffers.scratch, both);
-    evaluator.install(&mut buffers, node, cross_file, StepScope::CrossFile);
+    E::Session::from((evaluator, &mut buffers)).install(node, cross_file, StepScope::CrossFile);
     assert_eq!(buffers.scratch, both);
     let replaced = Publications {
         frame: vec![(node, SlotDirty::Queued, Published::Empty)],
@@ -407,8 +409,7 @@ fn check(
     };
     assert_eq!(buffers.store.pooled_tables(), 0);
     assert_ne!(buffers.scratch, replaced);
-    evaluator.install(
-        &mut buffers,
+    E::Session::from((evaluator, &mut buffers)).install(
         node,
         Publication(NodeTable::Empty),
         StepScope::PerFile,
@@ -421,8 +422,7 @@ fn check(
         ..replaced
     };
     assert_ne!(buffers.scratch, removed);
-    evaluator.install(
-        &mut buffers,
+    E::Session::from((evaluator, &mut buffers)).install(
         node,
         Publication(NodeTable::Absent),
         StepScope::CrossFile,
@@ -446,7 +446,10 @@ fn check_recipe_rows<W>(
     );
 }
 
-fn check_rollover(evaluator: &impl NodePublicationServicePort) {
+fn check_rollover<E>(evaluator: &E)
+where
+    E: NodePublicationServicePort,
+{
     for scope in [StepScope::PerFile, StepScope::CrossFile] {
         let mut frame = FileBuffers::from(Store::<false>::default());
         let last = StopEpoch(u32::MAX);
@@ -458,10 +461,18 @@ fn check_rollover(evaluator: &impl NodePublicationServicePort) {
             answer: StopAnswer::Empty,
         });
         let node = 0.into();
-        evaluator.install(&mut frame, node, Publication(NodeTable::Empty), scope);
+        E::Session::from((evaluator, &mut frame)).install(
+            node,
+            Publication(NodeTable::Empty),
+            scope,
+        );
         assert_eq!(frame.scratch.known_epoch, last);
         assert_eq!(frame.scratch.known[0].epoch, last);
-        evaluator.install(&mut frame, node, Publication(NodeTable::Empty), scope);
+        E::Session::from((evaluator, &mut frame)).install(
+            node,
+            Publication(NodeTable::Empty),
+            scope,
+        );
         assert_eq!(frame.scratch.known_epoch, StopEpoch(1));
         assert_eq!(frame.scratch.known[0].epoch, StopEpoch(0));
     }
