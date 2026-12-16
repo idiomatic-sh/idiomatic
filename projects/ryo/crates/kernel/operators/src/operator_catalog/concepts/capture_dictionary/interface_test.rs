@@ -15,9 +15,10 @@ fn capture_dictionary_recovers_after_invalid_keys_and_a_non_utf8_spelling() {
     let malformed = file.intern_word([0xff].as_slice().into());
     let valid = file.intern_word("é/green".as_bytes().into());
     let first_missing = u32::try_from(u64::from(TextCount::from(file.words()))).unwrap();
-    assert_ne!(first_missing, u32::from(file.absent_word()));
+    let absent = u32::from(file.absent_word());
+    assert_ne!(first_missing, absent);
     let order = [Some(SlotOrdinal(1)), None, Some(SlotOrdinal(0))];
-    let result = {
+    let (result, path) = {
         let mut dictionary = CaptureDictionaryService::from((
             file,
             PatternFragment("{head}/{tail}"),
@@ -38,13 +39,31 @@ fn capture_dictionary_recovers_after_invalid_keys_and_a_non_utf8_spelling() {
                 .unwrap()
                 .is_none()
         );
-        dictionary
+        assert!(
+            dictionary
+                .match_groups(u64::from(absent).into(), CellKind::Symbol)
+                .unwrap()
+                .is_none()
+        );
+        let symbol = dictionary
             .match_groups(u64::from(u32::from(valid)).into(), CellKind::Symbol)
             .unwrap()
+            .unwrap();
+        let path_groups = dictionary
+            .match_groups(0_u64.into(), CellKind::File)
             .unwrap()
+            .unwrap();
+        (symbol, path_groups)
     };
     assert_eq!(usize::from(result.matches), 1);
+    assert_eq!(usize::from(path.matches), 1);
     let words = work.context.words();
+    let segments: Vec<&[u8]> = path
+        .ids
+        .iter()
+        .map(|&id| TextBytes::from(&words[id]).into())
+        .collect();
+    assert_eq!(segments, [b"input.py".as_slice(), b"", b"django"]);
     let actual: Vec<&[u8]> = result
         .ids
         .iter()

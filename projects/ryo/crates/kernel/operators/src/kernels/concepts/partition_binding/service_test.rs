@@ -266,7 +266,16 @@ where
         PartitionLookup::Unavailable
     ));
     drop(collision);
+    frame.scratch.frame[0].value = NodeTable::Absent;
+    let released = B::Probe::from((binding, &frame));
+    assert_eq!(released.slots(&[root]), SlotAvailability::Vacant);
+    assert!(matches!(
+        released.lookup(plan, &file, root, 0.into(), 1.into()),
+        PartitionLookup::Ready(_)
+    ));
+    drop(released);
     frame.scratch.frame[0].owner = root;
+    frame.scratch.frame[0].value = NodeTable::Empty;
     assert!(matches!(frame.rows(root), NodeRows::Empty));
     assert!(matches!(
         B::Probe::from((binding, &frame)).lookup(plan, &file, root, 0.into(), 1.into()),
