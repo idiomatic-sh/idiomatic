@@ -29,6 +29,26 @@ fn schema(names: &[(&str, CellKind)]) -> Shape {
 }
 
 #[test]
+fn typed_call_tags_match_the_selected_items_for_every_physical_operator() {
+    let catalog = super::factory::new(OperatorItems, Off);
+    let mut observed = Vec::new();
+    for call in crate::test_operations::calls() {
+        let name = OperatorName::from(&call);
+        assert_eq!(catalog.name(&call), name);
+        observed.push(name);
+    }
+    for &name in catalog.operators() {
+        // Join is an authored alias of Select with no independent physical call.
+        if name != OperatorName::Join {
+            assert!(
+                observed.contains(&name),
+                "missing physical call for {name:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn catalog_contract() {
     check(&super::factory::new(OperatorItems, Off));
 }

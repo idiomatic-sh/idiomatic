@@ -5,7 +5,6 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::{KernelOutcome, KernelRun, PreparedStep};
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::service as operator_catalog;
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PreparedNode;
@@ -50,7 +49,7 @@ impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::shape_of)).into(),
             || {
-                if operator_catalog::identity(call) == self.name {
+                if OperatorName::from(call) == self.name {
                     self.replacement.shape_of(call, inputs)
                 } else {
                     self.primary.shape_of(call, inputs)
@@ -73,8 +72,7 @@ impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::prepare)).into(),
             || {
-                if operator_catalog::identity(PreparedNode::from((program, node)).call) == self.name
-                {
+                if OperatorName::from(PreparedNode::from((program, node)).call) == self.name {
                     self.replacement
                         .prepare(program, node, inputs, kind_words, symbols)
                 } else {

@@ -4,7 +4,6 @@ use crate::compare::types::LiteralText;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::service as catalog;
 use crate::operator_catalog::types::{OperatorCall, OperatorName, RowsArguments};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -22,7 +21,7 @@ fn maps_identity_binds_items_and_reports_invalid_patterns() {
         }
         .into(),
     );
-    assert_eq!(catalog::identity(&call), OperatorName::Rows);
+    assert_eq!(OperatorName::from(&call), OperatorName::Rows);
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let bound = kernels

@@ -22,9 +22,8 @@ use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::service as catalog;
 use crate::operator_catalog::types::{
-    AxisArguments, OperatorCall as Call, RenderSyntaxArguments, WorklistArguments,
+    AxisArguments, OperatorCall as Call, OperatorName, RenderSyntaxArguments, WorklistArguments,
 };
 use crate::plan_inputs::interface::PlanInputsServicePort as _;
 use crate::prepare::types::BoundNode;
@@ -177,7 +176,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         let Some(node) = program.as_ref().nodes.get(index) else {
             return Err(OperatorFault::NotRun);
         };
-        if step.as_ref().name != catalog::identity(&node.call) {
+        if step.as_ref().name != OperatorName::from(&node.call) {
             return Err(OperatorFault::WrongOperation);
         }
         if !buffers.scratch.prepared.contains_key(&node_id) {

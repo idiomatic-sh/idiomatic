@@ -23,7 +23,6 @@ use crate::operator_catalog::collections::operators::interface::{
 };
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
-use crate::operator_catalog::service as operator_catalog;
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::prepare::types::PreparedNode;
 use crate::prepare::types::PreparedProgram;
@@ -288,7 +287,7 @@ impl<
         symbols: &mut Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
         let operation = PreparedNode::from((program, node)).call;
-        let name = operator_catalog::identity(operation);
+        let name = OperatorName::from(operation);
         self.operation_observer()
             .measure_result(OperatorsPoint::PrepareStep(name).into(), || {
                 let data = if let Some(forked) = fork_worker_binding(program, node)? {
