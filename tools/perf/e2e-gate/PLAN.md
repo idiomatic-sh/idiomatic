@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · borrowed column projections and prefix replay coverage** · 2026-12-16
+
+- Focused Operators at [e566f2549](https://github.com/idiomatic-sh/idiomatic/commit/e566f2549) went from 1,025 to 936 with the same table interface present. 114 findings cleared and 25 appeared. Two existing suppressions remain. This is a reduced scan. The last workspace count remains 6,684 at 12d1f1dab.
+- Used the column_access and whole_row subconcept scaffolds. A one-column test writer was silently truncating a two-column projection. The selected cursor set now borrows its own schema, with no per-cell copies. Tests verify reversed order, equal-width tables of different kinds, full iterator consumption and reuse of cursor storage. No production instance of the mismatched test input was established.
+- Opus flagged split recording after a matcher clone. The paired worker now borrows the installed matcher and its observer. Two openings prove identity against the independently supplied matcher. The known-empty fast path questioned in review was already present before the direct dispatch. A regression confirms both extents return empty without any fill, and a deselected matcher falls back. Opus approved the final projection change.
+- Added two independently audited prefix cases. PrefixFileServicePort now names probe_active_matcher and materialize_active_matcher. No crate outside Operators changed. All 2,883 replay checks passed, including the two new wrong-answer controls, plus 857 unit, 20 allocation, 34 contract, 6 positive and 39 negative doc tests with exact diagnostics, strict Clippy and rustdoc, and Asymptote formatting. No end-to-end speed claim.
+- [Previous remote run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49708657442) had passed root, changes and pull-request while Ryo was running. Next resolve paired and whole-row construction findings, 308 shared contract findings including private scalar proofs, and 61 replay method findings. Current remote checks remain unverified.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · provider retry and scaffolded band and column access** · 2026-12-16
 
 - Full workspace at [12d1f1dab](https://github.com/idiomatic-sh/idiomatic/commit/12d1f1dab) recorded 6,684 findings and 26 suppressions. The comparable previous numbers were 6,802 and 27 at bd61b0daa. Operators went from 1,185 to 1,069, with 358 removed and 242 added. Its two remaining suppressions concern file length. New work includes 28 column access factory calls outside the edge. Shared contract proofs (322) and replay method coverage (94) remain open.
