@@ -1,5 +1,5 @@
 //! Every built-in predicate and writer keeps its public identity.
-use crate::recorder::SCALARS;
+use crate::scalar_fixtures::SCALARS;
 use instrumentation::Off;
 use ryo_operators::compare::types::Function;
 use ryo_operators::scalar_selection::factory;

@@ -448,7 +448,7 @@ fn selected_projection_can_refuse_before_grouping() {
 }
 
 #[test]
-fn dispatch_transfers_the_same_worker_source_and_exclusive_buffers() {
+fn binding_preserves_the_same_worker_source_and_exclusive_buffers() {
     let mut work = test_operations::workload(OperatorName::Project, 2, Off).unwrap();
     let owner = worker(work.context.dictionaries.clone(), Off);
     let source = work.input.tables[0].reader();

@@ -18,6 +18,8 @@ mod graph_allocations;
 mod producer;
 #[path = "support/row_allocations/builder.rs"]
 mod row_allocations;
+#[path = "support/scalar_selection/fixtures.rs"]
+mod scalar_fixtures;
 #[path = "support/span_budget/recorder.rs"]
 mod span_budget;
 #[path = "support/stops/builder.rs"]

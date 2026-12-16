@@ -1,9 +1,9 @@
 //! Check the observable points reached by real public worker and binding calls.
+use crate::scalar_fixtures::SCALARS;
 use crate::tables::TestTable;
 use crate::{builder, operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ops::compare::types::Function;
 use ryo_operators as ops;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::operator_catalog::concepts::operator_bindings;
@@ -72,24 +72,6 @@ pub(crate) fn operations_observed() {
     assert!(expected.insert(ops::operator_catalog::types::OperatorName::Base));
     assert_eq!(visited, expected);
 }
-
-/// Authored scalar identities, public names and admissibility for comparison.
-pub(crate) const SCALARS: [(Function, &str, bool); 14] = [
-    (Function::Camel, "camel", false),
-    (Function::Concat, "concat", false),
-    (Function::EndsWith, "ends_with", true),
-    (Function::FloatTextGreaterOrEqual, "float_text_gte", true),
-    (Function::GlobAny, "glob_any", true),
-    (Function::IntegerSuccessor, "integer_successor", true),
-    (Function::Kebab, "kebab", false),
-    (Function::Lower, "lower", false),
-    (Function::Matches, "matches", true),
-    (Function::NaturalLess, "natural_lt", true),
-    (Function::NumericGreaterOrEqual, "numeric_gte", true),
-    (Function::Pascal, "pascal", false),
-    (Function::Snake, "snake", false),
-    (Function::StartsWith, "starts_with", true),
-];
 
 /// Bind each scalar through the real operation and check its declared response.
 pub(crate) fn bindings_observed() {

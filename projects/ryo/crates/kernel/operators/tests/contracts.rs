@@ -17,6 +17,8 @@ mod producer;
 mod projection;
 #[path = "support/instruments/recorder.rs"]
 mod recorder;
+#[path = "support/scalar_selection/fixtures.rs"]
+mod scalar_fixtures;
 #[path = "support/stops/builder.rs"]
 mod stops;
 #[path = "suites/contracts.rs"]
