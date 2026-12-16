@@ -33,7 +33,6 @@ use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
-use std::ops::Index;
 
 /// The selected evaluator and read-only probe policy.
 #[derive(Clone)]
@@ -158,7 +157,9 @@ impl<
     /// previously populated slot (`replace_frame` / `replace` / `seed`) advances `known_epoch`.
     fn known(&mut self, program: &PreparedProgram, node: PlanNodeId, file: CellWord) -> StopAnswer {
         let index = NodeAddress::from(node).0;
-        let bound = Index::index(program.as_ref(), node);
+        let Some(bound) = program.as_ref().nodes.get(index) else {
+            return StopAnswer::Proceed;
+        };
         match <&NodeTable<_>>::from((&self.buffers.scratch, node)) {
             NodeTable::Empty => return StopAnswer::Empty,
             NodeTable::Materialized(table) => {
@@ -383,10 +384,14 @@ impl<
     fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
         let instruments = self.owner.operation_observer();
         let start = instruments.enter(crate::stops::constants::STOP.into());
-        let decision = match self.inputs.phase() {
-            RunPhase::AfterLastFile(_) => StopAnswer::Proceed,
-            RunPhase::File(file) => {
-                let bound = Index::index(program.as_ref(), node);
+        // A speculative stop can only act on a node in this program. Demand
+        // remains responsible for reporting an invalid plan address.
+        let decision = match (
+            self.inputs.phase(),
+            program.as_ref().nodes.get(NodeAddress::from(node).0),
+        ) {
+            (RunPhase::AfterLastFile(_), _) | (RunPhase::File(_), None) => StopAnswer::Proceed,
+            (RunPhase::File(file), Some(bound)) => {
                 match <&NodeTable<_>>::from((&self.buffers.scratch, node)) {
                     NodeTable::Empty => StopAnswer::Empty,
                     NodeTable::Materialized(table) => {

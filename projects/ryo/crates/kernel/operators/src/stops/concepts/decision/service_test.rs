@@ -1,6 +1,8 @@
 //! Verify the scoped stop decision against a real prepared plan.
 use crate::compare::types::FunctionItems;
-use crate::operator_catalog::types::OperatorCall;
+use crate::file_run::interface::FileRunServicePort as _;
+use crate::operator_catalog::types::{OperatorCall, OperatorName};
+use crate::prepare::types::StopDeps;
 use crate::prepare::types::{PlanInput, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
@@ -83,4 +85,32 @@ fn check(
     expected: StopAnswer,
 ) {
     assert_eq!(service.stopped(plan, node), expected);
+}
+
+#[test]
+fn unknown_node_cannot_prove_an_empty_result() {
+    check_unknown(false);
+}
+
+#[test]
+fn unknown_producer_cannot_prove_an_empty_result() {
+    check_unknown(true);
+}
+
+fn check_unknown(upstream: bool) {
+    let mut work = crate::test_operations::workload(OperatorName::Base, 1, Off).unwrap();
+    let missing = PlanNodeId::from(u32::MAX);
+    let node = if upstream {
+        work.plan.0.nodes[0].stop_deps = StopDeps::One(missing);
+        work.node
+    } else {
+        missing
+    };
+    work.input.fail_next_fill = true;
+    {
+        let mut file =
+            crate::file_run::factory::new(&mut work.worker, &mut work.input, &mut work.context);
+        assert_eq!(file.stopped(&work.plan, node), StopAnswer::Proceed);
+    }
+    assert!(work.input.fail_next_fill);
 }
