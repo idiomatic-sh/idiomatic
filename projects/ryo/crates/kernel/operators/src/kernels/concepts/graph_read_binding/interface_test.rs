@@ -1,9 +1,9 @@
 //! Check edge order and reuse through the selected reader.
-use super::service::GraphReadBindingService;
-use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort;
+use super::factory;
+use super::interface::{GraphReadBindingServicePort, GraphReaderServicePort as _};
+use super::types::{GraphBuffers, GraphRequest};
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
-use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort;
-use crate::kernels::concepts::graph_index_binding::interface::SeededWalkServicePort;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 
@@ -14,38 +14,24 @@ use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::types::CellWord;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
-static WORKER: GraphReadBindingService<Off> = GraphReadBindingService::new(Off);
-
-pub(crate) fn index<'a, 'r, T>(
+pub(crate) fn index<'a, 'r, G, T>(
+    binding: &'a G,
     source: &'r T,
     scratch: &'a mut GraphScratch,
-) -> impl GraphIndexServicePort<Cursor = T::Cursor<'r>> + 'a
+) -> G::Index<'a, 'r, T>
 where
     'r: 'a,
+    G: GraphIndexBindingServicePort,
     T: TableColumnsServicePort,
 {
-    <GraphReadBindingService<Off> as GraphIndexBindingServicePort>::Index::from((
-        &WORKER, source, scratch,
-    ))
+    G::Index::from((binding, source, scratch))
 }
 
-pub(crate) fn worker() -> &'static impl GraphIndexBindingServicePort {
-    &WORKER
+pub(crate) fn worker() -> impl GraphIndexBindingServicePort {
+    crate::kernels::concepts::graph_index_binding::factory::new(factory::new(Off))
 }
 
-pub(crate) fn walk<'a, C, F>(
-    scratch: &'a mut GraphScratch,
-    columns: &'a GraphColumns<C>,
-    emit: F,
-) -> impl SeededWalkServicePort
-where
-    C: ColumnReadServicePort,
-    F: FnMut(CellWord),
-{
-    bound_walk(&WORKER, scratch, columns, emit)
-}
-
-pub(crate) fn bound_walk<'a, G, C, F>(
+pub(crate) fn walk<'a, G, C, F>(
     binding: &'a G,
     scratch: &'a mut GraphScratch,
     columns: &'a GraphColumns<C>,
@@ -59,15 +45,17 @@ where
     G::Walk::from((binding, columns, scratch, emit))
 }
 
-pub(crate) fn edges<T>(source: &T) -> impl ComponentEdgesServicePort
+pub(crate) fn edges<'a, G, T>(binding: &'a G, source: &'a T) -> G::Edges<'a, T>
 where
+    G: GraphIndexBindingServicePort,
     T: TableColumnsServicePort,
 {
-    <GraphReadBindingService<Off> as GraphIndexBindingServicePort>::Edges::from((&WORKER, source))
+    G::Edges::from((binding, source))
 }
 
 #[test]
 fn reuses_adjacency_storage_across_sources_and_preserves_edge_order() {
+    let graph_worker = worker();
     let shape = test_dispatch::numeric_shape(2);
     let table = TestTable::from_rows(&shape, &[&[2, 5], &[1, 2], &[2, 9]]);
     let reader = table.reader();
@@ -76,7 +64,7 @@ fn reuses_adjacency_storage_across_sources_and_preserves_edge_order() {
         start: &"0".to_owned().into(),
         end: &"1".to_owned().into(),
     };
-    let indexed = index(&reader, &mut graph)
+    let indexed = index(&graph_worker, &reader, &mut graph)
         .index_graph(endpoints, &[], &shape, Destinations::Reachable)
         .unwrap();
     assert_eq!(graph.edges.outgoing[0], [0.into(), 2.into()]);
@@ -84,11 +72,57 @@ fn reuses_adjacency_storage_across_sources_and_preserves_edge_order() {
 
     let second = TestTable::from_rows(&shape, &[&[6, 8]]);
     let second_reader = second.reader();
-    let next = index(&second_reader, &mut graph)
+    let next = index(&graph_worker, &second_reader, &mut graph)
         .index_graph(endpoints, &[], &shape, Destinations::Reachable)
         .unwrap();
     assert_eq!(graph.edges.start_order.len(), 1);
     assert_eq!(graph.edges.outgoing[0], [0.into()]);
     assert_eq!(u64::from(next.destination.at(0.into())), 8);
     assert_eq!(u64::from(indexed.destination.at(2.into())), 9);
+}
+
+#[test]
+fn partition_cursors_follow_requested_order_including_repeated_keys() {
+    check(&factory::new(Off));
+}
+
+fn check<G>(binding: &G)
+where
+    G: GraphReadBindingServicePort,
+{
+    let shape = test_dispatch::numeric_shape(3);
+    let table = TestTable::from_rows(&shape, &[&[13, 27, 42]]);
+    let reader = table.reader();
+    let mut positions = Vec::new();
+    let mut kinds = Vec::new();
+    let opened = G::Reader::from((
+        binding,
+        &reader,
+        GraphBuffers::Index {
+            positions: &mut positions,
+            kinds: &mut kinds,
+        },
+    ))
+    .read(GraphRequest {
+        shape: &shape,
+        start: &"0".to_owned().into(),
+        end: &"1".to_owned().into(),
+        partitions: &[
+            "2".to_owned().into(),
+            "0".to_owned().into(),
+            "2".to_owned().into(),
+        ],
+    })
+    .unwrap();
+    assert_eq!(
+        opened
+            .keys
+            .as_ref()
+            .iter()
+            .map(|column| u64::from(column.at(0.into())))
+            .collect::<Vec<_>>(),
+        [42, 13, 42]
+    );
+    assert_eq!(u64::from(opened.origin.at(0.into())), 13);
+    assert_eq!(u64::from(opened.destination.at(0.into())), 27);
 }

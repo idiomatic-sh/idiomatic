@@ -8,7 +8,7 @@ use ryo_table::table::types::{CellWord, ColumnName};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 /// Select reader loans once for the worker, independently of the current physical table.
-pub(crate) trait GraphIndexBindingServicePort {
+pub trait GraphIndexBindingServicePort {
     /// The returned cursors can live beyond the exclusive index loan.
     type Index<'a, 'r: 'a, T: TableColumnsServicePort + 'r>: GraphIndexServicePort<Cursor = T::Cursor<'r>>
         + From<(&'a Self, &'r T, &'a mut GraphScratch)>
@@ -27,10 +27,13 @@ pub(crate) trait GraphIndexBindingServicePort {
 }
 
 /// Share opened columns between partition indexing and the walk.
-pub(crate) trait GraphIndexServicePort {
+pub trait GraphIndexServicePort {
     /// Column cursor borrowed from the selected reader.
     type Cursor: ColumnReadServicePort;
     /// Open and index the declared partition and endpoint columns in encounter order.
+    ///
+    /// # Errors
+    /// Return the column or addressing failure for malformed graphs.
     fn index_graph(
         self,
         endpoints: Endpoints<'_>,
@@ -41,8 +44,11 @@ pub(crate) trait GraphIndexServicePort {
 }
 
 /// Lend edges directly without building a partition index.
-pub(crate) trait ComponentEdgesServicePort {
+pub trait ComponentEdgesServicePort {
     /// Validate both endpoint kinds and row bounds before lending each edge once.
+    ///
+    /// # Errors
+    /// Reject missing or incompatible endpoint columns and unaddressable rows.
     fn component_edges(
         self,
         endpoints: Endpoints<'_>,
@@ -51,8 +57,11 @@ pub(crate) trait ComponentEdgesServicePort {
 }
 
 /// A single projection over the previously indexed graph.
-pub(crate) trait SeededWalkServicePort {
+pub trait SeededWalkServicePort {
     /// Emit distinct reachable endpoints in discovery order, including the origin
     /// only through an actual cycle.
+    ///
+    /// # Errors
+    /// Reject partitions or stored row positions inconsistent with the index.
     fn reachable_from(self, partition: &[CellWord], origin: CellWord) -> Result<(), GraphFault>;
 }

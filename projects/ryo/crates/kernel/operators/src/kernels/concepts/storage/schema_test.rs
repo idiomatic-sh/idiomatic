@@ -124,7 +124,7 @@ fn domain_cycle_adjacency_service_test_refuses() {
     let mut writer = TestWriter::new(&shape);
     let source_name = "from".to_owned().into();
     let dest_name = "missing".to_owned().into();
-    let result = graph_reads::edges(&edges.reader())
+    let result = graph_reads::edges(&graph_reads::worker(), &edges.reader())
         .component_edges(
             Endpoints {
                 start: &source_name,
@@ -156,7 +156,7 @@ fn indexed(edges: &[&[u64]]) -> (Components, Vec<Vec<u64>>) {
     writer
         .emit_components(
             &mut graph,
-            graph_reads::edges(&reader)
+            graph_reads::edges(&graph_reads::worker(), &reader)
                 .component_edges(
                     Endpoints {
                         start: &"from".to_owned().into(),
@@ -306,7 +306,12 @@ fn domain_adjacency_service_test_refuses() {
     let start = ColumnName::from("from".to_owned());
     let missing = ColumnName::from("missing-endpoint".to_owned());
     let reader = table.reader();
-    let fault = graph_reads::index(&reader, &mut GraphScratch::default()).index_graph(
+    let fault = graph_reads::index(
+        &graph_reads::worker(),
+        &reader,
+        &mut GraphScratch::default(),
+    )
+    .index_graph(
         Endpoints {
             start: &start,
             end: &missing,

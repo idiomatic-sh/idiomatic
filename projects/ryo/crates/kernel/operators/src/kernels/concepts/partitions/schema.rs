@@ -1,5 +1,5 @@
 //! Data contracts for graph partitions borrowing key cells from edge rows.
-use crate::kernels::concepts::columns::schema::BoundCursors;
+use crate::kernels::concepts::graph_read_binding::types::GraphKeys;
 use hashbrown::HashTable;
 use rustc_hash::FxHasher;
 use ryo_table::column_read::interface::ColumnReadServicePort;
@@ -28,11 +28,12 @@ pub(crate) struct Partitions {
 }
 
 /// Source columns opened together when a graph index is constructed.
-pub(crate) struct GraphColumns<C> {
+#[derive(Debug)]
+pub struct GraphColumns<C> {
     /// Physical destination cursor shared by all walks.
     pub destination: C,
     /// Physical keys in declared partition order.
-    pub keys: BoundCursors<C>,
+    pub keys: GraphKeys<C>,
     /// Source and destination kinds in output order.
     pub endpoints: [CellKind; 2],
 }

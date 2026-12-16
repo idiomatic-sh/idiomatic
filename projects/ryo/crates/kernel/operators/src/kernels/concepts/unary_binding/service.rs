@@ -2,7 +2,7 @@
 use super::interface::UnaryBindingServicePort;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary::service::UnaryService;
 use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
@@ -24,7 +24,7 @@ pub(super) struct UnaryBindingService<I, W, G, Graph> {
     words: W,
     /// Worker grouping strategy.
     groups: G,
-    /// Graph reads selected by the caller.
+    /// Graph loans selected by the caller.
     graph: Graph,
 }
 
@@ -64,7 +64,7 @@ impl<
     I: Instruments,
     W: InternServicePort,
     G: RowGroupsServicePort,
-    Graph: GraphReadBindingServicePort,
+    Graph: GraphIndexBindingServicePort,
 > UnaryBindingServicePort for UnaryBindingService<I, W, G, Graph>
 {
     type Graph = Graph;

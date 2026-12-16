@@ -81,7 +81,9 @@ fn scans_reach_the_independently_selected_policies() {
             Off,
             ryo_symbols::factory::new(Off),
             single,
-            crate::kernels::concepts::graph_read_binding::factory::new(Off),
+            crate::kernels::concepts::graph_index_binding::factory::new(
+                crate::kernels::concepts::graph_read_binding::factory::new(Off),
+            ),
         ),
         builder::paired_columns(paired.clone()),
         crate::kernels::concepts::ordered_sets_binding::factory::new(

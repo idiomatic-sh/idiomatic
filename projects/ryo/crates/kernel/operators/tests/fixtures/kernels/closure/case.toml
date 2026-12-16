@@ -16,11 +16,13 @@ roles = ["expected"]
 sha256 = "590c18bf5e277c5f5927849a864a87679b192ea45129b6417699f274c458af22"
 
 [components]
+"kernel.graph-index" = "src/kernels/concepts/graph_index_binding/service.rs"
 "kernel.graph-read" = "src/kernels/concepts/graph_read_binding/service.rs"
 "kernel.seeded-projection" = "src/kernels/concepts/seeded_projection/service.rs"
 "item.closure" = "src/operator_catalog/collections/operators/closure/item.rs"
 
 [operations]
+"kernel.graph-index" = 1
 "kernel.graph-read" = 1
 "kernel.seeded-projection" = 1
 "item.closure" = 1
@@ -44,7 +46,14 @@ point = "ryo_operators::kernels::concepts::graph_read_binding::service::read"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "kernel.graph-index"
+point = "operators.kernel.closure.adjacency"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"kernel.graph-index" = ["ordered-table-and-dictionary"]
 "kernel.graph-read" = ["ordered-table-and-dictionary"]
 "kernel.seeded-projection" = ["ordered-table-and-dictionary"]
 "item.closure" = ["ordered-table-and-dictionary"]

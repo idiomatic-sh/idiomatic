@@ -2,6 +2,7 @@
 use super::schema::{GraphColumns, PartitionGroup, PartitionHash, Partitions};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::graph_read_binding::types::GraphKeys;
 use crate::kernels::concepts::partitions::schema::{PartitionProbe, PartitionRow};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::test_tables::{Store, TestTable};
@@ -61,7 +62,7 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
 
     let columns = GraphColumns {
         destination: reader.column(1.into()),
-        keys,
+        keys: GraphKeys(keys),
         endpoints: [CellKind::Node, CellKind::Node],
     };
     let out_shape = Shape::from(vec![

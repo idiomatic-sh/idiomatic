@@ -24,8 +24,8 @@ impl<D, S: Tables, P, R> Debug for Evaluation<'_, D, S, P, R> {
 }
 
 /// Source and destination spellings within the same input shape.
-#[derive(Clone, Copy)]
-pub(crate) struct Endpoints<'a> {
+#[derive(Clone, Copy, Debug)]
+pub struct Endpoints<'a> {
     /// Column holding the starting vertex.
     pub start: &'a ColumnName,
     /// Column holding its successor.
@@ -34,7 +34,7 @@ pub(crate) struct Endpoints<'a> {
 
 /// Output requested by the two public reachability operators.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Destinations {
+pub enum Destinations {
     /// Every endpoint reachable by one or more edges, in discovery order.
     Reachable,
     /// Only reachable nodes with a self-edge, sorted within each start.
@@ -43,19 +43,19 @@ pub(crate) enum Destinations {
 
 /// Worker-owned graph storage. A rebuild clears all prior memberships and reuses allocated capacity.
 #[derive(Debug, Default)]
-pub(crate) struct GraphScratch {
+pub struct GraphScratch {
     /// Edge rows grouped by their source and ordered partition.
-    pub edges: Adjacency,
+    pub(crate) edges: Adjacency,
     /// Physical partition kinds reused when writing a complete graph.
-    pub partition_kinds: Vec<CellKind>,
+    pub(crate) partition_kinds: Vec<CellKind>,
     /// Reusable membership and DFS stack for one origin.
-    pub walk: Search,
+    pub(crate) walk: Search,
     /// Reachable destination row positions for roots requested from the current index.
-    pub runs: FxHashMap<NodeSlot, Range<RowCount>>,
+    pub(crate) runs: FxHashMap<NodeSlot, Range<RowCount>>,
     /// Consecutive discovery-ordered row positions for the cached runs.
-    pub reached_rows: Vec<RowNumber>,
+    pub(crate) reached_rows: Vec<RowNumber>,
     /// Scratch arrays for full-table component numbering.
-    pub components: Components,
+    pub(crate) components: Components,
 }
 
 /// Edge membership rebuilt once for a table and direction.

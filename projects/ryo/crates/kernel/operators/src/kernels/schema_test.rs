@@ -44,7 +44,7 @@ fn repeated_worker_discards_prior_memberships() {
     for (input, expected) in cases {
         let table = TestTable::from_rows(&shape, input);
         let mut writer = TestWriter::new(&shape);
-        graph_reads::edges(&table.reader())
+        graph_reads::edges(&graph_reads::worker(), &table.reader())
             .component_edges(
                 Endpoints {
                     start: &start,
@@ -91,7 +91,7 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
         (&end, &start, 5, vec![]),
     ] {
         let _old = PORTS.replace(Some(Vec::new()));
-        let column = graph_reads::index(&reader, &mut worker)
+        let column = graph_reads::index(&graph_reads::worker(), &reader, &mut worker)
             .index_graph(
                 Endpoints {
                     start: source,
@@ -104,16 +104,19 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
             .unwrap();
         for _ in 0_i32..2_i32 {
             let mut words = Vec::new();
-            graph_reads::walk(&mut worker, &column, |w| words.push(u64::from(w)))
-                .reachable_from(&[CellWord::from(9_u64)], CellWord::from(asked))
-                .unwrap();
+            graph_reads::walk(&graph_reads::worker(), &mut worker, &column, |w| {
+                words.push(u64::from(w));
+            })
+            .reachable_from(&[CellWord::from(9_u64)], CellWord::from(asked))
+            .unwrap();
             assert_eq!(words, expected);
         }
-        let wrong_partition_err = graph_reads::walk(&mut worker, &column, |_| {
-            panic!("wrong partition produced a row")
-        })
-        .reachable_from(&[], CellWord::from(asked))
-        .expect_err("wrong partition must fail");
+        let wrong_partition_err =
+            graph_reads::walk(&graph_reads::worker(), &mut worker, &column, |_| {
+                panic!("wrong partition produced a row")
+            })
+            .reachable_from(&[], CellWord::from(asked))
+            .expect_err("wrong partition must fail");
         assert!(matches!(wrong_partition_err, GraphFault::ShapeMismatch));
         assert!(
             !format!("{wrong_partition_err:?}").is_empty(),
@@ -148,7 +151,7 @@ fn reindexing_the_same_origin_discards_prior_destination_positions() {
     ] {
         let table = TestTable::from_rows(&shape, &rows);
         let reader = table.reader();
-        let destination = graph_reads::index(&reader, &mut worker)
+        let destination = graph_reads::index(&graph_reads::worker(), &reader, &mut worker)
             .index_graph(
                 Endpoints {
                     start: &names[0],
@@ -161,7 +164,7 @@ fn reindexing_the_same_origin_discards_prior_destination_positions() {
             .unwrap();
         for _ in 0_u8..2 {
             let mut actual = Vec::new();
-            graph_reads::walk(&mut worker, &destination, |word| {
+            graph_reads::walk(&graph_reads::worker(), &mut worker, &destination, |word| {
                 actual.push(u64::from(word));
             })
             .reachable_from(&[], 1_u64.into())
@@ -220,7 +223,7 @@ fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
     let rows = TestTable::from_rows(&shape, &[&first, &second, &first]);
     let reader = rows.reader();
     let mut scratch = GraphScratch::default();
-    let bound = graph_reads::index(&reader, &mut scratch)
+    let bound = graph_reads::index(&graph_reads::worker(), &reader, &mut scratch)
         .index_graph(
             Endpoints {
                 start: &start,
@@ -233,9 +236,11 @@ fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
         .unwrap();
     for (key, expected) in [(left, 2_u64), (right, 3_u64)] {
         let mut found = Vec::new();
-        graph_reads::walk(&mut scratch, &bound, |word| found.push(u64::from(word)))
-            .reachable_from(&key.map(Into::into), 1.into())
-            .unwrap();
+        graph_reads::walk(&graph_reads::worker(), &mut scratch, &bound, |word| {
+            found.push(u64::from(word));
+        })
+        .reachable_from(&key.map(Into::into), 1.into())
+        .unwrap();
         assert_eq!(found, [expected]);
     }
 }
@@ -270,7 +275,7 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
 
     let _old = PORTS.replace(Some(Vec::new()));
     let mut writer = TestWriter::new(&output_shape);
-    graph_reads::index(&store.read(&empty), &mut scratch)
+    graph_reads::index(&graph_reads::worker(), &store.read(&empty), &mut scratch)
         .index_graph(
             Endpoints {
                 start: &start,
@@ -305,7 +310,7 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
 
     let _prior = PORTS.replace(Some(Vec::new()));
     let reader = store.read(&empty);
-    let bound = graph_reads::index(&reader, &mut scratch)
+    let bound = graph_reads::index(&graph_reads::worker(), &reader, &mut scratch)
         .index_graph(
             Endpoints {
                 start: &start,
@@ -317,9 +322,11 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
         )
         .expect("empty index succeeds");
     let mut reached = Vec::new();
-    graph_reads::walk(&mut scratch, &bound, |word| reached.push(u64::from(word)))
-        .reachable_from(&[1.into(), 1.into()], 1.into())
-        .expect("empty lookup succeeds");
+    graph_reads::walk(&graph_reads::worker(), &mut scratch, &bound, |word| {
+        reached.push(u64::from(word));
+    })
+    .reachable_from(&[1.into(), 1.into()], 1.into())
+    .expect("empty lookup succeeds");
     let index_calls = PORTS.take().expect("trace started");
     assert_eq!(reached, Vec::<u64>::new());
     assert!(!index_calls.contains(&PortCall::Cell(address)));

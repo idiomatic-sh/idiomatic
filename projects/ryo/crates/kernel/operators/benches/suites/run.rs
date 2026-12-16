@@ -728,6 +728,7 @@ fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), Repla
             "item.closure",
             "ryo_operators::operator_catalog::collections::operators::closure::item::run"
         ),
+        (GraphIndexReplay,Closure,"closure","kernel.graph-index","operators.kernel.closure.adjacency"),
         (GraphReadReplay,Closure,"closure","kernel.graph-read","ryo_operators::kernels::concepts::graph_read_binding::service::read"),
         (CyclesReplay, Cycles, "cycles","item.cycles","ryo_operators::operator_catalog::collections::operators::cycles::item::run"),
         (

@@ -79,7 +79,8 @@ fn borrowed_edges_preserve_direction_and_publish_only_cyclic_vertices() {
         start: &"0".to_owned().into(),
         end: &"1".to_owned().into(),
     };
-    let mut edges = graph_reads::edges(&reader)
+    let worker = graph_reads::worker();
+    let mut edges = graph_reads::edges(&worker, &reader)
         .component_edges(endpoints, &shape)
         .unwrap()
         .peekable();
@@ -220,7 +221,7 @@ fn domain_physical_plan_types_visited_set_value_test_succeeds() {
     let edges = rows.finish();
     let reader = edges.reader();
     let mut graph = GraphScratch::default();
-    let columns = graph_reads::index(&reader, &mut graph)
+    let columns = graph_reads::index(&graph_reads::worker(), &reader, &mut graph)
         .index_graph(
             Endpoints {
                 start: &"0".to_owned().into(),
@@ -232,10 +233,11 @@ fn domain_physical_plan_types_visited_set_value_test_succeeds() {
         )
         .unwrap();
     let kit = Recorder::default();
-    let worker = bindings::new(kit.clone());
+    let worker =
+        crate::kernels::concepts::graph_index_binding::factory::new(bindings::new(kit.clone()));
     let walk = |scratch: &mut GraphScratch, origin: u64| {
         let mut found = Vec::new();
-        graph_reads::bound_walk(&worker, scratch, &columns, |word: CellWord| {
+        graph_reads::walk(&worker, scratch, &columns, |word: CellWord| {
             found.push(u64::from(word));
         })
         .reachable_from(&[], origin.into())
@@ -244,7 +246,7 @@ fn domain_physical_plan_types_visited_set_value_test_succeeds() {
     };
     let costs = || {
         let snapshot = kit.snapshot().unwrap();
-        let reset = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::traversal::service::reset_search"];
+        let reset = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::graph_index_binding::service::reset_search"];
         (reset.calls, reset.counts["previous_slots"])
     };
     cases::check(

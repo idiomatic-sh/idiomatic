@@ -1,4 +1,5 @@
 //! Verify cursor reuse, column order and projection on the supplied reader.
+use crate::kernels::concepts::graph_read_binding::types::GraphKeys;
 
 use super::interface::ColumnAccessServicePort;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
@@ -86,7 +87,7 @@ fn check(reader: &impl ColumnAccessServicePort, output: &mut impl RowWriteServic
     });
     let graph = GraphColumns {
         destination: value,
-        keys,
+        keys: GraphKeys(keys),
         endpoints: [CellKind::Number; 2],
     };
     output.emit_partitioned(&graph, &[CellKind::Number], 1.into(), 42.into(), 47.into());

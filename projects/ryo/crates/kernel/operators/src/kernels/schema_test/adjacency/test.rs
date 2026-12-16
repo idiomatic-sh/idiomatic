@@ -34,7 +34,7 @@ fn domain_closure_adjacency_service_test_succeeds() {
         start: &from,
         end: &to,
     };
-    let _complete = graph_reads::index(&edges.reader(), &mut graph)
+    let _complete = graph_reads::index(&graph_reads::worker(), &edges.reader(), &mut graph)
         .index_graph(ends, &[], &shape, Destinations::Reachable)
         .expect("complete graph");
     cases::check(
@@ -45,7 +45,7 @@ fn domain_closure_adjacency_service_test_succeeds() {
     );
     let capacity = graph.edges.starts.capacity();
     let key_reader = edges.reader();
-    let bound = graph_reads::index(&key_reader, &mut graph)
+    let bound = graph_reads::index(&graph_reads::worker(), &key_reader, &mut graph)
         .index_graph(
             ends,
             std::slice::from_ref(&partition),
@@ -74,7 +74,7 @@ fn domain_closure_adjacency_service_test_succeeds() {
         &actual,
     );
     let short = TestTable::from_rows(&shape, &[&[1, 2, 0]]);
-    let _short = graph_reads::index(&short.reader(), &mut graph)
+    let _short = graph_reads::index(&graph_reads::worker(), &short.reader(), &mut graph)
         .index_graph(ends, &[], &shape, Destinations::Reachable)
         .expect("same worker rewritten");
     cases::check(
@@ -97,7 +97,12 @@ fn domain_closure_adjacency_service_test_refuses() {
     }]);
     let table = TestTable::from_rows(&shape, &[&[1]]);
     let reader = table.reader();
-    let fault = graph_reads::index(&reader, &mut GraphScratch::default()).index_graph(
+    let fault = graph_reads::index(
+        &graph_reads::worker(),
+        &reader,
+        &mut GraphScratch::default(),
+    )
+    .index_graph(
         Endpoints {
             start: &absent,
             end: &start,
@@ -142,7 +147,7 @@ fn domain_membership_service_test_succeeds() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 0], &[0, 3, 0], &[0, 7, 0]]);
     let source = rows.reader();
     let mut graph = GraphScratch::default();
-    let column = graph_reads::index(&source, &mut graph)
+    let column = graph_reads::index(&graph_reads::worker(), &source, &mut graph)
         .index_graph(
             Endpoints {
                 start: &start,
@@ -154,7 +159,7 @@ fn domain_membership_service_test_succeeds() {
         )
         .expect("original word column");
     let mut reached = Vec::new();
-    graph_reads::walk(&mut graph, &column, |word| {
+    graph_reads::walk(&graph_reads::worker(), &mut graph, &column, |word| {
         reached.push(u64::from(word));
     })
     .reachable_from(&[], 0.into())
@@ -181,7 +186,12 @@ fn domain_membership_service_test_refuses() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 0]]);
     let missing = ColumnName::from("missing-word".to_owned());
     let reader = rows.reader();
-    let fault = graph_reads::index(&reader, &mut GraphScratch::default()).index_graph(
+    let fault = graph_reads::index(
+        &graph_reads::worker(),
+        &reader,
+        &mut GraphScratch::default(),
+    )
+    .index_graph(
         Endpoints {
             start: &start,
             end: &missing,
@@ -223,7 +233,7 @@ fn domain_partition_service_test_succeeds() {
         let input = TestTable::from_rows(&shape, &rows.each_ref().map(<[u64; 3]>::as_slice));
         let reader = input.reader();
         let mut adjacency = GraphScratch::default();
-        let bound = graph_reads::index(&reader, &mut adjacency)
+        let bound = graph_reads::index(&graph_reads::worker(), &reader, &mut adjacency)
             .index_graph(
                 Endpoints {
                     start: &start,
@@ -270,7 +280,12 @@ fn domain_partition_service_test_refuses() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 1]]);
     let missing = ColumnName::from("missing-partition".to_owned());
     let reader = rows.reader();
-    let fault = graph_reads::index(&reader, &mut GraphScratch::default()).index_graph(
+    let fault = graph_reads::index(
+        &graph_reads::worker(),
+        &reader,
+        &mut GraphScratch::default(),
+    )
+    .index_graph(
         Endpoints {
             start: &start,
             end: &end,

@@ -5,6 +5,7 @@ use super::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execution_policies::service_test;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::graph_read_binding::interface::{
     GraphReadBindingServicePort, GraphReaderServicePort,
 };
@@ -51,7 +52,7 @@ impl<G, Graph> ObservationServicePort for RefuseUnary<G, Graph> {
 }
 
 struct Refusal<W>(OperatorName, PhantomData<W>);
-impl<G: RowGroupsServicePort, Graph: GraphReadBindingServicePort> UnaryBindingServicePort
+impl<G: RowGroupsServicePort, Graph: GraphIndexBindingServicePort> UnaryBindingServicePort
     for RefuseUnary<G, Graph>
 {
     type Graph = Graph;
@@ -121,7 +122,7 @@ impl<W: RowWriteServicePort> UnaryDispatchServicePort for Refusal<W> {
     }
 }
 
-fn run(
+pub(crate) fn run(
     kind: OperatorName,
     unary: impl UnaryBindingServicePort + Clone + Send + Sync,
 ) -> Result<NodeTable<TestTable>, OperatorFault> {
@@ -149,7 +150,9 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
             Off,
             ryo_symbols::factory::new(Off),
             crate::run::concepts::row_groups::factory::new(Off),
-            crate::kernels::concepts::graph_read_binding::factory::new(Off),
+            crate::kernels::concepts::graph_index_binding::factory::new(
+                crate::kernels::concepts::graph_read_binding::factory::new(Off),
+            ),
         );
         let NodeTable::Materialized(table) = run(kind, native).unwrap() else {
             panic!("{kind:?} must emit all four source rows");
@@ -173,7 +176,9 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
                         Arc::clone(&calls),
                         crate::run::concepts::row_groups::factory::new(Off),
                         kind,
-                        crate::kernels::concepts::graph_read_binding::factory::new(Off),
+                        crate::kernels::concepts::graph_index_binding::factory::new(
+                            crate::kernels::concepts::graph_read_binding::factory::new(Off)
+                        ),
                     )
                 ),
                 Err(OperatorFault::WrongBinding)
@@ -192,7 +197,9 @@ fn projection_gathers_only_rows_returned_by_the_installed_grouping_policy() {
         kit.clone(),
         ryo_symbols::factory::new(Off),
         grouping,
-        crate::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
+        crate::kernels::concepts::graph_index_binding::factory::new(
+            crate::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
+        ),
     );
     let NodeTable::Materialized(table) = run(OperatorName::Project, selected).unwrap() else {
         panic!("project should publish the selected rows");
@@ -212,7 +219,9 @@ fn aggregate_partitions_use_the_installed_grouping_policy() {
         Off,
         ryo_symbols::factory::new(Off),
         grouping,
-        crate::kernels::concepts::graph_read_binding::factory::new(Off),
+        crate::kernels::concepts::graph_index_binding::factory::new(
+            crate::kernels::concepts::graph_read_binding::factory::new(Off),
+        ),
     );
     let NodeTable::Materialized(table) = run(OperatorName::GroupCount, selected).unwrap() else {
         panic!("group count should publish two keys")
@@ -235,7 +244,9 @@ fn graph_items_use_the_selected_dispatch_once_and_propagate_its_refusal() {
             Arc::clone(&calls),
             crate::run::concepts::row_groups::factory::new(Off),
             kind,
-            crate::kernels::concepts::graph_read_binding::factory::new(Off),
+            crate::kernels::concepts::graph_index_binding::factory::new(
+                crate::kernels::concepts::graph_read_binding::factory::new(Off),
+            ),
         );
         assert!(
             matches!(run(kind, selection), Err(OperatorFault::WrongBinding)),
@@ -260,7 +271,9 @@ fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
             kit.clone(),
             ryo_symbols::factory::new(Off),
             crate::run::concepts::row_groups::factory::new(Off),
-            crate::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
+            crate::kernels::concepts::graph_index_binding::factory::new(
+                crate::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
+            ),
         );
         let result = run(kind, unary).expect("graph scan succeeds");
         if kind == OperatorName::Closure {
@@ -274,11 +287,9 @@ fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
         let snapshot = kit.snapshot().expect("graph scan closed");
         let points = &snapshot.threads[&std::thread::current().id()].points;
         assert_eq!(points[point].calls, 1, "{kind:?}");
-        assert!(
-            !points.contains_key(
-                "ryo_operators::kernels::concepts::traversal::service::component_edges"
-            )
-        );
+        assert!(!points.contains_key(
+            "ryo_operators::kernels::concepts::graph_index_binding::service::component_edges"
+        ));
     }
 }
 
@@ -290,7 +301,9 @@ fn independent_graph_observer_owns_the_read_and_index_spans() {
         scan.clone(),
         ryo_symbols::factory::new(Off),
         crate::run::concepts::row_groups::factory::new(Off),
-        crate::kernels::concepts::graph_read_binding::factory::new(graph.clone()),
+        crate::kernels::concepts::graph_index_binding::factory::new(
+            crate::kernels::concepts::graph_read_binding::factory::new(graph.clone()),
+        ),
     );
     let NodeTable::Materialized(output) = run(OperatorName::Closure, unary).unwrap() else {
         panic!("missing closure rows")
@@ -363,7 +376,9 @@ fn native_unary_dispatch_propagates_the_selected_graph_readers_error_once() {
             Off,
             ryo_symbols::factory::new(Off),
             crate::run::concepts::row_groups::factory::new(Off),
-            RefuseGraph(Arc::clone(&calls)),
+            crate::kernels::concepts::graph_index_binding::factory::new(RefuseGraph(Arc::clone(
+                &calls,
+            ))),
         );
         assert_eq!(
             run(kind, unary).err(),
@@ -392,6 +407,8 @@ where
         kit.clone(),
         words,
         crate::run::concepts::row_groups::factory::new(kit.clone()),
-        crate::kernels::concepts::graph_read_binding::factory::new(kit),
+        crate::kernels::concepts::graph_index_binding::factory::new(
+            crate::kernels::concepts::graph_read_binding::factory::new(kit),
+        ),
     )
 }

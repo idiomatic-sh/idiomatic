@@ -103,7 +103,9 @@ fn kernels(
                 services.clone(),
                 words.clone(),
                 op::run::concepts::row_groups::factory::new(services.clone()),
-                op::kernels::concepts::graph_read_binding::factory::new(services.clone()),
+                op::kernels::concepts::graph_index_binding::factory::new(
+                    op::kernels::concepts::graph_read_binding::factory::new(services.clone()),
+                ),
             ),
             kit.clone(),
         ),

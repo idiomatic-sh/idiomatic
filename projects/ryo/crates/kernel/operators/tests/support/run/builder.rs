@@ -126,7 +126,9 @@ pub(crate) fn execution(
             kit.clone(),
             words,
             ops::run::concepts::row_groups::factory::new(kit.clone()),
-            ops::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
+            ops::kernels::concepts::graph_index_binding::factory::new(
+                ops::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
+            ),
         ),
         ops::run::concepts::writers::factory::new(kit.clone()),
         paired_columns(kit.clone()),

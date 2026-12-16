@@ -56,7 +56,7 @@ fn a_ring_and_a_self_loop_are_cycles_and_a_node_only_reached_is_not() {
     let mut scratch = GraphScratch::default();
     let args = arguments();
     assert_eq!(
-        graph_reads::edges(&edges.reader())
+        graph_reads::edges(&graph_reads::worker(), &edges.reader())
             .component_edges(
                 crate::kernels::schema::Endpoints {
                     start: &args.source,
@@ -75,7 +75,7 @@ fn a_ring_and_a_self_loop_are_cycles_and_a_node_only_reached_is_not() {
     let empty = TestTable::from_rows(&input, &[]);
     let mut reused = TestWriter::new(&input);
     assert_eq!(
-        graph_reads::edges(&empty.reader())
+        graph_reads::edges(&graph_reads::worker(), &empty.reader())
             .component_edges(
                 crate::kernels::schema::Endpoints {
                     start: &args.source,
@@ -107,7 +107,7 @@ fn mismatched_endpoints_refuse_before_output() {
     let mut output = TestWriter::new(&input);
     let args = arguments();
     assert_eq!(
-        graph_reads::edges(&edges.reader())
+        graph_reads::edges(&graph_reads::worker(), &edges.reader())
             .component_edges(
                 crate::kernels::schema::Endpoints {
                     start: &args.source,

@@ -118,7 +118,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     let partition = ["ordinal".to_owned().into()];
     let mut reused = None;
     for keys in [partition.as_slice(), &[]] {
-        let columns = graph_reads::index(&edge, &mut graph).index_graph(
+        let columns = graph_reads::index(&graph_reads::worker(), &edge, &mut graph).index_graph(
             Endpoints {
                 start: &source,
                 end: &destination,
@@ -132,7 +132,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         let result = crate::kernels::concepts::seeded_projection::factory::new(
             &Off,
             &driver,
-            graph_reads::worker(),
+            &graph_reads::worker(),
             &columns,
             &mut graph,
             &mut store,

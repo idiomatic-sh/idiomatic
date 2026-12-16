@@ -103,13 +103,13 @@ fn cycle_overflow_preserves_the_shape_fault_and_missing_names_take_priority() {
         end: &"1".to_owned().into(),
     };
     assert!(matches!(
-        edges(&source).component_edges(endpoints, &shape),
+        edges(&super::interface_test::worker(), &source).component_edges(endpoints, &shape),
         Err(GraphFault::ShapeMismatch)
     ));
     let missing = "absent".to_owned().into();
     endpoints.end = &missing;
     assert!(
-        matches!(edges(&source).component_edges(endpoints,&shape), Err(GraphFault::Table(TableError::NoSuchColumn{name,..})) if name==missing)
+        matches!(edges(&super::interface_test::worker(),&source).component_edges(endpoints,&shape), Err(GraphFault::Table(TableError::NoSuchColumn{name,..})) if name==missing)
     );
     assert_eq!(source.opens.get(), 0);
 }

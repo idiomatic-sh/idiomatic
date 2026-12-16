@@ -45,7 +45,7 @@ fn evaluate(
         EdgeKeys::Written(names) => names.as_slice(),
         EdgeKeys::Unwritten => &[],
     };
-    graph_reads::index(&source.reader(), &mut *scratch)
+    graph_reads::index(&graph_reads::worker(), &source.reader(), &mut *scratch)
         .index_graph(
             Endpoints {
                 start: &arguments.source,

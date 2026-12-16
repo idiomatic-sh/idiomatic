@@ -19,7 +19,9 @@ fn only_reachable_residuals_preserve_the_driving_value() {
     let shape = test_dispatch::numeric_shape(3);
     let kit = Recorder::default();
     let searches = Recorder::default();
-    let selected = bindings::new(searches.clone());
+    let selected = crate::kernels::concepts::graph_index_binding::factory::new(bindings::new(
+        searches.clone(),
+    ));
     let edges = TestTable::from_rows(&shape, &[&[1, 3, 7], &[3, 5, 7]]);
     let edge = edges.reader();
     let drivers = TestTable::from_rows(&shape, &[&[1, 5, 91], &[1, 4, 92], &[u64::MAX, 5, 93]]);
@@ -32,10 +34,10 @@ fn only_reachable_residuals_preserve_the_driving_value() {
         start: &start,
         end: &end,
     };
-    let columns = graph_reads::index(&edge, &mut graph)
+    let columns = graph_reads::index(&graph_reads::worker(), &edge, &mut graph)
         .index_graph(endpoints(), &[], &shape, Destinations::Reachable)
         .unwrap();
-    let keyed = graph_reads::index(&edge, &mut partitioned)
+    let keyed = graph_reads::index(&graph_reads::worker(), &edge, &mut partitioned)
         .index_graph(
             endpoints(),
             &["2".to_owned().into()],
@@ -54,7 +56,7 @@ fn only_reachable_residuals_preserve_the_driving_value() {
         super::factory::new(
             &kit,
             &driver,
-            graph_reads::worker(),
+            &graph_reads::worker(),
             &keyed,
             &mut partitioned,
             &mut refused,
@@ -62,7 +64,7 @@ fn only_reachable_residuals_preserve_the_driving_value() {
         ),
     );
     let observed = searches.snapshot().expect("the selected walk completed");
-    let reset = &observed.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::traversal::service::reset_search"];
+    let reset = &observed.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::graph_index_binding::service::reset_search"];
     assert_eq!(reset.calls, 1, "two drivers share one cached origin");
     let snapshot = kit.snapshot().expect("all projections completed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::seeded_projection::service::project_seed"];
