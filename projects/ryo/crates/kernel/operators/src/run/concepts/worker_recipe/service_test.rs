@@ -1,9 +1,11 @@
 //! Shared recipe checks use the worker and store selected by the caller.
 use super::interface::WorkerRecipeServicePort;
+use crate::compare::service_test::Calls;
 use crate::compare::types::FunctionItems;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::types::PreparedStep;
+use crate::operator_catalog::concepts::columns::service_test::ScanRecorder;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::BoundNode;
@@ -19,6 +21,7 @@ use crate::test_worker::Work;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{test_dispatch, test_operations, test_worker};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::types::{Count, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -27,13 +30,17 @@ use std::sync::{Arc, Mutex};
 
 #[test]
 fn worker_caches_prepared_steps_and_releases_only_new_temporaries() {
-    check(&super::factory::new(Off));
+    check(&super::factory::new(ScanRecorder {
+        scope: "recipe",
+        events: Recorder::default(),
+    }));
 }
 
 fn check<W>(worker: &W)
 where
-    W: WorkerRecipeServicePort,
+    W: WorkerRecipeServicePort<Kit = ScanRecorder>,
 {
+    assert_eq!(worker.observer().scope, "recipe");
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let mut work = test_operations::workload(OperatorName::Project, 3, Off).unwrap();
     let id = work.node;
@@ -84,6 +91,35 @@ where
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     assert_eq!(buffers.scratch.temporaries[0].rows_as_words(), [[5], [9]]);
     assert_eq!(buffers.store.pooled_tables(), 1);
+    let events = &worker.observer().events;
+    assert_eq!(
+        events,
+        &Calls(
+            "ryo_operators::run::concepts::worker_recipe::service::cached_recipe",
+            2
+        )
+    );
+    assert_eq!(
+        events,
+        &Calls(
+            "ryo_operators::run::concepts::worker_recipe::service::store_recipe",
+            1
+        )
+    );
+    assert_eq!(
+        events,
+        &Calls(
+            "ryo_operators::run::concepts::worker_recipe::service::output_rows",
+            2
+        )
+    );
+    assert_eq!(
+        events,
+        &Calls(
+            "ryo_operators::run::concepts::worker_recipe::service::release_temporaries",
+            1
+        )
+    );
 }
 
 #[derive(Debug, PartialEq, Eq)]

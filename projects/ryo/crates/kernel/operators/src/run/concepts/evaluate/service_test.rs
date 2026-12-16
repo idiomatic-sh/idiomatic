@@ -4,6 +4,7 @@ use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::operator_catalog::concepts::columns::service_test::ScanRecorder;
 use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
@@ -12,6 +13,7 @@ use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
+use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::schema::NodePhase;
 use crate::run::types::{FileBuffers, KnownStop, NativeExtent, Publication, StopEpoch};
 use crate::run::types::{
@@ -26,6 +28,7 @@ use crate::test_worker;
 use crate::test_worker::{Context, Inputs};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
@@ -355,11 +358,17 @@ impl PartialEq<Publications> for WorkerStorage<TestTable, Shape> {
 fn only_overwriting_a_live_slot_invalidates_cached_stop_answers() {
     check(&super::factory::new(
         Off,
-        crate::run::concepts::worker_recipe::factory::new(Off),
+        crate::run::concepts::worker_recipe::factory::new(ScanRecorder {
+            scope: "recipe-only",
+            events: Recorder::default(),
+        }),
     ));
 }
 
-fn check(evaluator: &impl EvaluateServicePort) {
+fn check(
+    evaluator: &impl EvaluateServicePort<Recipes: WorkerRecipeServicePort<Kit = ScanRecorder>>,
+) {
+    assert_eq!(evaluator.recipes().observer().scope, "recipe-only");
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let shape = crate::test_dispatch::numeric_shape(1);
     let local = TestTable::from_rows(&shape, &[&[5], &[3]]);

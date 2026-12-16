@@ -6,17 +6,6 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct RecipeHandle(pub(in crate::run::concepts) Arc<PreparedStep>);
 
-impl From<PreparedStep> for RecipeHandle {
-    fn from(step: PreparedStep) -> Self {
-        Self(Arc::new(step))
-    }
-}
-impl AsRef<PreparedStep> for RecipeHandle {
-    fn as_ref(&self) -> &PreparedStep {
-        self.0.as_ref()
-    }
-}
-
 /// A miss asks the driver to prepare the operation with this worker's inputs.
 #[derive(Debug)]
 pub enum RecipeLookup {

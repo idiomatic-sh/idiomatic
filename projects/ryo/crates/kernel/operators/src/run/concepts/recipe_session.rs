@@ -2,6 +2,7 @@
 pub mod interface;
 #[cfg(test)]
 mod interface_test;
-pub mod types;
+mod schema;
 #[cfg(test)]
-mod types_test;
+mod schema_test;
+pub mod types;
