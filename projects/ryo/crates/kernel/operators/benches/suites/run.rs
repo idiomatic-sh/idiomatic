@@ -62,6 +62,7 @@ pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
             Off,
         ),
         builder::prefix(Off, &builder::empty_tree()),
+        &Off,
     );
     bencher
         .with_inputs(|| {

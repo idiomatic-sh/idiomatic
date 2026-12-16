@@ -37,6 +37,7 @@ pub(crate) fn stops_new(bencher: Bencher<'_, '_>, size: u32) {
         .bench_local_refs(|prefixes| {
             for scan in prefixes.drain(..) {
                 drop(std::hint::black_box(ryo_operators::stops::factory::new::<
+                    _,
                     Store,
                     _,
                     _,
@@ -53,6 +54,7 @@ pub(crate) fn stops_new(bencher: Bencher<'_, '_>, size: u32) {
                         std::hint::black_box(Off),
                     ),
                     scan,
+                    &std::hint::black_box(Off),
                 )));
             }
         });
@@ -184,10 +186,12 @@ impl Counterexample<StopsReplay> for StopAnswer {
     }
 }
 
-/// A derived empty result is installed before binding. Only the selected frame
-/// contains that result. An unbound frame would admit the nonempty original.
-pub(crate) struct StopBindingReplay;
+/// Exercise worker construction on the original projection, and file binding
+/// on a derived empty result. Each replay measures only its own production point.
+pub(crate) struct StopBindingReplay<const POLICY: bool>;
 impl<
+    const POLICY: bool,
+    Create: Fn() -> Policy + 'static,
     Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
     G: LogicalProgramServicePort + 'static,
@@ -196,10 +200,19 @@ impl<
     Words: InternServicePort,
     I: Instruments,
     Policy: StopsServicePort<Store> + 'static,
-> ReplayCase<I, (I, Words, (Tree, Bind), Policy)> for StopBindingReplay
+> ReplayCase<I, (I, Words, (Tree, Bind), Create)> for StopBindingReplay<POLICY>
 {
-    const OPERATION: OperationId = OperationId::new("stop-bind-project");
-    type Prepared = (Work<Tree, Words, D>, Policy, FileBuffers<Store>);
+    const OPERATION: OperationId = OperationId::new(if POLICY {
+        "stop-policy-project"
+    } else {
+        "stop-bind-project"
+    });
+    type Prepared = (
+        Work<Tree, Words, D>,
+        Create,
+        Option<Policy>,
+        FileBuffers<Store>,
+    );
     type Expected = StopAnswer;
     type Output<'a>
         = StopAnswer
@@ -207,7 +220,7 @@ impl<
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words, (Tree, Bind), Policy),
+        kit: (I, Words, (Tree, Bind), Create),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, (tree, bind), policy) = kit;
         let services = bind(kit.clone(), &tree, dictionaries.clone());
@@ -218,7 +231,7 @@ impl<
             capture,
             kit,
             true,
-            <Self as ReplayCase<I, (I, Words, (Tree, Bind), Policy)>>::OPERATION,
+            <Self as ReplayCase<I, (I, Words, (Tree, Bind), Create)>>::OPERATION,
         )?;
         if result.expected.rows == 0 {
             return Err(crate::fixtures::err(
@@ -228,15 +241,27 @@ impl<
         let work = result.prepared;
         let shape = PreparedNode::from((&work.plan, work.node)).shape;
         let mut buffers = FileBuffers::from(Store::default());
-        buffers.seed(work.node, TestTable::from_rows(shape, &[]));
+        let (selected, expected) = if POLICY {
+            (None, StopAnswer::Proceed)
+        } else {
+            buffers.seed(work.node, TestTable::from_rows(shape, &[]));
+            (Some(policy()), StopAnswer::Empty)
+        };
         Ok(Preparation {
-            prepared: (work, policy, buffers),
-            expected: StopAnswer::Empty,
+            prepared: (work, policy, selected, buffers),
+            expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let (work, policy, buffers) = state;
-        decision::new(&*policy, buffers, &work.input, &mut work.context)
+        let (work, create, selected, buffers) = state;
+        let constructed;
+        let policy = if let Some(policy) = selected.as_ref() {
+            policy
+        } else {
+            constructed = create();
+            &constructed
+        };
+        decision::new(policy, buffers, &work.input, &mut work.context)
             .stopped(&work.plan, work.node)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -244,19 +269,25 @@ impl<
         Self::Prepared: 'a,
     {
         checks.check(
-            "bound-frame-seeded-empty-stops",
+            if POLICY {
+                "selected-policy-admits-original"
+            } else {
+                "bound-frame-seeded-empty-stops"
+            },
             if &actual == expected {
                 Ok(())
             } else {
-                Err(crate::fixtures::err(
-                    "binding lost the installed empty projection",
-                ))
+                Err(crate::fixtures::err(if POLICY {
+                    "selected policy rejected the nonempty projection"
+                } else {
+                    "binding lost the installed empty projection"
+                }))
             },
         );
     }
 }
 
-impl Counterexample<StopBindingReplay> for StopAnswer {
+impl<const POLICY: bool> Counterexample<StopBindingReplay<POLICY>> for StopAnswer {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = match self {
             Self::Empty => Self::Proceed,

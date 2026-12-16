@@ -386,6 +386,7 @@ pub(crate) fn configured(
             kit.clone(),
         ),
         prefix,
+        &kit,
     );
     let worker = op::run::factory::new(
         op::run_driver::factory::new(

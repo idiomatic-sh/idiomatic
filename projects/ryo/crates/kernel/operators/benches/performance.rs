@@ -70,11 +70,20 @@ mod suites;
 
 /// Replay file binding and admission separately over the same restored projection.
 fn stop_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
-    suite.run_corpus_matrix_with::<StopBindingReplay, _>(run_dir, |kit| {
-        let recorder = kit.at_point("operators.stop.bind");
+    stop_replay::<true>(suite, run_dir)?;
+    stop_replay::<false>(suite, run_dir)
+}
+/// Select the worker construction or file binding point for all saved repositories.
+fn stop_replay<const POLICY: bool>(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
+    suite.run_corpus_matrix_with::<StopBindingReplay<POLICY>, _>(run_dir, |kit| {
+        let recorder = kit.at_point(if POLICY {
+            "operators.stop.policy"
+        } else {
+            "operators.stop.bind"
+        });
         let (kit, words) = fixtures::bind_words(kit);
         let tree = builder::empty_tree();
-        let policy = ryo_operators::stops::factory::new::<Store, _, _>(
+        let selected = (
             ryo_operators::stops::concepts::decision::factory::new(
                 builder::evaluation(FunctionItems, &recorder),
                 ryo_operators::stops::concepts::sets::factory::new(recorder.clone()),
@@ -82,6 +91,13 @@ fn stop_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
             ),
             builder::prefix(recorder.clone(), &tree),
         );
+        let policy = move || {
+            ryo_operators::stops::factory::new::<_, Store, _, _>(
+                selected.0.clone(),
+                selected.1.clone(),
+                &recorder,
+            )
+        };
         (
             kit,
             words,

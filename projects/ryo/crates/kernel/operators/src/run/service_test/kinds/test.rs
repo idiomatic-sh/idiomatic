@@ -365,7 +365,8 @@ fn kind_name_checks_observe_only_supported_native_columns() {
                         crate::stops::concepts::sets::factory::new(Off),
                         Off
                     ),
-                    crate::builder::prefix(Off, &work.input.tree)
+                    crate::builder::prefix(Off, &work.input.tree),
+                    &Off
                 ),
                 work.worker.frame_mut(),
                 &work.input,

@@ -372,6 +372,7 @@ fn build_declared_work<'plan>(
                         Off,
                     ),
                     builder::prefix(Off, &tree),
+                    &Off,
                 ),
                 ryo_operators::run::concepts::evaluate::factory::new(Off),
                 Off,

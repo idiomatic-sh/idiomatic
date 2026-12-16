@@ -782,6 +782,7 @@ fn selected_policy_evaluates_scalars_and_records_file_stops() {
                 kit.clone(),
             ),
             crate::builder::prefix(kit.clone(), &tree),
+            &kit,
         ),
         &evaluation,
         &sets,

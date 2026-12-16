@@ -161,6 +161,7 @@ fn work_from_prepared(
                         Off,
                     ),
                     crate::builder::prefix(Off, &tree),
+                    &Off,
                 ),
                 crate::run::concepts::evaluate::factory::new(Off),
                 Off,

@@ -1310,6 +1310,7 @@ fn run_real_plan(
                     Off,
                 ),
                 builder::prefix(Off, &tree),
+                &Off,
             ),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,

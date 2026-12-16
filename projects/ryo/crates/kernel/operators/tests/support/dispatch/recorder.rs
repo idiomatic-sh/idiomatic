@@ -305,6 +305,7 @@ where
             kit.clone(),
         ),
         worker.prefix().clone(),
+        &kit,
     );
     crate::run::factory::new(
         crate::run_driver::factory::new(

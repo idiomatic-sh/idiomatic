@@ -39,6 +39,7 @@ fn an_external_policy_can_delegate_to_the_selected_decision() {
             Off,
         ),
         crate::builder::prefix(Off, &work.input.tree),
+        &Off,
     ));
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let shape = PreparedNode::from((&work.plan, work.node)).shape;
@@ -116,6 +117,7 @@ fn unfilled_base(sets: impl SetsBindingServicePort + Clone) -> StopAnswer {
             Off,
         ),
         crate::builder::prefix(Off, &work.input.tree),
+        &Off,
     );
     let mut buffers = FileBuffers::from(Store::<false>::default());
     work.input.fail_next_fill = true;

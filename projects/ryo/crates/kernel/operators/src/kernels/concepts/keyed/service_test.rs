@@ -196,6 +196,7 @@ fn open_probed_work(
                         Off,
                     ),
                     crate::builder::prefix(Off, &tree),
+                    &Off,
                 ),
                 crate::run::concepts::evaluate::factory::new(Off),
                 Off,

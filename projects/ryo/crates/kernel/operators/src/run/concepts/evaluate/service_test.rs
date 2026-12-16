@@ -129,14 +129,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     let mut buffers = crate::run::factory::new(
         crate::run_driver::factory::new(
             kernels,
-            crate::stops::factory::new(
-                crate::stops::concepts::decision::factory::new(
-                    crate::builder::evaluation(FunctionItems, &Off),
-                    crate::stops::concepts::sets::factory::new(Off),
-                    Off,
-                ),
-                crate::builder::prefix(Off, &tree),
-            ),
+            stop_policy(&tree),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),
@@ -253,14 +246,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     let mut buffers = crate::run::factory::new(
         crate::run_driver::factory::new(
             kernels,
-            crate::stops::factory::new(
-                crate::stops::concepts::decision::factory::new(
-                    crate::builder::evaluation(FunctionItems, &Off),
-                    crate::stops::concepts::sets::factory::new(Off),
-                    Off,
-                ),
-                crate::builder::prefix(Off, &tree),
-            ),
+            stop_policy(&tree),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),
@@ -343,4 +329,21 @@ fn check(evaluator: &impl EvaluateServicePort) {
         assert_eq!(frame.scratch.known_epoch, StopEpoch(1));
         assert_eq!(frame.scratch.known[0].epoch, StopEpoch(0));
     }
+}
+
+fn stop_policy<Tree>(
+    tree: &Tree,
+) -> impl crate::stops::interface::StopsServicePort<Store, Selection = FunctionItems> + Clone + use<Tree>
+where
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+{
+    crate::stops::factory::new(
+        crate::stops::concepts::decision::factory::new(
+            crate::builder::evaluation(FunctionItems, &Off),
+            crate::stops::concepts::sets::factory::new(Off),
+            Off,
+        ),
+        crate::builder::prefix(Off, tree),
+        &Off,
+    )
 }

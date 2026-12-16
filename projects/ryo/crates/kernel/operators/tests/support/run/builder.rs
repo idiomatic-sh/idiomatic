@@ -547,6 +547,7 @@ where
                     kit.clone(),
                 ),
                 prefix,
+                &kit,
             ),
             ops::run::concepts::evaluate::factory::new(kit.clone()),
             kit.clone(),

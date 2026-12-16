@@ -2,6 +2,7 @@
 use super::interface::StopsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::stop_file::interface::StopFileServicePort;
+use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Policies shared by all files of one worker.
@@ -14,8 +15,11 @@ pub(super) struct StopsService<D, Prefix> {
 }
 impl<D: StopFileServicePort, Prefix: PrefixServicePort> StopsService<D, Prefix> {
     /// Retain both caller-selected policies.
-    pub(super) const fn new(decision: D, prefix: Prefix) -> Self {
-        Self { decision, prefix }
+    pub(super) fn new(decision: D, prefix: Prefix, instruments: &impl Instruments) -> Self {
+        let start = instruments.enter(super::constants::POLICY.into());
+        let selected = Self { decision, prefix };
+        instruments.leave(start, &[]);
+        selected
     }
 }
 impl<S: Tables, D: StopFileServicePort, Prefix: PrefixServicePort> StopsServicePort<S>

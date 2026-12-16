@@ -397,6 +397,7 @@ fn run_configured(
                     Off,
                 ),
                 builder::prefix(Off, &work.input.tree),
+                &Off,
             ),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,

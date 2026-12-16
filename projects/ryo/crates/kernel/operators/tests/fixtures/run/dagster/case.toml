@@ -41,7 +41,8 @@ project = "src/file_run/service.rs"
 "item.union" = "src/operator_catalog/collections/operators/union/item.rs"
 catalog-project-shape = "src/operator_catalog/service.rs"
 prepare-union = "src/prepare/service.rs"
-stop-bind-project = "src/stops/service.rs"
+stop-policy-project = "src/stops/service.rs"
+stop-bind-project = "src/stops/concepts/decision/service.rs"
 stop-project = "src/stops/concepts/decision/service.rs"
 
 [operations]
@@ -67,6 +68,7 @@ stop-project = "src/stops/concepts/decision/service.rs"
 "item.union" = 1
 catalog-project-shape = 1
 prepare-union = 1
+stop-policy-project = 1
 stop-bind-project = 1
 stop-project = 1
 project = 1
@@ -158,6 +160,12 @@ point = "operators.prepare.union"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "stop-policy-project"
+point = "operators.stop.policy"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "stop-bind-project"
@@ -434,6 +442,7 @@ outcomes = { Succeeded = 1 }
 "item.union" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "catalog-project-shape" = ["ordered-output-names"]
 "prepare-union" = ["ordered-output-names"]
+"stop-policy-project" = ["selected-policy-admits-original"]
 "stop-bind-project" = ["bound-frame-seeded-empty-stops"]
 "stop-project" = ["original-nonempty-source-proceeds"]
 "project" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

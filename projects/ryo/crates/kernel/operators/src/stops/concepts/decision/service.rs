@@ -74,8 +74,10 @@ impl<
 }
 /// One exclusive frame borrow throughout a recursive stop check.
 pub(super) struct DecisionService<'a, I, Prefix, E, B, S: Tables, P, R> {
-    /// The policies retained by the worker.
-    owner: &'a DecisionFactory<I, E, B>,
+    /// Scalar policy selected by the worker.
+    evaluation: &'a E,
+    /// Read-only probes selected by the worker.
+    sets: &'a B,
     /// Recorder shared with the policy.
     instruments: &'a I,
     /// Match lazy file prefixes.
@@ -106,7 +108,8 @@ impl<'a, I: Instruments, Prefix, E, B, S: Tables, P, R>
         ),
     ) -> Self {
         Self::new(
-            owner,
+            &owner.evaluation,
+            &owner.sets,
             &owner.instruments,
             prefix,
             buffers,
@@ -120,7 +123,8 @@ impl<'a, I: Instruments, Prefix, E, B, S: Tables, P, R>
 {
     /// Borrow one worker frame for the selected policies.
     pub(super) fn new(
-        owner: &'a DecisionFactory<I, E, B>,
+        evaluation: &'a E,
+        sets: &'a B,
         instruments: &'a I,
         prefix: &'a Prefix,
         buffers: &'a mut FileBuffers<S>,
@@ -129,7 +133,8 @@ impl<'a, I: Instruments, Prefix, E, B, S: Tables, P, R>
     ) -> Self {
         let start = instruments.enter(crate::stops::constants::BIND.into());
         let file = Self {
-            owner,
+            evaluation,
+            sets,
             instruments,
             prefix,
             buffers,
@@ -250,17 +255,18 @@ impl<
         let fact_mask = StopFlags(STOP_FLAG_BASE_FACT.0 | STOP_FLAG_FACT_WORDS.0);
         let known_empty = (stop_meta::has_stop_flag(flags, STOP_FLAG_KIND) == Presence::Present
             && select.is_some_and(|test| {
-                B::Probe::from((&self.owner.sets, &*self.buffers, self.inputs))
+                B::Probe::from((self.sets, &*self.buffers, self.inputs))
                     .excludes_kinds(program, bound, test)
                     == StopAnswer::Empty
             }))
             || (stop_meta::has_stop_flag(flags, STOP_FLAG_FILE) == Presence::Present
                 && select.is_some_and(|test| {
                     matches!(
-                        self.owner
-                            .evaluation
-                            .evaluation(self.resources)
-                            .file_rejection(test, file, bound.profile.file_domain),
+                        self.evaluation.evaluation(self.resources).file_rejection(
+                            test,
+                            file,
+                            bound.profile.file_domain
+                        ),
                         FileDecision::Rejected(_)
                     )
                 }))
@@ -272,7 +278,7 @@ impl<
                     }
                     None => FactPredicate::Base,
                 };
-                B::Probe::from((&self.owner.sets, &*self.buffers, self.inputs))
+                B::Probe::from((self.sets, &*self.buffers, self.inputs))
                     .excludes_facts(program, bound, predicate)
                     == StopAnswer::Empty
             });

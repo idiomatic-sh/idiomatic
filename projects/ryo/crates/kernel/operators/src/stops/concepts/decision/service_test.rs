@@ -33,6 +33,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
             Off,
         ),
         crate::builder::prefix(Off, &work.input.tree),
+        &Off,
     );
     work.input.fail_next_fill = true;
     check(

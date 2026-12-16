@@ -140,6 +140,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
                         Off,
                     ),
                     crate::builder::prefix(Off, &work.input.tree),
+                    &Off,
                 ),
                 crate::run::concepts::evaluate::factory::new(Off),
                 Off,

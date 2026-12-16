@@ -358,6 +358,8 @@ pub(crate) enum OperatorsPoint {
     Install,
     /// Borrow the active file and bind its stop policy.
     StopBinding,
+    /// Pair a decision policy with the worker prefix matcher.
+    StopPolicy,
     /// Around one `DecisionServicePort::stopped` decision.
     Stop,
     /// Around `PlanInputsServicePort::fill`.

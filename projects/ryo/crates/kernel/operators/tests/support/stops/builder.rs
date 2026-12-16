@@ -29,6 +29,7 @@ pub(crate) fn file_equals(path: &str) -> impl FnMut(bool) -> StopAnswer + use<> 
             Off,
         ),
         builder::prefix(Off, &tree),
+        &Off,
     );
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let predicate = PlanExpression::Compare(RowComparison {

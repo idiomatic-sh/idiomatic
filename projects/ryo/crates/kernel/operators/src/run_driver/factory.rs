@@ -26,7 +26,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 ///     let evaluation = ryo_operators::compare::concepts::evaluation_binding::factory::new(FunctionItems, compiler, Off);
 ///     let sets = ryo_operators::stops::concepts::sets::factory::new(Off);
 ///     let decision = ryo_operators::stops::concepts::decision::factory::new(evaluation, sets, Off);
-///     let stops = ryo_operators::stops::factory::new::<Store, _, _>(decision, prefix);
+///     let stops = ryo_operators::stops::factory::new::<_, Store, _, _>(decision, prefix, &Off);
 ///     let _ = ryo_operators::run_driver::factory::new::<Store,_,_,_,_>(
 ///         kernels, stops, ryo_operators::run::concepts::evaluate::factory::new(Off), Off,
 ///     );
