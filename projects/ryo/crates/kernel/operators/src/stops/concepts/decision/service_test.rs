@@ -1,19 +1,28 @@
 //! Verify the scoped stop decision against a real prepared plan.
-use super::service::DecisionService;
+use super::interface::DecisionServicePort;
+use crate::compare::service_test::Calls;
 use crate::compare::types::FunctionItems;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort as _;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::types::ProjectArguments;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::StopDeps;
 use crate::prepare::types::{PlanInput, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::steps::types::{NodeAddress, PlanNodeId};
 use crate::stop_file::factory as decision;
-use crate::stops::concepts::decision::interface::DecisionServicePort;
+use crate::stop_file::interface::StopFileServicePort;
 use crate::stops::concepts::proof::interface::ProofServicePort;
 use crate::stops::types::StopAnswer;
+use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::CellWord;
@@ -119,41 +128,177 @@ fn check_unknown(upstream: bool) {
 }
 
 #[test]
-fn an_unfilled_base_caches_proceed_without_requesting_facts() {
-    let mut work = crate::test_operations::workload(OperatorName::Base, 1, Off).unwrap();
+fn replacing_an_empty_producer_invalidates_the_decision_without_filling_inputs() {
+    let decisions = Recorder::default();
+    let probes = Recorder::default();
+    check(&super::factory::new(
+        crate::builder::evaluation(FunctionItems, &Off),
+        crate::stops::concepts::sets::factory::new(probes.clone()),
+        decisions.clone(),
+    ));
+    let snapshot = decisions.snapshot().unwrap();
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["operators.stop.bind"].calls, 2);
+    assert_eq!(points["operators.stop"].outcomes["Empty"], 1);
+    assert_eq!(points["operators.stop"].outcomes["Proceed"], 2);
+    assert_eq!(probes, Calls("operators.stop", 0));
+    assert_eq!(probes, Calls("operators.stop.bind", 0));
+}
+
+fn check(policy: &(impl StopFileServicePort + ObservationServicePort<Kit = Recorder>)) {
+    assert_eq!(policy.operation_observer(), &Calls("operators.stop", 0));
+    let mut work = projected_base();
     work.input.fail_next_fill = true;
-    let evaluation = crate::builder::evaluation(FunctionItems, &Off);
-    let sets = crate::stops::concepts::sets::factory::new(Off);
     let prefix = crate::builder::prefix(Off, &work.input.tree);
-    let mut decision = DecisionService::new(
-        &Off,
-        &evaluation,
-        &sets,
+    let base = PlanNodeId::from(0);
+    let shape = &work.plan.0.nodes[0].shape;
+    work.worker.seed(base, TestTable::from_rows(shape, &[]));
+    {
+        let mut file = borrow_file(
+            policy,
+            &prefix,
+            work.worker.frame_mut(),
+            &work.input,
+            &mut work.context,
+        );
+        assert_eq!(file.stopped(&work.plan, work.node), StopAnswer::Empty);
+        assert_eq!(file.stopped(&work.plan, 1.into()), StopAnswer::Proceed);
+    }
+    let scratch = &work.worker.frame().scratch;
+    let epoch = scratch.known_epoch;
+    let cached = &scratch.known[1];
+    assert_eq!(cached.epoch, epoch);
+    assert_eq!(cached.answer, StopAnswer::Proceed);
+    work.worker
+        .seed(base, TestTable::from_rows(shape, &[&[42]]));
+    assert_ne!(work.worker.frame().scratch.known_epoch, epoch);
+    let mut file = borrow_file(
+        policy,
         &prefix,
         work.worker.frame_mut(),
         &work.input,
         &mut work.context,
     );
-    check(&mut decision, &work.plan, work.node, work.input.file);
+    assert_eq!(file.stopped(&work.plan, work.node), StopAnswer::Proceed);
+    assert!(work.input.fail_next_fill);
+    assert_eq!(policy.operation_observer(), &Calls("operators.stop", 3));
+}
+
+/// A projection depends on the first relation. The independent second base stays unfilled.
+fn projected_base() -> test_worker::Work<
+    impl ryo_tree::tree_read::interface::TreeReadServicePort,
+    impl ryo_symbols::intern::interface::InternServicePort,
+    impl crate::run::interface::RunServicePort<Store>,
+> {
+    let shape = crate::test_dispatch::numeric_shape(1);
+    let rows = TestTable::from_rows(&shape, &[&[42]]);
+    let project = OperatorCall::Project(ProjectArguments {
+        from: 0.into(),
+        columns: vec!["0".to_owned().into()],
+    });
+    test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[
+            (
+                &OperatorCall::Base(0.into()),
+                &[PlanInput::Relation(0.into())],
+            ),
+            (
+                &OperatorCall::Base(1.into()),
+                &[PlanInput::Relation(1.into())],
+            ),
+            (&project, &[PlanInput::Node(0.into())]),
+        ],
+        &[shape.clone(), shape],
+        vec![rows.clone(), rows],
+        Off,
+    )
+    .unwrap()
+}
+
+/// The public factory keeps the proof port private. Preserve the worker's
+/// associated file type here so the internal cases can also query that port.
+fn borrow_file<'a, W, Prefix, P, R>(
+    owner: &'a W,
+    prefix: &'a Prefix,
+    buffers: &'a mut FileBuffers<Store>,
+    inputs: &'a P,
+    resources: &'a mut R,
+) -> W::File<'a, Prefix, Store, P, R>
+where
+    W: StopFileServicePort,
+    Prefix: PrefixServicePort,
+    P: PlanInputsServicePort<Store>,
+    R: FileResourcesServicePort,
+{
+    W::File::from((owner, prefix, buffers, inputs, resources))
+}
+
+#[test]
+fn recursive_proofs_for_a_stored_empty_producer_expire_after_replacement() {
+    let mut work = projected_base();
+    work.input.fail_next_fill = true;
+    let owner = super::service::DecisionFactory::new(
+        crate::builder::evaluation(FunctionItems, &Off),
+        crate::stops::concepts::sets::factory::new(Off),
+        Off,
+    );
+    let prefix = crate::builder::prefix(Off, &work.input.tree);
+    let shape = &work.plan.0.nodes[0].shape;
+    work.worker.seed(0.into(), TestTable::from_rows(shape, &[]));
+    {
+        let mut file = borrow_file(
+            &owner,
+            &prefix,
+            work.worker.frame_mut(),
+            &work.input,
+            &mut work.context,
+        );
+        check_proofs(&mut file, &work.plan, work.node, work.input.file);
+    }
     let scratch = &work.worker.frame().scratch;
     let cached = &scratch.known[NodeAddress::from(work.node).0];
+    assert_eq!(cached.answer, StopAnswer::Empty);
     assert_eq!(cached.epoch, scratch.known_epoch);
-    assert_eq!(cached.answer, StopAnswer::Proceed);
+    work.worker
+        .seed(0.into(), TestTable::from_rows(shape, &[&[42]]));
+    let mut file = borrow_file(
+        &owner,
+        &prefix,
+        work.worker.frame_mut(),
+        &work.input,
+        &mut work.context,
+    );
+    assert_eq!(
+        file.known(&work.plan, work.node, work.input.file),
+        StopAnswer::Proceed
+    );
+    assert_eq!(file.stopped(&work.plan, work.node), StopAnswer::Proceed);
     assert!(work.input.fail_next_fill);
 }
 
-fn check(
+fn check_proofs(
     proof: &mut (impl ProofServicePort + DecisionServicePort),
     plan: &PreparedProgram,
     node: PlanNodeId,
     file: CellWord,
 ) {
     let bound = &plan.0.nodes[NodeAddress::from(node).0];
-    assert_eq!(proof.stored_stop(node), StopAnswer::Proceed);
-    assert_eq!(proof.needs_stored(bound), StopAnswer::Proceed);
-    assert_eq!(proof.needs_known(plan, bound, file), StopAnswer::Proceed);
-    assert_eq!(proof.uncached(plan, bound, file), StopAnswer::Proceed);
-    assert_eq!(proof.known(plan, node, file), StopAnswer::Proceed);
-    // Revisit the memoized answer through the public entry point.
-    assert_eq!(proof.stopped(plan, node), StopAnswer::Proceed);
+    let independent = &plan.0.nodes[1];
+    assert_eq!(proof.stored_stop(0.into()), StopAnswer::Empty);
+    assert_eq!(proof.stored_stop(1.into()), StopAnswer::Proceed);
+    assert_eq!(proof.needs_stored(bound), StopAnswer::Empty);
+    assert_eq!(proof.needs_stored(independent), StopAnswer::Proceed);
+    assert_eq!(proof.needs_known(plan, bound, file), StopAnswer::Empty);
+    assert_eq!(
+        proof.needs_known(plan, independent, file),
+        StopAnswer::Proceed
+    );
+    assert_eq!(proof.uncached(plan, bound, file), StopAnswer::Empty);
+    assert_eq!(proof.uncached(plan, independent, file), StopAnswer::Proceed);
+    assert_eq!(proof.known(plan, node, file), StopAnswer::Empty);
+    assert_eq!(proof.known(plan, 1.into(), file), StopAnswer::Proceed);
+    assert_eq!(proof.stopped(plan, node), StopAnswer::Empty);
+    assert_eq!(proof.stopped(plan, 1.into()), StopAnswer::Proceed);
 }
