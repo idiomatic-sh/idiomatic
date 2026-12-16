@@ -50,7 +50,7 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
                 work.worker.prefix().clone(),
                 &Off,
             ),
-            crate::run::concepts::evaluate::factory::new(Off),
+            crate::builder::evaluator(Off),
             kit.clone(),
         ),
         &mut work,

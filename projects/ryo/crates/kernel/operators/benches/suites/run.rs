@@ -84,7 +84,10 @@ pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
                     ryo_operators::run_driver::factory::new(
                         items,
                         stop_policy,
-                        ryo_operators::run::concepts::evaluate::factory::new(Off),
+                        ryo_operators::run::concepts::evaluate::factory::new(
+                            Off,
+                            ryo_operators::run::concepts::worker_recipe::factory::new(Off),
+                        ),
                         Off,
                     ),
                     Store::<false>::default(),
@@ -594,6 +597,7 @@ pub(crate) fn historical_worker_replays(
         (RowsReplay, Rows, "rows"),
     );
     binding_replays(suite, directory)?;
+    recipe_replays(suite, directory)?;
     graph_worker_replays(suite, directory)
 }
 
@@ -636,6 +640,42 @@ fn binding_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayErro
             "group-min",
             "kernel.row-groups",
             "ryo_operators::kernels::concepts::unary_binding::service::row_groups"
+        ),
+    );
+    Ok(())
+}
+
+/// Difference reuses its graph recipe. Source matching installs a private
+/// compiled pattern on the fresh worker's first execution.
+fn recipe_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    worker_case!(suite, directory;
+        (
+            CachedRecipeReplay,
+            Difference,
+            "difference",
+            "run.cached-recipe",
+            "ryo_operators::run::concepts::worker_recipe::service::cached_recipe"
+        ),
+        (
+            OutputRowsReplay,
+            Difference,
+            "difference",
+            "run.output-rows",
+            "ryo_operators::run::concepts::worker_recipe::service::output_rows"
+        ),
+        (
+            ReleaseTemporariesReplay,
+            Difference,
+            "difference",
+            "run.release-temporaries",
+            "ryo_operators::run::concepts::worker_recipe::service::release_temporaries"
+        ),
+        (
+            StoreRecipeReplay,
+            SourceMatches,
+            "source-matches",
+            "run.store-recipe",
+            "ryo_operators::run::concepts::worker_recipe::service::store_recipe"
         ),
     );
     Ok(())

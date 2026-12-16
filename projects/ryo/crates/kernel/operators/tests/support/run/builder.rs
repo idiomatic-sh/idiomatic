@@ -24,6 +24,7 @@ use ops::prepare::concepts::{
     prefix_patterns, prefix_predicates, prefix_probes, prefix_semijoins,
 };
 use ops::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, step_snapshot};
+use ops::run::concepts::evaluate::interface::EvaluateServicePort;
 use ops::run::concepts::writers::interface::WritersServicePort;
 use ops::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
@@ -148,7 +149,7 @@ pub(crate) fn execution_with_scans(
     let tables = ops::run::concepts::native_tables::factory::new(kit.clone());
     ops::kernels::concepts::execution_policies::factory::new(
         kit.clone(),
-        ops::run::concepts::evaluate::factory::new(kit.clone()),
+        evaluator(kit.clone()),
         ops::run::concepts::inputs::factory::new(kit.clone(), tables.clone()),
         ops::run::concepts::native_keyed::factory::new(kit.clone(), tables),
         ops::kernels::concepts::select_order::factory::new(kit.clone()),
@@ -600,7 +601,7 @@ where
                 prefix,
                 &kit,
             ),
-            ops::run::concepts::evaluate::factory::new(kit.clone()),
+            evaluator(kit.clone()),
             kit.clone(),
         ),
         Store::<false>::default(),
@@ -864,5 +865,13 @@ pub(crate) fn planner(
         subgraph::factory::new(kit.clone()),
         prefixes,
         kit,
+    )
+}
+
+/// Keep recipe lookups and frame publications on the observer selected by this fixture.
+pub(crate) fn evaluator(kit: impl Instruments) -> impl EvaluateServicePort + Clone + Send + Sync {
+    ops::run::concepts::evaluate::factory::new(
+        kit.clone(),
+        ops::run::concepts::worker_recipe::factory::new(kit),
     )
 }

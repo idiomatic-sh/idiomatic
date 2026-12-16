@@ -1,0 +1,222 @@
+//! Shared recipe checks use the worker and store selected by the caller.
+use super::interface::{RecipeSessionServicePort, WorkerRecipeServicePort};
+use crate::compare::types::FunctionItems;
+use crate::file_run::interface::FileRunServicePort as _;
+use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
+use crate::kernels::types::PreparedStep;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorName;
+use crate::prepare::types::BoundNode;
+use crate::run::interface::RunServicePort;
+use crate::run::types::{FileBuffers, NodeTable, Publication, TableHandle};
+use crate::run_driver::interface::RunDriverServicePort;
+use crate::steps::types::NodeAddress;
+use crate::steps::types::PlanNodeId;
+use crate::test_tables::{Store, TestTable};
+use crate::test_worker::Work;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
+use crate::{test_dispatch, test_operations, test_worker};
+use instrumentation::Off;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::types::{Count, RowCount};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::sync::{Arc, Mutex};
+
+#[test]
+fn worker_caches_prepared_steps_and_releases_only_new_temporaries() {
+    check(&super::factory::new(Off));
+}
+
+fn check<W>(worker: &W)
+where
+    W: WorkerRecipeServicePort,
+{
+    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let mut work = test_operations::workload(OperatorName::Project, 3, Off).unwrap();
+    let id = work.node;
+    work.plan.0.nodes[NodeAddress::from(id).0].binding = None;
+    let node = &work.plan.as_ref()[id];
+    let shapes = node.source_shapes.iter().collect::<Vec<_>>();
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let step = kernels
+        .prepare(&work.plan, id, &shapes, &[], &mut work.context.dictionary)
+        .unwrap();
+    assert!(
+        W::Session::from((worker, &mut buffers))
+            .cached_recipe(id, node)
+            .is_none()
+    );
+    let saved = W::Session::from((worker, &mut buffers))
+        .store_recipe(id, node, step)
+        .unwrap();
+    assert_eq!(saved.0.name, OperatorName::Project);
+    assert!(buffers.scratch.prepared.contains_key(&id));
+    let cached = W::Session::from((worker, &mut buffers))
+        .cached_recipe(id, node)
+        .unwrap();
+    assert!(Arc::ptr_eq(&saved, &cached));
+    let shape = test_dispatch::numeric_shape(1);
+    let rows = TestTable::from_rows(&shape, &[&[5], &[9]]);
+    assert_eq!(
+        usize::from(
+            W::Session::from((worker, &mut buffers)).output_rows(&Publication(NodeTable::Empty))
+        ),
+        0
+    );
+    assert_eq!(
+        usize::from(
+            W::Session::from((worker, &mut buffers)).output_rows(&Publication(
+                NodeTable::Materialized(TableHandle::Lent(rows.clone()))
+            ))
+        ),
+        2
+    );
+    buffers.scratch.temporaries.push(rows);
+    buffers
+        .scratch
+        .temporaries
+        .push(TestTable::from_rows(&shape, &[&[7]]));
+    W::Session::from((worker, &mut buffers)).release_temporaries(1.into());
+    assert_eq!(buffers.scratch.temporaries.len(), 1);
+    assert_eq!(buffers.scratch.temporaries[0].rows_as_words(), [[5], [9]]);
+    assert_eq!(buffers.store.pooled_tables(), 1);
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RecipeEvent {
+    Lookup(PlanNodeId),
+    Refused(PlanNodeId, OperatorName),
+    Cleanup(Count),
+}
+
+/// Refuse new recipes while retaining the normal frame cleanup policy.
+#[derive(Clone)]
+struct Refusing<W> {
+    worker: W,
+    events: Arc<Mutex<Vec<RecipeEvent>>>,
+}
+
+impl<W: WorkerRecipeServicePort> ObservationServicePort for Refusing<W> {
+    type Kit = W::Kit;
+    fn operation_observer(&self) -> &Self::Kit {
+        self.worker.operation_observer()
+    }
+}
+
+impl<W: WorkerRecipeServicePort> WorkerRecipeServicePort for Refusing<W> {
+    type Session<'a, S>
+        = RefusingSession<'a, W::Session<'a, S>>
+    where
+        Self: 'a,
+        S: Tables + 'a;
+}
+
+struct RefusingSession<'a, R> {
+    inner: R,
+    events: &'a Mutex<Vec<RecipeEvent>>,
+}
+
+impl<'a, W, S> From<(&'a Refusing<W>, &'a mut FileBuffers<S>)>
+    for RefusingSession<'a, W::Session<'a, S>>
+where
+    W: WorkerRecipeServicePort,
+    S: Tables,
+{
+    fn from((policy, frame): (&'a Refusing<W>, &'a mut FileBuffers<S>)) -> Self {
+        Self {
+            inner: W::Session::from((&policy.worker, frame)),
+            events: &policy.events,
+        }
+    }
+}
+
+impl<S: Tables, R: RecipeSessionServicePort<S>> RecipeSessionServicePort<S>
+    for RefusingSession<'_, R>
+{
+    fn cached_recipe(&mut self, id: PlanNodeId, _node: &BoundNode) -> Option<Arc<PreparedStep>> {
+        self.events.lock().unwrap().push(RecipeEvent::Lookup(id));
+        None
+    }
+
+    fn store_recipe(
+        &mut self,
+        id: PlanNodeId,
+        _node: &BoundNode,
+        step: PreparedStep,
+    ) -> Result<Arc<PreparedStep>, OperatorFault> {
+        self.events
+            .lock()
+            .unwrap()
+            .push(RecipeEvent::Refused(id, step.0.name));
+        Err(OperatorFault::Interrupted)
+    }
+
+    fn output_rows(&self, output: &Publication<S::Table>) -> RowCount {
+        self.inner.output_rows(output)
+    }
+
+    fn release_temporaries(&mut self, mark: Count) {
+        self.events.lock().unwrap().push(RecipeEvent::Cleanup(mark));
+        self.inner.release_temporaries(mark);
+    }
+}
+
+fn demand<D>(
+    driver: &D,
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
+) -> Result<(), OperatorFault>
+where
+    D: RunDriverServicePort<Store>,
+{
+    D::Demand::from((
+        driver,
+        work.worker.frame_mut(),
+        &mut work.input,
+        &mut work.context,
+    ))
+    .run(&work.plan, work.node)
+}
+
+#[test]
+fn selected_recipe_policy_can_refuse_a_projection_without_poisoning_the_frame()
+-> Result<(), OperatorFault> {
+    let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let recipes = Refusing {
+        worker: super::factory::new(Off),
+        events: Arc::clone(&events),
+    };
+    let driver = crate::run_driver::factory::new(
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        crate::stops::factory::new(
+            crate::stops::concepts::decision::factory::new(
+                test_worker::evaluation(FunctionItems, &Off),
+                crate::stops::concepts::sets::factory::new(Off),
+                Off,
+            ),
+            work.worker.prefix().clone(),
+            &Off,
+        ),
+        crate::run::concepts::evaluate::factory::new(Off, recipes),
+        Off,
+    );
+    assert_eq!(demand(&driver, &mut work), Err(OperatorFault::Interrupted));
+    assert_eq!(
+        events.lock().unwrap().as_slice(),
+        [
+            RecipeEvent::Lookup(work.node),
+            RecipeEvent::Refused(work.node, OperatorName::Project),
+            RecipeEvent::Cleanup(0.into()),
+        ]
+    );
+    assert!(matches!(work.worker.table(work.node), NodeTable::Absent));
+    // Retry the identical node and store through the fixture's original recipe policy.
+    let NodeTable::Materialized(rows) = test_worker::execute(&mut work)? else {
+        panic!("the projection must still be available");
+    };
+    assert_eq!(rows.rows_as_words(), [[0, 0], [0, 1], [1, 2]]);
+    assert_eq!(events.lock().unwrap().len(), 3);
+    Ok(())
+}

@@ -18,12 +18,12 @@ use crate::prepare::types::BoundNode;
 use crate::prepare::types::Producer;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
-use crate::run::concepts::evaluate::interface::EvaluateServicePort;
+use crate::run::concepts::evaluate::interface::{EvaluateServicePort, RecipeSession};
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::RelationSource;
-use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
+use crate::run::concepts::worker_recipe::interface::RecipeSessionServicePort as _;
 use crate::run::schema::NodePhase;
 use crate::run::types::FrameSlot;
 use crate::run::types::OperatorsPoint;
@@ -267,9 +267,8 @@ where
         } else {
             self.compute(program, node, excluded)
         };
-        self.buffers
-            .store
-            .release_temporaries(&mut self.buffers.scratch, mark);
+        RecipeSession::<E, Store>::from((self.driver.evaluator.recipes(), &mut *self.buffers))
+            .release_temporaries(mark);
         if !cached && excluded.is_none() && outcome.is_ok() {
             self.release_single_consumers(program, node);
         }
@@ -386,24 +385,24 @@ where
         } else {
             None
         };
-        let step = if let Some(found) =
-            self.buffers
-                .store
-                .cached_recipe(&mut self.buffers.scratch, node, bound)
-        {
-            found
-        } else {
-            let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
-            let built = self.driver.kernels.prepare(
-                program,
-                node,
-                &shapes,
-                self.inputs.kind_words(),
-                self.resources.symbols(),
-            )?;
-            self.buffers
-                .store
-                .store_recipe(&mut self.buffers.scratch, node, bound, built)?
+        let step = {
+            let mut recipes = RecipeSession::<E, Store>::from((
+                self.driver.evaluator.recipes(),
+                &mut *self.buffers,
+            ));
+            if let Some(found) = recipes.cached_recipe(node, bound) {
+                found
+            } else {
+                let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
+                let built = self.driver.kernels.prepare(
+                    program,
+                    node,
+                    &shapes,
+                    self.inputs.kind_words(),
+                    self.resources.symbols(),
+                )?;
+                recipes.store_recipe(node, bound, built)?
+            }
         };
         let kernel_start = self
             .instruments
@@ -425,7 +424,10 @@ where
             &mut *self.resources,
         ))
         .kernel(&step, run);
-        let rows_out = self.buffers.store.output_rows(&result.output);
+        let publication = Publication(result.output);
+        let rows_out =
+            RecipeSession::<E, Store>::from((self.driver.evaluator.recipes(), &mut *self.buffers))
+                .output_rows(&publication);
         self.instruments.leave(
             kernel_start,
             &[
@@ -437,17 +439,17 @@ where
             ],
         );
         if let Err(fault) = result.answer {
-            if let NodeTable::Materialized(TableHandle::Owned(table)) = result.output {
+            if let NodeTable::Materialized(TableHandle::Owned(table)) = publication.0 {
                 self.buffers.store.release(table);
             }
             return Err(fault);
         }
-        if matches!(result.output, NodeTable::Absent) {
+        if matches!(publication.0, NodeTable::Absent) {
             return Err(OperatorFault::NotRun);
         }
         self.driver
             .evaluator
-            .install(self.buffers, node, Publication(result.output), lifetime);
+            .install(self.buffers, node, publication, lifetime);
         self.buffers
             .store
             .count_run(&mut self.buffers.scratch, node);

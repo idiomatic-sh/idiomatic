@@ -48,7 +48,7 @@ fn reads_lent_relation_inputs_for_union() {
                 crate::builder::prefix(Off, &work.input.tree),
                 &Off,
             ),
-            crate::run::concepts::evaluate::factory::new(Off),
+            crate::builder::evaluator(Off),
             Off,
         ),
         Store::<false>::default(),

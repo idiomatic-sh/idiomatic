@@ -279,7 +279,7 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
                 crate::run_driver::factory::new(
                     crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
                     Proceed(builder::prefix(Off, &builder::empty_tree())),
-                    crate::run::concepts::evaluate::factory::new(Off),
+                    builder::evaluator(Off),
                     Off,
                 ),
                 Store::<true>::default(),

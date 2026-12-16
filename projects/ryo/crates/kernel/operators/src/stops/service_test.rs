@@ -498,7 +498,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     .unwrap();
 
     // Install an empty table into producer node 0 (simulating an empty first worklist seed).
-    crate::run::concepts::evaluate::factory::new(Off).install(
+    crate::builder::evaluator(Off).install(
         work.worker.frame_mut(),
         0.into(),
         Publication(NodeTable::Materialized(TableHandle::Owned(empty_seed))),
@@ -511,7 +511,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     );
 
     // Overwrite producer node 0 with a non-empty table without clearing `known` manually.
-    crate::run::concepts::evaluate::factory::new(Off).install(
+    crate::builder::evaluator(Off).install(
         work.worker.frame_mut(),
         0.into(),
         Publication(NodeTable::Materialized(TableHandle::Owned(populated_seed))),

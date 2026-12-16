@@ -31,7 +31,7 @@ use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::InputCount;
 use crate::run::concepts::inputs::schema::RelationSource;
-use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
+use crate::run::concepts::worker_recipe::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::Publication;
 use crate::run_driver::interface::RunDriverServicePort;
@@ -85,7 +85,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall, SelectArguments};
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, Producer, StepScope};
-use crate::run::concepts::evaluate::interface::EvaluateServicePort;
+use crate::run::concepts::evaluate::interface::{EvaluateServicePort, RecipeSession};
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::inputs::types::ResolvedInput;
@@ -539,8 +539,10 @@ where
         // private table to this worker on every result, including early errors.
         let result = (|| {
             let bound = <&BoundNode>::try_from((self.run.program, NodeAddress::from(id)))?;
-            let step =
-                if let Some(found) = buffers.store.cached_recipe(&mut buffers.scratch, id, bound) {
+            let step = {
+                let mut recipes =
+                    RecipeSession::<Eval, Store>::from((self.evaluator.recipes(), &mut *buffers));
+                if let Some(found) = recipes.cached_recipe(id, bound) {
                     found
                 } else {
                     let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
@@ -551,10 +553,9 @@ where
                         self.run.inputs.kind_words(),
                         self.run.resources.symbols(),
                     )?;
-                    buffers
-                        .store
-                        .store_recipe(&mut buffers.scratch, id, bound, built)?
-                };
+                    recipes.store_recipe(id, bound, built)?
+                }
+            };
             let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
                 return Err(OperatorFault::WrongOperation);
             };
@@ -1009,30 +1010,25 @@ where
         filtered_source: Store::Table,
         current: Option<Store::Table>,
     ) -> Result<Store::Table, OperatorFault> {
-        let step_result = if let Some(found) = self.run.buffers.store.cached_recipe(
-            &mut self.run.buffers.scratch,
-            frame.id,
-            frame.node,
-        ) {
-            Ok(found)
-        } else {
-            let shapes = frame.node.source_shapes.iter().collect::<Vec<_>>();
-            self.owner
-                .prepare(
-                    self.run.program,
-                    frame.id,
-                    &shapes,
-                    self.run.inputs.kind_words(),
-                    self.run.resources.symbols(),
-                )
-                .and_then(|built| {
-                    self.run.buffers.store.store_recipe(
-                        &mut self.run.buffers.scratch,
+        let step_result = {
+            let mut recipes = RecipeSession::<Eval, Store>::from((
+                self.evaluator.recipes(),
+                &mut *self.run.buffers,
+            ));
+            if let Some(found) = recipes.cached_recipe(frame.id, frame.node) {
+                Ok(found)
+            } else {
+                let shapes = frame.node.source_shapes.iter().collect::<Vec<_>>();
+                self.owner
+                    .prepare(
+                        self.run.program,
                         frame.id,
-                        frame.node,
-                        built,
+                        &shapes,
+                        self.run.inputs.kind_words(),
+                        self.run.resources.symbols(),
                     )
-                })
+                    .and_then(|built| recipes.store_recipe(frame.id, frame.node, built))
+            }
         };
         let phase = if frame.node.profile.file_domain == FileDomain::SingleFileClean {
             PairPhase::SingleFileClean
@@ -1166,27 +1162,24 @@ where
         entry: &PartitionEntry<'_>,
         filtered_source: &Store::Table,
     ) -> Result<Option<Store::Table>, OperatorFault> {
-        let step = if let Some(found) = self.run.buffers.store.cached_recipe(
-            &mut self.run.buffers.scratch,
-            entry.entry_id,
-            entry.entry_node,
-        ) {
-            found
-        } else {
-            let shapes = entry.entry_node.source_shapes.iter().collect::<Vec<_>>();
-            let built = self.owner.prepare(
-                self.run.program,
-                entry.entry_id,
-                &shapes,
-                self.run.inputs.kind_words(),
-                self.run.resources.symbols(),
-            )?;
-            self.run.buffers.store.store_recipe(
-                &mut self.run.buffers.scratch,
-                entry.entry_id,
-                entry.entry_node,
-                built,
-            )?
+        let step = {
+            let mut recipes = RecipeSession::<Eval, Store>::from((
+                self.evaluator.recipes(),
+                &mut *self.run.buffers,
+            ));
+            if let Some(found) = recipes.cached_recipe(entry.entry_id, entry.entry_node) {
+                found
+            } else {
+                let shapes = entry.entry_node.source_shapes.iter().collect::<Vec<_>>();
+                let built = self.owner.prepare(
+                    self.run.program,
+                    entry.entry_id,
+                    &shapes,
+                    self.run.inputs.kind_words(),
+                    self.run.resources.symbols(),
+                )?;
+                recipes.store_recipe(entry.entry_id, entry.entry_node, built)?
+            }
         };
         let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
             return Err(OperatorFault::WrongOperation);

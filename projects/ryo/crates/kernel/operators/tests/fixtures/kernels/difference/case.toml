@@ -16,11 +16,17 @@ roles = ["expected"]
 sha256 = "a107107aa6b7d24b5ead441d473308a676212640b7636d0b51d7c6c59a336202"
 
 [components]
+"run.cached-recipe" = "src/run/concepts/worker_recipe/service.rs"
+"run.output-rows" = "src/run/concepts/worker_recipe/service.rs"
+"run.release-temporaries" = "src/run/concepts/worker_recipe/service.rs"
 "kernel.bind-sets" = "src/kernels/concepts/ordered_sets_binding/service.rs"
 "kernel.copy-matching" = "src/operator_catalog/concepts/columns/service.rs"
 "item.difference" = "src/operator_catalog/collections/operators/difference/item.rs"
 
 [operations]
+"run.cached-recipe" = 1
+"run.output-rows" = 1
+"run.release-temporaries" = 1
 "kernel.bind-sets" = 1
 "policy.difference" = 1
 "kernel.copy-matching" = 1
@@ -98,7 +104,28 @@ point = "ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_s
 calls = 1
 counts = {}
 
+[[points]]
+operation = "run.cached-recipe"
+point = "ryo_operators::run::concepts::worker_recipe::service::cached_recipe"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "run.output-rows"
+point = "ryo_operators::run::concepts::worker_recipe::service::output_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "run.release-temporaries"
+point = "ryo_operators::run::concepts::worker_recipe::service::release_temporaries"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"run.cached-recipe" = ["ordered-table-and-dictionary"]
+"run.output-rows" = ["ordered-table-and-dictionary"]
+"run.release-temporaries" = ["ordered-table-and-dictionary"]
 "kernel.bind-sets" = ["ordered-table-and-dictionary"]
 "policy.difference" = ["ordered-table-and-dictionary"]
 "kernel.copy-matching" = ["ordered-table-and-dictionary"]

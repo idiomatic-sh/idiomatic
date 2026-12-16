@@ -126,7 +126,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         crate::run_driver::factory::new(
             kernels,
             stop_policy(&tree),
-            crate::run::concepts::evaluate::factory::new(Off),
+            crate::builder::evaluator(Off),
             Off,
         ),
         Store::<false>::default(),
@@ -243,7 +243,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
         crate::run_driver::factory::new(
             kernels,
             stop_policy(&tree),
-            crate::run::concepts::evaluate::factory::new(Off),
+            crate::builder::evaluator(Off),
             Off,
         ),
         Store::<false>::default(),
@@ -353,7 +353,10 @@ impl PartialEq<Publications> for WorkerStorage<TestTable, Shape> {
 
 #[test]
 fn only_overwriting_a_live_slot_invalidates_cached_stop_answers() {
-    check(&super::factory::new(Off));
+    check(&super::factory::new(
+        Off,
+        crate::run::concepts::worker_recipe::factory::new(Off),
+    ));
 }
 
 fn check(evaluator: &impl EvaluateServicePort) {

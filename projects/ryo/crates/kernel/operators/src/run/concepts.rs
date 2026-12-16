@@ -28,6 +28,6 @@ pub(in crate::run) mod request_seed;
 pub mod row_groups;
 /// Finalize a scoped output once for publication or disposal.
 pub mod worker_output;
-pub(crate) mod worker_recipe;
+pub mod worker_recipe;
 pub(crate) mod writer_store;
 pub mod writers;

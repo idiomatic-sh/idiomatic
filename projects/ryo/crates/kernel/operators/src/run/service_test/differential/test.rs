@@ -1312,7 +1312,7 @@ fn run_real_plan(
                 builder::prefix(Off, &tree),
                 &Off,
             ),
-            crate::run::concepts::evaluate::factory::new(Off),
+            builder::evaluator(Off),
             Off,
         ),
         Store::<false>::default(),

@@ -54,7 +54,7 @@ fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault
             test_worker::prefix(Off, &work.input.tree),
             &Off,
         ),
-        crate::run::concepts::evaluate::factory::new(Off),
+        crate::builder::evaluator(Off),
         kit.clone(),
     );
     let mut frame = FileBuffers::from(Store::<false>::default());

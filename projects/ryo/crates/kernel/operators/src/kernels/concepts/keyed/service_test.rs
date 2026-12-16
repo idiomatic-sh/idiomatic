@@ -204,7 +204,7 @@ fn open_probed_work(
                     crate::builder::prefix(Off, &tree),
                     &Off,
                 ),
-                crate::run::concepts::evaluate::factory::new(Off),
+                crate::builder::evaluator(Off),
                 Off,
             ),
             Store::<false>::default(),

@@ -311,7 +311,10 @@ where
         crate::run_driver::factory::new(
             kernels,
             stops,
-            crate::run::concepts::evaluate::factory::new(kit.clone()),
+            crate::run::concepts::evaluate::factory::new(
+                kit.clone(),
+                crate::run::concepts::worker_recipe::factory::new(kit.clone()),
+            ),
             kit.clone(),
         ),
         Store::<true>::default(),

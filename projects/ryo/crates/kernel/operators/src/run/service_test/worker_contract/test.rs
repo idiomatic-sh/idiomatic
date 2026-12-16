@@ -59,7 +59,7 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
                 crate::run_driver::factory::new(
                     test_worker::kernels(ryo_symbols::factory::new(Off), Off),
                     Proceed(crate::builder::prefix(Off, &other.input.tree)),
-                    crate::run::concepts::evaluate::factory::new(Off),
+                    crate::builder::evaluator(Off),
                     Off,
                 ),
                 Store::<false>::default(),
@@ -117,7 +117,7 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
                 crate::run_driver::factory::new(
                     test_worker::kernels(ryo_symbols::factory::new(Off), Off),
                     Proceed(crate::builder::prefix(Off, &work.input.tree)),
-                    crate::run::concepts::evaluate::factory::new(Off),
+                    crate::builder::evaluator(Off),
                     Off,
                 ),
                 Store::<false>::default(),

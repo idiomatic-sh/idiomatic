@@ -1,20 +1,14 @@
 //! Exercise evaluator bookkeeping against the worker's table store.
-use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
-use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort;
-use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::schema::SlotReplacement;
 use crate::run::types::{
     FileBuffers, FrameSlot, KnownStop, NodeTable, SlotDirty, StopEpoch, TableHandle, WorkerStorage,
 };
-use crate::steps::types::NodeAddress;
 use crate::stops::types::StopAnswer;
+use crate::test_dispatch;
 use crate::test_tables::{Store, TestTable};
-use crate::{test_dispatch, test_operations, test_worker};
-use instrumentation::Off;
 use ryo_table::table::schema::Shape;
-use std::sync::Arc;
 
 #[test]
 fn retirement_returns_owned_tables_and_preserves_other_nodes() {
@@ -128,46 +122,4 @@ fn check_accounting(
     assert!(matches!(state.frame[1].value, NodeTable::Absent));
     assert_eq!(state.known[0].epoch, StopEpoch(1));
     assert!(matches!(state.frame[0].value, NodeTable::Empty));
-}
-
-#[test]
-fn worker_caches_prepared_steps_and_releases_only_new_temporaries() {
-    let mut buffers = FileBuffers::from(Store::<false>::default());
-    check_recipe(&mut buffers.store, &mut buffers.scratch);
-    assert_eq!(buffers.store.pooled_tables(), 1);
-}
-
-fn check_recipe(
-    store: &mut impl WorkerRecipeServicePort<Table = TestTable, Prepared = Shape>,
-    state: &mut WorkerStorage<TestTable, Shape>,
-) {
-    let mut work = test_operations::workload(OperatorName::Project, 3, Off).unwrap();
-    let id = work.node;
-    work.plan.0.nodes[NodeAddress::from(id).0].binding = None;
-    let node = &work.plan.as_ref()[id];
-    let shapes = node.source_shapes.iter().collect::<Vec<_>>();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let step = kernels
-        .prepare(&work.plan, id, &shapes, &[], &mut work.context.dictionary)
-        .unwrap();
-    assert!(store.cached_recipe(state, id, node).is_none());
-    let saved = store.store_recipe(state, id, node, step).unwrap();
-    assert_eq!(saved.0.name, OperatorName::Project);
-    assert!(state.prepared.contains_key(&id));
-    let cached = store.cached_recipe(state, id, node).unwrap();
-    assert!(Arc::ptr_eq(&saved, &cached));
-    let shape = test_dispatch::numeric_shape(1);
-    let rows = TestTable::from_rows(&shape, &[&[5], &[9]]);
-    assert_eq!(usize::from(store.output_rows(&NodeTable::Empty)), 0);
-    assert_eq!(
-        usize::from(store.output_rows(&NodeTable::Materialized(TableHandle::Lent(rows.clone())))),
-        2
-    );
-    state.temporaries.push(rows);
-    state
-        .temporaries
-        .push(TestTable::from_rows(&shape, &[&[7]]));
-    store.release_temporaries(state, 1.into());
-    assert_eq!(state.temporaries.len(), 1);
-    assert_eq!(state.temporaries[0].rows_as_words(), [[5], [9]]);
 }

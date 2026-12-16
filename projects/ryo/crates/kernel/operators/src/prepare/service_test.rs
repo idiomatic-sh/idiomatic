@@ -147,7 +147,7 @@ fn graph_specific_shared_recipes() {
                         test_worker::prefix(recorder.clone(), &work.input.tree),
                         &recorder,
                     ),
-                    crate::run::concepts::evaluate::factory::new(recorder.clone()),
+                    crate::builder::evaluator(recorder.clone()),
                     recorder.clone(),
                 ),
                 Store::<false>::default(),

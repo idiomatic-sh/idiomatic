@@ -61,7 +61,7 @@ where
     let request = 2.into();
     let bound = service.as_ref().bound(&slot);
     service.seed(request, bound);
-    factory::new(Off).install(
+    factory::new(Off, crate::run::concepts::worker_recipe::factory::new(Off)).install(
         frame(service),
         source,
         Publication(NodeTable::Empty),

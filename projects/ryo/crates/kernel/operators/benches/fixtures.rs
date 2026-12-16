@@ -395,7 +395,10 @@ pub(crate) fn with_stops(
         op::run_driver::factory::new(
             kernels.clone(),
             stops,
-            op::run::concepts::evaluate::factory::new(kit.clone()),
+            op::run::concepts::evaluate::factory::new(
+                kit.clone(),
+                op::run::concepts::worker_recipe::factory::new(kit.clone()),
+            ),
             kit.clone(),
         ),
         Store::<false>::default(),

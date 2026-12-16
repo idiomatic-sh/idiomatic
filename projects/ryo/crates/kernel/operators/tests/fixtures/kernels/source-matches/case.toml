@@ -16,9 +16,11 @@ roles = ["expected"]
 sha256 = "da4c4e8b907236d32f5bf1d83ba70080d2250e285b46ab9f55aa94cf0b11b2c2"
 
 [components]
+"run.store-recipe" = "src/run/concepts/worker_recipe/service.rs"
 "item.source-matches" = "src/operator_catalog/collections/operators/source_matches/item.rs"
 
 [operations]
+"run.store-recipe" = 1
 "item.source-matches" = 1
 
 [[points]]
@@ -27,5 +29,12 @@ point = "ryo_operators::operator_catalog::collections::operators::source_matches
 calls = 1
 counts = {}
 
+[[points]]
+operation = "run.store-recipe"
+point = "ryo_operators::run::concepts::worker_recipe::service::store_recipe"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"run.store-recipe" = ["ordered-table-and-dictionary"]
 "item.source-matches" = ["ordered-table-and-dictionary"]

@@ -561,7 +561,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     let table_b = TestTable::from_rows(&shape, &[&[2]]);
 
     // Node 0 writes Empty into shared FrameSlot(0); node 1 sharing FrameSlot(0) still sees Absent.
-    crate::run::concepts::evaluate::factory::new(Off).install(
+    builder::evaluator(Off).install(
         buffers,
         PlanNodeId::from(0_u32),
         Publication(NodeTable::Empty),
@@ -582,13 +582,13 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
         buffers.rows(PlanNodeId::from(0_u32)),
         NodeRows::Absent
     ));
-    crate::run::concepts::evaluate::factory::new(Off).install(
+    builder::evaluator(Off).install(
         buffers,
         PlanNodeId::from(1_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(table_b))),
         StepScope::PerFile,
     );
-    crate::run::concepts::evaluate::factory::new(Off).install(
+    builder::evaluator(Off).install(
         buffers,
         PlanNodeId::from(2_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(table_a))),
@@ -638,7 +638,7 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
 
     // Case 1: protect node 0 BEFORE install, then release node 0 and install slot-mate node 1.
     buffers.protect(&[PlanNodeId::from(0_u32)]);
-    crate::run::concepts::evaluate::factory::new(Off).install(
+    builder::evaluator(Off).install(
         buffers,
         PlanNodeId::from(0_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(
@@ -647,7 +647,7 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
         StepScope::PerFile,
     );
     buffers.release_frame_nodes(&[PlanNodeId::from(0_u32)]);
-    crate::run::concepts::evaluate::factory::new(Off).install(
+    builder::evaluator(Off).install(
         buffers,
         PlanNodeId::from(1_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(
@@ -673,7 +673,7 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
 
     // Case 2: install node 1 into colored slot, then protect AFTER install, then overwrite with node 0.
     buffers.request_ended();
-    crate::run::concepts::evaluate::factory::new(Off).install(
+    builder::evaluator(Off).install(
         buffers,
         PlanNodeId::from(1_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(
@@ -682,7 +682,7 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
         StepScope::PerFile,
     );
     buffers.protect(&[PlanNodeId::from(1_u32)]);
-    crate::run::concepts::evaluate::factory::new(Off).install(
+    builder::evaluator(Off).install(
         buffers,
         PlanNodeId::from(0_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(
@@ -804,12 +804,7 @@ fn executes_only_the_requested_operation_in_the_requested_frame() {
         &Off,
     );
     check(&mut super::factory::new(
-        crate::run_driver::factory::new(
-            kernels,
-            stops,
-            super::concepts::evaluate::factory::new(Off),
-            Off,
-        ),
+        crate::run_driver::factory::new(kernels, stops, builder::evaluator(Off), Off),
         Store::<false>::default(),
         Off,
     ));

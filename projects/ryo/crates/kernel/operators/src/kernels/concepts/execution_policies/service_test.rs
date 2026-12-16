@@ -403,7 +403,10 @@ fn run_configured(
     }
     let policies = super::factory::new(
         Off,
-        crate::run::concepts::evaluate::factory::new(Off),
+        crate::run::concepts::evaluate::factory::new(
+            Off,
+            crate::run::concepts::worker_recipe::factory::new(Off),
+        ),
         crate::run::concepts::inputs::factory::new(
             Off,
             crate::run::concepts::native_tables::factory::new(Off),
@@ -437,7 +440,10 @@ fn run_configured(
                 builder::prefix(Off, &work.input.tree),
                 &Off,
             ),
-            crate::run::concepts::evaluate::factory::new(Off),
+            crate::run::concepts::evaluate::factory::new(
+                Off,
+                crate::run::concepts::worker_recipe::factory::new(Off),
+            ),
             Off,
         ),
         Store::<false>::default(),
@@ -466,7 +472,10 @@ fn policies(
     let paired = builder::paired_columns(Off);
     super::factory::new(
         Off,
-        crate::run::concepts::evaluate::factory::new(Off),
+        crate::run::concepts::evaluate::factory::new(
+            Off,
+            crate::run::concepts::worker_recipe::factory::new(Off),
+        ),
         crate::run::concepts::inputs::factory::new(
             Off,
             crate::run::concepts::native_tables::factory::new(Off),
@@ -693,7 +702,10 @@ fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
     );
     check(&super::factory::new(
         Off,
-        crate::run::concepts::evaluate::factory::new(evaluation.clone()),
+        crate::run::concepts::evaluate::factory::new(
+            evaluation.clone(),
+            crate::run::concepts::worker_recipe::factory::new(evaluation.clone()),
+        ),
         crate::run::concepts::inputs::factory::new(
             inputs.clone(),
             crate::run::concepts::native_tables::factory::new(Off),

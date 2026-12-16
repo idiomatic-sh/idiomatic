@@ -17,7 +17,7 @@ use instrumentation::recording::Recorder;
 fn file_empty_shadows_a_nonempty_constant_until_ended() {
     let mut worker = FileBuffers::from(Store::<false>::default());
     let kit = Recorder::default();
-    let driver = super::concepts::evaluate::factory::new(kit.clone());
+    let driver = crate::builder::evaluator(kit.clone());
     let node = 4.into();
     let constant = TestTable::from_rows(&test_dispatch::numeric_shape(1), &[&[7]]);
     assert!(matches!(

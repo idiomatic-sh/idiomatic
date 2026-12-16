@@ -13,10 +13,12 @@ use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
 use crate::operator_catalog::types::OperatorItems;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::{BoundNode, PreparedProgram};
-use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
+use crate::run::concepts::worker_recipe::interface::{
+    RecipeSessionServicePort as _, WorkerRecipeServicePort,
+};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort;
-use crate::run::types::{TableHandle, WriterSlot};
+use crate::run::types::{FileBuffers, TableHandle, WriterSlot};
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::TestTable;
@@ -143,7 +145,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
                     crate::builder::prefix(Off, &work.input.tree),
                     &Off,
                 ),
-                crate::run::concepts::evaluate::factory::new(Off),
+                crate::builder::evaluator(Off),
                 Off,
             ),
             Store::<true>::default(),
@@ -271,11 +273,22 @@ fn release_output<D, P, R, const COUNTED: bool>(
     if let NodeTable::Materialized(TableHandle::Owned(table)) = output {
         frame.buffers.store.release(table);
     }
-    frame
-        .buffers
-        .store
-        .release_temporaries(&mut frame.buffers.scratch, mark.into());
+    release_temporaries(
+        &crate::run::concepts::worker_recipe::factory::new(Off),
+        frame.buffers,
+        mark,
+    );
     assert_eq!(frame.buffers.scratch.temporaries.len(), mark);
+}
+
+fn release_temporaries<W, const COUNTED: bool>(
+    worker: &W,
+    buffers: &mut FileBuffers<Store<COUNTED>>,
+    mark: usize,
+) where
+    W: WorkerRecipeServicePort,
+{
+    W::Session::from((worker, buffers)).release_temporaries(mark.into());
 }
 
 fn verify_output<D, P, R>(

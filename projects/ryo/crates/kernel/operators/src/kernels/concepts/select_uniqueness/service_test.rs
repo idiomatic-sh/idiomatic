@@ -163,7 +163,7 @@ fn work_from_prepared(
                     crate::builder::prefix(Off, &tree),
                     &Off,
                 ),
-                crate::run::concepts::evaluate::factory::new(Off),
+                crate::builder::evaluator(Off),
                 Off,
             ),
             Store::<false>::default(),

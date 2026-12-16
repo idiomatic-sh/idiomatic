@@ -374,7 +374,10 @@ fn build_declared_work<'plan>(
                     builder::prefix(Off, &tree),
                     &Off,
                 ),
-                ryo_operators::run::concepts::evaluate::factory::new(Off),
+                ryo_operators::run::concepts::evaluate::factory::new(
+                    Off,
+                    ryo_operators::run::concepts::worker_recipe::factory::new(Off),
+                ),
                 Off,
             ),
             Store::<false>::default(),
