@@ -1,5 +1,4 @@
 //! Run single-input operations with the worker’s bound instrumentation.
-use super::types::{UnaryContext, UnaryScratch};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort as _;
@@ -23,6 +22,7 @@ use crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKer
 use crate::kernels::concepts::span_between_kernel::interface::SpanBetweenKernelServicePort as _;
 use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch};
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;

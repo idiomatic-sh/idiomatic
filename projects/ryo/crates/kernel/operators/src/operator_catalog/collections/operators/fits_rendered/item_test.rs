@@ -3,7 +3,6 @@ use super::item;
 use super::item::{LineFit, LineWidth};
 use crate::cases::Recipe;
 use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort as _;
-use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::test_worker::Context;
 use crate::{
@@ -103,9 +102,13 @@ fn source_not_text_before_rows() {
         rendered: BTreeMap::new(),
         bytes: vec![0xff],
     };
-    let actual = worker
-        .unary(&source.reader(), &mut file, &mut writer)
-        .fits_rendered(&arguments, &shape);
+    let actual = crate::kernels::concepts::unary::factory::new(
+        &worker,
+        &source.reader(),
+        &mut file,
+        &mut writer,
+    )
+    .fits_rendered(&arguments, &shape);
     assert_eq!(actual, Err(OperatorFault::SourceNotText));
     assert_eq!(writer.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     assert_eq!(

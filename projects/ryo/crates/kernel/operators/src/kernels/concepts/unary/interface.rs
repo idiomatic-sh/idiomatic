@@ -1,8 +1,8 @@
 //! Execute the worker's bound unary operations over one live source and sink.
-use super::types::{UnaryContext, UnaryScratch};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::recipe::types::StepRecipe;
+use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch};
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;

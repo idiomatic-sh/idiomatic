@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 /// Whether every `CellKind::File` cell in a per-file node is guaranteed to hold the open file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum FileDomain {
+pub enum FileDomain {
     /// Synthetic, hosted, or project-scoped inputs may carry foreign or absent file words.
     #[default]
     General,

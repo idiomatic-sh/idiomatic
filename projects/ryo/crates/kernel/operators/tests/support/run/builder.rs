@@ -85,14 +85,18 @@ pub(crate) fn operator_catalog(
 }
 
 /// Select each execution collaborator before binding the worker.
-pub(crate) fn execution(kit: impl Instruments) -> impl ExecutionPoliciesServicePort {
+pub(crate) fn execution(
+    kit: impl Instruments,
+    words: impl InternServicePort,
+) -> impl ExecutionPoliciesServicePort {
     let tables = ops::run::concepts::native_tables::factory::new(kit.clone());
     ops::kernels::concepts::execution_policies::factory::new(
         ops::run::concepts::evaluate::factory::new(kit.clone()),
         ops::run::concepts::inputs::factory::new(kit.clone(), tables),
         ops::run::concepts::native_keyed::factory::new(kit.clone()),
         ops::kernels::concepts::select_order::factory::new(kit.clone()),
-        ops::kernels::concepts::axis::factory::new(kit),
+        ops::kernels::concepts::axis::factory::new(kit.clone()),
+        ops::kernels::concepts::unary_binding::factory::new(kit, words),
     )
 }
 
@@ -117,11 +121,11 @@ where
     ryo_operators::kernels::factory::new(
         &operator_catalog(kit.clone()),
         ryo_operators::compare::factory::new(FunctionItems, globs(&kit), kit.clone()),
-        ryo_operators::compare::concepts::binding::factory::new(kit.clone(), dictionaries),
+        ryo_operators::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
         ops::kernels::concepts::select::factory::new(kit.clone()),
         ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
-        execution(kit),
+        execution(kit, dictionaries),
     )
 }
 /// File-local resources lent to the evaluation worker.
@@ -468,7 +472,7 @@ where
         kit.clone(),
         ops::kernels::concepts::select::factory::new(kit.clone()),
         ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
-        execution(kit.clone()),
+        execution(kit.clone(), dictionaries.clone()),
     );
     let driver = ops::run::factory::new(
         ops::run_driver::factory::new(

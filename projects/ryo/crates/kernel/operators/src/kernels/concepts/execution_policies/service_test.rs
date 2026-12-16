@@ -145,7 +145,34 @@ fn execute(
     native: impl NativeKeyedServicePort + Clone + Send + Sync,
     hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
 ) -> Result<NodeTable<TestTable>, OperatorFault> {
+    configured(
+        kind,
+        size,
+        native,
+        hierarchy,
+        crate::kernels::concepts::unary_binding::factory::new(Off, ryo_symbols::factory::new(Off)),
+    )
+}
+
+/// Select the implementations for a complete operator dispatch over the same fixture.
+pub(crate) fn configured(
+    kind: OperatorName,
+    size: u32,
+    native: impl NativeKeyedServicePort + Clone + Send + Sync,
+    hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
+    unary: impl crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort
+    + Clone
+    + Send
+    + Sync,
+) -> Result<NodeTable<TestTable>, OperatorFault> {
     let mut work = test_operations::workload(kind, size, Off)?;
+    if kind == OperatorName::RenderSyntax {
+        let previous = work.context.rendered.insert(
+            "expression".to_owned(),
+            (0..size).map(|id| Some(format!("expr-{id}"))).collect(),
+        );
+        assert_eq!(previous, None);
+    }
     let policies = super::factory::new(
         crate::run::concepts::evaluate::factory::new(Off),
         crate::run::concepts::inputs::factory::new(
@@ -155,6 +182,7 @@ fn execute(
         native,
         crate::kernels::concepts::select_order::factory::new(Off),
         hierarchy,
+        unary,
     );
     let kernels = crate::kernels::factory::new(
         &builder::operator_catalog(Off),

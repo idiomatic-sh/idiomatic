@@ -1,7 +1,7 @@
 //! Verify unary relational, aggregation, and text kernels execute on worker buffers.
 use super::interface::UnaryServicePort;
-use super::types::{UnaryContext, UnaryScratch};
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
+use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch};
 use crate::kernels::schema::GraphScratch;
 use crate::operands::types::FileDomain;
 use crate::run::concepts::row_groups::schema::DistinctRows;

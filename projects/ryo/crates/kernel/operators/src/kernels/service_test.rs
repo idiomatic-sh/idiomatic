@@ -74,11 +74,11 @@ where
     KernelsService::new(
         &crate::operator_catalog::factory::new(OperatorItems, kit.clone()),
         crate::compare::factory::new(FunctionItems, crate::builder::globs(&kit), kit.clone()),
-        crate::compare::concepts::binding::factory::new(kit.clone(), dictionaries),
+        crate::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
         crate::kernels::concepts::select::factory::new(kit.clone()),
         crate::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
-        crate::builder::execution(kit),
+        crate::builder::execution(kit, dictionaries),
     )
 }
 
@@ -580,7 +580,7 @@ fn bind(
         Off,
         crate::kernels::concepts::select::factory::new(Off),
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
-        crate::builder::execution(Off),
+        crate::builder::execution(Off, ryo_symbols::factory::new(Off)),
     );
     crate::builder::planner(
         kernels,

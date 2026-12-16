@@ -74,7 +74,10 @@ use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::concepts::subgraph::interface::SubgraphServicePort as _;
 use crate::kernels::concepts::subgraph::schema::{PartitionEntry, SlotAvailability};
 use crate::kernels::concepts::subgraph::service as subgraph;
-use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use crate::kernels::concepts::unary_binding::interface::{
+    UnaryBindingServicePort, UnaryDispatchServicePort,
+};
+use crate::kernels::concepts::unary_binding::types::UnaryScratch;
 use crate::kernels::schema::SelectScratch;
 use crate::kernels::schema::{Destinations, Endpoints};
 use crate::kernels::types::Evaluation;
@@ -117,6 +120,7 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{KeyReach, RowCount};
+use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
@@ -381,6 +385,28 @@ impl<
             condition,
             multiplicity,
         }
+    }
+}
+
+impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
+    UnaryBindingServicePort
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
+{
+    fn unary<'scan, Source, File, Writer>(
+        &'scan self,
+        source: &'scan Source,
+        file: &'scan mut File,
+        writer: &'scan mut Writer,
+        scratch: UnaryScratch<'scan>,
+    ) -> impl UnaryDispatchServicePort<Writer = Writer> + 'scan
+    where
+        Source: TableReadServicePort,
+        File: FileResourcesServicePort,
+        Writer: RowWriteServicePort,
+    {
+        self.policies
+            .single_source()
+            .unary(source, file, writer, scratch)
     }
 }
 

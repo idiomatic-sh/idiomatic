@@ -29,7 +29,7 @@ fn projection_requires_its_source_schema() {
         Off,
         crate::kernels::concepts::select::factory::new(Off),
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
-        crate::builder::execution(Off),
+        crate::builder::execution(Off, ryo_symbols::factory::new(Off)),
     ));
 }
 

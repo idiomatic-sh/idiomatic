@@ -1,7 +1,7 @@
 //! A text transform after an incompatible expression.
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
-use crate::kernels::concepts::unary::types::UnaryContext;
+use crate::kernels::concepts::unary_binding::types::UnaryContext;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::{
     errors::OperatorFault,

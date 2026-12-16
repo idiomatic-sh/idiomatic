@@ -1,2 +1,7 @@
-//! The `unary_binding` subconcept.
-pub(crate) mod interface;
+//! Configure the worker that binds and dispatches unary operations.
+pub mod factory;
+pub mod interface;
+mod service;
+#[cfg(test)]
+mod service_test;
+pub mod types;

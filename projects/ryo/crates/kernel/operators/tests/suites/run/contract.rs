@@ -399,7 +399,7 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
             Off,
             ops::kernels::concepts::select::factory::new(Off),
             ops::kernels::concepts::select_uniqueness::factory::new(Off),
-            builder::execution(Off),
+            builder::execution(Off, ryo_symbols::factory::new(Off)),
         )
     };
     let valid = prepare(OperatorCall::Rows(
@@ -485,7 +485,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         Off,
         ops::kernels::concepts::select::factory::new(Off),
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
-        builder::execution(Off),
+        builder::execution(Off, ryo_symbols::factory::new(Off)),
     );
     let swapped = ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
@@ -785,7 +785,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
         Off,
         ops::kernels::concepts::select::factory::new(Off),
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
-        builder::execution(Off),
+        builder::execution(Off, ryo_symbols::factory::new(Off)),
     );
     let shape = Shape::from(vec![ShapeColumn {
         name: "name".to_owned().into(),

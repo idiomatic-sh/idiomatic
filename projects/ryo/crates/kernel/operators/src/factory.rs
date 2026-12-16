@@ -1,5 +1,4 @@
 //! Forward the caller-selected components to the worker.
-use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
@@ -12,7 +11,6 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort;
 use crate::kernels::concepts::band::schema::PairContext;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
-use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
@@ -20,10 +18,7 @@ use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePor
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
-use crate::kernels::concepts::unary::interface::UnaryServicePort;
-use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::schema::SelectScratch;
-use crate::kernels::service::KernelsService;
 use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort, RowWriteServicePort,
 };
@@ -71,28 +66,6 @@ where
             self,
             words,
         )
-    }
-}
-
-impl<Policies: ExecutionPoliciesServicePort, Select, Uniqueness, C, I, Binder, Ops, Fns>
-    UnaryBindingServicePort for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
-where
-    I: Instruments,
-    Binder: BindingServicePort,
-    Fns: ScalarSelectionServicePort,
-{
-    fn unary<'scan, Source, File, Writer>(
-        &'scan self,
-        source: &'scan Source,
-        file: &'scan mut File,
-        writer: &'scan mut Writer,
-    ) -> impl UnaryServicePort<'scan, Writer = Writer> + 'scan
-    where
-        Source: TableRead,
-        File: FileResourcesServicePort,
-        Writer: RowWriteServicePort,
-    {
-        crate::kernels::concepts::unary::factory::new(self, source, file, writer)
     }
 }
 

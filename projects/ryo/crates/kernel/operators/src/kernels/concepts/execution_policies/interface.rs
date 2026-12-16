@@ -1,6 +1,7 @@
 //! Worker policies borrowed by each live execution.
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
@@ -27,4 +28,8 @@ pub trait ExecutionPoliciesServicePort: Clone + Send + Sync {
     type Axis: AxisBindingServicePort;
     /// Borrow the same hierarchy implementation across runs.
     fn hierarchy(&self) -> &Self::Axis;
+    /// Single-source implementation selected for this worker.
+    type Unary: UnaryBindingServicePort;
+    /// Borrow the same implementation for eager columns, rendering and lazy rows.
+    fn single_source(&self) -> &Self::Unary;
 }

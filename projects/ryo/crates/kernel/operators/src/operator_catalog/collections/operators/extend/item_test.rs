@@ -1,7 +1,6 @@
 //! Preserve input cells when a constant suffix is written to the worker's prefix writer.
 use crate::cases::Recipe;
 use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort as _;
-use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort as _;
 use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort;
 use crate::test_tables::Store;
@@ -189,10 +188,14 @@ fn extended_text_uses_the_installed_dictionary_service_and_the_current_file() {
         bytes: vec![],
     };
     let source = TestTable::from_rows(&shape, &[&[0], &[0]]);
-    worker
-        .unary(&source.reader(), &mut file, &mut writer)
-        .extend(&arguments)
-        .expect("extension");
+    crate::kernels::concepts::unary::factory::new(
+        &worker,
+        &source.reader(),
+        &mut file,
+        &mut writer,
+    )
+    .extend(&arguments)
+    .expect("extension");
     let rows = writer.finish().rows_as_words();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0], rows[1]);

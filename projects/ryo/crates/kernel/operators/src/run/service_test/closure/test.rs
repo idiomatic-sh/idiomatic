@@ -75,7 +75,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         Off,
         crate::kernels::concepts::select::factory::new(Off),
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
-        crate::builder::execution(Off),
+        crate::builder::execution(Off, ryo_symbols::factory::new(Off)),
     );
     let prepared = kernels.prepare(
         &work.plan,

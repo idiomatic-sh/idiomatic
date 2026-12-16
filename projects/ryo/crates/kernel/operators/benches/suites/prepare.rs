@@ -75,7 +75,7 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
                 Off,
                 select.clone(),
                 uniqueness.clone(),
-                crate::builder::execution(Off),
+                crate::builder::execution(Off, dictionaries.clone()),
             )
         });
     });

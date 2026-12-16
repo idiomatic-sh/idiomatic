@@ -1,7 +1,7 @@
 //! A projection followed by an eager extension on one bound sink.
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
-use crate::kernels::concepts::unary::types::UnaryScratch;
+use crate::kernels::concepts::unary_binding::types::UnaryScratch;
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::{
     errors::OperatorFault,

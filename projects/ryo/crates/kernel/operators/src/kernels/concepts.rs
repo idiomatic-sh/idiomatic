@@ -68,7 +68,8 @@ pub(crate) mod subgraph;
 pub(crate) mod subtree_class_kernel;
 pub(crate) mod traversal;
 pub(crate) mod unary;
-pub(crate) mod unary_binding;
+/// Configure the implementation of single-source operations.
+pub mod unary_binding;
 pub(crate) mod union_kernel;
 pub(crate) mod words_kernel;
 pub(crate) mod worklist_kernel;
