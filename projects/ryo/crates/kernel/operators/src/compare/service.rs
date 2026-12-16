@@ -12,9 +12,9 @@ use crate::compare::schema::WorkerFork;
 
 use super::types::{
     AliasName, AliasSpelling, AnswerBank, AnswerScope, BaseSymbolCount, BitMask, BlockIndex,
-    BoundComparison, BoundFinite, BoundNumeric, BoundPredicate, BoundSuccessor, ExpressionTree,
-    LiteralWord, MadeText, NaturalKey, PageSlab, PlanExpression, Scalar, SharedExpression,
-    SymbolSet, SymbolSetBlock,
+    BoundFinite, BoundNumeric, BoundPredicate, BoundSuccessor, ExpressionTree, LiteralWord,
+    MadeText, NaturalKey, PageSlab, PlanExpression, Scalar, SharedExpression, SymbolSet,
+    SymbolSetBlock,
 };
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
@@ -23,7 +23,7 @@ use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServiceP
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
-use crate::compare::types::{Function, LiteralText, PredicateOutcome};
+use crate::compare::types::{BoundComparison, Function, LiteralText, PredicateOutcome};
 use crate::match_binding::interface::MatchBindingServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 

@@ -13,12 +13,12 @@ use super::constants::DYNAMIC_PATTERN_CACHE_CAP;
 use super::schema::MembershipHit;
 use super::schema::ScalarCell;
 use super::service;
-use super::types::{AnswerBank, BoundComparison, PredicateOutcome};
 use super::types::{BoundPredicate, MadeText};
 use crate::compare::concepts::binding::interface::BindingServicePort as _;
 use crate::compare::concepts::binding::schema::{SelectBindStep, SelectBinder};
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::interface::CompareServicePort;
+use crate::compare::types::{AnswerBank, BoundComparison, PredicateOutcome};
 use crate::compare::types::{
     ExpressionColumn, ExpressionPair, FunctionCall, LiteralText, LiteralWord, PlanConstant,
     PlanExpression, PlanNumber, Scalar, SourceAlias, SymbolSet, WholeNumber,
