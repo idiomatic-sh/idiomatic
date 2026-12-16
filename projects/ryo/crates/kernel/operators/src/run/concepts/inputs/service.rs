@@ -54,11 +54,9 @@ impl<I: Instruments, T: NativeTablesServicePort> InputsService<NativeReadPolicy<
     }
 }
 
-impl<I, T: NativeTablesServicePort> AsRef<NativeReadPolicy<I, T>>
-    for InputsService<NativeReadPolicy<I, T>>
-{
-    fn as_ref(&self) -> &NativeReadPolicy<I, T> {
-        &self.policy
+impl<I, T: NativeTablesServicePort> AsRef<T> for InputsService<NativeReadPolicy<I, T>> {
+    fn as_ref(&self) -> &T {
+        &self.policy.tables
     }
 }
 impl<I: Instruments, T: NativeTablesServicePort> InputsServicePort
@@ -69,7 +67,7 @@ impl<I: Instruments, T: NativeTablesServicePort> InputsServicePort
         &self.policy.instruments
     }
     type Reader<'a, 'p, D, S, P, R>
-        = InputsService<&'a NativeReadPolicy<I, T>, &'a mut Evaluation<'p, D, S, P, R>>
+        = InputsService<NativeReadPolicy<&'a I, &'a T>, &'a mut Evaluation<'p, D, S, P, R>>
     where
         Self: 'a,
         'p: 'a,
@@ -83,18 +81,21 @@ impl<
     'a,
     'p,
     I: Instruments,
-    W: InputsServicePort<Kit = I> + AsRef<NativeReadPolicy<I, T>>,
+    W: InputsServicePort<Kit = I> + AsRef<T>,
     T: NativeTablesServicePort,
     D,
     S: Tables,
     P,
     R,
 > From<(&'a W, &'a mut Evaluation<'p, D, S, P, R>)>
-    for InputsService<&'a NativeReadPolicy<I, T>, &'a mut Evaluation<'p, D, S, P, R>>
+    for InputsService<NativeReadPolicy<&'a I, &'a T>, &'a mut Evaluation<'p, D, S, P, R>>
 {
     fn from((worker, run): (&'a W, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
         Self {
-            policy: worker.as_ref(),
+            policy: NativeReadPolicy {
+                instruments: worker.observer(),
+                tables: worker.as_ref(),
+            },
             run,
         }
     }
@@ -108,7 +109,7 @@ impl<
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 > InputReaderServicePort<'p, S>
-    for InputsService<&NativeReadPolicy<I, T>, &mut Evaluation<'p, D, S, P, R>>
+    for InputsService<NativeReadPolicy<&I, &T>, &mut Evaluation<'p, D, S, P, R>>
 {
     fn resolve_input<'t>(
         &mut self,
@@ -163,7 +164,7 @@ impl<
                                 return Err(OperatorFault::MissingInput);
                             };
                             T::Rows::from((
-                                &self.policy.tables,
+                                self.policy.tables,
                                 &mut *run.buffers,
                                 &*run.inputs,
                                 &mut *run.resources,

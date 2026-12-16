@@ -247,11 +247,9 @@ impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedService<NativeReadPo
         }
     }
 }
-impl<I, T: NativeTablesServicePort> AsRef<NativeReadPolicy<I, T>>
-    for NativeKeyedService<NativeReadPolicy<I, T>>
-{
-    fn as_ref(&self) -> &NativeReadPolicy<I, T> {
-        &self.policy
+impl<I, T: NativeTablesServicePort> AsRef<T> for NativeKeyedService<NativeReadPolicy<I, T>> {
+    fn as_ref(&self) -> &T {
+        &self.policy.tables
     }
 }
 impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedServicePort
@@ -262,7 +260,7 @@ impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedServicePort
         &self.policy.instruments
     }
     type Probe<'a, 'p, D, S, P, R>
-        = NativeKeyedService<&'a NativeReadPolicy<I, T>, &'a mut Evaluation<'p, D, S, P, R>>
+        = NativeKeyedService<NativeReadPolicy<&'a I, &'a T>, &'a mut Evaluation<'p, D, S, P, R>>
     where
         Self: 'a,
         'p: 'a,
@@ -275,24 +273,27 @@ impl<
     'a,
     'p,
     I: Instruments,
-    W: NativeKeyedServicePort<Kit = I> + AsRef<NativeReadPolicy<I, T>>,
+    W: NativeKeyedServicePort<Kit = I> + AsRef<T>,
     T: NativeTablesServicePort,
     D,
     S: Tables,
     P,
     R,
 > From<(&'a W, &'a mut Evaluation<'p, D, S, P, R>)>
-    for NativeKeyedService<&'a NativeReadPolicy<I, T>, &'a mut Evaluation<'p, D, S, P, R>>
+    for NativeKeyedService<NativeReadPolicy<&'a I, &'a T>, &'a mut Evaluation<'p, D, S, P, R>>
 {
     fn from((owner, run): (&'a W, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
         Self {
-            policy: owner.as_ref(),
+            policy: NativeReadPolicy {
+                instruments: owner.observer(),
+                tables: owner.as_ref(),
+            },
             run,
         }
     }
 }
 impl<I: Instruments, T, D, S, P, R>
-    NativeKeyedService<&NativeReadPolicy<I, T>, &mut Evaluation<'_, D, S, P, R>>
+    NativeKeyedService<NativeReadPolicy<&I, &T>, &mut Evaluation<'_, D, S, P, R>>
 where
     S: Tables,
     P: PlanInputsServicePort<S>,
@@ -423,7 +424,7 @@ where
             columns: resolved.columns,
         };
         let BucketedTable { table, column } = match T::Rows::from((
-            &self.policy.tables,
+            self.policy.tables,
             &mut *run.buffers,
             &*run.inputs,
             &mut *run.resources,
@@ -451,7 +452,7 @@ where
 }
 
 impl<I, T, D, S, P, R> NativeProbeServicePort<S>
-    for NativeKeyedService<&NativeReadPolicy<I, T>, &mut Evaluation<'_, D, S, P, R>>
+    for NativeKeyedService<NativeReadPolicy<&I, &T>, &mut Evaluation<'_, D, S, P, R>>
 where
     I: Instruments,
     S: Tables,
@@ -468,7 +469,7 @@ where
     where
         S: 't,
     {
-        let kit = &self.policy.instruments;
+        let kit = self.policy.instruments;
         let point = concat!(module_path!(), stringify!(::select_bucket)).into();
         let start = kit.enter(point);
         let answer = self.read_bucket(ordinal, condition.0, slot);
@@ -572,7 +573,7 @@ where
             return Ok(NativePartner::Empty);
         }
         let result = T::Rows::from((
-            &self.policy.tables,
+            self.policy.tables,
             &mut *run.buffers,
             &*run.inputs,
             &mut *run.resources,
