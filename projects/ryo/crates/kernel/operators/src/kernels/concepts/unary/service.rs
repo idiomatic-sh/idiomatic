@@ -36,7 +36,7 @@ use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryService;
 
 use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
-use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
+use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
@@ -107,7 +107,7 @@ impl<'a, I: Instruments, Worker, Source, File, Writer>
 impl<'scan, I: Instruments, Worker, Source, File, Writer> UnaryServicePort<'scan>
     for UnaryService<'scan, I, Worker, Source, File, Writer>
 where
-    Worker: UnaryBindingServicePort + BindingWordsServicePort,
+    Worker: UnaryBindingServicePort + BindingWordsServicePort + ProjectionBindingServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
@@ -244,9 +244,10 @@ where
         let BoundOperation::Columns(columns) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
-        <Worker as OutputBindingServicePort>::Output::from((
-            self.owner.output_policy(),
-            (self.source, &mut *self.writer),
+        Worker::Projection::from((
+            self.owner.projection_policy(),
+            self.source,
+            &mut *self.writer,
         ))
         .project(columns, self.scratch.projected, self.scratch.numbers)
     }
@@ -355,7 +356,7 @@ where
 impl<I: Instruments, Worker, Source, File, Writer> UnaryDispatchServicePort
     for UnaryService<'_, I, Worker, Source, File, Writer>
 where
-    Worker: UnaryBindingServicePort + BindingWordsServicePort,
+    Worker: UnaryBindingServicePort + BindingWordsServicePort + ProjectionBindingServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,

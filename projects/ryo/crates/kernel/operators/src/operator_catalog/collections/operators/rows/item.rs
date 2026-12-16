@@ -1,9 +1,9 @@
 //! Catalog and execution behavior for the rows operator.
 use super::super::interface::OperatorsItem;
+use super::types::RowsWriter;
 use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::output_binding::interface::ObservedWriter;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
@@ -47,7 +47,7 @@ impl OperatorsItem for RowsItem<'_> {
     }
 }
 
-impl<'a, Owner, Writer> RowsKernelServicePort for ObservedWriter<'a, Owner, &'a mut Writer>
+impl<Owner, Writer> RowsKernelServicePort for RowsWriter<'_, Owner, Writer>
 where
     Owner: ObservationServicePort,
     Writer: RowWriteServicePort,
@@ -66,5 +66,11 @@ where
                 }
             },
         );
+    }
+}
+
+impl<'a, Owner, Writer> From<(&'a Owner, &'a mut Writer)> for RowsWriter<'a, Owner, Writer> {
+    fn from((owner, writer): (&'a Owner, &'a mut Writer)) -> Self {
+        Self(owner, writer)
     }
 }

@@ -1,41 +1,30 @@
-//! Bind the current output to the observation policy selected by this worker.
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+//! Bind materialized and literal set outputs to their selected worker.
+use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort;
+use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort;
+use crate::operator_catalog::collections::operators::union::types::UnionSource;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// A physical operation borrows its selected worker and IO together.
+/// Open the operation selected for each kind of set output.
 pub(crate) trait OutputBindingServicePort {
-    /// Policy retained across outputs, including grouping where applicable.
-    type Policy: ObservationServicePort;
+    /// State shared across writes on this worker.
+    type Policy;
     /// Borrow the selected policy before lending the destination.
     fn output_policy(&self) -> &Self::Policy;
-    /// Keep the worker's policy and all IO loans together until completion.
-    type Output<'a, Io>: From<(&'a Self::Policy, Io)>
+    /// Emit the already interned rows into the active writer.
+    type Rows<'a, Writer>: RowsKernelServicePort + From<(&'a Self::Policy, &'a mut Writer)>
     where
-        Self: 'a;
-}
-
-/// Borrow the worker's policy for the duration of a physical write.
-pub(crate) struct ObservedWriter<'a, Worker, Io>(
-    /// Worker whose observation and grouping policies were selected at composition.
-    pub(crate) &'a Worker,
-    /// Operation-specific inputs and exclusive destination.
-    pub(crate) Io,
-);
-
-impl<Worker: ObservationServicePort> OutputBindingServicePort for Worker {
-    type Policy = Self;
-    fn output_policy(&self) -> &Self {
-        self
-    }
-    type Output<'a, Io>
-        = ObservedWriter<'a, Self, Io>
+        Self: 'a,
+        Writer: RowWriteServicePort + 'a;
+    /// Write aligned inputs and deduplicate them in the worker store.
+    type Union<'a, 'table, S>: UnionKernelServicePort<Prepared = S::Prepared, Table = S::Table>
+        + From<(
+            &'a Self::Policy,
+            &'a mut S,
+            &'a [UnionSource<S::Reader<'table>>],
+        )>
     where
-        Self: 'a;
-}
-
-impl<'a, Worker: ObservationServicePort, Io> From<(&'a Worker, Io)>
-    for ObservedWriter<'a, Worker, Io>
-{
-    fn from((worker, io): (&'a Worker, Io)) -> Self {
-        Self(worker, io)
-    }
+        Self: 'a,
+        'table: 'a,
+        S: Tables + 'table;
 }

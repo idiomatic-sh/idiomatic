@@ -5,11 +5,14 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary::service::UnaryService;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 
 /// Immutable inputs reused by all unary calls.
@@ -88,4 +91,19 @@ impl<I: Instruments, W, G: RowGroupsServicePort, Graph> GroupWorkerServicePort
             || &self.groups,
         )
     }
+}
+
+impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph>
+    ProjectionBindingServicePort for UnaryBindingService<I, W, G, Graph>
+{
+    type Policy = Self;
+    fn projection_policy(&self) -> &Self {
+        self
+    }
+    type Projection<'a, Source, Writer>
+        = ProjectWriter<'a, Self, Source, Writer>
+    where
+        Self: 'a,
+        Source: TableColumnsServicePort + 'a,
+        Writer: RowWriteServicePort + 'a;
 }

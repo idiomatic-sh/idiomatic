@@ -3,6 +3,7 @@ use super::interface::RestrictedServicePort;
 use super::service::RestrictedService;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::run::types::FileBuffers;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
@@ -16,7 +17,7 @@ pub(crate) fn new<'work, 'input, I, O, S>(
 ) -> impl RestrictedServicePort<S> + 'work
 where
     I: Instruments,
-    O: PairedBindingServicePort + ObservationServicePort,
+    O: PairedBindingServicePort + ObservationServicePort + OutputBindingServicePort,
     S: WorkerTablesServicePort + 'input,
     'input: 'work,
 {

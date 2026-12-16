@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the project operator.
+use super::types::ProjectWriter;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -7,7 +8,6 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndices, SelectedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::output_binding::interface::ObservedWriter;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ProjectArguments;
@@ -45,8 +45,7 @@ fn bind_recipe(
     Ok(BoundOperation::Columns(Vec::from(indices).into()))
 }
 
-impl<'a, Owner, Source, Writer> ProjectKernelServicePort
-    for ObservedWriter<'a, Owner, (&'a Source, &'a mut Writer)>
+impl<Owner, Source, Writer> ProjectKernelServicePort for ProjectWriter<'_, Owner, Source, Writer>
 where
     Owner: ObservationServicePort + GroupWorkerServicePort,
     Source: TableColumnsServicePort,
@@ -59,7 +58,7 @@ where
         seen: &mut DistinctRows,
         kept: &mut Vec<RowNumber>,
     ) -> Result<(), OperatorFault> {
-        let Self(owner, (source, writer)) = self;
+        let Self(owner, source, writer) = self;
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::project)).into(),
             || {
@@ -72,5 +71,13 @@ where
                 Ok(())
             },
         )
+    }
+}
+
+impl<'a, Owner, Source, Writer> From<(&'a Owner, &'a Source, &'a mut Writer)>
+    for ProjectWriter<'a, Owner, Source, Writer>
+{
+    fn from((owner, source, writer): (&'a Owner, &'a Source, &'a mut Writer)) -> Self {
+        Self(owner, source, writer)
     }
 }

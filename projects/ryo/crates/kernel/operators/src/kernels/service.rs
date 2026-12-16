@@ -45,8 +45,12 @@ use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServic
 use crate::kernels::types::Evaluation;
 use crate::kernels::types::{PreparedStep, SelectionPolicies};
 use crate::operator_catalog::collections::operators;
+use crate::operator_catalog::collections::operators::base::types::BaseWriter;
+use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
+use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorItems;
@@ -411,10 +415,38 @@ where
     }
 }
 
+impl<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns> OutputBindingServicePort
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
+where
+    Self: ObservationServicePort,
+{
+    type Policy = Self;
+    fn output_policy(&self) -> &Self {
+        self
+    }
+    type Rows<'a, Writer>
+        = RowsWriter<'a, Self, Writer>
+    where
+        Self: 'a,
+        Writer: RowWriteServicePort + 'a;
+    type Union<'a, 'table, S>
+        = UnionWriter<'a, 'table, Self, S>
+    where
+        Self: 'a,
+        'table: 'a,
+        S: Tables + 'table;
+}
 impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
     WorkerPoliciesServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
+where
+    Self: ObservationServicePort,
 {
+    type Base<'a, S>
+        = BaseWriter<'a, Self, S>
+    where
+        Self: 'a,
+        S: Tables + 'a;
     type Scans = Policies::Scans;
     type Writers = Policies::Writers;
     type Policies = Policies;

@@ -39,7 +39,7 @@ impl<
     'work,
     'input: 'work,
     I: Instruments,
-    O: PairedBindingServicePort + ObservationServicePort,
+    O: PairedBindingServicePort + ObservationServicePort + OutputBindingServicePort,
     S: Tables + 'input,
 > RestrictedService<'work, 'input, I, O, S>
 {
@@ -61,7 +61,7 @@ impl<
 impl<
     'input,
     I: Instruments,
-    O: PairedBindingServicePort + ObservationServicePort,
+    O: PairedBindingServicePort + ObservationServicePort + OutputBindingServicePort,
     S: Tables + 'input,
 > RestrictedServicePort<S> for RestrictedService<'_, 'input, I, O, S>
 {
@@ -211,9 +211,10 @@ impl<
                                 reader: self.buffers.store.read(&right),
                             },
                         ];
-                        <O as OutputBindingServicePort>::Output::from((
+                        O::Union::from((
                             self.owner.output_policy(),
-                            (&mut self.buffers.store, sources.as_slice()),
+                            &mut self.buffers.store,
+                            sources.as_slice(),
                         ))
                         .union(
                             prepared,

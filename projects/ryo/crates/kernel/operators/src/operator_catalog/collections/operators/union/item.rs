@@ -1,5 +1,5 @@
 //! Catalog and execution behavior for the union operator.
-use super::types::{UnionColumns, UnionSource};
+use super::types::{UnionColumns, UnionSource, UnionWriter};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort;
 use crate::operands::types::StepInputs;
@@ -7,7 +7,6 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::output_binding::interface::ObservedWriter;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::UnionArguments;
@@ -64,8 +63,7 @@ fn bind_recipe(
     Ok(BoundOperation::Columns(mappings.into()))
 }
 
-impl<'a, 'table, Owner, S> UnionKernelServicePort
-    for ObservedWriter<'a, Owner, (&'a mut S, &'a [UnionSource<S::Reader<'table>>])>
+impl<'table, Owner, S> UnionKernelServicePort for UnionWriter<'_, 'table, Owner, S>
 where
     Owner: ObservationServicePort,
     S: WorkerTablesServicePort + 'table,
@@ -79,7 +77,7 @@ where
         layout: UnionColumns<'_>,
         numbers: &mut Vec<RowNumber>,
     ) -> Result<S::Table, OperatorFault> {
-        let Self(owner, (store, sources)) = self;
+        let Self(owner, store, sources) = self;
         let (point, width_usize, column_mappings) = match layout {
             UnionColumns::Restricted(columns) => (
                 concat!(module_path!(), stringify!(::union)),
@@ -161,5 +159,16 @@ where
             }
             Ok(store.distinct(writer.finish()))
         })
+    }
+}
+
+impl<'a, 'table, Owner, S: WorkerTablesServicePort + 'table>
+    From<(&'a Owner, &'a mut S, &'a [UnionSource<S::Reader<'table>>])>
+    for UnionWriter<'a, 'table, Owner, S>
+{
+    fn from(
+        (owner, store, sources): (&'a Owner, &'a mut S, &'a [UnionSource<S::Reader<'table>>]),
+    ) -> Self {
+        Self(owner, store, sources)
     }
 }

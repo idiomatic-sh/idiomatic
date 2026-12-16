@@ -26,7 +26,6 @@ use crate::kernels::schema::{
 };
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
@@ -2122,11 +2121,8 @@ where
                 let mark = self.run.buffers.scratch.temporaries.len().into();
                 let slot = OnceCell::new();
                 let rows = self.pull_ready(owner, 0.into(), &slot)?.rows();
-                self.run.output = <O as OutputBindingServicePort>::Output::from((
-                    self.owner.output_policy(),
-                    &mut *self.run.buffers,
-                ))
-                .finish_base(slot, rows, mark)?;
+                self.run.output = O::Base::from((self.owner, &mut *self.run.buffers))
+                    .finish_base(slot, rows, mark)?;
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {

@@ -16,10 +16,13 @@ use crate::kernels::types::{Evaluation, PreparedStep};
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
+use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
+use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndices;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::AsOfArguments;
@@ -42,6 +45,23 @@ use ryo_table::{
 
 use super::interface::OrderedSetsBindingServicePort;
 
+impl<I: Instruments, B, W> OutputBindingServicePort for OrderedSetsBindingService<I, B, W> {
+    type Policy = Self;
+    fn output_policy(&self) -> &Self {
+        self
+    }
+    type Rows<'a, Writer>
+        = RowsWriter<'a, Self, Writer>
+    where
+        Self: 'a,
+        Writer: RowWriteServicePort + 'a;
+    type Union<'a, 'table, S>
+        = UnionWriter<'a, 'table, Self, S>
+    where
+        Self: 'a,
+        'table: 'a,
+        S: Tables + 'table;
+}
 /// Share one observer between set membership, projection and publication.
 #[derive(Clone)]
 pub(super) struct OrderedSetsBindingService<I, B, W> {
@@ -154,7 +174,7 @@ impl<'scan, 'frame, I: Instruments, O, B, W, D, S: Tables, P, R>
 impl<'scan, 'frame, I: Instruments, O, B, W, D, S, P, R> OrderedSetsServicePort<'scan, 'frame, S>
     for OrderedSetsService<'scan, 'frame, I, O, B, W, D, S, P, R>
 where
-    O: ObservationServicePort<Kit = I>,
+    O: ObservationServicePort<Kit = I> + OutputBindingServicePort,
     B: PairedBindingServicePort,
     W: WritersServicePort,
     S: Tables + 'frame,
@@ -276,8 +296,7 @@ where
                 run.buffers
                     .store
                     .writer(&mut run.buffers.scratch, run.node, rows.len().into())?;
-            <O as OutputBindingServicePort>::Output::from((worker.output_policy(), &mut out))
-                .write_rows(rows);
+            O::Rows::from((worker.output_policy(), &mut out)).write_rows(rows);
             out.finish()
         };
         run.output = run.buffers.store.publish_output(Some(result));
@@ -335,15 +354,12 @@ where
         let Some(prepared) = state.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
-        let result = <O as OutputBindingServicePort>::Output::from((
-            worker.output_policy(),
-            (&mut run.buffers.store, sources),
-        ))
-        .union(
-            prepared,
-            UnionColumns::Authored { width, columns },
-            &mut state.numbers,
-        )?;
+        let result = O::Union::from((worker.output_policy(), &mut run.buffers.store, sources))
+            .union(
+                prepared,
+                UnionColumns::Authored { width, columns },
+                &mut state.numbers,
+            )?;
         run.output = run.buffers.store.publish_output(Some(result));
         Ok(())
     }

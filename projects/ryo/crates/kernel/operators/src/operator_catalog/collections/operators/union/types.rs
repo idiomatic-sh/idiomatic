@@ -2,6 +2,7 @@
 use crate::steps::types::SourceOrdinal;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// An input paired with its authored ordinal, even when earlier inputs were skipped.
 #[derive(Clone, Copy, Debug)]
@@ -25,3 +26,13 @@ pub(crate) enum UnionColumns<'a> {
         columns: &'a [ColumnNumber],
     },
 }
+
+/// Merge aligned inputs in the selected worker's store.
+pub(crate) struct UnionWriter<'a, 'table, Owner, S: WorkerTablesServicePort + 'table>(
+    /// Worker providing the observer.
+    pub(crate) &'a Owner,
+    /// Output store for this invocation.
+    pub(crate) &'a mut S,
+    /// Input readers with their original ordinals.
+    pub(crate) &'a [UnionSource<S::Reader<'table>>],
+);

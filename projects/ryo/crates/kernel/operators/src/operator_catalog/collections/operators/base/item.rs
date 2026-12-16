@@ -1,11 +1,11 @@
 //! Base rows belong to the declared relation; the worker opens their provider on first demand.
 use super::super::interface::OperatorsItem;
+use super::types::BaseWriter;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::schema::InputShapes;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::output_binding::interface::ObservedWriter;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SelectedRecipe};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
@@ -48,9 +48,7 @@ impl OperatorsItem for BaseItem<'_> {
     }
 }
 
-impl<'a, Owner: ObservationServicePort, S: Tables> BaseKernelServicePort
-    for ObservedWriter<'a, Owner, &'a mut FileBuffers<S>>
-{
+impl<Owner: ObservationServicePort, S: Tables> BaseKernelServicePort for BaseWriter<'_, Owner, S> {
     type Table = S::Table;
     fn finish_base(
         self,
@@ -73,5 +71,11 @@ impl<'a, Owner: ObservationServicePort, S: Tables> BaseKernelServicePort
                 })
             },
         )
+    }
+}
+
+impl<'a, Owner, S: Tables> From<(&'a Owner, &'a mut FileBuffers<S>)> for BaseWriter<'a, Owner, S> {
+    fn from((owner, buffers): (&'a Owner, &'a mut FileBuffers<S>)) -> Self {
+        Self(owner, buffers)
     }
 }

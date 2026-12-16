@@ -183,13 +183,13 @@ fn base_ownership_depends_on_temporary_growth_before_row_count() {
     buffers.scratch.temporaries.push(empty.clone());
     let mark = 1_usize.into();
     assert!(matches!(
-        outputs::open(&worker, &mut buffers).finish_base(OnceCell::new(), 1_usize.into(), mark),
+        outputs::base(&worker, &mut buffers).finish_base(OnceCell::new(), 1_usize.into(), mark),
         Err(OperatorFault::NotRun)
     ));
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     buffers.scratch.temporaries.push(empty.clone());
     assert!(matches!(
-        outputs::open(&worker, &mut buffers).finish_base(
+        outputs::base(&worker, &mut buffers).finish_base(
             OnceCell::from(empty.clone()),
             0_usize.into(),
             mark
@@ -198,7 +198,7 @@ fn base_ownership_depends_on_temporary_growth_before_row_count() {
     ));
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     assert!(matches!(
-        outputs::open(&worker, &mut buffers).finish_base(
+        outputs::base(&worker, &mut buffers).finish_base(
             OnceCell::from(empty),
             0_usize.into(),
             mark
@@ -206,12 +206,12 @@ fn base_ownership_depends_on_temporary_growth_before_row_count() {
         Ok(NodeTable::Empty)
     ));
     assert!(matches!(
-        outputs::open(&worker, &mut buffers).finish_base(OnceCell::from(rows.clone()), 1_usize.into(), mark),
+        outputs::base(&worker, &mut buffers).finish_base(OnceCell::from(rows.clone()), 1_usize.into(), mark),
         Ok(NodeTable::Materialized(TableHandle::Lent(table))) if table.rows_as_words() == [[7; 10]]
     ));
     buffers.scratch.temporaries.push(rows.clone());
     assert!(matches!(
-        outputs::open(&worker, &mut buffers).finish_base(OnceCell::from(rows), 1_usize.into(), mark),
+        outputs::base(&worker, &mut buffers).finish_base(OnceCell::from(rows), 1_usize.into(), mark),
         Ok(NodeTable::Materialized(TableHandle::Owned(table))) if table.rows_as_words() == [[7; 10]]
     ));
     assert_eq!(buffers.scratch.temporaries.len(), 1);

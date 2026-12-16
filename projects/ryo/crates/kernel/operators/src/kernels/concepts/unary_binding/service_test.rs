@@ -12,6 +12,7 @@ use crate::kernels::concepts::graph_read_binding::types::{GraphBuffers, GraphInp
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::{OperatorCall, OperatorName, RenderSyntaxArguments};
@@ -380,7 +381,9 @@ fn native_unary_dispatch_propagates_the_selected_graph_readers_error_once() {
 pub(crate) fn worker<I, W>(
     words: W,
     kit: I,
-) -> impl UnaryBindingServicePort<Kit = I> + BindingWordsServicePort<Words = W>
+) -> impl UnaryBindingServicePort<Kit = I>
++ BindingWordsServicePort<Words = W>
++ ProjectionBindingServicePort
 where
     I: Instruments,
     W: InternServicePort,
