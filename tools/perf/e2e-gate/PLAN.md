@@ -55,6 +55,13 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · cursor, projection and traversal verification** · 2026-12-16
+
+- Local through `e5ad2b19a`. Column validation now returns its own checked types. Tests pin duplicate ordering, direction, arity, linear thresholds, indexed misses and re-entry, and traversal storage identity. The selected merger and recorder are borrowed for each pair. After Opus review the bad projection proves one failure on the pair recorder and no extra grouping call. No downstream crate changed.
+- Local focused TM went from 453 to 443 Operators findings (18 cleared, 8 added). The added findings concern five concrete role references, two file sizes and one shared test. No suppression added. The separate [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) assets reported 425 against the same code. Keep that count separate until the stack includes those assets. The workspace scan at `5ad424c5b` is in progress.
+- Local strict Clippy, formatting through Asymptote, rustdoc, 969 unit, 20 allocation, 35 contract and 47 doc tests passed. All 41 negative diagnostics matched. Replay audit passed 3,616 checks including 234 wrong-answer controls. All 140 component and 22 workflow selections passed at `5ad424c5b`, before the final two test-only changes.
+- [Remote CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49768706035) on `db3871ad9` passed root, changes and pull-request checks. The Ryo job was still running. Queue publication behind that run to avoid cancelling it. Next focus on the outstanding shared worker and borrowed-session tests.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · Selected set sessions and production dispatch evidence** · 2026-12-16
 
 Code through `f0c595455` binds ordered-set sessions to the selected worker and frame, binds the observer to driver demand and exercises production Axis, Execute and driver behavior. Opus review exposed a selection-only test. The replacement counts real set bindings with a leaf-aware recorder on success and refusal. No caller crates changed.
