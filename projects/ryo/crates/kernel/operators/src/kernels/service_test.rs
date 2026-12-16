@@ -1,5 +1,4 @@
 //! Run the real dispatch boundary with one swapped operation.
-use super::concepts::group_worker::interface::GroupWorkerServicePort;
 use super::concepts::paired_binding::interface::PairedBindingServicePort;
 use super::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use super::concepts::selection_worker::interface::SelectionWorkerServicePort;
@@ -8,7 +7,6 @@ use crate::active_kernel::interface::ActiveKernelServicePort;
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::types::FunctionItems;
@@ -31,7 +29,6 @@ use crate::kernels::types::PreparedStep;
 use crate::kernels::types::{Evaluation, KernelOutcome};
 use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort;
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorItems;
@@ -78,13 +75,10 @@ pub(crate) fn worker<I, Words>(
 + SelectionCompilerServicePort
 + PairedBindingServicePort
 + OrderedSetsBindingServicePort
-+ GroupWorkerServicePort
 + ExecutionBindingServicePort
 + KernelBindingServicePort
 + BindingWordsServicePort<Words = Words>
-+ ObservationServicePort<Kit = I>
-+ SelectionWorkerServicePort
-+ EvaluationBindingServicePort
++ SelectionWorkerServicePort<Kit = I>
 + ScalarBindingsServicePort<Selection = FunctionItems>
 where
     I: Instruments,

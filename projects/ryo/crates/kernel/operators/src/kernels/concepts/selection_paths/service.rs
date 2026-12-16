@@ -12,27 +12,41 @@ use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
 use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
 use crate::kernels::concepts::flat_eval::service as flat_eval;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
+use crate::kernels::concepts::selection_worker::interface::{
+    SeededProjectionServicePort, SelectionPathBindingServicePort,
+};
+use crate::kernels::concepts::traversal::service::SeededWalk;
+use crate::kernels::schema::GraphScratch;
 use crate::kernels::schema::SelectScratch;
 use crate::operands::types::FileDomain;
+use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort as _;
 use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort as _;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::RowNumbers;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
+use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use instrumentation::Instruments;
+use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, Count, RowHit, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Pair policy configured for the worker owning this scan.
 type PairPolicy<O> =
@@ -130,8 +144,37 @@ impl SeenState {
     }
 }
 
+/// The worker chosen for every path opened within this kernel invocation.
+pub(super) struct SelectionPathsService<'scope, O> {
+    /// Retained policies and instruments.
+    owner: &'scope O,
+}
+impl<'scope, O: SelectionWorkerServicePort> SelectionPathsService<'scope, O> {
+    /// Retain the chosen worker for every output loan.
+    pub(super) const fn new(owner: &'scope O) -> Self {
+        Self { owner }
+    }
+}
+impl<O: SelectionWorkerServicePort> SelectionPathBindingServicePort
+    for SelectionPathsService<'_, O>
+{
+    type Seeded<'a, D, C, S>
+        = SeededProjection<'a, D, C, S>
+    where
+        D: TableColumnsServicePort + 'a,
+        C: ColumnReadServicePort + 'a,
+        S: Tables + 'a;
+    type Paths<'a, S, W, R>
+        = ProjectionLoan<'a, O::Kit, O, S, W, R>
+    where
+        Self: 'a,
+        S: TableRead + 'a,
+        W: ProjectionWriterServicePort + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+
 /// A single scan borrows all tables and the file's reusable projection buffers.
-pub(crate) struct SelectionPathsService<'scan, I, O, S, W, R>
+pub(super) struct ProjectionLoan<'scan, I, O, S, W, R>
 where
     W: ProjectionWriterServicePort,
 {
@@ -149,24 +192,35 @@ where
     scratch: SelectScratch<'scan>,
 }
 
-impl<'scan, I: Instruments, O, S, W, R> SelectionPathsService<'scan, I, O, S, W, R>
+impl<'a, 'scope, O, S, W, R>
+    From<(
+        &'a SelectionPathsService<'scope, O>,
+        &'a [S],
+        &'a mut R,
+        &'a mut W,
+        SelectScratch<'a>,
+    )> for ProjectionLoan<'a, O::Kit, O, S, W, R>
 where
-    O: EvaluationBindingServicePort + SelectionWorkerServicePort + GroupWorkerServicePort,
+    O: ObservationServicePort
+        + EvaluationBindingServicePort
+        + SelectionWorkerServicePort
+        + GroupWorkerServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
 {
-    /// Bind dependencies before candidate selection.
-    pub(super) fn new(
-        kit: &'scan I,
-        owner: &'scan O,
-        inputs: &'scan [S],
-        resources: &'scan mut R,
-        writer: &'scan mut W,
-        scratch: SelectScratch<'scan>,
+    fn from(
+        (owner, inputs, resources, writer, scratch): (
+            &'a SelectionPathsService<'scope, O>,
+            &'a [S],
+            &'a mut R,
+            &'a mut W,
+            SelectScratch<'a>,
+        ),
     ) -> Self {
+        let owner = owner.owner;
         Self {
-            kit,
+            kit: owner.operation_observer(),
             owner,
             inputs,
             resources,
@@ -174,6 +228,15 @@ where
             scratch,
         }
     }
+}
+
+impl<'scan, I: Instruments, O, S, W, R> ProjectionLoan<'scan, I, O, S, W, R>
+where
+    O: EvaluationBindingServicePort + SelectionWorkerServicePort + GroupWorkerServicePort,
+    S: TableRead,
+    W: ProjectionWriterServicePort,
+    R: FileResourcesServicePort,
+{
     /// Return single-source distinct columns when `select` does not need multi-source deduplication.
     fn unique_columns_for_select(
         &self,
@@ -307,8 +370,7 @@ where
     }
 }
 
-impl<I: Instruments, O, S, W, R> SelectionPathsServicePort
-    for SelectionPathsService<'_, I, O, S, W, R>
+impl<I: Instruments, O, S, W, R> SelectionPathsServicePort for ProjectionLoan<'_, I, O, S, W, R>
 where
     O: EvaluationBindingServicePort + SelectionWorkerServicePort + GroupWorkerServicePort,
     S: TableRead,
@@ -325,8 +387,9 @@ where
     }
     /// Execute a two-source select using sorted-band or pushdown equijoin when eligible.
     fn run_select_pair(&mut self, spec: SelectSpec<'_>) -> Result<BandHandled, OperatorFault> {
-        self.kit
-            .measure_result(concat!(module_path!(), "::run_select_pair").into(), || {
+        self.kit.measure_result(
+            concat!(module_path!(), stringify!(::run_select_pair)).into(),
+            || {
                 let select = spec.select;
                 let inputs = self.inputs;
                 if inputs.len() != 2
@@ -400,7 +463,8 @@ where
                     }
                 }
                 outcome
-            })
+            },
+        )
     }
 
     /// General candidate-scan `Select` loop used when pair fast paths are ineligible.
@@ -506,5 +570,126 @@ where
             }
         }
         outcome
+    }
+}
+/// Read from the current driver row or the closure endpoints already in the traversal.
+enum ProjectedValue<C> {
+    /// Borrowed once for the output column.
+    Driver(C),
+    /// The requested closure root.
+    Origin,
+    /// An endpoint discovered by the traversal.
+    Destination,
+}
+
+/// Exclusive graph and output loan for one seeded selection.
+pub(super) struct SeededProjection<'a, D, C, S: Tables> {
+    /// Already opened driver.
+    driver: &'a D,
+    /// Indexed edges for all rows.
+    columns: &'a GraphColumns<C>,
+    /// Shared index and traversal cache.
+    scratch: &'a mut GraphScratch,
+    /// Reclaims the writer on failure.
+    store: &'a mut S,
+    /// Output opened by the caller.
+    writer: S::Writer,
+}
+
+impl<'a, D, C, S: Tables>
+    From<(
+        &'a D,
+        &'a GraphColumns<C>,
+        &'a mut GraphScratch,
+        &'a mut S,
+        S::Writer,
+    )> for SeededProjection<'a, D, C, S>
+{
+    fn from(
+        (driver, columns, scratch, store, writer): (
+            &'a D,
+            &'a GraphColumns<C>,
+            &'a mut GraphScratch,
+            &'a mut S,
+            S::Writer,
+        ),
+    ) -> Self {
+        Self {
+            driver,
+            columns,
+            scratch,
+            store,
+            writer,
+        }
+    }
+}
+
+impl<D: TableColumnsServicePort, C: ColumnReadServicePort, S: Tables> SeededProjectionServicePort
+    for SeededProjection<'_, D, C, S>
+{
+    type Table = S::Table;
+    fn project_seed(self, projection: &SeedProjection<'_>) -> Result<Self::Table, OperatorFault> {
+        let Self {
+            driver,
+            columns,
+            scratch,
+            store,
+            mut writer,
+        } = self;
+        let bind_column = |term: ProjectedColumn| {
+            if usize::from(term.source) == 0 {
+                ProjectedValue::Driver(driver.column(term.column))
+            } else if u32::from(term.column) == 0 {
+                ProjectedValue::Origin
+            } else {
+                ProjectedValue::Destination
+            }
+        };
+        let mut fields = projection
+            .terms
+            .iter()
+            .filter_map(Option::<ProjectedColumn>::from)
+            .map(|term| (writer.take(), bind_column(term)))
+            .collect::<Vec<_>>();
+        let keys = driver.column(projection.key);
+        let residuals = projection.residual.map(|column| driver.column(column));
+        let walked = (|| {
+            for number in RowNumbers::try_from(driver.rows())? {
+                let origin = keys.at(number);
+                if u64::from(origin) == u64::MAX {
+                    continue;
+                }
+                let residual = residuals.as_ref().map(|cursor| cursor.at(number));
+                SeededWalk::new(&mut *scratch, columns, |reached| {
+                    if residual.is_some_and(|key| key != reached || u64::from(key) == u64::MAX) {
+                        return;
+                    }
+                    if fields.is_empty() {
+                        writer.row(&[]);
+                    }
+                    for (field, source) in &mut fields {
+                        let word = match source {
+                            ProjectedValue::Driver(cursor) => cursor.at(number),
+                            ProjectedValue::Origin => origin,
+                            ProjectedValue::Destination => reached,
+                        };
+                        field.push(word);
+                    }
+                })
+                .reachable_from(&[], origin)?;
+            }
+            Ok(())
+        })();
+        for (field, _) in fields {
+            TableFillServicePort::column(&mut writer, field);
+        }
+        let table = writer.finish();
+        match walked {
+            Ok(()) => Ok(table),
+            Err(fault) => {
+                store.release(table);
+                Err(fault)
+            }
+        }
     }
 }

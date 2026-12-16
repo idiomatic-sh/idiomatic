@@ -20,20 +20,17 @@ use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
-use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::select::types::{AccessPath, Admission};
 use crate::kernels::concepts::select_uniqueness::{
     schema::BoundProjectionFacts, types::RowDelivery,
 };
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
-use crate::kernels::concepts::selection_paths::service::SelectionPathsService;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::prepare::types::PreparedProgram;
 use crate::run_driver::interface::RunDriverServicePort;
-use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
@@ -389,13 +386,6 @@ where
     fn selection(&self) -> &Self::Binding {
         self.policies.scans().selection()
     }
-    type Paths<'a, S, W, R>
-        = SelectionPathsService<'a, <Self as ObservationServicePort>::Kit, Self, S, W, R>
-    where
-        Self: 'a,
-        S: TableRead + 'a,
-        W: ProjectionWriterServicePort + 'a,
-        R: FileResourcesServicePort + 'a;
 }
 
 impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>

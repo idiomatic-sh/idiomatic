@@ -6,7 +6,6 @@ use crate::compare::types::SourceAlias;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
-use crate::kernels::concepts::selection_paths::service::SelectionPathsService;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
 use crate::kernels::schema::SelectScratch;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
@@ -55,6 +54,7 @@ fn projects_the_bound_source_in_encounter_order() {
     };
     let kit = Recorder::default();
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let paths = crate::kernels::concepts::selection_paths::factory::new(&worker);
     let state = &mut work.worker.frame_mut().scratch;
     let scratch = SelectScratch {
         seen: &mut state.projected,
@@ -62,13 +62,13 @@ fn projects_the_bound_source_in_encounter_order() {
     };
     let service = crate::test_kernels::selection(
         worker.selection(),
-        SelectionPathsService::from((
-            &worker,
+        crate::kernels::concepts::selection_paths::service_test::open(
+            &paths,
             readers.as_slice(),
             &mut work.context,
             &mut writer,
             scratch,
-        )),
+        ),
     );
     assert_eq!(service.empty_input(), ScanInputs::Ready);
     assert_eq!(service.scan(spec), Ok(()));
@@ -82,13 +82,13 @@ fn projects_the_bound_source_in_encounter_order() {
     };
     let empty_scan = crate::test_kernels::selection(
         worker.selection(),
-        SelectionPathsService::from((
-            &worker,
+        crate::kernels::concepts::selection_paths::service_test::open(
+            &paths,
             empty_readers.as_slice(),
             &mut work.context,
             &mut empty_writer,
             empty_scratch,
-        )),
+        ),
     );
     assert_eq!(empty_scan.empty_input(), ScanInputs::Empty(0.into()));
     assert_eq!(empty_scan.select_rows(spec), Ok(()));
@@ -172,6 +172,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
     let mut refused = TestWriter::new(&test_dispatch::numeric_shape(2));
     let kit = Recorder::default();
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let paths = crate::kernels::concepts::selection_paths::factory::new(&worker);
     let binding = crate::kernels::concepts::selection_scan::factory::new(
         kit.clone(),
         crate::kernels::concepts::band::factory::new(Off),
@@ -182,9 +183,8 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
     check(
         crate::test_kernels::selection(
             &binding,
-            crate::kernels::concepts::selection_paths::factory::new(
-                &Off,
-                &worker,
+            crate::kernels::concepts::selection_paths::service_test::open(
+                &paths,
                 &readers,
                 &mut good.context,
                 &mut output,
@@ -196,9 +196,8 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
         ),
         crate::test_kernels::selection(
             &binding,
-            crate::kernels::concepts::selection_paths::factory::new(
-                &Off,
-                &worker,
+            crate::kernels::concepts::selection_paths::service_test::open(
+                &paths,
                 &readers,
                 &mut bad.context,
                 &mut refused,
@@ -210,9 +209,8 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
         ),
         crate::test_kernels::selection(
             &binding,
-            crate::kernels::concepts::selection_paths::factory::new(
-                &Off,
-                &worker,
+            crate::kernels::concepts::selection_paths::service_test::open(
+                &paths,
                 &pair,
                 &mut vacant.context,
                 &mut skipped,

@@ -3,7 +3,10 @@
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::kernels::concepts::select::service as select;
+use crate::kernels::concepts::select::schema::{SeedCandidate, SeededTarget};
+use crate::kernels::concepts::selection_worker::interface::{
+    SeededProjectionServicePort as _, SelectionPathBindingServicePort,
+};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::select_execution::schema::{SeedJoin, SeedProjection};
 use crate::run::service_test::graphs::test;
@@ -62,6 +65,15 @@ fn succeeds() -> Result<(), OperatorFault> {
 /// A seeded walk must return its physical writer on a refusal after opening it.
 #[test]
 fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
+    check_seeded(&crate::kernels::concepts::selection_paths::factory::new(
+        &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+    ))
+}
+
+fn check_seeded<O>(_worker: &O) -> Result<(), OperatorFault>
+where
+    O: SelectionPathBindingServicePort,
+{
     let mut work = test::joined(&[[3, 7, 1]], &[[3, 0, 0]], false, false)?;
     let node = &work.plan.as_ref().nodes[1];
     let OperatorCall::Select(args) = &node.call else {
@@ -90,6 +102,15 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     };
     let plan = Option::<SeedProjection<'_>>::from(SeedJoin(selection, args))
         .expect("an unpartitioned seeded join");
+    let target = Option::<SeededTarget<'_>>::from(SeedCandidate(
+        &work.plan,
+        node,
+        SeedJoin(selection, args),
+    ))
+    .expect("eligible single-consumer closure");
+    assert_eq!(target.closure_id, 0.into());
+    assert_eq!(target.projection.key, plan.key);
+    assert_eq!(target.projection.residual, plan.residual);
     let mut graph = GraphScratch::default();
     let mut store = Store::<true>::default();
     let driver = work.input.tables[0].reader();
@@ -100,7 +121,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     let partition = ["ordinal".to_owned().into()];
     let mut reused = None;
     for keys in [partition.as_slice(), &[]] {
-        let target = edge.index_graph(
+        let columns = edge.index_graph(
             &mut graph,
             Endpoints {
                 start: &source,
@@ -112,8 +133,8 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         )?;
         let writer = store.write(&node.shape, 1.into());
         let _old = PORTS.replace(Some(vec![]));
-        let result =
-            select::seeded_closure(&plan, &driver, &target, &mut graph, &mut store, writer);
+        let result = O::Seeded::from((&driver, &columns, &mut graph, &mut store, writer))
+            .project_seed(&target.projection);
         let trace = PORTS.take().expect("observed store calls");
         if keys.is_empty() {
             let output = result?;

@@ -6,7 +6,6 @@ use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
-use crate::kernels::concepts::selection_paths::service::SelectionPathsService;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
@@ -218,13 +217,13 @@ fn select_rows(
     };
     crate::test_kernels::selection(
         worker.selection(),
-        SelectionPathsService::from((
-            &worker,
+        crate::kernels::concepts::selection_paths::service_test::open(
+            &crate::kernels::concepts::selection_paths::factory::new(&worker),
             selected_readers,
             &mut work.context,
             &mut writer,
             scratch,
-        )),
+        ),
     )
     .scan(spec)?;
     Ok(writer.finish().rows_as_words())

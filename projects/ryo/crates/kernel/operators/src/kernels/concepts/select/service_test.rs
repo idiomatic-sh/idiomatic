@@ -1,6 +1,5 @@
 //! Verify select kernel execution and seeded target recognition on worker buffers.
 use super::interface::SelectServicePort;
-use super::service::seeded_target;
 use super::types::{AccessPath, Admission, CandidateSource};
 use crate::compare::types::Comparator;
 use crate::compare::types::Scalar;
@@ -15,7 +14,6 @@ use crate::operands::types::{
 };
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Multiplicity};
 use crate::operator_catalog::types::SelectArguments;
-use crate::run::interface::RunServicePort as _;
 use crate::{
     compare::types::ExpressionColumn, compare::types::PlanExpression, compare::types::SourceAlias,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
@@ -34,12 +32,6 @@ use std::ops::Index;
 fn runs_select_kernel_end_to_end() {
     let mut work =
         test_operations::workload(OperatorName::Select, 4, Off).expect("select workload builds");
-    let bound = Index::index(work.plan.as_ref(), work.node);
-    if let (OperatorCall::Select(args), Some(step)) = (&bound.call, &bound.binding)
-        && let BoundOperation::Select(selection) = &step.as_ref().as_ref().data
-    {
-        assert!(seeded_target(&work.plan, work.worker.frame(), bound, selection, args).is_none());
-    }
     let output = test_worker::execute(&mut work).expect("select executes");
     assert!(matches!(output, NodeTable::Materialized(_)));
 }

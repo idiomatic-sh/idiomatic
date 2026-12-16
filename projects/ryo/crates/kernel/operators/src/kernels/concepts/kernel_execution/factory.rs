@@ -36,10 +36,10 @@ where
     P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
 {
-    let kit = owner.operation_observer();
+    let paths = crate::kernels::concepts::selection_paths::factory::new(owner);
     let policies = owner.policies();
     KernelExecutionService::new(
-        kit,
+        paths,
         owner,
         policies.evaluator(),
         policies.resolver(),
