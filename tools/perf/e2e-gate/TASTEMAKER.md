@@ -5,7 +5,7 @@
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
 | [Asset bugs](#asset-bugs) | 113 | 18 |
-| [Asset updates](#asset-updates) | 2 | 7 |
+| [Asset updates](#asset-updates) | 2 | 8 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
 
@@ -174,6 +174,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset updates
 
+- [ ] **Prove extensions on caller-supplied workers and stores** · The [contract rule](../../../tastemaker/rules/service-contract-test/0.1.19/rule.toml) follows the product of the sibling factory. A blanket implementation may instead extend a handle supplied by the caller. In Operators, the [worker checker](https://github.com/idiomatic-sh/idiomatic/blob/ed84fad13/projects/ryo/crates/kernel/operators/src/run/service_test/worker_frame/test.rs) runs against the worker and its borrowed frame. The [writer tests](https://github.com/idiomatic-sh/idiomatic/blob/ed84fad13/projects/ryo/crates/kernel/operators/src/run/concepts/writers/service_test.rs) also exercise two store variants. The focused scan still reports 18 contract findings in run/service.rs and 16 in writers/service.rs, including other methods. Reproduce one operation in a rule scenario. Require the extension bound, the caller’s actual handle and contrasting expected results. Reject an unrelated implementor, a decoy method and an unexecuted checker. Keep these findings open until a supported proof or a dedicated injected service replaces each extension.
 - [ ] **[5. Minimize optional roles on the first render](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L78)** · Proposed. Generate only required roles for the smallest domain service. Seven unrelated files still appeared on repeat renders.
 - [ ] **[16. Explain benchmark calls outside the rule’s scope](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L89)** · Proposed. Explain which direct benchmark call the rule requires. An observed runtime call in a helper can still lack static proof.
 - [ ] **[17. Explain shared checks and grouped tests](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L90)** · Proposed. Show which operations a grouped checker missed. Keep each implementation accountable for the same behavior without exceeding Clippy complexity limits.
