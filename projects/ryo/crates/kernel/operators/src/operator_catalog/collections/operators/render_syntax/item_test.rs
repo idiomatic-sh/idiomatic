@@ -45,7 +45,7 @@ fn physical_render() -> Result<(), OperatorFault> {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(RenderSyntax, super::factory::new),
+        operator_sample!(RenderSyntax, super::factory::new),
         OperatorName::RenderSyntax,
         &[0],
         crate::cases::appended(&[("output", CellKind::Symbol)]),

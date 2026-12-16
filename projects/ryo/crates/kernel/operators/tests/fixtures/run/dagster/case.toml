@@ -26,25 +26,33 @@ roles = ["expected"]
 sha256 = "d34a464960767265424ab967d5d9206ffe349f699c8860ba51461567753851b4"
 
 [components]
+"run.restricted" = "src/run/service.rs"
+"worker.frame" = "src/frame_owner/service.rs"
+"worker.words" = "src/frame_owner/service.rs"
 "kernel.active" = "src/active_kernel/service.rs"
 "kernel_prepare.shape" = "src/kernel_prepare/service.rs"
 "run.driver" = "src/run_driver/service.rs"
-"run.install" = "src/run/concepts/evaluate/service.rs"
+"run.install" = "src/run/concepts/node_publication/service.rs"
 "prepare.capture-logical" = "src/prepare/concepts/logical_program/service.rs"
 "prepare.collect-demands" = "src/prepare/concepts/demands/service.rs"
 "run.resolve-input" = "src/run/concepts/inputs/service.rs"
 "run.first-rows" = "src/run/concepts/row_groups/service.rs"
-"kernel.bind-project" = "src/kernels/concepts/binding/service.rs"
-"prepare.graph" = "src/prepare/concepts/binding/service.rs"
+"kernel.bind-project" = "src/kernels/concepts/recipe_binding/service.rs"
+"prepare.graph" = "src/prepare/concepts/graph_binding/service.rs"
 project = "src/file_run/service.rs"
 "item.project" = "src/operator_catalog/collections/operators/project/item.rs"
 "item.union" = "src/operator_catalog/collections/operators/union/item.rs"
 catalog-project-shape = "src/operator_catalog/service.rs"
+bindings-project-shape = "src/operator_catalog/concepts/operator_bindings/service.rs"
 prepare-union = "src/prepare/service.rs"
-stop-bind-project = "src/stops/service.rs"
+stop-policy-project = "src/stops/service.rs"
+stop-bind-project = "src/stops/concepts/decision/service.rs"
 stop-project = "src/stops/concepts/decision/service.rs"
 
 [operations]
+# Open a restricted frame over the captured union, then verify the restored caller.
+"run.restricted" = 1
+"policy.prepare" = 1
 # Publish the restored union via row and column batches.
 "run.output" = 1
 "run.group-keys" = 1
@@ -55,6 +63,8 @@ stop-project = "src/stops/concepts/decision/service.rs"
 "worker.pack" = 1
 # Protect the materialized union, then carry it as a request seed.
 "worker.frame" = 1
+# Bind reversed file ordinals using union column zero. Check against archived IDs.
+"worker.words" = 1
 "run.driver" = 1
 "run.install" = 1
 "prepare.capture-logical" = 1
@@ -66,7 +76,9 @@ stop-project = "src/stops/concepts/decision/service.rs"
 "item.project" = 1
 "item.union" = 1
 catalog-project-shape = 1
+bindings-project-shape = 1
 prepare-union = 1
+stop-policy-project = 1
 stop-bind-project = 1
 stop-project = 1
 project = 1
@@ -141,6 +153,12 @@ calls = 1
 counts = { rows_in = 7, rows_out = 5 }
 
 [[points]]
+operation = "bindings-project-shape"
+point = "ryo_operators::operator_catalog::concepts::operator_bindings::service::shape_of"
+calls = 1
+counts = {}
+
+[[points]]
 operation = "catalog-project-shape"
 point = "operators.catalog.shape"
 calls = 1
@@ -158,6 +176,12 @@ point = "operators.prepare.union"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "stop-policy-project"
+point = "operators.stop.policy"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "stop-bind-project"
@@ -212,7 +236,7 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "project"
-point = "ryo_operators::kernels::service::kernel"
+point = "ryo_operators::kernels::concepts::kernel_execution::service::execute"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
@@ -226,7 +250,7 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "union"
-point = "ryo_operators::kernels::service::kernel"
+point = "ryo_operators::kernels::concepts::kernel_execution::service::execute"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
@@ -247,14 +271,14 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "prepare-union"
-point = "ryo_operators::prepare::concepts::binding::service::build_graph"
+point = "ryo_operators::prepare::concepts::graph_binding::service::build_graph"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "prepare.graph"
-point = "ryo_operators::prepare::concepts::binding::service::build_graph"
+point = "ryo_operators::prepare::concepts::graph_binding::service::build_graph"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
@@ -384,8 +408,20 @@ calls = 1
 counts = { rows_in = 5 }
 
 [[points]]
+operation = "run.restricted"
+point = "operators.worker.restrict"
+calls = 1
+counts = {}
+
+[[points]]
 operation = "worker.frame"
 point = "operators.worker.frame"
+calls = 1
+counts = { rows_in = 5 }
+
+[[points]]
+operation = "worker.words"
+point = "operators.worker.bind_words"
 calls = 1
 counts = { rows_in = 5 }
 
@@ -402,11 +438,73 @@ point = "operators.run.group-keys"
 calls = 1
 counts = { rows_in = 18 }
 
+[[points]]
+operation = "union"
+point = "operators.policy.bind_sets"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "union"
+point = "operators.policy.union_many"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.prepare"
+point = "operators.plan.bind_item"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.prepare"
+point = "operators.plan.build_graph"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.prepare"
+point = "operators.plan.collect_demands"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.prepare"
+point = "operators.plan.describe"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.prepare"
+point = "operators.plan.populate_stop_metadata"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.prepare"
+point = "operators.plan.precompute_partition_subgraphs"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "union"
+point = "operators.policy.resolve_input"
+calls = 2
+counts = {}
+outcomes = { Ready = 2 }
+
 [expected_outputs]
+"policy.prepare" = ["ordered-output-names", "global-columns", "rule-columns"]
 "run.output" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
-"run.group-keys" = ["bulk-rows", "incremental-rows", "field-rows", "group-counts", "membership"]
+"run.group-keys" = ["bulk-rows", "incremental-rows", "field-rows", "group-counts", "membership", "membership-after-reset"]
 "kernel.active" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel_prepare.shape" = ["ordered-output-names"]
+"worker.words" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"run.restricted" = ["isolated-frame", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "worker.frame" = ["frame-lifetime", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "worker.pack" = ["packed-column-words", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.driver" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
@@ -420,7 +518,9 @@ counts = { rows_in = 18 }
 "item.project" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "item.union" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "catalog-project-shape" = ["ordered-output-names"]
+"bindings-project-shape" = ["ordered-output-names"]
 "prepare-union" = ["ordered-output-names"]
+"stop-policy-project" = ["selected-policy-admits-original"]
 "stop-bind-project" = ["bound-frame-seeded-empty-stops"]
 "stop-project" = ["original-nonempty-source-proceeds"]
 "project" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

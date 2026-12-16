@@ -1,42 +1,50 @@
 //! Run single-input operations with the worker’s bound instrumentation.
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort as _;
 use crate::kernels::concepts::closure_kernel::interface::ClosureKernelServicePort as _;
 use crate::kernels::concepts::cycles_kernel::interface::CyclesKernelServicePort as _;
 use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort as _;
 use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort as _;
 use crate::kernels::concepts::follow_kernel::interface::FollowKernelServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphPublishServicePort as _;
+use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
 use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelServicePort as _;
 use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort as _;
 use crate::kernels::concepts::group_max_kernel::interface::GroupMaxKernelServicePort as _;
 use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelServicePort as _;
 use crate::kernels::concepts::group_ordinal_kernel::interface::GroupOrdinalKernelServicePort as _;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort as _;
 use crate::kernels::concepts::prefixes_kernel::interface::PrefixesKernelServicePort as _;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
 use crate::kernels::concepts::rank_kernel::interface::RankKernelServicePort as _;
-use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
-use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKernelServicePort as _;
+use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::replace_kernel::interface::ReplaceKernelServicePort as _;
 use crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKernelServicePort as _;
 use crate::kernels::concepts::span_between_kernel::interface::SpanBetweenKernelServicePort as _;
 use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
-use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch, UnaryStep};
-use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch};
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::kernels::schema::{Destinations, Endpoints};
+
+use crate::kernels::concepts::unary_binding::interface::ProjectionBinding;
+use crate::kernels::concepts::unary_binding::interface::ProjectionOutput;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
-use crate::operator_catalog::types::RenderSyntaxArguments;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments;
 use regex::bytes::Regex;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
+use ryo_table::table::types::ColumnName;
 use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
@@ -57,7 +65,7 @@ fn pattern(data: &BoundOperation) -> Result<&Result<Regex, OperatorFault>, Opera
 }
 
 /// A single execution over an already-opened source and output.
-pub(crate) struct UnaryService<'a, I, Worker, Source, File, Writer> {
+pub(super) struct UnaryService<'a, I, Worker, Source, File, Writer> {
     /// Observer selected for unary dispatch.
     kit: &'a I,
     /// Configured graph, projection and word operations.
@@ -68,6 +76,8 @@ pub(crate) struct UnaryService<'a, I, Worker, Source, File, Writer> {
     file: &'a mut File,
     /// Writer tied to this result.
     writer: &'a mut Writer,
+    /// Exclusive worker buffers for projection and traversal.
+    scratch: UnaryScratch<'a>,
 }
 impl<'a, I: Instruments, Worker, Source, File, Writer>
     UnaryService<'a, I, Worker, Source, File, Writer>
@@ -79,6 +89,7 @@ impl<'a, I: Instruments, Worker, Source, File, Writer>
         source: &'a Source,
         file: &'a mut File,
         writer: &'a mut Writer,
+        scratch: UnaryScratch<'a>,
     ) -> Self {
         Self {
             kit,
@@ -86,6 +97,7 @@ impl<'a, I: Instruments, Worker, Source, File, Writer>
             source,
             file,
             writer,
+            scratch,
         }
     }
 }
@@ -93,7 +105,7 @@ impl<'a, I: Instruments, Worker, Source, File, Writer>
 impl<'scan, I: Instruments, Worker, Source, File, Writer> UnaryServicePort<'scan>
     for UnaryService<'scan, I, Worker, Source, File, Writer>
 where
-    Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort,
+    Worker: UnaryBindingServicePort + BindingWordsServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
@@ -116,7 +128,7 @@ where
     fn execute_eager_unary(
         &mut self,
         operation: &Call,
-        step: &StepRecipe,
+        step: &PreparedStep,
         shape: &Shape,
     ) -> Result<(), OperatorFault>
     where
@@ -128,7 +140,7 @@ where
             Call::SpanBetween(arguments) => self.span_between(arguments, shape),
             Call::SpanBounds(arguments) => self.span_bounds(arguments, shape),
             Call::Replace(arguments) => {
-                let pattern = pattern(&step.data)?;
+                let pattern = pattern(&step.as_ref().data)?;
                 self.replace(arguments, pattern, shape)
             }
             Call::Antijoin(_)
@@ -166,19 +178,18 @@ where
     fn execute_unary(
         &mut self,
         ctx: &UnaryContext<'_>,
-        scratch: &mut UnaryScratch<'_>,
         operation: &Call,
-        step: &StepRecipe,
+        step: &PreparedStep,
     ) -> Result<(), OperatorFault> {
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::execute_unary)).into(),
             || {
                 let shape = ctx.shape;
                 match operation {
-                    Call::Project(_) => self.project_bound(step, scratch),
-                    Call::Closure(arguments) => self.closure(arguments, scratch.graph, shape),
-                    Call::Follow(arguments) => self.follow(arguments, scratch.graph, shape),
-                    Call::Cycles(arguments) => self.cycles(arguments, scratch.graph, shape),
+                    Call::Project(_) => self.project_bound(step),
+                    Call::Closure(arguments) => self.closure(arguments, shape),
+                    Call::Follow(arguments) => self.follow(arguments, shape),
+                    Call::Cycles(arguments) => self.cycles(arguments, shape),
                     Call::GroupCount(arguments) => {
                         self.group_count(shape, arguments, ctx.file_domain)
                     }
@@ -218,41 +229,38 @@ where
         )
     }
     /// Use the worker’s project scratch for the bound source columns.
-    fn project_bound(
-        &mut self,
-        step: &StepRecipe,
-        scratch: &mut UnaryScratch<'_>,
-    ) -> Result<(), OperatorFault> {
-        let BoundOperation::Columns(columns) = &step.data else {
+    fn project_bound(&mut self, step: &PreparedStep) -> Result<(), OperatorFault> {
+        let BoundOperation::Columns(columns) = &step.as_ref().data else {
             return Err(OperatorFault::Unbound);
         };
-        self.owner.project(
+        <<Worker::Groups as ProjectionBinding>::Output as ProjectionOutput>::Writer::from((
+            self.owner,
             self.source,
-            columns,
-            self.writer,
-            scratch.projected,
-            scratch.numbers,
-        )
+            &mut *self.writer,
+            self.scratch.projected,
+            self.scratch.numbers,
+        ))
+        .project_distinct(columns)
     }
     /// Evaluate row-emitting unary field and spelling transforms against their borrowed input.
     fn transform(
         &mut self,
         ctx: &UnaryContext<'_>,
         operation: &Call,
-        step: &StepRecipe,
+        step: &PreparedStep,
     ) -> Result<(), OperatorFault> {
         let shape = ctx.shape;
         let phase = &ctx.phase;
         match operation {
             Call::Capture(arguments) => self.capture(arguments, shape, phase),
             Call::SourceMatches(arguments) => {
-                let pattern = pattern(&step.data)?;
+                let pattern = pattern(&step.as_ref().data)?;
                 self.source_matches(arguments, pattern, shape)
             }
             Call::Words(arguments) => self.words(arguments, shape),
             Call::Prefixes(arguments) => self.prefixes(arguments, shape),
             Call::Rank(arguments) => {
-                let BoundOperation::Ranks(ranks) = &step.data else {
+                let BoundOperation::Ranks(ranks) = &step.as_ref().data else {
                     return Err(OperatorFault::Unbound);
                 };
                 self.rank(arguments, ranks, shape)
@@ -290,45 +298,54 @@ where
     }
 }
 
-/// An active unary kernel and its disjoint worker scratch.
-pub(crate) struct UnaryDispatchService<'a, Worker: ObservationServicePort, Source, File, Writer> {
-    /// Reader, file and output bound to the configured worker.
-    pub(super) kernel: UnaryService<'a, Worker::Kit, Worker, Source, File, Writer>,
-    /// Reusable buffers for row-oriented output.
-    pub(super) scratch: UnaryScratch<'a>,
-}
-impl<Worker, Source, File, Writer> UnaryDispatchServicePort
-    for UnaryDispatchService<'_, Worker, Source, File, Writer>
+impl<'scan, I: Instruments, Worker, Source, File, Writer> GraphTraversalServicePort<'scan>
+    for UnaryService<'scan, I, Worker, Source, File, Writer>
 where
-    Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort,
+    Worker: UnaryBindingServicePort,
     Source: TableReadServicePort,
-    File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
 {
-    type Writer = Writer;
-    fn render(mut self, args: &RenderSyntaxArguments, shape: &Shape) -> Result<(), OperatorFault>
-    where
-        Writer: TableWriteServicePort,
-    {
-        self.kernel.render_syntax(args, shape)
+    type Kit = I;
+    fn graph_observer(&self) -> &'scan I {
+        self.kit
     }
-    fn columns(mut self, step: UnaryStep<'_>, shape: &Shape) -> Result<(), OperatorFault>
-    where
-        Writer: TableWriteServicePort,
-    {
-        self.kernel
-            .execute_eager_unary(step.operation, step.recipe.as_ref(), shape)
-    }
-    fn rows(
-        mut self,
-        step: UnaryStep<'_>,
-        context: &UnaryContext<'_>,
+    fn reach(
+        &mut self,
+        endpoints: Endpoints<'_>,
+        partitions: &[ColumnName],
+        shape: &Shape,
+        destinations: Destinations,
     ) -> Result<(), OperatorFault> {
-        self.kernel.execute_unary(
-            context,
-            &mut self.scratch,
-            step.operation,
-            step.recipe.as_ref(),
-        )
+        let scratch = &mut *self.scratch.graph;
+        let graph = self.owner.graph_reads();
+        let columns = <Worker::Graph as GraphIndexBindingServicePort>::Index::from((
+            graph,
+            self.source,
+            &mut *scratch,
+        ))
+        .index_graph(endpoints, partitions, shape, destinations)?;
+        <Worker::Graph as GraphIndexBindingServicePort>::Publish::from((
+            graph,
+            &columns,
+            scratch,
+            &mut *self.writer,
+        ))
+        .write_graph(destinations)
+        .map_err(OperatorFault::from)
+    }
+    fn cyclic_vertices(
+        &mut self,
+        endpoints: Endpoints<'_>,
+        shape: &Shape,
+    ) -> Result<(), OperatorFault> {
+        let scratch = &mut *self.scratch.graph;
+        let edges = <Worker::Graph as GraphIndexBindingServicePort>::Edges::from((
+            self.owner.graph_reads(),
+            self.source,
+        ))
+        .component_edges(endpoints, shape)?;
+        self.writer
+            .emit_components(&mut scratch.components, edges)
+            .map_err(OperatorFault::from)
     }
 }

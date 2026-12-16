@@ -1,30 +1,23 @@
-//! Graph reachability, strongly-connected components, and traversal execution helpers.
+//! Execute ordered depth-first, subtree and worklist traversals.
 use super::interface::TraversalServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::columns::schema::OpenedColumns;
-use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort;
-use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort;
-use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
-use crate::kernels::concepts::partitions::schema::GraphColumns;
-use crate::kernels::concepts::partitions::schema::{PartitionProbe, PartitionRow};
-use crate::kernels::concepts::storage::schema::{
-    Components, DirectedEdge, EdgeOffset, GraphFault, NodeSlot, PartitionedVertex, Vertex, Visit,
-    VisitMark,
-};
+use crate::frame_owner::types::FrameLoan;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort as _;
-use crate::kernels::concepts::unary::interface::UnaryServicePort;
-use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
+use crate::kernels::concepts::traversal_binding::types::OrderedLoan;
+use crate::kernels::concepts::traversal_binding::types::QueueLoan;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
+use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::kernels::types::Evaluation;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
-use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::WrittenStep;
+use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
+use crate::run::concepts::writers::interface::WritersServicePort;
+
+use crate::operator_catalog::concepts::paired_columns::schema::WrittenStep;
+
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort as _;
-use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
-use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::operator_catalog::types::SubtreeClassArguments;
@@ -32,24 +25,18 @@ use crate::operator_catalog::types::WorklistArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
-use crate::run::service as execution;
+use crate::run::concepts::writers::interface::WriterSessionServicePort as _;
 use instrumentation::Instruments;
-use ryo_table::table::errors::TableError;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowHit;
 use ryo_table::{
-    column_read::interface::ColumnReadServicePort,
     stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellWord, ColumnName, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
     table_write::interface::TableWriteServicePort as _,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
+/// Ordered walk implementation selected by the worker's scan bindings.
+type Ordered<S> = <S as ScanBindingsServicePort>::Ordered;
+/// Propagation implementation selected by the same bindings.
+type Worklist<S> = <S as ScanBindingsServicePort>::Worklist;
+
 /// Physical readers and worker state borrowed for one traversal.
 pub(super) struct TraversalService<'a, 'p, 'r, 'frame, I, T, D, S: Tables + 'p + 'r, P, R> {
     /// Record the whole traversal, including opening and publishing its output.
@@ -66,7 +53,7 @@ pub(super) struct TraversalService<'a, 'p, 'r, 'frame, I, T, D, S: Tables + 'p +
 impl<'a, 'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'p + 'r, P, R>
     TraversalService<'a, 'p, 'r, 'frame, I, T, D, S, P, R>
 where
-    T: PairedBindingServicePort,
+    T: WorkerPoliciesServicePort,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
@@ -90,7 +77,7 @@ where
 impl<'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'frame + 'p + 'r, P, R> TraversalServicePort
     for TraversalService<'_, 'p, 'r, 'frame, I, T, D, S, P, R>
 where
-    T: PairedBindingServicePort,
+    T: WorkerPoliciesServicePort,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
@@ -109,7 +96,7 @@ where
 impl<'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'frame + 'p + 'r, P, R>
     TraversalService<'_, 'p, 'r, 'frame, I, T, D, S, P, R>
 where
-    T: PairedBindingServicePort,
+    T: WorkerPoliciesServicePort,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
@@ -131,18 +118,24 @@ where
         let run = self.frame;
         let shapes = &node.source_shapes;
         let result = {
-            let mut out =
-                run.buffers
-                    .store
-                    .writer(&mut run.buffers.scratch, run.node, input.rows())?;
+            let mut out = <T::Writers as WritersServicePort>::Session::from((
+                worker.policies().writers(),
+                FrameLoan(&mut *run.buffers),
+            ))
+            .writer(run.node, input.rows())?;
             if let Some([edges, nodes, leaves]) = rest {
-                worker
-                    .paired(input, edges, [nodes, leaves], &mut out)
-                    .write_subtree_class(arguments, shapes)?;
+                T::Pair::from((
+                    worker.pair_policy(),
+                    input,
+                    edges,
+                    [nodes, leaves],
+                    &mut out,
+                ))
+                .write_subtree_class(arguments, shapes)?;
             }
             out.finish()
         };
-        execution::publish(run, result);
+        run.output = run.buffers.store.publish_output(Some(result));
         Ok(())
     }
 
@@ -162,23 +155,30 @@ where
             || {
                 let shapes = &node.source_shapes;
                 let result = {
-                    let mut out = run.buffers.store.writer(
-                        &mut run.buffers.scratch,
-                        run.node,
-                        roots.rows(),
-                    )?;
-                    crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(
-                        worker.paired(roots, edges, [], &mut out),
-                        &mut run.buffers.scratch.ordered_walk,
-                    )
-                    .run_ordered_dfs(
-                        arguments,
-                        shapes.first().ok_or(OperatorFault::MissingInput)?,
-                        shapes.get(1).ok_or(OperatorFault::MissingInput)?,
-                    )?;
+                    let mut out = <T::Writers as WritersServicePort>::Session::from((
+                        worker.policies().writers(),
+                        FrameLoan(&mut *run.buffers),
+                    ))
+                    .writer(run.node, roots.rows())?;
+                    {
+                        let columns =
+                            T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
+                        let loan =
+                            OrderedLoan::from((columns, &mut run.buffers.scratch.ordered_walk));
+                        let policy = worker.policies().scans().ordered();
+                        let mut traversal =
+                            <Ordered<T::Scans> as OrderedDfsKernelServicePort>::Session::from((
+                                policy, loan,
+                            ));
+                        traversal.run_ordered_dfs(
+                            arguments,
+                            shapes.first().ok_or(OperatorFault::MissingInput)?,
+                            shapes.get(1).ok_or(OperatorFault::MissingInput)?,
+                        )?;
+                    }
                     out.finish()
                 };
-                execution::publish(run, result);
+                run.output = run.buffers.store.publish_output(Some(result));
                 Ok(())
             },
         )
@@ -202,517 +202,25 @@ where
             return Err(OperatorFault::MissingInput);
         };
         let result = {
-            let mut out =
-                run.buffers
-                    .store
-                    .writer(&mut run.buffers.scratch, run.node, roots.rows())?;
-            let columns = worker.paired(roots, edges, [], &mut out);
-            let queue = &mut run.buffers.scratch.worklist;
-            let order = crate::operator_catalog::concepts::worklist_lattice::factory::new(
-                columns.recorder(),
-                lattice,
-                &mut queue.lattice,
-            );
-            let frontier = crate::operator_catalog::concepts::worklist_traversal::factory::new(
-                columns.recorder(),
-                &mut queue.traversal,
-            );
-            crate::kernels::concepts::worklist_kernel::factory::new(
-                crate::operator_catalog::concepts::worklist_columns::factory::new(columns),
-                order,
-                frontier,
-                &mut queue.walk,
-            )
-            .run_worklist(arguments, shapes, positions)?;
+            let mut out = <T::Writers as WritersServicePort>::Session::from((
+                worker.policies().writers(),
+                FrameLoan(&mut *run.buffers),
+            ))
+            .writer(run.node, roots.rows())?;
+            {
+                let queue = &mut run.buffers.scratch.worklist;
+                let columns = T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
+                let loan = QueueLoan::from((columns, lattice, queue));
+                let policy = worker.policies().scans().worklist().propagation_policy();
+                let mut propagation =
+                    <Worklist<T::Scans> as WorklistKernelServicePort>::Session::from((
+                        policy, loan,
+                    ));
+                propagation.run_worklist(arguments, shapes, positions)?;
+            }
             out.finish()
         };
-        execution::publish(run, result);
-        Ok(())
-    }
-}
-/// Read a numbered node in this graph.
-fn read_slot<T>(values: &[T], slot: NodeSlot) -> Result<&T, GraphFault> {
-    values.get(slot.0).ok_or(GraphFault::ShapeMismatch)
-}
-
-/// Update a numbered node in this graph.
-fn write_slot<T>(values: &mut [T], slot: NodeSlot) -> Result<&mut T, GraphFault> {
-    values.get_mut(slot.0).ok_or(GraphFault::ShapeMismatch)
-}
-
-/// Assign a number on the first sighting and reuse that slot's allocated edge lists.
-fn node_position(graph: &mut Components, word: Vertex) -> NodeSlot {
-    *graph.slots.entry(word).or_insert_with(|| {
-        let index = graph.nodes.len();
-        graph.nodes.push(word);
-        graph.cyclic.push(VisitMark::Clear);
-        for directed in [&mut graph.forward, &mut graph.reverse] {
-            if let Some(edges) = directed.get_mut(index) {
-                edges.clear();
-            } else {
-                directed.push(Vec::new());
-            }
-        }
-        NodeSlot(index)
-    })
-}
-
-/// Visit forward edges to obtain finishing order, then reverse edges to mark each component.
-fn mark_components(graph: &mut Components) -> Result<(), GraphFault> {
-    graph.finish.clear();
-    graph.walk.clear();
-    for root in (0..graph.nodes.len()).map(NodeSlot) {
-        if *read_slot(&graph.visited, root)? == VisitMark::Set {
-            continue;
-        }
-        *write_slot(&mut graph.visited, root)? = VisitMark::Set;
-        graph.walk.push(Visit {
-            node: root,
-            edge: EdgeOffset::default(),
-        });
-        while let Some(top) = graph.walk.last_mut() {
-            if let Some(&next) = read_slot(&graph.forward, top.node)?.get(top.edge.0) {
-                top.edge.0 += 1;
-                if *read_slot(&graph.visited, next)? == VisitMark::Clear {
-                    *write_slot(&mut graph.visited, next)? = VisitMark::Set;
-                    graph.walk.push(Visit {
-                        node: next,
-                        edge: EdgeOffset::default(),
-                    });
-                }
-            } else {
-                graph.finish.push(top.node);
-                let _: Option<Visit> = graph.walk.pop();
-            }
-        }
-    }
-    graph.visited.fill(VisitMark::Clear);
-    graph.pending.clear();
-    for &root in graph.finish.iter().rev() {
-        if *read_slot(&graph.visited, root)? == VisitMark::Set {
-            continue;
-        }
-        *write_slot(&mut graph.visited, root)? = VisitMark::Set;
-        graph.pending.push(root);
-        graph.members.clear();
-        while let Some(node) = graph.pending.pop() {
-            graph.members.push(node);
-            for &next in read_slot(&graph.reverse, node)? {
-                if *read_slot(&graph.visited, next)? == VisitMark::Clear {
-                    *write_slot(&mut graph.visited, next)? = VisitMark::Set;
-                    graph.pending.push(next);
-                }
-            }
-        }
-        if graph.members.len() > 1 {
-            for member in &graph.members {
-                *write_slot(&mut graph.cyclic, *member)? = VisitMark::Set;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Mark an endpoint once per walk and retain its identity for a proportional reset.
-pub(crate) fn meet(search: &mut Search, vertex: Vertex) -> RowHit {
-    if search.visited.insert(vertex) {
-        search.touched.push(vertex);
-        RowHit::Miss
-    } else {
-        RowHit::Hit
-    }
-}
-
-/// Reset dense sets in bulk and sparse sets by their actual touched slots.
-/// The return value counts the slots processed by the selected branch.
-pub(crate) fn reset_search(search: &mut Search) -> Count {
-    let touched = search.touched.len();
-    let capacity = search.visited.capacity();
-    let work = if touched.saturating_mul(8) >= capacity {
-        search.visited.clear();
-        capacity
-    } else {
-        for vertex in &search.touched {
-            let _previously_met = search.visited.remove(vertex);
-        }
-        touched
-    };
-    search.touched.clear();
-    search.stack.clear();
-    search.found.clear();
-    work.into()
-}
-
-/// Resolve a typed source column while retaining its name and shape in a refusal.
-fn graph_ordinal(shape: &Shape, name: &ColumnName) -> Result<ColumnNumber, GraphFault> {
-    ColumnNumber::try_from((shape, name.as_ref().into())).map_err(|_missing| {
-        GraphFault::Table(TableError::NoSuchColumn {
-            name: name.clone(),
-            shape: shape.clone(),
-        })
-    })
-}
-
-/// Check the full source is addressable before writing any output.
-fn last_row(rows: RowCount) -> Result<Option<RowNumber>, GraphFault> {
-    usize::from(rows)
-        .checked_sub(1)
-        .map(|last| {
-            u32::try_from(last)
-                .map(RowNumber::from)
-                .map_err(|_missing| GraphFault::ShapeMismatch)
-        })
-        .transpose()
-}
-
-/// Physical roots and row positions retained for the current indexed traversal.
-#[cfg(test)]
-pub(crate) fn cached_reach(scratch: &GraphScratch) -> [RowCount; 2] {
-    [scratch.runs.len().into(), scratch.reached_rows.len().into()]
-}
-
-/// Inspect the indexed adjacency tables during graph tests.
-#[cfg(test)]
-pub(crate) fn scratch_edges(scratch: &GraphScratch) -> &Adjacency {
-    &scratch.edges
-}
-
-/// Inspect the traversal scratch buffers during graph tests.
-#[cfg(test)]
-pub(crate) fn scratch_walk(scratch: &GraphScratch) -> &Search {
-    &scratch.walk
-}
-
-/// Emit distinct reachable endpoints for one origin, including the origin only through an actual cycle.
-pub(crate) fn reachable_from(
-    scratch: &mut GraphScratch,
-    columns: &GraphColumns<impl ColumnReadServicePort>,
-    partition: &[CellWord],
-    origin: CellWord,
-    mut emit: impl FnMut(CellWord),
-) -> Result<(), GraphFault> {
-    if partition.len() != columns.keys.as_ref().len() {
-        return Err(GraphFault::ShapeMismatch);
-    }
-    let Some(group) = Option::<RowNumber>::from(PartitionProbe(
-        &scratch.edges.groups,
-        columns.keys.as_ref(),
-        partition,
-    )) else {
-        return Ok(());
-    };
-    let Some(&slot) = scratch
-        .edges
-        .starts
-        .get(&PartitionedVertex(group, Vertex(origin)))
-    else {
-        return Ok(());
-    };
-    let to = columns.destination;
-    if let Some(range) = scratch.runs.get(&slot) {
-        for &row in scratch
-            .reached_rows
-            .get(usize::from(range.start)..usize::from(range.end))
-            .ok_or(GraphFault::ShapeMismatch)?
-        {
-            emit(to.at(row));
-        }
-        return Ok(());
-    }
-    let start = scratch.reached_rows.len();
-    walk(
-        &scratch.edges,
-        &mut scratch.walk,
-        &to,
-        group,
-        origin,
-        Destinations::Reachable,
-        |word, position| {
-            if let Some(row) = position {
-                scratch.reached_rows.push(row);
-            }
-            emit(word);
-        },
-    )?;
-    let _previous = scratch
-        .runs
-        .insert(slot, start.into()..scratch.reached_rows.len().into());
-    Ok(())
-}
-
-/// Walk one graph in build-139 discovery order, sharing the implementation with full materialization.
-fn walk(
-    edges: &Adjacency,
-    search: &mut Search,
-    to: &impl ColumnReadServicePort,
-    partition: RowNumber,
-    origin: CellWord,
-    destinations: Destinations,
-    mut emit: impl FnMut(CellWord, Option<RowNumber>),
-) -> Result<(), GraphFault> {
-    let _reset_work = reset_search(search);
-    search.stack.push(Vertex(origin));
-    if destinations == Destinations::Fixed {
-        let _first = meet(search, Vertex(origin));
-    }
-    while let Some(node) = search.stack.pop() {
-        let key = PartitionedVertex(partition, node);
-        if destinations == Destinations::Fixed && edges.fixed.contains(&key) {
-            search.found.push(node);
-        }
-        if let Some(slot) = edges.starts.get(&key) {
-            for &row in read_slot(&edges.outgoing, *slot)? {
-                let next = Vertex(to.at(row));
-                if meet(search, next) == RowHit::Hit {
-                    continue;
-                }
-                search.stack.push(next);
-                if destinations == Destinations::Reachable {
-                    emit(next.0, Some(row));
-                }
-            }
-        }
-    }
-    if destinations == Destinations::Fixed {
-        search.found.sort_unstable();
-        for &node in &search.found {
-            emit(node.0, None);
-        }
-    }
-    Ok(())
-}
-
-/// Translate graph addressing errors into the public operator refusal.
-impl From<GraphFault> for OperatorFault {
-    fn from(fault: GraphFault) -> Self {
-        match fault {
-            GraphFault::Table(TableError::NoSuchColumn { name, shape }) => {
-                OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault { name, shape }))
-            }
-            GraphFault::Table(_) | GraphFault::ShapeMismatch => OperatorFault::ShapeMismatch,
-        }
-    }
-}
-impl<'scan, Session: UnaryServicePort<'scan>> GraphTraversalServicePort for Session {
-    fn reach(
-        &mut self,
-        scratch: &mut GraphScratch,
-        endpoints: Endpoints<'_>,
-        partitions: &[ColumnName],
-        shape: &Shape,
-        destinations: Destinations,
-    ) -> Result<(), OperatorFault> {
-        let io = self.active_io();
-        let columns = io
-            .source
-            .index_graph(scratch, endpoints, partitions, shape, destinations)?;
-        io.writer
-            .write_graph(scratch, &columns, destinations)
-            .map_err(OperatorFault::from)
-    }
-    fn cyclic_vertices(
-        &mut self,
-        scratch: &mut GraphScratch,
-        endpoints: Endpoints<'_>,
-        shape: &Shape,
-    ) -> Result<(), OperatorFault> {
-        let io = self.active_io();
-        let edges = io.source.component_edges(endpoints, shape)?;
-        io.writer
-            .emit_components(&mut scratch.components, edges)
-            .map_err(OperatorFault::from)
-    }
-}
-
-impl<T: TableColumns> GraphIndexServicePort for T {
-    /// Open and index the declared partition and endpoint columns in encounter order.
-    fn index_graph(
-        &self,
-        scratch: &mut GraphScratch,
-        endpoints: Endpoints<'_>,
-        partitions: &[ColumnName],
-        shape: &Shape,
-        destinations: Destinations,
-    ) -> Result<GraphColumns<Self::Cursor<'_>>, GraphFault> {
-        scratch.runs.clear();
-        scratch.reached_rows.clear();
-        let edges = &mut scratch.edges;
-        edges.partition_columns.clear();
-        for name in partitions {
-            let position = graph_ordinal(shape, name)?;
-            edges.partition_columns.push(position);
-        }
-        let mut opened = OpenedColumns::default();
-        let origin = graph_ordinal(shape, endpoints.start)?;
-        let from = column_access::new(self).open_column(&mut opened, origin);
-        let destination = graph_ordinal(shape, endpoints.end)?;
-        let to = column_access::new(self).open_column(&mut opened, destination);
-        scratch.partition_kinds.clear();
-        scratch.partition_kinds.extend(
-            edges
-                .partition_columns
-                .iter()
-                .map(|&column| self.kind(column)),
-        );
-        let columns = GraphColumns {
-            keys: column_access::new(self).bind_columns(&mut opened, &edges.partition_columns),
-            endpoints: [self.kind(origin), self.kind(destination)],
-            destination: to,
-        };
-        let last = last_row(self.rows())?;
-
-        edges.groups.groups.clear();
-
-        edges.starts.clear();
-        edges.start_order.clear();
-        edges.fixed.clear();
-        for outgoing in &mut edges.outgoing {
-            outgoing.clear();
-        }
-        if let Some(last) = last {
-            for row in (0..=u32::from(last)).map(RowNumber::from) {
-                let group = PartitionRow(&mut edges.groups, columns.keys.as_ref(), row).first();
-                let from = Vertex(from.at(row));
-                let key = PartitionedVertex(group, from);
-                if destinations == Destinations::Fixed && from.0 == to.at(row) {
-                    let _: bool = edges.fixed.insert(key);
-                }
-                let slot = if let Some(&slot) = edges.starts.get(&key) {
-                    slot
-                } else {
-                    let slot = NodeSlot(edges.starts.len());
-                    let _: Option<NodeSlot> = edges.starts.insert(key, slot);
-                    edges.start_order.push(key);
-                    if slot.0 == edges.outgoing.len() {
-                        edges.outgoing.push(Vec::new());
-                    }
-                    slot
-                };
-                write_slot(&mut edges.outgoing, slot)?.push(row);
-            }
-        }
-
-        Ok(columns)
-    }
-    /// Validate both endpoint kinds and row bounds before lending each edge once.
-    fn component_edges(
-        &self,
-        endpoints: Endpoints<'_>,
-        shape: &Shape,
-    ) -> Result<impl Iterator<Item = DirectedEdge>, GraphFault> {
-        let start = graph_ordinal(shape, endpoints.start)?;
-        let end = graph_ordinal(shape, endpoints.end)?;
-        if self.kind(start) != self.kind(end) {
-            return Err(GraphFault::ShapeMismatch);
-        }
-        let last = last_row(self.rows())?;
-        let from = self.column(start);
-        let to = self.column(end);
-        Ok(last
-            .into_iter()
-            .flat_map(|row| 0..=u32::from(row))
-            .map(move |ordinal| {
-                let row = RowNumber::from(ordinal);
-                DirectedEdge {
-                    origin: Vertex(from.at(row)),
-                    successor: Vertex(to.at(row)),
-                }
-            }))
-    }
-}
-impl<W: RowWriteServicePort> GraphOutputServicePort for W {
-    /// Write a graph edge with its partition prefix from the representative row.
-    fn emit_partitioned(
-        &mut self,
-        columns: &GraphColumns<impl ColumnReadServicePort>,
-        kinds: &[CellKind],
-        partition: RowNumber,
-        origin: CellWord,
-        word: CellWord,
-    ) {
-        let keys = columns.keys.as_ref();
-        if keys.is_empty() {
-            self.row(&[origin, word]);
-        } else {
-            self.project_row(ProjectedRow {
-                kinds: (0..keys.len() + 2).map(|i| {
-                    kinds.get(i).copied().unwrap_or(if i == keys.len() {
-                        columns.endpoints[0]
-                    } else {
-                        columns.endpoints[1]
-                    })
-                }),
-                values: (0..keys.len() + 2).map(|i| {
-                    keys.get(i).map_or_else(
-                        || if i == keys.len() { origin } else { word },
-                        |cursor| cursor.at(partition),
-                    )
-                }),
-            });
-        }
-    }
-    /// Emit all eligible paths using the opened destination cursor and partition keys.
-    fn write_graph(
-        &mut self,
-        scratch: &mut GraphScratch,
-        columns: &GraphColumns<impl ColumnReadServicePort>,
-        destinations: Destinations,
-    ) -> Result<(), GraphFault> {
-        for &PartitionedVertex(partition, origin) in &scratch.edges.start_order {
-            walk(
-                &scratch.edges,
-                &mut scratch.walk,
-                &columns.destination,
-                partition,
-                origin.0,
-                destinations,
-                |word, _position| {
-                    self.emit_partitioned(
-                        columns,
-                        &scratch.partition_kinds,
-                        partition,
-                        origin.0,
-                        word,
-                    );
-                },
-            )?;
-        }
-        Ok(())
-    }
-    /// Emit each vertex in a nontrivial component or with a self-edge exactly once.
-    fn emit_components(
-        &mut self,
-        graph: &mut Components,
-        edges: impl Iterator<Item = DirectedEdge>,
-    ) -> Result<(), GraphFault> {
-        graph.nodes.clear();
-        graph.slots.clear();
-        graph.cyclic.clear();
-        for edge in edges {
-            let origin = node_position(graph, edge.origin);
-            let successor = node_position(graph, edge.successor);
-            write_slot(&mut graph.forward, origin)?.push(successor);
-            write_slot(&mut graph.reverse, successor)?.push(origin);
-            if origin.0 == successor.0 {
-                *write_slot(&mut graph.cyclic, origin)? = VisitMark::Set;
-            }
-        }
-        if graph.nodes.is_empty() {
-            return Ok(());
-        }
-        graph.visited.clear();
-        graph.visited.resize(graph.nodes.len(), VisitMark::Clear);
-        mark_components(graph)?;
-        graph
-            .finish
-            .retain(|slot| graph.cyclic.get(slot.0) == Some(&VisitMark::Set));
-        graph
-            .finish
-            .sort_unstable_by_key(|slot| graph.nodes.get(slot.0));
-        for &slot in &graph.finish {
-            let word = read_slot(&graph.nodes, slot)?.0;
-            self.row(&[word, word]);
-        }
+        run.output = run.buffers.store.publish_output(Some(result));
         Ok(())
     }
 }

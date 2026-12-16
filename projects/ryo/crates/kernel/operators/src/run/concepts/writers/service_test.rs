@@ -1,19 +1,21 @@
 //! Verify temporary table writers and empty source allocation.
-use super::interface::WritersServicePort;
-use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
+use super::interface::{WriterSessionServicePort as _, WritersServicePort};
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
+use crate::operands::types::NullKeyPolicy;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
 use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort;
-use crate::run::types::{WorkerStorage, WriterSlot};
+use crate::run::types::{NodeTable, PreparedShapeId, TableHandle, WriterSlot};
 use crate::test_dispatch;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::{operator_catalog::errors::OperatorFault, run::types::FileBuffers};
 use instrumentation::Off;
-use instrumentation::recording::Recorder;
+use std::sync::Arc;
+
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowCount;
@@ -21,6 +23,26 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_fill::interface::TableFillServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+
+mod recording;
+
+/// Borrow the selected preparation worker for a single fixture.
+pub(crate) fn session<'a, W, S>(worker: &'a W, buffers: &'a mut FileBuffers<S>) -> W::Session<'a, S>
+where
+    W: WritersServicePort,
+    S: Tables,
+{
+    W::Session::from((worker, FrameLoan(&mut *buffers)))
+}
+
+/// Prepare the fixture output before testing the consuming kernel.
+pub(crate) fn prepare<S: Tables>(
+    buffers: &mut FileBuffers<S>,
+    slot: WriterSlot,
+    shape: &Shape,
+) -> PreparedShapeId {
+    session(&super::factory::new(Off), buffers).ensure_output_slot(slot, shape)
+}
 
 fn output<'a, W, S>(
     writers: &'a W,
@@ -38,26 +60,20 @@ where
 #[test]
 fn allocates_temporary_and_empty_tables() {
     let mut buffers = FileBuffers::from(Store::<false>::default());
+    let writers = super::factory::new(Off);
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
         kind: CellKind::Node,
     }]);
-    let mut writer = buffers
-        .store
-        .temporary_writer(
-            &mut buffers.scratch,
-            WriterSlot::Output(0.into()),
-            &shape,
-            1.into(),
-        )
+    let mut writer = session(&writers, &mut buffers)
+        .temporary_writer(WriterSlot::Output(0.into()), &shape, 1.into())
         .expect("temporary writer");
     TableWriteServicePort::row(&mut writer, &[42.into()]);
     let table = writer.finish();
     assert_eq!(table.rows_as_words(), vec![vec![42]]);
 
-    let empty = buffers
-        .store
-        .empty_source(&mut buffers.scratch, 0.into(), &shape)
+    let empty = session(&writers, &mut buffers)
+        .empty_source(0.into(), &shape)
         .expect("empty source");
     assert_eq!(usize::from(empty.rows()), 0);
 }
@@ -65,6 +81,7 @@ fn allocates_temporary_and_empty_tables() {
 #[test]
 fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
     let mut buffers = FileBuffers::from(Store::<false>::default());
+    let writers = super::factory::new(Off);
     let shape_a = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
         kind: CellKind::Node,
@@ -81,18 +98,11 @@ fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
     ]);
     for idx in 0_u32..32_u32 {
         let shape = if idx % 2 == 0 { &shape_a } else { &shape_b };
-        let _w = buffers
-            .store
-            .temporary_writer(
-                &mut buffers.scratch,
-                WriterSlot::Output(idx.into()),
-                shape,
-                0.into(),
-            )
+        let _w = session(&writers, &mut buffers)
+            .temporary_writer(WriterSlot::Output(idx.into()), shape, 0.into())
             .expect("output writer");
-        let _s = buffers
-            .store
-            .temporary_writer(&mut buffers.scratch, WriterSlot::Source, shape, 0.into())
+        let _s = session(&writers, &mut buffers)
+            .temporary_writer(WriterSlot::Source, shape, 0.into())
             .expect("source writer");
     }
     assert_eq!(
@@ -100,38 +110,6 @@ fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
         2,
         "identical canonical shapes across 32 nodes and sources must prepare only once each"
     );
-}
-
-#[test]
-fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
-    let kit = Recorder::default();
-    let writers = super::factory::new(kit.clone());
-    let mut store = Store::<true>::default();
-    let shape = test_dispatch::numeric_shape(1);
-    for written in [false, true] {
-        for outcome in [Ok(()), Err(OperatorFault::DuplicateOrder)] {
-            check_publication(
-                output(&writers, &mut store, &shape, 1.into()),
-                written,
-                outcome,
-            );
-        }
-    }
-    let snapshot = kit.snapshot().expect("finalized writers closed");
-    assert_eq!(
-        writers
-            .observer()
-            .snapshot()
-            .expect("same recorder")
-            .threads
-            .len(),
-        1
-    );
-    let points = &snapshot.threads[&std::thread::current().id()].points;
-    let measured = &points["ryo_operators::run::concepts::writers::service::finish_lazy"];
-    assert_eq!(measured.calls, 4);
-    assert_eq!(measured.outcomes["Failed"], 2);
-    assert_eq!(measured.outcomes["Succeeded"], 2);
 }
 
 #[test]
@@ -196,11 +174,8 @@ fn materialized_outputs_open_empty_tables_only_on_success() {
                 check_rows(&mut writer, &shape);
             } else {
                 let empty = TestTable::from_rows(&shape, &[]);
-                writer.append(column_access::new(&empty.reader()).batches(), empty.rows());
-                writer.gather(
-                    column_access::new(&empty.reader()).gathered(&[], &[0.into()]),
-                    0_usize.into(),
-                );
+                writer.append(empty.reader().batches(), empty.rows());
+                writer.gather(empty.reader().gathered(&[], &[0.into()]), 0_usize.into());
             }
             let _prior = PORTS.replace(Some(Vec::new()));
             let result = writer.finish_lazy_table(outcome.clone());
@@ -226,148 +201,309 @@ fn check_rows(writer: &mut impl RowWriteServicePort, shape: &Shape) {
     let source = TestTable::from_rows(shape, &[&[3], &[1]]);
     writer.row(&[9.into()]);
     writer.gather(
-        column_access::new(&source.reader()).gathered(&[1.into()], &[0.into()]),
+        source.reader().gathered(&[1.into()], &[0.into()]),
         1_usize.into(),
     );
-    writer.append(
-        column_access::new(&source.reader()).batches(),
-        source.rows(),
-    );
+    writer.append(source.reader().batches(), source.rows());
 }
 
 #[test]
 fn prepared_outputs_require_a_slot_and_reuse_it_for_gathered_keys() {
-    let FileBuffers {
-        mut store,
-        mut scratch,
-    } = FileBuffers::from(Store::<true>::default());
-    check_store(&mut store, &mut scratch);
+    let writers = super::factory::new(Off);
+    check_store(&writers, &mut FileBuffers::from(Store::<true>::default()));
+    check_store(
+        &writers,
+        &mut FileBuffers::from(Store::<true, true>::default()),
+    );
 }
 
-fn check_store(
-    store: &mut impl WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
-    scratch: &mut WorkerStorage<TestTable, Shape>,
-) {
-    let shape = test_dispatch::numeric_shape(1);
+fn check_store<W: WritersServicePort, S>(writers: &W, buffers: &mut FileBuffers<S>)
+where
+    S: WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
+{
+    let shape = test_dispatch::numeric_shape(2);
     let node = 2.into();
     assert!(matches!(
-        store.writer(scratch, node, 1.into()),
+        W::Session::from((writers, FrameLoan(&mut *buffers))).writer(node, 1.into()),
         Err(OperatorFault::NotRun)
     ));
-    let slot = store.ensure_output_slot(scratch, WriterSlot::Output(node), &shape);
     assert_eq!(
-        slot,
-        store.ensure_output_slot(scratch, WriterSlot::Source, &shape)
+        W::Session::from((writers, FrameLoan(&mut *buffers))).prepared_shape(node),
+        Err(OperatorFault::NotRun)
     );
-    assert_eq!(
-        store.prepared_shape(scratch, node).unwrap().as_ref(),
-        shape.as_ref()
-    );
-    let mut writer = store.writer(scratch, node, 2.into()).unwrap();
-    TableWriteServicePort::row(&mut writer, &[8.into()]);
-    TableWriteServicePort::row(&mut writer, &[4.into()]);
-    let source = store.finish_output(writer, Ok(())).unwrap();
-    let reader = store.read(&source);
-    let column = 0.into();
-    let keys = store.each_key(&source, column);
-    let sorted = store
-        .gather_keys(scratch, &shape, &reader, column, keys)
+    {
+        let mut session = W::Session::from((writers, FrameLoan(&mut *buffers)));
+        let slot = session.ensure_output_slot(WriterSlot::Output(node), &shape);
+        assert_eq!(slot, PreparedShapeId(0));
+        assert_eq!(
+            session.ensure_output_slot(WriterSlot::Source, &shape),
+            PreparedShapeId(0)
+        );
+        assert_eq!(session.prepared_shape(node), Ok(PreparedShapeId(0)));
+    }
+    assert_eq!(buffers.scratch.prepared_shapes.len(), 1);
+    assert_eq!(buffers.scratch.prepared_shapes[0].as_ref(), shape.as_ref());
+    let mut writer = W::Session::from((writers, FrameLoan(&mut *buffers)))
+        .writer(node, 5.into())
         .unwrap();
-    assert_eq!(sorted.rows_as_words(), [[4], [8]]);
-    let ordered_keys = store.each_key(&source, column);
-    let original = store
-        .gather_keys_ordered(
-            scratch,
-            &shape,
+    // Distinct payloads expose reordering inside one key. Key 6 is not requested.
+    TableWriteServicePort::row(&mut writer, &[11.into(), 8.into()]);
+    TableWriteServicePort::row(&mut writer, &[12.into(), 4.into()]);
+    TableWriteServicePort::row(&mut writer, &[13.into(), 6.into()]);
+    TableWriteServicePort::row(&mut writer, &[14.into(), 8.into()]);
+    TableWriteServicePort::row(&mut writer, &[15.into(), u64::MAX.into()]);
+    let source = buffers.store.finish_output(writer, Ok(())).unwrap();
+    assert_eq!(
+        source.rows_as_words(),
+        [[11, 8], [12, 4], [13, 6], [14, 8], [15, u64::MAX]]
+    );
+    check_gathered_rows(writers, buffers, &shape, &source);
+    check_store_publication(writers, buffers, &shape);
+}
+
+fn check_gathered_rows<W: WritersServicePort, S>(
+    writers: &W,
+    buffers: &mut FileBuffers<S>,
+    shape: &Shape,
+    source: &TestTable,
+) where
+    S: WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
+{
+    let reader = buffers.store.read(source);
+    let probe = TestTable::from_rows(shape, &[&[0, 8], &[0, 4], &[0, 9], &[0, 8], &[0, u64::MAX]]);
+    let column = 1.into();
+    {
+        let grouped = buffers.store.each_key(&probe, column);
+        let kept = buffers.store.each_key(&probe, column);
+        let filtered = buffers.store.each_key(&probe, column);
+        let mut session = W::Session::from((writers, FrameLoan(&mut *buffers)));
+        assert_eq!(
+            session
+                .gather_keys(shape, &reader, column, grouped)
+                .unwrap()
+                .rows_as_words(),
+            [[12, 4], [11, 8], [14, 8], [15, u64::MAX]]
+        );
+        assert_eq!(
+            session
+                .gather_keys_ordered(shape, &reader, column, kept, NullKeyPolicy::KeepNull)
+                .unwrap()
+                .rows_as_words(),
+            [[11, 8], [12, 4], [14, 8], [15, u64::MAX]]
+        );
+        assert_eq!(
+            session
+                .gather_keys_ordered(shape, &reader, column, filtered, NullKeyPolicy::SkipNull)
+                .unwrap()
+                .rows_as_words(),
+            [[11, 8], [12, 4], [14, 8]]
+        );
+    }
+
+    // A stale source slot must refuse both gather paths, even after successful reads.
+    // Only the source lookup is stale. The node still points at its prepared shape.
+    let slot = buffers.scratch.shape_index.get_mut(shape.as_ref()).unwrap();
+    let valid = *slot;
+    *slot = PreparedShapeId(buffers.scratch.prepared_shapes.len());
+    let retained = buffers.scratch.temporaries.len();
+    let prior = PORTS.replace(Some(Vec::new()));
+    let stale = buffers.store.each_key(&probe, column);
+    assert!(matches!(
+        W::Session::from((writers, FrameLoan(&mut *buffers)))
+            .gather_keys(shape, &reader, column, stale),
+        Err(OperatorFault::NotRun)
+    ));
+    assert_eq!(buffers.scratch.temporaries.len(), retained);
+    let ordered = buffers.store.each_key(&probe, column);
+    assert!(matches!(
+        W::Session::from((writers, FrameLoan(&mut *buffers))).gather_keys_ordered(
+            shape,
             &reader,
             column,
-            ordered_keys,
-            NullKeyPolicy::KeepNull,
-        )
+            ordered,
+            NullKeyPolicy::KeepNull
+        ),
+        Err(OperatorFault::NotRun)
+    ));
+    assert_eq!(buffers.scratch.temporaries.len(), retained);
+    assert_eq!(PORTS.replace(prior).unwrap(), Vec::<PortCall>::new());
+    *buffers.scratch.shape_index.get_mut(shape.as_ref()).unwrap() = valid;
+}
+
+fn check_store_publication<W: WritersServicePort, S>(
+    writers: &W,
+    buffers: &mut FileBuffers<S>,
+    shape: &Shape,
+) where
+    S: WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
+{
+    let node = 2.into();
+    // Seed the only recyclable buffer so the failed writer's allocation is identifiable.
+    let seed = TestTable::from_rows(shape, &[]);
+    let recycled = Arc::as_ptr(seed.as_ref()).addr();
+    buffers.store.release(seed);
+    let mut failed = W::Session::from((writers, FrameLoan(&mut *buffers)))
+        .writer(node, 1.into())
         .unwrap();
-    assert_eq!(original.rows_as_words(), [[8], [4]]);
-    let temp = store
-        .temporary_writer(scratch, WriterSlot::Source, &shape, 0.into())
+    TableWriteServicePort::row(&mut failed, &[93.into(), 8.into()]);
+    let prior = PORTS.replace(Some(Vec::new()));
+    assert_eq!(
+        buffers
+            .store
+            .finish_output(failed, Err(OperatorFault::DuplicateOrder))
+            .map(|table| table.rows_as_words()),
+        Err(OperatorFault::DuplicateOrder)
+    );
+    assert_eq!(PORTS.replace(prior).unwrap(), [PortCall::Release(recycled)]);
+    let mut retry = W::Session::from((writers, FrameLoan(&mut *buffers)))
+        .writer(node, 1.into())
         .unwrap();
-    assert_eq!(usize::from(temp.finish().rows()), 0);
-    let empty = store.empty_source(scratch, node, &shape).unwrap();
+    TableWriteServicePort::row(&mut retry, &[17.into(), 4.into()]);
+    let completed = buffers.store.finish_output(retry, Ok(())).unwrap();
+    let NodeTable::Materialized(TableHandle::Owned(published)) =
+        buffers.store.publish_output(Some(completed))
+    else {
+        panic!("the retry must publish an owned table");
+    };
+    assert_eq!(Arc::as_ptr(published.as_ref()).addr(), recycled);
+    assert_eq!(published.rows_as_words(), [[17, 4]]);
+    let temp = W::Session::from((writers, FrameLoan(&mut *buffers)))
+        .temporary_writer(WriterSlot::Source, shape, 0.into())
+        .unwrap();
+    let unused = temp.finish();
+    let address = Arc::as_ptr(unused.as_ref()).addr();
+    let before_publish = PORTS.replace(Some(Vec::new()));
+    assert!(matches!(
+        buffers.store.publish_output(Some(unused)),
+        NodeTable::Empty
+    ));
+    assert!(matches!(
+        buffers.store.publish_output(None),
+        NodeTable::Empty
+    ));
+    assert_eq!(
+        PORTS.replace(before_publish).unwrap(),
+        [PortCall::Read(address), PortCall::Release(address)]
+    );
+    let empty = W::Session::from((writers, FrameLoan(&mut *buffers)))
+        .empty_source(node, shape)
+        .unwrap();
     assert_eq!(usize::from(empty.rows()), 0);
-    assert_eq!(scratch.temporaries.len(), 1);
-    assert_eq!(scratch.prepared_shapes.len(), 1);
+    assert_eq!(usize::from(empty.width()), 2);
+    assert_eq!(buffers.scratch.temporaries.len(), 1);
+    assert!(Arc::ptr_eq(
+        empty.as_ref(),
+        buffers.scratch.temporaries[0].as_ref()
+    ));
+
+    // A stale output slot cannot publish a table or retain a partial source.
+    let stale = 3.into();
+    assert_eq!(
+        buffers.scratch.prepared.insert(stale, PreparedShapeId(1)),
+        None
+    );
+    assert_eq!(
+        W::Session::from((writers, FrameLoan(&mut *buffers))).prepared_shape(stale),
+        Err(OperatorFault::NotRun)
+    );
+    assert!(matches!(
+        W::Session::from((writers, FrameLoan(&mut *buffers))).writer(stale, 1.into()),
+        Err(OperatorFault::NotRun)
+    ));
+    assert!(matches!(
+        W::Session::from((writers, FrameLoan(&mut *buffers))).temporary_writer(
+            WriterSlot::Output(stale),
+            shape,
+            1.into()
+        ),
+        Err(OperatorFault::NotRun)
+    ));
+    assert!(matches!(
+        W::Session::from((writers, FrameLoan(&mut *buffers))).empty_source(stale, shape),
+        Err(OperatorFault::NotRun)
+    ));
+    assert_eq!(buffers.scratch.temporaries.len(), 1);
+    assert_eq!(buffers.scratch.prepared_shapes.len(), 1);
 }
 
 #[test]
 fn selected_writer_preserves_independent_publications_and_faults() {
-    let service = super::factory::new(Off);
-    check(&service);
+    check(&super::factory::new(Off));
 }
 
 pub(crate) fn check<W>(service: &W)
 where
     W: WritersServicePort,
 {
-    let mut store = Store::<false>::default();
+    let mut store = Store::<true>::default();
     let shape = test_dispatch::numeric_shape(2);
     let room = RowCount::from(2);
     let source = TestTable::from_rows(&shape, &[&[3, 5], &[7, 11]]);
     let reader = source.reader();
     let empty = W::Writer::from((service, &mut store, &shape, room));
+    let physical = empty.finish_lazy_table(Ok(()));
+    assert_eq!(physical, Ok(TestTable::from_rows(&shape, &[])));
+    let physical = physical.unwrap();
+    assert_eq!(usize::from(physical.width()), 2);
+    assert_eq!(usize::from(physical.rows()), 0);
+    assert_eq!(store.pooled_tables(), 0);
+    let seed = TestTable::from_rows(&shape, &[]);
+    let allocation = Arc::as_ptr(seed.as_ref()).addr();
+    store.release(seed);
+    let prior = PORTS.replace(Some(Vec::new()));
+    let mut partial = W::Writer::from((service, &mut store, &shape, room));
+    partial.row(&[61.into(), 67.into()]);
     assert_eq!(
-        empty
-            .finish_lazy_table(Ok(()))
-            .map(|table| (usize::from(table.width()), usize::from(table.rows()))),
-        Ok((2, 0))
+        partial.finish_lazy_table(Err(OperatorFault::WrongBinding)),
+        Err(OperatorFault::WrongBinding)
     );
+    assert_eq!(store.pooled_tables(), 1);
+    let failed = W::Writer::from((service, &mut store, &shape, room));
+    assert_eq!(
+        failed
+            .finish_lazy(Err(OperatorFault::NotRun))
+            .map(Option::<TestTable>::from),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(
+        PORTS.replace(prior).unwrap(),
+        [PortCall::Release(allocation)]
+    );
+    assert_eq!(store.pooled_tables(), 1);
     let mut rows = W::Writer::from((service, &mut store, &shape, room));
     rows.row(&[13.into(), 17.into()]);
-    assert_eq!(
-        rows.finish_lazy_table(Ok(()))
-            .map(|table| table.rows_as_words()),
-        Ok(vec![vec![13, 17]])
-    );
+    rows.project_row(ProjectedRow {
+        kinds: [CellKind::Number, CellKind::Number].into_iter(),
+        values: [37.into(), 41.into()].into_iter(),
+    });
+    let published = rows.finish_lazy_table(Ok(())).unwrap();
+    assert_eq!(Arc::as_ptr(published.as_ref()).addr(), allocation);
+    assert_eq!(store.pooled_tables(), 0);
+    let expected = TestTable::from_rows(&shape, &[&[13, 17], &[37, 41]]);
+    assert_eq!(published, expected);
     let mut gathered = W::Writer::from((service, &mut store, &shape, room));
     gathered.gather(
-        column_access::new(&reader).gathered(&[1.into(), 0.into()], &[1.into(), 0.into()]),
+        reader.gathered(&[1.into(), 0.into()], &[1.into(), 0.into()]),
         2_usize.into(),
     );
     assert_eq!(
-        gathered
-            .finish_lazy_table(Ok(()))
-            .map(|table| table.rows_as_words()),
-        Ok(vec![vec![11, 7], vec![5, 3]])
+        gathered.finish_lazy_table(Ok(())),
+        Ok(TestTable::from_rows(&shape, &[&[11, 7], &[5, 3]]))
     );
     let mut appended = W::Writer::from((service, &mut store, &shape, room));
-    appended.append(column_access::new(&reader).batches(), reader.rows());
+    appended.append(reader.batches(), reader.rows());
     assert_eq!(
-        appended
-            .finish_lazy(Ok(()))
-            .map(|table| Option::<TestTable>::from(table).map(|table| table.rows_as_words())),
-        Ok(Some(vec![vec![3, 5], vec![7, 11]]))
+        appended.finish_lazy(Ok(())).map(Option::<TestTable>::from),
+        Ok(Some(TestTable::from_rows(&shape, &[&[3, 5], &[7, 11]])))
     );
     let mut columns = W::Writer::from((service, &mut store, &shape, room));
     columns.projection().column(vec![19.into(), 23.into()]);
     columns.projection().column(vec![29.into(), 31.into()]);
     assert_eq!(
-        columns
-            .finish_lazy_table(Ok(()))
-            .map(|table| table.rows_as_words()),
-        Ok(vec![vec![19, 29], vec![23, 31]])
+        columns.finish_lazy_table(Ok(())),
+        Ok(TestTable::from_rows(&shape, &[&[19, 29], &[23, 31]]))
     );
-    let mut partial = W::Writer::from((service, &mut store, &shape, room));
-    partial.row(&[13.into(), 17.into()]);
-    assert_eq!(
-        partial
-            .finish_lazy_table(Err(OperatorFault::WrongBinding))
-            .map(|table| table.rows_as_words()),
-        Err(OperatorFault::WrongBinding)
-    );
-    let failed = W::Writer::from((service, &mut store, &shape, room));
-    assert_eq!(
-        failed
-            .finish_lazy(Err(OperatorFault::NotRun))
-            .map(|table| Option::<TestTable>::from(table).map(|table| table.rows_as_words())),
-        Err(OperatorFault::NotRun)
-    );
+    assert_eq!(published, expected);
 }
 
 #[test]
@@ -377,7 +513,7 @@ fn empty_append_retains_the_schema_for_physical_publication() {
     let shape = test_dispatch::numeric_shape(2);
     let empty = TestTable::from_rows(&shape, &[]);
     let mut rows = output(&writers, &mut store, &shape, empty.rows());
-    rows.append(column_access::new(&empty.reader()).batches(), empty.rows());
+    rows.append(empty.reader().batches(), empty.rows());
     assert!(matches!(rows.finish_lazy(Ok(())), Ok(WrittenTable::Empty)));
     let batch = output(&writers, &mut store, &shape, empty.rows());
     let physical = batch.finish_lazy_table(Ok(())).unwrap();

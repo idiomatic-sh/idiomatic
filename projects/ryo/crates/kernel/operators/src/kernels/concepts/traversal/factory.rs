@@ -2,7 +2,7 @@
 use super::interface::TraversalServicePort;
 use super::service::TraversalService;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::observation::interface::ObservationServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Retain this execution's selected bindings, including its observer.

@@ -3,15 +3,15 @@ use ryo_table::table::types::{Count, RowNumber};
 
 /// Dense ordinals index the reflexive, transitive order and its least-upper-bound table.
 #[derive(Default, Debug)]
-pub(crate) struct Lattice {
+pub struct Lattice {
     /// Distinct states in ascending numeric order.
-    pub states: Vec<BoundRow>,
+    pub(crate) states: Vec<BoundRow>,
     /// A row records all states above one lower bound.
-    pub above: Vec<Reach>,
+    pub(crate) above: Vec<Reach>,
     /// Least upper bounds of every ordered pair.
-    pub joins: Vec<StateId>,
+    pub(crate) joins: Vec<StateId>,
     /// Number of upper bounds reachable from each state.
-    pub counts: Vec<Count>,
+    pub(crate) counts: Vec<Count>,
 }
 
 /// An original lower or upper bound. Its word stays in the caller's relation.
@@ -25,7 +25,7 @@ pub(crate) enum BoundRow {
 
 /// One state in the validated order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct StateId(pub usize);
+pub struct StateId(pub usize);
 
 /// Whether the upper state is reachable from the lower state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,4 +34,13 @@ pub(crate) enum Reach {
     Absent,
     /// This upper state can be reached.
     Present,
+}
+
+/// Starting point of a successfully validated finite order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LatticeOrder {
+    /// Both source relations must also be empty.
+    Empty,
+    /// Every new vertex starts at this least state.
+    Bottom(StateId),
 }

@@ -6,7 +6,7 @@ pub mod factory;
 pub mod interface;
 /// Cells, spellings and cache lookups shared with scalar evaluators.
 pub mod schema;
-pub(crate) mod service;
+mod service;
 #[cfg(test)]
 pub(crate) mod service_test;
 pub mod types;

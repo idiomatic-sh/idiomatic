@@ -12,6 +12,7 @@ use crate::prepare::concepts::step_snapshot::types::RestoredPools;
 use crate::prepare::types::{
     BoundGraph, BoundNode, EmissionMode, PartitionTarget, PreparedProgram, StaticPartitionEntry,
 };
+use crate::snapshot::types::RestoredGraph;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -184,7 +185,7 @@ impl<S: StepSnapshotServicePort, P: PrefixSnapshotServicePort, I: Instruments> S
                     prefix,
                     compile_cache: None,
                 };
-                Ok(PreparedProgram(graph))
+                Ok(RestoredGraph(graph, ()).into())
             },
         )
     }

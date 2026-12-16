@@ -3,9 +3,7 @@ use crate::compare::types::LiteralWord;
 use crate::prefix::types::{
     MatcherFileState, PrefixEpoch, PrefixHit, PrefixKindDispatch, PrefixScratch,
 };
-use crate::prepare::concepts::prefix::types::{
-    PrefixDispatchOffset, PrefixMatcherId, SyntaxPrefixProgram,
-};
+use crate::prepare::concepts::prefix::types::{PrefixMatcherId, SyntaxPrefixProgram};
 use crate::run::types::NativeExtent;
 use crate::run::types::PrefixPassInput;
 use crate::run::types::TextCarriage;
@@ -22,9 +20,10 @@ pub(super) struct CachedRelationExtent {
     pub(super) extent: NativeExtent,
 }
 
-/// Counts of runnable single-node, multi-hop, and union matchers seeded for the current file.
-#[derive(Clone, Copy)]
-pub(super) struct SeededCounts {
+/// Active matcher counts and their initialized file state.
+pub(super) struct SeededMatchers<'a> {
+    /// File state ready for dispatch.
+    pub(super) scratch: &'a mut PrefixScratch,
     /// Active single-node CSR matchers.
     pub(super) single_nodes: Count,
     /// Active multi-hop tree-pattern matchers.
@@ -54,14 +53,6 @@ pub(super) enum ExtentScope {
     All,
     /// Only `Whole` matchers inspect embedded elements past `own_end`.
     WholeOnly,
-}
-
-/// Borrowed view over a resolved kind-dispatch CSR table.
-pub(super) struct KindDispatchView<'a> {
-    /// CSR offsets indexed by `u16 KindBits`.
-    pub(super) offsets: &'a [PrefixDispatchOffset],
-    /// Flat CSR matcher entries.
-    pub(super) entries: &'a [PrefixMatcherId],
 }
 
 /// Immutable per-kind context shared across matchers during one fused slice scan.

@@ -2,62 +2,40 @@
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
-use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 
+use super::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
-use crate::kernels::schema::SelectScratch;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use instrumentation::Instruments;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use crate::kernels::types::SelectScratch;
+use crate::observation::interface::ObservationServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
 use super::service::SelectionPathsService;
 
-/// Bind the worker supplying scalar evaluation and pair processing.
-pub(crate) fn new<'scan, I, O, S, W, R>(
-    kit: &'scan I,
+/// Borrow the worker's evaluator and grouping policy alongside the chosen scan binding.
+/// Supply the same binding when opening the scan so both paths share its compiler.
+pub fn new<'scan, O, B, S, W, R>(
     owner: &'scan O,
+    policies: &'scan B,
     inputs: &'scan [S],
     resources: &'scan mut R,
     writer: &'scan mut W,
     scratch: SelectScratch<'scan>,
-) -> SelectionPathsService<'scan, I, O, S, W, R>
+) -> impl SelectionPathsServicePort + 'scan
 where
-    I: Instruments,
-    O: EvaluationBindingServicePort + SelectionWorkerServicePort + GroupWorkerServicePort,
+    O: EvaluationBindingServicePort + GroupWorkerServicePort + ObservationServicePort,
+    B: SelectionBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
 {
-    SelectionPathsService::new(kit, owner, inputs, resources, writer, scratch)
-}
-
-impl<'a, O, S, W, R> From<(&'a O, &'a [S], &'a mut R, &'a mut W, SelectScratch<'a>)>
-    for SelectionPathsService<'a, O::Kit, O, S, W, R>
-where
-    O: ObservationServicePort
-        + EvaluationBindingServicePort
-        + SelectionWorkerServicePort
-        + GroupWorkerServicePort,
-    S: TableRead,
-    W: ProjectionWriterServicePort,
-    R: FileResourcesServicePort,
-{
-    fn from(
-        (owner, inputs, resources, writer, scratch): (
-            &'a O,
-            &'a [S],
-            &'a mut R,
-            &'a mut W,
-            SelectScratch<'a>,
-        ),
-    ) -> Self {
-        new(
-            owner.operation_observer(),
-            owner,
-            inputs,
-            resources,
-            writer,
-            scratch,
-        )
-    }
+    SelectionPathsService::new(
+        owner.operation_observer(),
+        owner,
+        policies,
+        inputs,
+        resources,
+        writer,
+        scratch,
+    )
 }

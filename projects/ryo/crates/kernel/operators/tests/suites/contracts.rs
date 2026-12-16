@@ -3,8 +3,12 @@
 mod active_kernel;
 #[path = "compare/contracts_suite.rs"]
 mod compare;
+#[path = "fact_selection/contracts_suite.rs"]
+mod fact_selection;
 #[path = "file_run/contracts_suite.rs"]
 mod file_run;
+#[path = "frame_owner/contracts_suite.rs"]
+mod frame_owner;
 #[path = "kernel_prepare/contracts_suite.rs"]
 mod kernel_prepare;
 #[path = "kernels/contracts_suite.rs"]
@@ -19,6 +23,8 @@ mod prepare;
 mod run;
 #[path = "run_driver/contracts_suite.rs"]
 mod run_driver;
+#[path = "scalar_selection/contracts_suite.rs"]
+mod scalar_selection;
 #[path = "snapshot/contracts_suite.rs"]
 mod snapshot;
 #[path = "stops/contracts_suite.rs"]

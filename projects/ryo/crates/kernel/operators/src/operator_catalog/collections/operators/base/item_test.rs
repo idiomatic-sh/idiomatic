@@ -1,6 +1,9 @@
 //! The historical file-three fixture using the worker's physical native table reader.
+use super::super::interface::OperatorsItem as _;
 use crate::cases::Recipe;
 use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
+use crate::operator_catalog::concepts::output_binding::interface_test as outputs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorName;
@@ -8,17 +11,19 @@ use crate::prepare::types::PlanInput;
 use crate::prepare::types::TreeForm;
 use crate::prepare::types::TreeInput;
 use crate::run::types::NativeExtent;
-use crate::run::types::NodeTable;
 use crate::run::types::TextCarriage;
-use crate::test_tables::TestTable;
+use crate::run::types::{FileBuffers, NodeTable, Publication, TableHandle};
+use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::{FactForm, Relation};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use std::cell::OnceCell;
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/tree_cells/service_test.rs";
 
@@ -148,10 +153,72 @@ fn domain_tree_cells_service_test_succeeds() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Base, super::factory::new),
+        operator_sample!(Base, super::factory::new),
         OperatorName::Base,
         &[],
         crate::test_operations::schema(),
         Recipe::Read,
+    );
+}
+
+#[test]
+fn base_binding_rejects_multiple_relation_schemas() {
+    let relation = 0.into();
+    let item = super::factory::new(&relation);
+    let input = crate::test_operations::schema();
+    assert_eq!(
+        item.prepare(&[&input, &input]).unwrap_err(),
+        OperatorFault::ShapeMismatch
+    );
+}
+
+#[test]
+fn base_ownership_depends_on_temporary_growth_before_row_count() {
+    let kit = Recorder::default();
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let shape = crate::test_operations::schema();
+    let empty = TestTable::from_rows(&shape, &[]);
+    let rows = TestTable::from_rows(&shape, &[&[7; 10]]);
+    buffers.scratch.temporaries.push(empty.clone());
+    let mark = 1_usize.into();
+    assert!(matches!(
+        outputs::base(&worker, &mut buffers).finish_base(OnceCell::new(), 1_usize.into(), mark),
+        Err(OperatorFault::NotRun)
+    ));
+    assert_eq!(buffers.scratch.temporaries.len(), 1);
+    buffers.scratch.temporaries.push(empty.clone());
+    assert!(matches!(
+        outputs::base(&worker, &mut buffers).finish_base(
+            OnceCell::from(empty.clone()),
+            0_usize.into(),
+            mark
+        ),
+        Ok(Publication(NodeTable::Empty))
+    ));
+    assert_eq!(buffers.scratch.temporaries.len(), 1);
+    assert!(matches!(
+        outputs::base(&worker, &mut buffers).finish_base(
+            OnceCell::from(empty),
+            0_usize.into(),
+            mark
+        ),
+        Ok(Publication(NodeTable::Empty))
+    ));
+    assert!(matches!(
+        outputs::base(&worker, &mut buffers).finish_base(OnceCell::from(rows.clone()), 1_usize.into(), mark),
+        Ok(Publication(NodeTable::Materialized(TableHandle::Lent(table)))) if table.rows_as_words() == [[7; 10]]
+    ));
+    buffers.scratch.temporaries.push(rows.clone());
+    assert!(matches!(
+        outputs::base(&worker, &mut buffers).finish_base(OnceCell::from(rows), 1_usize.into(), mark),
+        Ok(Publication(NodeTable::Materialized(TableHandle::Owned(table)))) if table.rows_as_words() == [[7; 10]]
+    ));
+    assert_eq!(buffers.scratch.temporaries.len(), 1);
+    let snapshot = kit.snapshot().expect("all publication spans closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::operator_catalog::collections::operators::base::item::run"].calls,
+        5
     );
 }

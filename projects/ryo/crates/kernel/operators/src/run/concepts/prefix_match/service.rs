@@ -6,7 +6,7 @@ use super::types::{
 };
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome};
 use crate::file_resources::types::OpenFileBytes;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixEpoch};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;

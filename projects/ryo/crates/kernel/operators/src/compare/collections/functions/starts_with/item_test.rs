@@ -4,15 +4,14 @@ use crate::compare::service_test::registration::test::ScalarCase;
 use crate::compare::types::MadeText;
 use crate::{
     compare::interface::CompareServicePort as _, compare::types::Function,
-    compare::types::FunctionItems, compare::types::PredicateOutcome,
+    compare::types::PredicateOutcome,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 
 #[test]
 fn domain_comparing_collections_comparisons_affix_item_test_rows() {
-    let compare =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     for (label, left, right, expected) in [
         (
             "a_text_starts_with_its_prefix",
@@ -52,7 +51,7 @@ fn function_contract() {
     assert_eq!(output.0, b"unchanged");
     crate::cases::check_function(
         &item,
-        &crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &kit), kit.clone()),
+        &crate::compare::factory::new(crate::builder::native_evaluation(&kit), kit.clone()),
         &kit,
         Function::StartsWith,
         &ScalarCase::Predicate {

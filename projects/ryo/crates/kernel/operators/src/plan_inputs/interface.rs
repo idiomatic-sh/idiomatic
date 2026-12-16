@@ -1,7 +1,9 @@
 //! Sources of facts for evaluating one plan.
 use crate::prepare::types::{BoundObservationPlace, FrontierPlace, HostedNumber, InputNumber};
 use crate::relation_fill::interface::RelationFillServicePort;
-use crate::run::types::{FactRows, FieldWords, HeldRows, NativeExtent, RunPhase, TextCarriage};
+use crate::run::types::{
+    FactRows, HeldRows, NativeExtent, RunPhase, TextCarriage, TraversalFieldWords,
+};
 use crate::steps::types::RelationInput;
 use crate::worker_write::interface::WorkerWriteServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -38,7 +40,7 @@ pub trait PlanInputsServicePort<S: WorkerTablesServicePort> {
     /// Borrow the dictionary words identifying kinds.
     fn kind_words(&self) -> &[CellWord];
     /// Read the field names available in this file.
-    fn field_words(&self) -> FieldWords<'_>;
+    fn field_words(&self) -> TraversalFieldWords<'_>;
     /// Identify the portion of the native tree available to this relation.
     fn native_extent(&self, relation: RelationInput) -> NativeExtent;
     /// Identify kinds carrying text.

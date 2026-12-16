@@ -1,31 +1,14 @@
-//! Data contracts for file-local graph storage reused by closure, follow, and cycles.
-use crate::compare::types::AnswerBank;
-use crate::kernels::concepts::execute::schema::KernelProgress;
-use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
+//! Graph storage reused during file execution.
 use crate::kernels::concepts::partitions::schema::Partitions;
 use crate::kernels::concepts::storage::schema::{Components, NodeSlot, PartitionedVertex, Vertex};
-use crate::kernels::types::Evaluation;
-use crate::operator_catalog::types::SelectArguments;
-use crate::prepare::types::BoundNode;
-use crate::run::concepts::row_groups::schema::DistinctRows;
-use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, ColumnName, RowCount, RowNumber};
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::ops::Range;
-impl<D, S: Tables, P, R> Debug for Evaluation<'_, D, S, P, R> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(Evaluation))
-            .field(stringify!(node), &self.node)
-            .finish_non_exhaustive()
-    }
-}
 
 /// Source and destination spellings within the same input shape.
-#[derive(Clone, Copy)]
-pub(crate) struct Endpoints<'a> {
+#[derive(Clone, Copy, Debug)]
+pub struct Endpoints<'a> {
     /// Column holding the starting vertex.
     pub start: &'a ColumnName,
     /// Column holding its successor.
@@ -34,7 +17,7 @@ pub(crate) struct Endpoints<'a> {
 
 /// Output requested by the two public reachability operators.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Destinations {
+pub enum Destinations {
     /// Every endpoint reachable by one or more edges, in discovery order.
     Reachable,
     /// Only reachable nodes with a self-edge, sorted within each start.
@@ -43,19 +26,19 @@ pub(crate) enum Destinations {
 
 /// Worker-owned graph storage. A rebuild clears all prior memberships and reuses allocated capacity.
 #[derive(Debug, Default)]
-pub(crate) struct GraphScratch {
+pub struct GraphScratch {
     /// Edge rows grouped by their source and ordered partition.
-    pub edges: Adjacency,
+    pub(crate) edges: Adjacency,
     /// Physical partition kinds reused when writing a complete graph.
-    pub partition_kinds: Vec<CellKind>,
+    pub(crate) partition_kinds: Vec<CellKind>,
     /// Reusable membership and DFS stack for one origin.
-    pub walk: Search,
+    pub(crate) walk: Search,
     /// Reachable destination row positions for roots requested from the current index.
-    pub runs: FxHashMap<NodeSlot, Range<RowCount>>,
+    pub(crate) runs: FxHashMap<NodeSlot, Range<RowCount>>,
     /// Consecutive discovery-ordered row positions for the cached runs.
-    pub reached_rows: Vec<RowNumber>,
+    pub(crate) reached_rows: Vec<RowNumber>,
     /// Scratch arrays for full-table component numbering.
-    pub components: Components,
+    pub(crate) components: Components,
 }
 
 /// Edge membership rebuilt once for a table and direction.
@@ -86,83 +69,4 @@ pub(crate) struct Search {
     pub touched: Vec<Vertex>,
     /// Reachable fixed points sorted before emission for the current source.
     pub found: Vec<Vertex>,
-}
-
-/// Borrowed worker scratch passed into `select` and sorted-band evaluation.
-pub(crate) struct SelectScratch<'a> {
-    /// Deduplication table for single-source distinct projections.
-    pub seen: &'a mut DistinctRows,
-    /// Lock-free 2-bit answer pages owned by the worker.
-    pub answers: &'a mut AnswerBank,
-}
-
-/// Result of advancing a two-source `Select` keyed partner pushdown state machine.
-pub(super) enum PairProbeOutcome<T> {
-    /// Suspended awaiting upstream node execution.
-    NeedNode(PlanNodeId),
-    /// Completed with a restricted owned partner table.
-    Restricted(T),
-    /// Partner could not be restricted; fall back to standard pull.
-    Fallback,
-}
-
-/// Outcome of resolving a two-source `Select` partner reader.
-pub(super) enum PairPartner<'r, Store>
-where
-    Store: Tables + 'r,
-{
-    /// Partner reader is ready with an optional pre-bucketed column.
-    Ready {
-        /// Opened partner reader.
-        reader: Store::Reader<'r>,
-        /// Optional bucketed column ordinal on the partner reader.
-        bucket: Option<ColumnNumber>,
-    },
-    /// Evaluation must suspend or finish immediately.
-    Suspend(KernelProgress),
-}
-
-/// Descent inputs shared by `descend_pair_anti` and `descend_pair_select`.
-pub(super) struct PairDescent<'r, S>
-where
-    S: Tables,
-{
-    /// Target derived node ID.
-    pub(super) target_id: PlanNodeId,
-    /// Bound target node metadata.
-    pub(super) target_node: &'r BoundNode,
-    /// Output column on `target_node` restricted to `keys`.
-    pub(super) target_col: ColumnNumber,
-    /// Store-owned distinct key iterator driving restriction.
-    pub(super) keys: S::DistinctKeys,
-    /// Whether `u64::MAX` (`NULL`) keys must be skipped during gather.
-    pub(super) policy: NullKeyPolicy,
-}
-
-/// Descent inputs for `descend_partition_subgraph`.
-pub(super) struct SubgraphDescent<S>
-where
-    S: Tables,
-{
-    /// Output node ID of the closed partition-keyed subgraph.
-    pub(super) target_id: PlanNodeId,
-    /// Output column on `target_id` restricted to `keys`.
-    pub(super) target_col: ColumnNumber,
-    /// Store-owned distinct key iterator driving restriction.
-    pub(super) keys: S::DistinctKeys,
-    /// Whether `u64::MAX` (`NULL`) keys must be skipped during gather.
-    pub(super) policy: NullKeyPolicy,
-}
-
-/// Metadata identifying one unwinding restricted two-source select frame.
-#[derive(Clone, Copy)]
-pub(super) struct RestrictedSelectFrame<'r> {
-    /// Plan node ID of this derived select.
-    pub(super) id: PlanNodeId,
-    /// Bound node of this derived select.
-    pub(super) node: &'r BoundNode,
-    /// Authored arguments of this derived select.
-    pub(super) args: &'r SelectArguments,
-    /// Companion input ordinal to resolve next.
-    pub(super) other_source: SourceOrdinal,
 }

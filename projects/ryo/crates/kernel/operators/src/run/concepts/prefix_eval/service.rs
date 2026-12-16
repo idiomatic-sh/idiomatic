@@ -1,23 +1,24 @@
 //! Single-pass kind-dispatched evaluation over `FileTree` CSR without dictionary interning.
 use super::interface::{ActivePassServicePort, PrefixEvalServicePort};
+use super::schema::KindDispatchView;
 use super::types::{
-    CachedRelationExtent, ExtentScope, KindBucketSlice, KindDispatchView, KindSlice, KindState,
-    SeededCounts,
+    CachedRelationExtent, ExtentScope, KindBucketSlice, KindSlice, KindState, SeededMatchers,
 };
 use crate::compare::types::LiteralWord;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::{
-    MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHit, PrefixHitOffset,
-    PrefixKindDispatch, PrefixScratch,
+    MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHit, PrefixHitOffset, PrefixScratch,
 };
 use crate::prepare::concepts::prefix::types::{
-    MatcherPlan, PrefixCondition, PrefixMatcher, PrefixMatcherId, SyntaxPrefixProgram,
+    MatcherPlan, PrefixCondition, PrefixMatcherId, SyntaxPrefixProgram,
 };
-use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
+use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort as _;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::concepts::prefix_match::types::{ConditionInput, SpanBytes};
-use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
+use crate::run::concepts::prefix_pattern_eval::interface::{
+    PatternFileServicePort as _, PrefixPatternEvalServicePort,
+};
 use crate::run::concepts::prefix_pattern_eval::types::PatternState;
 use crate::run::concepts::prefix_union::interface::{
     PrefixExtentServicePort as _, PrefixUnionServicePort,
@@ -28,82 +29,22 @@ use crate::steps::types::RelationInput;
 use MatcherEvalStatus::{EmptyOwn, HitsOwn, MultiOwn};
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::types::{CellWord, Count, Position};
+use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::Element;
 use ryo_tree::tree_read::types::{FileSummary, Presence};
 
-/// Advance `file_epoch` in O(1), clearing `states` and span caches only on 32-bit wraparound.
-pub(crate) fn bump_file_epoch(scratch: &mut PrefixScratch) -> PrefixEpoch {
-    let next = scratch.file_epoch.0.wrapping_add(1);
-    if next == 0 {
-        for state in &mut scratch.states {
-            state.epoch = PrefixEpoch(0);
-        }
-        scratch.span_epochs.spans_valid_own.fill(PrefixEpoch(0));
-        scratch.span_epochs.spans_invalid_own.fill(PrefixEpoch(0));
-        scratch.span_epochs.spans_valid_whole.fill(PrefixEpoch(0));
-        scratch.span_epochs.spans_invalid_whole.fill(PrefixEpoch(0));
-        scratch.span_epochs.all_spans_valid_own = PrefixEpoch(0);
-        scratch.span_epochs.all_spans_invalid_own = PrefixEpoch(0);
-        scratch.span_epochs.all_spans_valid_whole = PrefixEpoch(0);
-        scratch.span_epochs.all_spans_invalid_whole = PrefixEpoch(0);
-        scratch.file_epoch = PrefixEpoch(1);
+/// Read a span only when at least one matcher for this kind needs it.
+fn kind_span<'a>(kind: &KindSlice<'a>, pos: Position) -> SpanBytes<'a> {
+    if kind.any_needs_span == Presence::Present {
+        SpanBytes::from((
+            Element::from((kind.input.tree, pos)).span,
+            kind.input.source,
+        ))
     } else {
-        scratch.file_epoch = PrefixEpoch(next);
-    }
-    scratch.file_epoch
-}
-
-/// Compare a stored `LiteralWord` slice against runtime `CellWord` slice element-by-element.
-fn words_match(stored: &[LiteralWord], runtime: &[CellWord]) -> Presence {
-    if stored.len() == runtime.len()
-        && stored
-            .iter()
-            .zip(runtime)
-            .all(|(lhs, rhs)| lhs.0 == u64::from(*rhs))
-    {
-        Presence::Present
-    } else {
-        Presence::Absent
+        SpanBytes::NoSpan
     }
 }
-
-/// Borrow the CSR dispatch table matching `kind_words`, rebuilding worker cache if needed.
-fn resolve_dispatch<'a>(
-    program: &'a SyntaxPrefixProgram,
-    kind_words: &[CellWord],
-    cache: &'a mut PrefixKindDispatch,
-) -> KindDispatchView<'a> {
-    if !program.kind_offsets.is_empty()
-        && words_match(&program.kind_words_snapshot, kind_words) == Presence::Present
-    {
-        return KindDispatchView {
-            offsets: &program.kind_offsets,
-            entries: &program.kind_entries,
-        };
-    }
-    if cache.fingerprint != program.fingerprint
-        || words_match(&cache.kind_words, kind_words) == Presence::Absent
-    {
-        cache.fingerprint = program.fingerprint;
-        cache.kind_words.clear();
-        cache
-            .kind_words
-            .extend(kind_words.iter().map(|word| LiteralWord(u64::from(*word))));
-        prefix_anchors::build_kind_dispatch(
-            &program.matchers,
-            kind_words,
-            &mut cache.kind_offsets,
-            &mut cache.kind_entries,
-        );
-    }
-    KindDispatchView {
-        offsets: &cache.kind_offsets,
-        entries: &cache.kind_entries,
-    }
-}
-
 /// Spill any previously recorded direct hits for `mid` into `multi_hits` and pin `state` to `Multi*`.
 fn spill_prior_direct_hits(
     mid: PrefixMatcherId,
@@ -276,18 +217,21 @@ impl<
 > PrefixEvalServicePort for PrefixEvalService<I, M, P, U>
 {
     type Kit = I;
+    type Unions = U;
     fn observer(&self) -> &I {
         &self.instruments
     }
     type Active<'a, F>
-        = ActivePassService<'a, Self, F>
+        = ActivePassService<'a, I, Self, F>
     where
         Self: 'a,
         F: FnMut(RelationInput) -> NativeExtent + 'a;
 }
 
 /// Exclusive active matcher state and the relation visibility source for one pass.
-pub(super) struct ActivePassService<'a, A, F> {
+pub(super) struct ActivePassService<'a, I, A, F> {
+    /// Recorder supplied by the chosen scan policy.
+    instruments: &'a I,
     /// Configured scan policy.
     owner: &'a A,
     /// File-local outcomes and cache.
@@ -295,13 +239,27 @@ pub(super) struct ActivePassService<'a, A, F> {
     /// Extent provider shared across every matcher.
     resolve_extent: F,
 }
-impl<'a, A, F> From<(&'a A, &'a mut PrefixScratch, F)> for ActivePassService<'a, A, F> {
-    fn from((owner, file, resolve_extent): (&'a A, &'a mut PrefixScratch, F)) -> Self {
+impl<'a, I: Instruments, A, F> ActivePassService<'a, I, A, F> {
+    /// Bind the scan, recorder and resolver for the active file.
+    pub(super) const fn new(
+        instruments: &'a I,
+        owner: &'a A,
+        file: &'a mut PrefixScratch,
+        resolve_extent: F,
+    ) -> Self {
         Self {
+            instruments,
             owner,
             file,
             resolve_extent,
         }
+    }
+}
+impl<'a, I: Instruments, A: PrefixEvalServicePort<Kit = I>, F>
+    From<(&'a A, &'a mut PrefixScratch, F)> for ActivePassService<'a, I, A, F>
+{
+    fn from((owner, file, resolve_extent): (&'a A, &'a mut PrefixScratch, F)) -> Self {
+        Self::new(owner.observer(), owner, file, resolve_extent)
     }
 }
 impl<
@@ -310,13 +268,13 @@ impl<
     P: PrefixPatternEvalServicePort,
     U: PrefixUnionServicePort,
     F: FnMut(RelationInput) -> NativeExtent,
-> ActivePassServicePort for ActivePassService<'_, PrefixEvalService<I, M, P, U>, F>
+> ActivePassServicePort for ActivePassService<'_, I, PrefixEvalService<I, M, P, U>, F>
 {
     fn run_active_pass(mut self, program: &SyntaxPrefixProgram, input: &PrefixPassInput<'_>) {
-        self.owner.observer().measure(
+        self.instruments.measure(
             concat!(module_path!(), stringify!(::run_active_pass)).into(),
             || {
-                let file_epoch = bump_file_epoch(self.file);
+                let file_epoch = self.file.bump_file_epoch();
                 self.file.evaluated_fingerprint = program.fingerprint;
                 self.file.hit_positions.clear();
                 self.file.multi_hits.clear();
@@ -335,8 +293,9 @@ impl<
                 {
                     return;
                 }
+                let owner = self.owner;
                 let seeded = self.seed_active_states(program, file_epoch);
-                let scratch = &mut *self.file;
+                let scratch = seeded.scratch;
                 if usize::from(seeded.single_nodes)
                     + usize::from(seeded.patterns)
                     + usize::from(seeded.unions)
@@ -354,7 +313,7 @@ impl<
                     Presence::Absent
                 };
                 if usize::from(seeded.single_nodes) > 0 {
-                    self.owner.scan_kind_buckets(
+                    owner.scan_kind_buckets(
                         input,
                         program,
                         own_end,
@@ -363,16 +322,11 @@ impl<
                     );
                 }
                 if usize::from(seeded.patterns) > 0 {
-                    self.owner.patterns.prescreen_pattern_matchers(
-                        program,
-                        input,
-                        own_end,
-                        has_embedded,
-                        &mut PatternState::from(&mut *scratch),
-                    );
+                    P::File::from((&owner.patterns, &mut PatternState::from(&mut *scratch)))
+                        .prescreen_pattern_matchers(program, input, own_end, has_embedded);
                 }
                 if usize::from(seeded.unions) > 0 {
-                    self.owner
+                    owner
                         .unions
                         .prescreen_union_matchers(program, UnionState::from(scratch));
                 }
@@ -380,21 +334,20 @@ impl<
         );
     }
 }
-impl<
-    I: Instruments,
-    M: PrefixMatchServicePort,
-    P: PrefixPatternEvalServicePort,
-    U: PrefixUnionServicePort,
-    F: FnMut(RelationInput) -> NativeExtent,
-> ActivePassService<'_, PrefixEvalService<I, M, P, U>, F>
+impl<'a, I, A: PrefixEvalServicePort<Kit = I>, F: FnMut(RelationInput) -> NativeExtent>
+    ActivePassService<'a, I, A, F>
 {
     /// Initialize per-matcher states for `scratch.active_list`, partitioning single-node and pattern matchers.
     fn seed_active_states(
-        &mut self,
+        self,
         program: &SyntaxPrefixProgram,
         file_epoch: PrefixEpoch,
-    ) -> SeededCounts {
-        let scratch = &mut *self.file;
+    ) -> SeededMatchers<'a> {
+        let Self {
+            file: scratch,
+            mut resolve_extent,
+            ..
+        } = self;
         if scratch.states.len() < program.matchers.len() {
             scratch
                 .states
@@ -402,9 +355,10 @@ impl<
         }
         scratch.pattern_active.clear();
         scratch.union_active.clear();
+        // The resolver is bound to this pass. Its cache expires with this call.
         let mut rel_cache: [Option<CachedRelationExtent>; 4] = [None; 4];
         let mut cached_len = Count::from(0_usize);
-        let mut extents = U::Extents::from(|rel| {
+        let mut extents = <A::Unions as PrefixUnionServicePort>::Extents::from(|rel| {
             let len = usize::from(cached_len);
             if let Some(entry) = rel_cache
                 .get(..len)
@@ -412,7 +366,7 @@ impl<
             {
                 return entry.extent;
             }
-            let ext = (self.resolve_extent)(rel);
+            let ext = resolve_extent(rel);
             if let Some(slot) = rel_cache.get_mut(len) {
                 *slot = Some(CachedRelationExtent {
                     relation: rel,
@@ -466,7 +420,8 @@ impl<
                 }
             }
         }
-        SeededCounts {
+        SeededMatchers {
+            scratch,
             single_nodes: Count::from(single_nodes),
             patterns: Count::from(patterns),
             unions: Count::from(unions),
@@ -491,7 +446,7 @@ impl<
     ) {
         let mut dispatch_cache = std::mem::take(file.dispatch_cache);
         {
-            let dispatch = resolve_dispatch(program, input.kind_words, &mut dispatch_cache);
+            let dispatch = KindDispatchView::from((program, input.kind_words, &mut dispatch_cache));
             let kind_offsets = dispatch.offsets;
             let kind_entries = dispatch.entries;
 
@@ -596,26 +551,8 @@ impl<
             any_needs_text,
             any_needs_span,
         };
-        let ctx = KindSliceCtx::new(&self.pass, active);
         if let &[mid] = file.kind_active.as_slice() {
-            let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
-            if let (Some(matcher), Some(state)) =
-                (program.matchers.get(idx), file.states.get_mut(idx))
-            {
-                let slice = if matches!(state.status, EmptyOwn | HitsOwn | MultiOwn) {
-                    bucket.own_ids
-                } else {
-                    bucket.ids
-                };
-                ctx.eval_single_matcher(
-                    mid,
-                    matcher,
-                    slice,
-                    state,
-                    file.hit_positions,
-                    file.multi_hits,
-                );
-            }
+            self.eval_single_matcher(&active, mid, bucket, file);
             return;
         }
         for &mid in file.kind_active.iter() {
@@ -625,7 +562,8 @@ impl<
             }
         }
         if !bucket.own_ids.is_empty() {
-            ctx.eval_multi_matchers(
+            self.eval_multi_matchers(
+                &active,
                 file.kind_active,
                 bucket.own_ids,
                 ExtentScope::All,
@@ -638,7 +576,8 @@ impl<
             && bucket.own_ids.len() < bucket.ids.len()
             && let Some(tail) = bucket.ids.get(bucket.own_ids.len()..)
         {
-            ctx.eval_multi_matchers(
+            self.eval_multi_matchers(
+                &active,
                 file.kind_active,
                 tail,
                 ExtentScope::WholeOnly,
@@ -647,24 +586,10 @@ impl<
             );
         }
     }
-}
-
-/// Evaluator for one dispatch slice.
-struct KindSliceCtx<'a, M> {
-    /// Measured syntax operations for this file.
-    pass: &'a M,
-    /// Borrowed kind-specific input.
-    slice: KindSlice<'a>,
-}
-impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
-    /// Borrow one active bucket for dispatch.
-    pub(super) const fn new(pass: &'a M, slice: KindSlice<'a>) -> Self {
-        Self { pass, slice }
-    }
-
     /// Evaluate multiple active matchers on the same kind in one fused pass over `slice`.
     fn eval_multi_matchers(
         &self,
+        kind: &KindSlice<'_>,
         active: &[PrefixMatcherId],
         slice: &[Position],
         scope: ExtentScope,
@@ -672,28 +597,17 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
         multi_hits: &mut Vec<PrefixHit>,
     ) {
         for &pos in slice {
-            let text = if self.slice.any_needs_text == Presence::Present {
-                self.pass.resolve_text(
-                    self.slice.input.tree,
-                    self.slice.input.source,
-                    pos,
-                    self.slice.carriage,
-                )
+            let text = if kind.any_needs_text == Presence::Present {
+                self.pass
+                    .resolve_text(kind.input.tree, kind.input.source, pos, kind.carriage)
             } else {
                 Ok(TextBytes::from([].as_slice()))
             };
-            let span = if self.slice.any_needs_span == Presence::Present {
-                SpanBytes::from((
-                    Element::from((self.slice.input.tree, pos)).span,
-                    self.slice.input.source,
-                ))
-            } else {
-                SpanBytes::NoSpan
-            };
+            let span = kind_span(kind, pos);
             for &mid in active {
                 let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
                 let (Some(matcher), Some(state)) =
-                    (self.slice.program.matchers.get(idx), states.get_mut(idx))
+                    (kind.program.matchers.get(idx), states.get_mut(idx))
                 else {
                     continue;
                 };
@@ -724,8 +638,8 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
                 }
                 match EvalOutcome::from(ConditionInput {
                     cond: condition,
-                    predicates: &self.slice.program.predicates,
-                    kind_word: self.slice.kind_word,
+                    predicates: &kind.program.predicates,
+                    kind_word: kind.kind_word,
                     text: &text,
                     span,
                 }) {
@@ -742,19 +656,30 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
             }
         }
     }
-    /// Evaluate one active matcher over `slice` (single-matcher fast path).
+    /// Evaluate one active matcher over its visible positions (single-matcher fast path).
     fn eval_single_matcher(
         &self,
+        kind: &KindSlice<'_>,
         mid: PrefixMatcherId,
-        matcher: &PrefixMatcher,
-        slice: &[Position],
-        state: &mut MatcherFileState,
-        hit_positions: &mut Vec<Position>,
-        multi_hits: &mut Vec<PrefixHit>,
+        bucket: &KindBucketSlice<'_>,
+        file: &mut KindState<'_>,
     ) {
+        let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
+        let (Some(matcher), Some(state)) =
+            (kind.program.matchers.get(idx), file.states.get_mut(idx))
+        else {
+            return;
+        };
+        let slice = if matches!(state.status, EmptyOwn | HitsOwn | MultiOwn) {
+            bucket.own_ids
+        } else {
+            bucket.ids
+        };
         if slice.is_empty() {
             return;
         }
+        let hit_positions = &mut *file.hit_positions;
+        let multi_hits = &mut *file.multi_hits;
         let MatcherPlan::SingleNode {
             required_kinds,
             condition,
@@ -771,13 +696,9 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
         }
         let hit_start = hit_positions.len();
         for &pos in slice {
-            let text = if self.slice.any_needs_text == Presence::Present {
-                self.pass.resolve_text(
-                    self.slice.input.tree,
-                    self.slice.input.source,
-                    pos,
-                    self.slice.carriage,
-                )
+            let text = if kind.any_needs_text == Presence::Present {
+                self.pass
+                    .resolve_text(kind.input.tree, kind.input.source, pos, kind.carriage)
             } else {
                 Ok(TextBytes::from([].as_slice()))
             };
@@ -788,18 +709,11 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
                 state.status = MatcherEvalStatus::Fallback;
                 return;
             }
-            let span = if self.slice.any_needs_span == Presence::Present {
-                SpanBytes::from((
-                    Element::from((self.slice.input.tree, pos)).span,
-                    self.slice.input.source,
-                ))
-            } else {
-                SpanBytes::NoSpan
-            };
+            let span = kind_span(kind, pos);
             match EvalOutcome::from(ConditionInput {
                 cond: condition,
-                predicates: &self.slice.program.predicates,
-                kind_word: self.slice.kind_word,
+                predicates: &kind.program.predicates,
+                kind_word: kind.kind_word,
                 text: &text,
                 span,
             }) {

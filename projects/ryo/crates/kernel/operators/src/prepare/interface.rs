@@ -10,9 +10,9 @@ use ryo_table::table::types::CellWord;
 /// Shape derivation requires the selected operator bindings.
 ///
 /// ```compile_fail,E0061
-/// use ryo_operators::{operator_catalog::collections::operators::interface::OperatorBindings, operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems};
-/// fn unbound(call: &OperatorCall) {
-///     let _ = <OperatorItems as OperatorBindings<OperatorCall>>::shape_of(call, &[]);
+/// use ryo_operators::{operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort, operator_catalog::types::OperatorCall};
+/// fn unbound<B: OperatorBindingsServicePort>(call: &OperatorCall) {
+///     let _ = <B as OperatorBindingsServicePort>::shape_of(call, &[]);
 /// }
 /// ```
 ///
@@ -21,15 +21,15 @@ use ryo_table::table::types::CellWord;
 /// ```compile_fail,E0061
 /// use instrumentation::Off;
 /// use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
-/// use ryo_operators::{operator_catalog::types::OperatorItems};
+/// use ryo_operators::operator_catalog::concepts::operator_bindings;
 /// use ryo_relations::catalog::interface::CatalogServicePort;
 /// fn mismatched<K: KernelPrepareServicePort>(kernel: K, catalog: impl CatalogServicePort + Sync, prefixes: impl ryo_operators::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort + Sync) {
-///     let _ = ryo_operators::prepare::factory::new(kernel,
-///         ryo_operators::prepare::concepts::binding::factory::new(catalog,Off),
-///         ryo_operators::prepare::concepts::demands::factory::new(ryo_symbols::factory::new(Off),Off),
+///     let _ = ryo_operators::prepare::factory::new(
+///         ryo_operators::prepare::concepts::graph_binding::factory::new(kernel,
+///             ryo_operators::prepare::concepts::demands::factory::new(ryo_symbols::factory::new(Off),Off),catalog,Off),
 ///         ryo_operators::prepare::concepts::stop_meta::factory::new(Off),
 ///         ryo_operators::prepare::concepts::subgraph::factory::new(Off),
-///         prefixes, Off, OperatorItems);
+///         prefixes, Off, operator_bindings::factory::new(Off));
 /// }
 /// ```
 ///

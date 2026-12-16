@@ -248,23 +248,11 @@ pub enum SelectedColumns {
 
 /// Select expressions shared between plan records.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SharedItems(Arc<[SelectItem]>);
+pub struct SharedItems(pub(super) Arc<[SelectItem]>);
 
 impl AsRef<[SelectItem]> for SharedItems {
     fn as_ref(&self) -> &[SelectItem] {
         &self.0
-    }
-}
-
-impl From<Vec<SelectItem>> for SharedItems {
-    fn from(items: Vec<SelectItem>) -> Self {
-        Self(items.into())
-    }
-}
-
-impl From<Arc<[SelectItem]>> for SharedItems {
-    fn from(items: Arc<[SelectItem]>) -> Self {
-        Self(items)
     }
 }
 
@@ -275,4 +263,13 @@ pub enum SortDirection {
     Ascending,
     /// Largest key first.
     Descending,
+}
+
+/// Whether `u64::MAX` (`NULL`) key words are discarded when extracting driving join keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NullKeyPolicy {
+    /// Exclude `u64::MAX` (SQL/RyoQL equijoin `Select` semantics where null never equals null).
+    SkipNull,
+    /// Retain `u64::MAX` (`Antijoin` key-equality semantics where null matches null).
+    KeepNull,
 }

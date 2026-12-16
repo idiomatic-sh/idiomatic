@@ -1,7 +1,9 @@
 //! Collect the finite order and resolve states against their original relation.
 use super::interface::WorklistLatticeServicePort;
+use super::interface::WorklistLatticeSessionServicePort;
+use super::schema::LatticeOrder;
 use super::schema::{BoundRow, Lattice, Reach, StateId};
-use crate::operator_catalog::concepts::columns::schema::RowNumbers;
+use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -9,44 +11,67 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellWord, Count};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 
-/// One borrowed table and the currently validated pair of bound columns.
-pub(super) struct WorklistLatticeService<'a, I, T: TableColumns> {
-    /// Instrument validation once per relation.
-    kit: &'a I,
+/// Borrow the source only for the lifetime of the scan.
+pub(super) struct LatticeRelation<'a, T: TableColumns> {
     /// Relation whose state spellings stay in place.
     table: &'a T,
-    /// Index retained by this worker.
+    /// Retained index reused across scans.
     index: &'a mut Lattice,
-    /// Open only after the relation has passed validation.
+    /// Available only after validation.
     bounds: Option<[T::Cursor<'a>; 2]>,
 }
-
-impl<'a, I: Instruments, T: TableColumns> WorklistLatticeService<'a, I, T> {
-    /// Start with no validated order.
-    pub(super) const fn new(kit: &'a I, table: &'a T, index: &'a mut Lattice) -> Self {
+/// A configured worker lends its observer to each active lattice session.
+#[derive(Clone)]
+pub(super) struct WorklistLatticeService<I, A> {
+    /// Observer chosen at worker assembly.
+    kit: I,
+    /// Input borrowed during a scan, empty between scans.
+    active: A,
+}
+impl<I: Instruments> WorklistLatticeService<I, ()> {
+    /// Configure this worker before opening its first scan.
+    pub(super) const fn new(kit: I) -> Self {
+        Self { kit, active: () }
+    }
+}
+impl<I: Instruments> WorklistLatticeServicePort for WorklistLatticeService<I, ()> {
+    type Policy = I;
+    fn lattice_policy(&self) -> &I {
+        &self.kit
+    }
+    type Session<'a, T: TableColumns + 'a>
+        = WorklistLatticeService<&'a I, LatticeRelation<'a, T>>
+    where
+        Self: 'a;
+}
+impl<'a, I: Instruments, T: TableColumns + 'a> From<(&'a I, &'a T, &'a mut Lattice)>
+    for WorklistLatticeService<&'a I, LatticeRelation<'a, T>>
+{
+    fn from((kit, table, index): (&'a I, &'a T, &'a mut Lattice)) -> Self {
         Self {
             kit,
-            table,
-            index,
-            bounds: None,
+            active: LatticeRelation {
+                table,
+                index,
+                bounds: None,
+            },
         }
     }
 }
-
-impl<I: Instruments, T: TableColumns> WorklistLatticeServicePort
-    for WorklistLatticeService<'_, I, T>
+impl<'a, I: Instruments, T: TableColumns + 'a> WorklistLatticeSessionServicePort
+    for WorklistLatticeService<&'a I, LatticeRelation<'a, T>>
 {
     fn read_lattice(
         &mut self,
         lower: ColumnNumber,
         upper: ColumnNumber,
-    ) -> Result<Option<StateId>, OperatorFault> {
+    ) -> Result<LatticeOrder, OperatorFault> {
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::read_lattice)).into(),
             || {
-                self.bounds = None;
-                let table = self.table;
-                let lattice = &mut *self.index;
+                self.active.bounds = None;
+                let table = self.active.table;
+                let lattice = &mut *self.active.index;
                 let low = table.column(lower);
                 let high = if lower == upper {
                     low
@@ -67,7 +92,7 @@ impl<I: Instruments, T: TableColumns> WorklistLatticeServicePort
                 lattice.states.dedup_by_key(|at| word(*at));
                 let size = lattice.states.len();
                 if size == 0 {
-                    return Ok(None);
+                    return Ok(LatticeOrder::Empty);
                 }
                 let cells = size.checked_mul(size).ok_or(OperatorFault::NotALattice)?;
                 lattice.above.clear();
@@ -92,14 +117,15 @@ impl<I: Instruments, T: TableColumns> WorklistLatticeServicePort
                 close_order(&mut lattice.above, size.into())?;
                 let bottom = fill_joins(lattice, size.into())?;
 
-                self.bounds = Some([low, high]);
-                Ok(Some(bottom))
+                self.active.bounds = Some([low, high]);
+                Ok(LatticeOrder::Bottom(bottom))
             },
         )
     }
     fn state_id(&self, word: CellWord) -> Result<StateId, OperatorFault> {
-        let [low, high] = self.bounds.ok_or(OperatorFault::NotALattice)?;
-        self.index
+        let [low, high] = self.active.bounds.ok_or(OperatorFault::NotALattice)?;
+        self.active
+            .index
             .states
             .binary_search_by_key(&word, |&at| match at {
                 BoundRow::Lower(row) => low.at(row),
@@ -109,8 +135,9 @@ impl<I: Instruments, T: TableColumns> WorklistLatticeServicePort
             .map_err(|_position| OperatorFault::NotALattice)
     }
     fn state_word(&self, state: StateId) -> Result<CellWord, OperatorFault> {
-        let [low, high] = self.bounds.ok_or(OperatorFault::NotALattice)?;
+        let [low, high] = self.active.bounds.ok_or(OperatorFault::NotALattice)?;
         let &at = self
+            .active
             .index
             .states
             .get(state.0)
@@ -121,11 +148,12 @@ impl<I: Instruments, T: TableColumns> WorklistLatticeServicePort
         })
     }
     fn join_states(&self, left: StateId, right: StateId) -> Result<StateId, OperatorFault> {
-        let size = self.index.states.len();
-        if self.bounds.is_none() || left.0 >= size || right.0 >= size {
+        let size = self.active.index.states.len();
+        if self.active.bounds.is_none() || left.0 >= size || right.0 >= size {
             return Err(OperatorFault::NotALattice);
         }
-        self.index
+        self.active
+            .index
             .joins
             .get(left.0 * size + right.0)
             .copied()

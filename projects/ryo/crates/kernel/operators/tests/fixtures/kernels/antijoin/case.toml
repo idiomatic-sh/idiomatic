@@ -80,7 +80,7 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "antijoin"
-point = "ryo_operators::kernels::service::kernel"
+point = "ryo_operators::kernels::concepts::kernel_execution::service::execute"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
@@ -105,6 +105,38 @@ point = "ryo_operators::run::service::install"
 calls = 1
 counts = {}
 outcomes = { FirstWrite = 1 }
+
+[[points]]
+operation = "antijoin"
+point = "operators.policy.bind_sets"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "antijoin"
+point = "operators.policy.finish_antijoin"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "antijoin"
+point = "operators.policy.resolve_input"
+calls = 2
+counts = {}
+outcomes = { Ready = 2 }
+
+[[points]]
+operation = "antijoin"
+point = "operators.columns.active_pair"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "antijoin"
+point = "operators.columns.recorder"
+calls = 1
+counts = {}
 
 [expected_outputs]
 "item.antijoin" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

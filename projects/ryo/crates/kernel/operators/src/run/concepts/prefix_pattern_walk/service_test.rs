@@ -8,9 +8,9 @@ use crate::operands::types::ExistsMark;
 use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::{
-    AxisPatternDir, CheckPolarity, ExistentialCheck, NodeCheck, PatternChildOrdinal, PatternGuard,
-    PatternKindDispatch, PrefixCondition, PrefixDispatchOffset, PrefixMatcherId, PrefixReg,
-    SyntaxPrefixProgram, TreePattern,
+    AxisPatternDir, CheckPolarity, ExistentialCheck, MatcherPlan, NodeCheck, PatternChildOrdinal,
+    PatternGuard, PatternKindDispatch, PrefixCondition, PrefixDispatchOffset, PrefixMatcher,
+    PrefixMatcherId, PrefixReg, SyntaxPrefixProgram, TreePattern,
 };
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::types::{PrefixPassInput, TextCarriage};
@@ -20,7 +20,7 @@ use ryo_table::table::types::{CellWord, Count, Offset, Position};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText, Presence};
-use std::ops::ControlFlow::Continue;
+use std::ops::ControlFlow::{Break, Continue};
 
 #[test]
 fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
@@ -100,6 +100,51 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         WalkOutcome::Fallback
     );
     assert_eq!(scratch.span_epochs.all_spans_invalid_own, PrefixEpoch(1));
+    check_axis_fallback(&traversal, &ctx);
+}
+
+fn check_axis_fallback(service: &impl PrefixPatternWalkServicePort, frame: &PatternEvalCtx<'_>) {
+    let domain = NodeCheck {
+        required_kinds: Box::from([]),
+        condition: PrefixCondition::Always,
+        field: FieldCondition::default(),
+        must_have_parent: Presence::Absent,
+        reads_base_text: Presence::Present,
+        needs_text: Presence::Present,
+        needs_span: Presence::Absent,
+        seed: None,
+    };
+    let outer = Position::from(2_u32);
+    let mut stack = vec![outer];
+    {
+        let mut steps = service.axis(
+            frame,
+            0.into(),
+            AxisPatternDir::Descendant,
+            &domain,
+            ExistsMark::Unmarked,
+            &mut stack,
+        );
+        assert_eq!(steps.next(), Some(Continue(Position::from(1_u32))));
+        assert_eq!(steps.next(), Some(Break(WalkOutcome::Fallback)));
+        assert_eq!(steps.next(), None);
+    }
+    assert_eq!(stack, [outer]);
+    // Stopping after the first match leaves the invalid second span untouched.
+    assert_eq!(
+        service
+            .axis(
+                frame,
+                0.into(),
+                AxisPatternDir::Descendant,
+                &domain,
+                ExistsMark::Marked,
+                &mut stack
+            )
+            .collect::<Vec<_>>(),
+        [Continue(Position::from(1_u32))]
+    );
+    assert_eq!(stack, [outer]);
 }
 
 #[test]
@@ -178,6 +223,7 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
         needs_span: Presence::Absent,
         seed: None,
     };
+    check_leaf_and_single_steps(&traversal, &walker, &domain);
     // Node rows precede token rows in the finished tree.
     let [root, left, right, first, last] = [0_u32, 1, 2, 3, 4].map(Position::from);
     let mut stack = vec![left];
@@ -233,6 +279,45 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
         assert_eq!(partially_read.nth(1), Some(Continue(right)));
     }
     assert_eq!(stack, [left]);
+}
+
+fn check_leaf_and_single_steps(
+    service: &impl PrefixPatternWalkServicePort,
+    frame: &PatternEvalCtx<'_>,
+    domain: &NodeCheck,
+) {
+    let [root, left, right, first, last] = [0_u32, 1, 2, 3, 4].map(Position::from);
+    // The outer node has a child. Popping it while exhausting a leaf would emit that child.
+    for (direction, start, expected) in [
+        (AxisPatternDir::Descendant, last, &[][..]),
+        (AxisPatternDir::Child, last, &[]),
+        (AxisPatternDir::Parent, last, &[right]),
+        (AxisPatternDir::Parent, root, &[]),
+        (AxisPatternDir::Ancestor, first, &[left, root]),
+        (AxisPatternDir::NearestAncestor, first, &[left]),
+        (AxisPatternDir::NextSibling, left, &[right]),
+        (AxisPatternDir::NextSibling, right, &[]),
+        (AxisPatternDir::PreviousSibling, right, &[left]),
+        (AxisPatternDir::PreviousSibling, left, &[]),
+    ] {
+        let mut stack = vec![left];
+        let actual = service
+            .axis(
+                frame,
+                start,
+                direction,
+                domain,
+                ExistsMark::Unmarked,
+                &mut stack,
+            )
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actual,
+            expected.iter().copied().map(Continue).collect::<Vec<_>>(),
+            "{direction:?} from {start:?}"
+        );
+        assert_eq!(stack, [left]);
+    }
 }
 
 /// Write two sibling nodes with one token each.
@@ -322,12 +407,6 @@ fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
 
 #[test]
 fn walk_uses_the_supplied_tree_lookup_for_the_current_extent() {
-    let tree = crate::builder::empty_tree();
-    let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
-    check(&super::factory::new(Off, pass));
-}
-
-fn check(service: &impl PrefixPatternWalkServicePort) {
     let mut tree = crate::builder::empty_tree();
     write_siblings(&mut tree);
     let input = PrefixPassInput {
@@ -349,15 +428,43 @@ fn check(service: &impl PrefixPatternWalkServicePort) {
         has_embedded: Presence::Present,
         file_epoch: PrefixEpoch(2),
     };
+    let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
+    check(&super::factory::new(Off, pass), frame);
+}
+
+fn check(service: &impl PrefixPatternWalkServicePort, frame: PatternEvalCtx<'_>) {
+    let input = frame.input;
     let pattern = token_pattern();
     let token = &pattern.nodes[0];
     let program = token_dispatch();
     let mut cache = PrefixKindDispatch::default();
+    // A different vocabulary must not reuse a compiled token posting.
+    assert_eq!(
+        service
+            .resolve_pattern_dispatch(&program, &[99.into()], &mut cache)
+            .node_codes,
+        Box::from([])
+    );
+    assert_eq!(
+        service
+            .resolve_pattern_dispatch(&program, input.kind_words, &mut cache)
+            .node_codes,
+        Box::from([2.into()])
+    );
+    check_rebuilt_codes(service, &program, &mut cache);
     let dispatch = service.resolve_pattern_dispatch(&program, input.kind_words, &mut cache);
     assert!(std::ptr::eq(dispatch, &raw const program.pattern_dispatch));
     let mid = PrefixMatcherId(0);
+    assert_eq!(
+        service.pattern_node_codes(dispatch, mid, PrefixReg(0)),
+        &[2.into()]
+    );
+    assert_eq!(service.pattern_node_codes(dispatch, mid, PrefixReg(1)), &[]);
+    assert_eq!(
+        service.pattern_node_codes(dispatch, PrefixMatcherId(1), PrefixReg(0)),
+        &[]
+    );
     let codes = service.pattern_node_codes(dispatch, mid, PrefixReg(0));
-    assert_eq!(codes, &[2.into()]);
     let [root, left, right, first, last] = [0_u32, 1, 2, 3, 4].map(Position::from);
     assert_eq!(service.visible_positions(&frame, &[first, last]), &[first]);
     assert_eq!(service.count_codes_postings(&frame, codes), 1.into());
@@ -452,8 +559,40 @@ fn token_pattern() -> TreePattern {
     }
 }
 
+fn check_rebuilt_codes(
+    service: &impl PrefixPatternWalkServicePort,
+    program: &SyntaxPrefixProgram,
+    cache: &mut PrefixKindDispatch,
+) {
+    // The compiled fast path leaves the runtime cache intact. Moving the token
+    // to index zero and removing it again both require resolving the matcher.
+    assert_eq!(
+        service
+            .resolve_pattern_dispatch(program, &[99.into()], cache)
+            .node_codes,
+        Box::from([])
+    );
+    assert_eq!(
+        service
+            .resolve_pattern_dispatch(program, &[12.into(), 99.into()], cache)
+            .node_codes,
+        Box::from([0.into()])
+    );
+    assert_eq!(
+        service
+            .resolve_pattern_dispatch(program, &[99.into()], cache)
+            .node_codes,
+        Box::from([])
+    );
+}
+
 fn token_dispatch() -> SyntaxPrefixProgram {
     SyntaxPrefixProgram {
+        matchers: Box::from([PrefixMatcher {
+            relation: 0.into(),
+            edges_relation: None,
+            plan: MatcherPlan::TreePattern(Box::new(token_pattern())),
+        }]),
         kind_words_snapshot: Box::from([LiteralWord(10), LiteralWord(11), LiteralWord(12)]),
         pattern_dispatch: PatternKindDispatch {
             matcher_node_base: Box::from([PrefixDispatchOffset(0)]),

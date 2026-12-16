@@ -2,15 +2,16 @@
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{
+use crate::operator_catalog::concepts::line_fit::schema::{LineFit, LineWidth, RenderedLine};
+use crate::operator_catalog::concepts::paired_columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices,
 };
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::FitsRenderedArguments;
 use instrumentation::Instruments as _;
@@ -20,10 +21,6 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
-use std::num::NonZeroUsize;
-use std::str::Chars;
-use unicode_width::UnicodeWidthChar as _;
-
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &FitsRenderedArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
@@ -32,45 +29,6 @@ fn inputs(arguments: &FitsRenderedArguments) -> StepInputs {
 /// Derive this operator’s output columns without reading any rows.
 fn shape(_: &FitsRenderedArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(<&Shape>::try_from(InputShapes(shapes))?.clone())
-}
-
-/// Width in terminal display columns.
-#[derive(Clone, Copy)]
-pub(super) struct LineWidth(pub usize);
-
-/// Result of checking a rendered line against its configured width.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum LineFit {
-    /// Every rendered line fits the configured width.
-    Within,
-    /// A line crosses the width limit.
-    Exceeds,
-}
-
-/// Check the rendered characters after the already-written source prefix.
-pub(super) fn fits(
-    text: Chars<'_>,
-    prefix: Chars<'_>,
-    maximum: LineWidth,
-    tab: LineWidth,
-) -> Result<LineFit, OperatorFault> {
-    let tab = NonZeroUsize::new(tab.0).ok_or(OperatorFault::WrongOperation)?;
-    let mut column = 0_usize;
-    for (characters, rendered) in [(prefix, false), (text, true)] {
-        for character in characters {
-            if rendered && matches!(character, '\r' | '\n') {
-                column = 0;
-            } else if character == '\t' {
-                column = column.saturating_add(tab.get() - column % tab);
-            } else {
-                column = column.saturating_add(character.width().unwrap_or(0));
-            }
-            if column > maximum.0 {
-                return Ok(LineFit::Exceeds);
-            }
-        }
-    }
-    Ok(LineFit::Within)
 }
 
 impl<'scan, Session> FitsRenderedKernelServicePort for Session
@@ -109,16 +67,16 @@ where
                 if arguments.literals.len() != arguments.texts.len().saturating_add(1) {
                     return Err(OperatorFault::ShapeMismatch);
                 }
-                let access = column_access::new(input);
-                let output_columns = access.all_columns()?;
-                let texts = access.cursors(&Vec::try_from(DeclaredFieldIndices(
+
+                let output_columns = input.all_columns()?;
+                let texts = input.cursors(&Vec::from(DeclaredFieldIndices::try_from((
                     shape,
-                    &arguments.texts,
-                ))?);
-                let span = input.column(ColumnNumber::try_from(DeclaredFieldIndex(
+                    arguments.texts.as_slice(),
+                ))?));
+                let span = input.column(ColumnNumber::from(DeclaredFieldIndex::try_from((
                     shape,
                     &arguments.span,
-                ))?);
+                ))?));
                 let mut rendered = String::new();
                 for at in RowNumbers::try_from(input.rows())? {
                     rendered.clear();
@@ -158,14 +116,14 @@ where
                     };
                     let prefix = std::str::from_utf8(prefix)
                         .map_err(|_invalid| OperatorFault::InvalidSpan)?;
-                    if fits(
-                        rendered.chars(),
-                        prefix.chars(),
-                        LineWidth(max),
-                        LineWidth(tab),
-                    )? == LineFit::Within
+                    if LineFit::try_from(RenderedLine {
+                        text: rendered.chars(),
+                        prefix: prefix.chars(),
+                        maximum: LineWidth(max),
+                        tab: LineWidth(tab),
+                    })? == LineFit::Within
                     {
-                        writer.project_row(access.selected(&output_columns, at));
+                        writer.project_row(ProjectedRow::from((&output_columns, at)));
                     }
                 }
                 Ok(())

@@ -19,6 +19,7 @@ sha256 = "39df5ca4644e49143b967936a6c94988bee8113fb0e1162dab63a9c56731601e"
 "kernel.restricted-anti" = "src/kernels/concepts/restricted/service.rs"
 
 [operations]
+"policy.nested" = 1
 "kernel.restricted-anti" = 1
 
 [[points]]
@@ -28,5 +29,102 @@ calls = 1
 counts = { rows_in = 3 }
 outcomes = { Succeeded = 1 }
 
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.bind_sets"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.finish_anti_owned"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.paired_columns"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.selection"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.single_source"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.writers"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.resolve_input"
+calls = 3
+counts = {}
+outcomes = { Fact = 3 }
+
+[[points]]
+operation = "policy.nested"
+point = "operators.admission.decision"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.scan.empty_input"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.scan.general"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.nested"
+point = "operators.scan.scan"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.nested"
+point = "operators.scan.select_pair"
+calls = 1
+counts = {}
+outcomes = { Fallback = 1 }
+
+[[points]]
+operation = "policy.nested"
+point = "operators.columns.active_pair"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.columns.recorder"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
+"policy.nested" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.restricted-anti" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

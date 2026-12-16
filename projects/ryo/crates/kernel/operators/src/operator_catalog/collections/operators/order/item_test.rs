@@ -151,7 +151,7 @@ fn text_natural_and_folded_comparisons_retain_distinct_tie_rules() -> Result<(),
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Order, super::factory::new),
+        operator_sample!(Order, super::factory::new),
         OperatorName::Order,
         &[0],
         crate::cases::appended(&[("rank", CellKind::Number), ("step", CellKind::Number)]),

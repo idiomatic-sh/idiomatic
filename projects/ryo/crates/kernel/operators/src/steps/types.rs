@@ -42,14 +42,6 @@ impl From<PlanNodeId> for u32 {
     }
 }
 
-/// Address of a node in a worker's or planner’s in-memory slice.
-pub(crate) struct NodeAddress(pub usize);
-impl From<PlanNodeId> for NodeAddress {
-    fn from(node: PlanNodeId) -> Self {
-        Self(usize::try_from(u32::from(node)).unwrap_or(usize::MAX))
-    }
-}
-
 /// A source's place among an operator's ordered inputs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SourceOrdinal(usize);

@@ -1,4 +1,5 @@
 //! Full-file projection replays and isolated native input and grouping stages.
+use super::operator_catalog;
 use crate::builder::{Context, Inputs, Work};
 use crate::fixtures::Oracle;
 use crate::fixtures::Services;
@@ -6,6 +7,9 @@ use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use instrumentation::Instruments;
 use instrumentation::MeasurementCount;
+use instrumentation::Off;
+use op::operands::types::{Direction, ExistsMark};
+use op::operator_catalog::types::AxisArguments;
 use ryo_operators::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use ryo_operators::run::concepts::row_groups::interface::RowGroupsServicePort;
 use ryo_operators::run::concepts::row_groups::schema::{DistinctRows, Groups, Occurrence};
@@ -17,6 +21,7 @@ use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 use ryo_operators as op;
 use ryo_operators::compare::types::{Membership, Scalar};
+use ryo_operators::frame_owner::interface::FrameOwnerServicePort;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::run::concepts::native_rows::interface::NativeRowsServicePort as _;
@@ -25,7 +30,7 @@ use ryo_operators::run::concepts::native_tables::schema::{
     BucketBudget, BucketMaterialize, BucketScan, NativeProjection,
 };
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::run::types::{FileBuffers, WriterSlot};
+use ryo_operators::run::types::WriterSlot;
 use ryo_operators::{
     compare::types::ExpressionPair, compare::types::PlanConstant, compare::types::PlanExpression,
     compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
@@ -130,6 +135,8 @@ pub(crate) struct GroupAnswers {
     counts: Vec<u64>,
     /// Membership decisions.
     probes: Vec<RowHit>,
+    /// Probe the first source row again after discarding all keys.
+    after_reset: Option<RowHit>,
 }
 impl<Owner: ?Sized> Counterexample<Owner> for GroupAnswers {
     fn change(&mut self) -> Result<(), ReplayError> {
@@ -142,6 +149,8 @@ impl<Owner: ?Sized> Counterexample<Owner> for GroupAnswers {
 }
 /// Observations from the bulk, incremental and output-field paths.
 pub(crate) struct GroupObservations {
+    /// Membership of the first input key immediately after worker reset.
+    after_reset: Option<RowHit>,
     /// Bulk distinct positions.
     bulk: Vec<RowNumber>,
     /// Incremental distinct positions.
@@ -199,6 +208,7 @@ fn group_reference(
         return Err(fixtures::err("archived projection contains an unused key"));
     }
     Ok(GroupAnswers {
+        after_reset: rows.first().map(|_| RowHit::Miss),
         first,
         counts,
         probes,
@@ -259,7 +269,7 @@ impl<G: RowGroupsServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, 
         for &column in &state.columns {
             columns.push(reader.column(column));
         }
-        let projected = state.service.bind_columns(&columns);
+        let projected = G::Keys::from((&state.service, &columns));
         let width = u32::try_from(usize::from(state.table.width()))
             .map_err(|_overflow| OperatorFault::NotRun)?;
         let mut fields = Vec::new();
@@ -300,9 +310,14 @@ impl<G: RowGroupsServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, 
                         emitted.push(row);
                     }
                 }
+                state.service.reset_distinct(&mut keys);
+                let after_reset = state.rows.first().map(|&row| {
+                    projected.membership(&keys, columns.iter().map(|column| column.at(row)))
+                });
                 let _kept = projected.first_rows(&mut keys, state.rows.iter().copied(), &mut bulk);
                 let counts = aggregate.into_iter().map(|record| record.value).collect();
                 Ok(GroupObservations {
+                    after_reset,
                     bulk,
                     incremental,
                     emitted,
@@ -324,6 +339,10 @@ impl<G: RowGroupsServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, 
                     ("field-rows", answer.emitted == expected.first),
                     ("group-counts", answer.counts == expected.counts),
                     ("membership", answer.probes == expected.probes),
+                    (
+                        "membership-after-reset",
+                        answer.after_reset == expected.after_reset,
+                    ),
                 ] {
                     checks.check(
                         name,
@@ -382,13 +401,13 @@ fn kind_shape() -> Shape {
 }
 
 /// A native read with input restoration and literal binding completed before timing.
-pub(crate) struct KindBucket<Tree, Words, Tables> {
+pub(crate) struct KindBucket<Tree, Words, Tables, Frame> {
     /// Actual file and vocabulary in captured element order.
     input: Inputs<Tree>,
     /// File resources using the same word space as the predicate.
     context: Context<Words>,
     /// Independent worker table store.
-    buffers: FileBuffers<Store>,
+    frame: Frame,
     /// Materialization policy chosen by the benchmark root.
     tables: Tables,
     /// Prepared columns in the captured order.
@@ -401,11 +420,15 @@ pub(crate) struct KindBucket<Tree, Words, Tables> {
 
 /// Materialize kind postings before the select kernel reads the temporary table.
 pub(crate) struct KindBucketReplay;
-impl<Tree: TreeReadServicePort, Words: InternServicePort, Tables: NativeTablesServicePort + 'static>
-    ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Tables))> for KindBucketReplay
+impl<
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
+    Tables: NativeTablesServicePort + 'static,
+    Frame: FrameOwnerServicePort<Store = Store> + 'static,
+> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, (Tables, Frame)))> for KindBucketReplay
 {
     const OPERATION: OperationId = OperationId::new("run.materialize-bucket");
-    type Prepared = KindBucket<Tree, Words, Tables>;
+    type Prepared = KindBucket<Tree, Words, Tables, Frame>;
     type Expected = Oracle;
     type Output<'a>
         = Result<BucketMaterialize<TestTable>, OperatorFault>
@@ -413,7 +436,11 @@ impl<Tree: TreeReadServicePort, Words: InternServicePort, Tables: NativeTablesSe
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        (kit, dictionaries, (mut tree, tables)): (RecordingKit, Words, (Tree, Tables)),
+        (kit, dictionaries, (mut tree, (tables, frame))): (
+            RecordingKit,
+            Words,
+            (Tree, (Tables, Frame)),
+        ),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data: KindInput =
             serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
@@ -467,7 +494,7 @@ impl<Tree: TreeReadServicePort, Words: InternServicePort, Tables: NativeTablesSe
             prepared: KindBucket {
                 input,
                 context,
-                buffers: FileBuffers::from(Store::default()),
+                frame,
                 tables,
                 shape: kind_shape(),
                 predicate,
@@ -490,9 +517,12 @@ impl<Tree: TreeReadServicePort, Words: InternServicePort, Tables: NativeTablesSe
             condition: &state.predicate,
             max_bucket_rows: BucketBudget::Unbounded,
         };
-        let rows = state
-            .tables
-            .bind(&mut state.buffers, &state.input, &mut state.context);
+        let rows = Tables::Rows::from((
+            &state.tables,
+            state.frame.lend(),
+            &state.input,
+            &mut state.context,
+        ));
         let (kit, count) = &state.measurement;
         kit.measure_with_counts(
             "operators.native.kind-bucket".into(),
@@ -566,28 +596,7 @@ impl<
             ))
         });
         let shape = kind_shape();
-        let call = OperatorCall::Select(SelectArguments {
-            sources: vec![op::operands::types::SelectSource {
-                step: 0.into(),
-                alias: SourceAlias::Unwritten,
-            }],
-            columns: SelectedColumns::All,
-            condition: RowCondition::Tested(
-                PlanExpression::In(ExpressionPair {
-                    left: Box::new(fixtures::col_expr(SourceAlias::Unwritten, "kind")),
-                    right: Box::new(PlanExpression::List(
-                        input
-                            .selected
-                            .into_iter()
-                            .map(|word| PlanExpression::Literal(PlanConstant::Text(word.into())))
-                            .collect(),
-                    )),
-                })
-                .into(),
-            ),
-            count: CountMark::Unmarked,
-            probe: ProbeMark::Unmarked,
-        });
+        let call = kind_select(input.selected);
         let columns = [0.into(), 1.into()];
         let source = PlanInput::Tree(TreeInput {
             catalog: Relation::SyntaxTree,
@@ -622,6 +631,145 @@ impl<
         builder::execute(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        fixtures::verify(expected, actual, checks);
+    }
+}
+
+/// Build the same membership predicate for the native scan and its consuming axis.
+fn kind_select<const N: usize>(selected: [String; N]) -> OperatorCall {
+    OperatorCall::Select(SelectArguments {
+        sources: vec![op::operands::types::SelectSource {
+            step: 0.into(),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
+            PlanExpression::In(ExpressionPair {
+                left: Box::new(fixtures::col_expr(SourceAlias::Unwritten, "kind")),
+                right: Box::new(PlanExpression::List(
+                    selected
+                        .into_iter()
+                        .map(|word| PlanExpression::Literal(PlanConstant::Text(word.into())))
+                        .collect(),
+                )),
+            })
+            .into(),
+        ),
+        count: CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+    })
+}
+/// Walk from the captured root to its children admitted by the kind filter.
+pub(crate) struct NativeAxisReplay;
+impl<
+    Bind: FnOnce(RecordingKit, &Tree, Words) -> Services<K, D, G>,
+    K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
+> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for NativeAxisReplay
+{
+    const OPERATION: OperationId = OperationId::new("policy.native-axis");
+    type Prepared = Work<Tree, Words, D>;
+    type Expected = Oracle;
+    type Output<'a> = Result<NodeTable<TestTable>, OperatorFault>;
+    fn prepare(
+        capture: &Capture,
+        (kit, dictionaries, (mut storage, bind)): (RecordingKit, Words, (Tree, Bind)),
+    ) -> Result<Preparation<Self::Prepared, Oracle>, ReplayError> {
+        if capture.operation_count(
+            <Self as ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))>>::OPERATION,
+        )? != 1
+        {
+            return Err(fixtures::err("expected one native hierarchy walk"));
+        }
+        let input: KindInput =
+            serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
+        // Keep this oracle independent of the native kind scan. The root is
+        // a candidate too, so a walk that simply echoes the domain must fail.
+        let expected = fixtures::validate_oracle(
+            serde_json::from_slice(capture.file("children.capture")?).map_err(fixtures::err)?,
+        )?;
+        let root_kind = input
+            .kinds
+            .get(usize::from(input.elements[0].0))
+            .ok_or_else(|| fixtures::err("root kind missing from grammar"))?
+            .clone();
+        let [first, second] = input.selected;
+        if root_kind == first || root_kind == second {
+            return Err(fixtures::err("native axis needs a distinct root candidate"));
+        }
+        let select = kind_select([root_kind, first, second]);
+        let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
+        let words = input.kinds.map(|name| {
+            u64::from(u32::from(
+                dictionaries.intern(&mut dictionary, name.as_bytes().into()),
+            ))
+        });
+        populate_kinds(&mut storage, input.elements);
+        let services = bind(kit, &storage, dictionaries.clone());
+        let axis = OperatorCall::Axis(AxisArguments {
+            from: 2.into(),
+            relation: 1.into(),
+            direction: Direction::Child,
+            domain: 0.into(),
+            exists: ExistsMark::Unmarked,
+        });
+        let source = PlanInput::Tree(TreeInput {
+            catalog: Relation::SyntaxTree,
+            form: TreeForm::Elements,
+            relation: 0.into(),
+            slot: 0.into(),
+            columns: &[0.into(), 1.into()],
+        });
+        let edges = PlanInput::Tree(TreeInput {
+            catalog: Relation::SyntaxChild,
+            form: TreeForm::Edges,
+            relation: 1.into(),
+            slot: 1.into(),
+            columns: &[],
+        });
+        let starts = Shape::from(vec![ShapeColumn {
+            name: "id".to_owned().into(),
+            kind: CellKind::Node,
+        }]);
+        let root = TestTable::from_rows(&starts, &[&[0]]);
+        let mut prepared = fixtures::restore_dictionary(
+            (storage, services),
+            dictionaries,
+            &[
+                (&select, &[source]),
+                (
+                    &axis,
+                    &[
+                        PlanInput::Supplied(2.into()),
+                        edges,
+                        PlanInput::Node(0.into()),
+                    ],
+                ),
+            ],
+            &[
+                kind_shape(),
+                operator_catalog::prefix_shape(TreeForm::Edges),
+                starts,
+            ],
+            vec![TestTable::vocabulary([]), TestTable::vocabulary([]), root],
+            Off,
+            dictionary,
+        )
+        .map_err(fixtures::err)?;
+        prepared.input.extent = NativeExtent::Whole;
+        prepared.input.grammar_kinds = TestTable::vocabulary(words.map(Into::into));
+        Ok(Preparation { prepared, expected })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        builder::execute(state)
+    }
+    fn verify<'a>(expected: &Oracle, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {

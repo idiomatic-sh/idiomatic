@@ -1,18 +1,9 @@
-//! Open read-only keyed probe decisions for a worker.
+//! Select the worker policy for keyed probe decisions.
 use super::interface::KeyedServicePort;
 use super::service::KeyedService;
-use crate::run::types::FileBuffers;
 use instrumentation::Instruments;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
-/// Probe the current frame without taking ownership of its inputs.
-pub(crate) fn new<'work, I, S>(
-    kit: &'work I,
-    buffers: &'work FileBuffers<S>,
-) -> impl KeyedServicePort<S> + 'work
-where
-    I: Instruments,
-    S: WorkerTablesServicePort,
-{
-    KeyedService::new(kit, buffers)
+/// Retain the worker recorder across all probe decisions.
+pub fn new<I: Instruments>(kit: I) -> impl KeyedServicePort<Kit = I> + Clone + Send + Sync {
+    KeyedService::new(kit)
 }

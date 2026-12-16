@@ -1,6 +1,5 @@
 //! Project through a real prepared worker including a repeated column and first bad name.
 use crate::cases::Recipe;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::test_tables::{TestTable, TestWriter};
@@ -14,6 +13,7 @@ use crate::{
     test_dispatch, test_worker,
 };
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, RowNumber, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
@@ -38,6 +38,7 @@ fn project(ordinals: &[u32]) -> Result<Vec<Vec<u64>>, OperatorFault> {
             .map(|number| number.to_string().into())
             .collect(),
     });
+    let recorder = Recorder::default();
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
@@ -45,11 +46,18 @@ fn project(ordinals: &[u32]) -> Result<Vec<Vec<u64>>, OperatorFault> {
         [PlanInput::Relation(0.into())],
         &[shape],
         vec![table],
-        Off,
+        recorder.clone(),
     )?;
     let NodeTable::Materialized(projected) = test_worker::execute(&mut work)? else {
         panic!("expected one projected row")
     };
+    let snapshot = recorder.snapshot().expect("worker measurements");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::operator_catalog::collections::operators::project::item::project"]
+            .calls,
+        1
+    );
     Ok(projected.rows_as_words())
 }
 #[test]
@@ -225,7 +233,7 @@ fn storage_gather_retains_the_multiplicity_of_the_former_bag_projection() {
         let mut writer = TestWriter::new(&test_dispatch::numeric_shape(columns.len()));
         RowWriteServicePort::gather(
             &mut writer,
-            column_access::new(&table.reader()).gathered(&rows, &columns),
+            table.reader().gathered(&rows, &columns),
             rows.len().into(),
         );
         crate::cases::check(ROWSETS, label, &expected, &writer.finish().rows_as_words());
@@ -329,7 +337,7 @@ fn physical_project() -> Result<(), OperatorFault> {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Project, super::factory::new),
+        operator_sample!(Project, super::factory::new),
         OperatorName::Project,
         &[0],
         crate::cases::projected(&[("key", CellKind::Number), ("node", CellKind::Node)]),

@@ -2,15 +2,17 @@
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort;
+use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{
+use crate::operator_catalog::concepts::paired_columns::schema::{
     DeclaredFieldIndex, ExtendedFields, NamedField,
 };
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, LowOrdinal, RowNumbers};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    InputShapes, LowOrdinal, RowNumbers,
+};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::WordsArguments;
 use instrumentation::Instruments as _;
@@ -47,7 +49,7 @@ where
     type Arguments = WordsArguments;
     /// Emit the requested word forms for each text or path in encounter order.
     fn words(&mut self, arguments: &WordsArguments, shape: &Shape) -> Result<(), OperatorFault> {
-        let owner = self.worker();
+        let owner = UnaryServicePort::worker(self);
         let UnaryIo {
             source: input,
             resources,
@@ -57,9 +59,9 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let access = column_access::new(input);
-                let output_columns = access.all_columns()?;
-                let id = ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.text))?;
+                let output_columns = input.all_columns()?;
+                let id =
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.text))?);
                 let column = input.column(id);
                 let kind = input.kind(id);
                 let mut text = Vec::new();
@@ -99,12 +101,12 @@ where
                             let word_id =
                                 u64::from(u32::from(resources.intern_word(word.as_bytes().into())))
                                     .into();
-                            writer.project_row(access.with_field(
+                            writer.project_row(ProjectedRow::from((
                                 &output_columns,
                                 at,
                                 CellKind::Symbol,
                                 word_id,
-                            ));
+                            )));
                             word.clear();
                         }
                     }

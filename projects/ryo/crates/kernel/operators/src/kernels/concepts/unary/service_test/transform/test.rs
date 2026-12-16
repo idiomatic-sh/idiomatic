@@ -1,12 +1,16 @@
 //! A text transform after an incompatible expression.
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::concepts::unary_binding::types::UnaryContext;
+use crate::kernels::concepts::unary_binding::types::UnaryScratch;
+use crate::kernels::schema::GraphScratch;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::{
     errors::OperatorFault,
     types::{OperatorCall, OperatorName, ProjectArguments},
 };
+use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::types::RunPhase;
 use crate::test_operations;
 use crate::test_tables::TestWriter;
@@ -17,11 +21,24 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 fn direct_transform_recovers_after_a_non_transform_call() {
     let mut work = test_operations::workload(OperatorName::Words, 1, Off).expect("word input");
     let node = &work.plan.as_ref()[work.node];
-    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let owner = crate::kernels::concepts::unary_binding::service_test::worker(
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
     let mut writer = TestWriter::new(&node.shape);
     let reader = work.input.tables[0].reader();
     check(
-        &mut super::super::super::factory::new(&owner, &reader, &mut work.context, &mut writer),
+        &mut super::super::super::factory::new(
+            &owner,
+            &reader,
+            &mut work.context,
+            &mut writer,
+            UnaryScratch {
+                graph: &mut GraphScratch::default(),
+                projected: &mut DistinctRows::default(),
+                numbers: &mut Vec::new(),
+            },
+        ),
         &node.source_shapes[0],
         &node.call,
     );
@@ -49,11 +66,11 @@ fn check<'scan>(
         from: 0.into(),
         columns: vec!["key".to_owned().into()],
     });
-    let step = StepRecipe {
+    let step = PreparedStep(StepRecipe {
         name: OperatorName::Words,
         data: BoundOperation::Read,
         scope: RecipeScope::Graph,
-    };
+    });
     assert_eq!(
         service.transform(&ctx, &project, &step),
         Err(OperatorFault::WrongOperation)

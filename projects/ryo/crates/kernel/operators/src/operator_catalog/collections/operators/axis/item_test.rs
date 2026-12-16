@@ -1,5 +1,6 @@
 //! Walk the actual four-element source tree through the injected file worker.
 use crate::cases::Recipe;
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::test_tables::TestTable;
 use crate::{
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanConstant,
@@ -9,11 +10,10 @@ use crate::{
     operands::types::SelectedColumns, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::AxisArguments, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorItems, operator_catalog::types::OperatorName,
-    operator_catalog::types::ProjectArguments, operator_catalog::types::SelectArguments,
-    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
-    run::types::NativeExtent, run::types::NodeTable, run::types::TextCarriage, test_probes,
-    test_worker,
+    operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::SelectArguments, prepare::types::PlanInput, prepare::types::TreeForm,
+    prepare::types::TreeInput, run::types::NativeExtent, run::types::NodeTable,
+    run::types::TextCarriage, test_probes, test_worker,
 };
 use Direction::{
     Ancestor, Child, Descendant, NearestAncestor, NextSibling, Parent, PreviousSibling,
@@ -244,7 +244,7 @@ fn refuses() {
         exists: ExistsMark::Unmarked,
     });
     let starts: Shape = Vec::<ShapeColumn>::new().into();
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let refused = catalog.shape(&axis, &[&starts, &starts]);
     crate::cases::check(
         COMPUTED,
@@ -413,7 +413,7 @@ mod graph;
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Axis, super::factory::new),
+        operator_sample!(Axis, super::factory::new),
         OperatorName::Axis,
         &[0, 1, 2],
         crate::cases::appended(&[("related", CellKind::Node)]),

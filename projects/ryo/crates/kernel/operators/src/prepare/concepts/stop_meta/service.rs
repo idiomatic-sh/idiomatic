@@ -7,11 +7,13 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::constants::{
     STOP_FLAG_BASE_FACT, STOP_FLAG_FACT_WORDS, STOP_FLAG_FILE, STOP_FLAG_KIND,
 };
+use crate::prepare::schema::{FrameGate, StopMask};
 use crate::prepare::types::PreparedNode;
+use crate::prepare::types::PreparingGraph;
 use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, StopDeps, StopFlags, TreeForm,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::table::schema::ColumnNumber;
@@ -27,51 +29,50 @@ struct StaticTreeSource<'a> {
 }
 
 /// Reports whether any flag bit in `mask` is set on `flags`.
-#[must_use = "Inspect presence before skipping a static stop check."]
-pub(crate) const fn has_stop_flag(flags: StopFlags, mask: StopFlags) -> Presence {
-    if (flags.0 & mask.0) != 0_u8 {
-        Presence::Present
-    } else {
-        Presence::Absent
+impl From<StopMask> for Presence {
+    fn from(StopMask(flags, mask): StopMask) -> Self {
+        if (flags.0 & mask.0) != 0_u8 {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
     }
 }
-
 /// The producer to inspect before opening the kernel for this node.
-pub(crate) fn frame_gate_producer<'a>(
-    program: &PreparedProgram,
-    bound: &'a BoundNode,
-) -> Option<&'a Producer> {
-    if matches!(
-        bound.call,
-        OperatorCall::Select(_)
-            | OperatorCall::AsOf(_)
-            | OperatorCall::OrderedMatch(_)
-            | OperatorCall::Union(_)
-            | OperatorCall::Worklist(_)
-            | OperatorCall::Rows(_)
-            | OperatorCall::Base(_)
-    ) {
-        return None;
+impl<'a> From<FrameGate<'a>> for Option<&'a Producer> {
+    fn from(FrameGate(program, bound): FrameGate<'a>) -> Self {
+        if matches!(
+            bound.call,
+            OperatorCall::Select(_)
+                | OperatorCall::AsOf(_)
+                | OperatorCall::OrderedMatch(_)
+                | OperatorCall::Union(_)
+                | OperatorCall::Worklist(_)
+                | OperatorCall::Rows(_)
+                | OperatorCall::Base(_)
+        ) {
+            return None;
+        }
+        if let OperatorCall::Intersection(arguments) | OperatorCall::Difference(arguments) =
+            &bound.call
+        {
+            let position = arguments
+                .written_inputs
+                .0
+                .iter()
+                .position(|step| *step == arguments.left)?;
+            return bound.producers.get(position);
+        }
+        if let OperatorCall::GroupCount(arguments) = &bound.call
+            && matches!(arguments.distinct, CountedRows::Every)
+            && let Some(Producer::Node(id)) = bound.producers.first()
+            && matches!(PreparedNode::from((program, *id)).call, OperatorCall::Select(source) if source.count == CountMark::Counted)
+        {
+            return None;
+        }
+        bound.producers.first()
     }
-    if let OperatorCall::Intersection(arguments) | OperatorCall::Difference(arguments) = &bound.call
-    {
-        let position = arguments
-            .written_inputs
-            .0
-            .iter()
-            .position(|step| *step == arguments.left)?;
-        return bound.producers.get(position);
-    }
-    if let OperatorCall::GroupCount(arguments) = &bound.call
-        && matches!(arguments.distinct, CountedRows::Every)
-        && let Some(Producer::Node(id)) = bound.producers.first()
-        && matches!(PreparedNode::from((program, *id)).call, OperatorCall::Select(source) if source.count == CountMark::Counted)
-    {
-        return None;
-    }
-    bound.producers.first()
 }
-
 /// Precompute stop conditions for the selected execution plan.
 pub(super) struct StopMetaService<I> {
     /// Records planning operations for this worker.
@@ -100,7 +101,12 @@ impl<I: Instruments> StopMetaServicePort for StopMetaService<I> {
                 ));
             }
         }
-        for (bound, (stop_flags, stop_deps)) in graph.0.nodes.iter_mut().zip(meta) {
+        for (bound, (stop_flags, stop_deps)) in PreparingGraph::from(&mut *graph)
+            .0
+            .nodes
+            .iter_mut()
+            .zip(meta)
+        {
             bound.stop_flags = stop_flags;
             bound.stop_deps = stop_deps;
         }
@@ -164,7 +170,7 @@ fn compute_stop_deps(program: &PreparedProgram, bound: &BoundNode) -> StopDeps {
         }
         return StopDeps::AllOf(ids.into_boxed_slice());
     }
-    match frame_gate_producer(program, bound) {
+    match Option::<&Producer>::from(FrameGate(program, bound)) {
         Some(Producer::Node(id)) => StopDeps::One(*id),
         Some(
             Producer::Relation(_)

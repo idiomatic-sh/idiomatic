@@ -94,7 +94,7 @@ fn physical_hash_index() -> Result<(), OperatorFault> {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(GroupCount, super::factory::new),
+        operator_sample!(GroupCount, super::factory::new),
         OperatorName::GroupCount,
         &[0],
         crate::cases::projected(&[("key", CellKind::Number), ("count", CellKind::Number)]),

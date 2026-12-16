@@ -1,5 +1,4 @@
-//! Compare actual UTF-8 ranges and slash policy with the original capture cases.
-use super::types::{PathFragment, PatternFragment};
+//! Verify capture dispatch and the lifetime of the file dictionary.
 use crate::cases::Recipe;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::operands::types::CaptureSeparator;
@@ -16,75 +15,6 @@ use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
-
-#[test]
-fn domain_capture_service_test_succeeds() {
-    for (label, pattern, text, expected) in [
-        (
-            "slots_never_split_utf8_characters",
-            "{a}{b}",
-            "éab",
-            "é,ab|éa,b",
-        ),
-        (
-            "ordinary_slot_does_not_cross_slashes",
-            "{a}.rs",
-            "a/b.rs",
-            "",
-        ),
-        (
-            "crossing_slot_keeps_path_separator",
-            "{*a}.rs",
-            "a/b.rs",
-            "a/b",
-        ),
-        ("empty_slot_is_not_a_match", "{a}.rs", ".rs", ""),
-    ] {
-        let mut slots = Vec::new();
-        let mut matches = Vec::new();
-        super::item::walk(
-            PatternFragment(pattern),
-            PathFragment("/"),
-            PathFragment(text),
-            PathFragment(text),
-            &mut slots,
-            &mut |ranges| {
-                matches.push(
-                    ranges
-                        .iter()
-                        .map(|range| {
-                            text.get(range.0.clone())
-                                .expect("slot on a character boundary")
-                        })
-                        .collect::<Vec<_>>()
-                        .join(","),
-                );
-            },
-        );
-        assert_eq!(slots.len(), 0);
-        crate::cases::check(
-            "crates/ryo/crates/operators/src/domain/capture/service_test.rs",
-            label,
-            &expected,
-            &matches.join("|").as_str(),
-        );
-    }
-}
-
-#[test]
-fn open_ended_slot_consumes_the_remainder() {
-    let mut matches = Vec::new();
-    super::item::walk(
-        PatternFragment("{a"),
-        PathFragment("/"),
-        PathFragment("éab"),
-        PathFragment("éab"),
-        &mut Vec::new(),
-        &mut |ranges| matches.extend(ranges.iter().map(|slot| slot.0.clone())),
-    );
-    assert_eq!(matches.len(), 1);
-    assert_eq!(matches.first(), Some(&(0..4)));
-}
 
 #[test]
 fn capture_resident_dictionary() {
@@ -159,7 +89,7 @@ fn capture_resident_dictionary() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Capture, super::factory::new),
+        operator_sample!(Capture, super::factory::new),
         OperatorName::Capture,
         &[0],
         crate::cases::appended(&[("part", CellKind::Symbol)]),

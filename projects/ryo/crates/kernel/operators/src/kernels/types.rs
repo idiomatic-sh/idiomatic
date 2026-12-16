@@ -1,37 +1,23 @@
-//! Prepared ordinals and the live loans for evaluating one operator.
-use crate::compare::types::Scalar;
-use crate::kernels::concepts::recipe::types::StepRecipe;
+//! Selected policies and live loans for evaluating one operator.
+use crate::compare::types::{AnswerBank, Scalar};
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::PreparedProgram;
-use crate::run::types::{FileBuffers, NodeTable, TableHandle};
+use crate::run::concepts::row_groups::schema::DistinctRows;
+use crate::run::types::{FileBuffers, NodeTable, TableHandle, WorkerStorage};
 use crate::steps::types::PlanNodeId;
 use instrumentation::CountAmount;
 use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
-/// Immutable operator-specific record shared through the prepared graph.
-///
-/// The recipe's constructor belongs to the kernel that prepared it.
-///
-/// ```compile_fail,E0423
-/// use ryo_operators::kernels::types::PreparedStep;
-/// fn forged() -> PreparedStep { PreparedStep(todo!()) }
-/// ```
-///
-/// Owning the step does not grant mutable access to its internal recipe.
-///
-/// ```compile_fail,E0599
-/// use ryo_operators::kernels::types::PreparedStep;
-/// fn edit(step: &mut PreparedStep) { let _ = step.as_mut(); }
-/// ```
-#[derive(Debug)]
-pub struct PreparedStep(pub(crate) StepRecipe);
-
-impl AsRef<StepRecipe> for PreparedStep {
-    fn as_ref(&self) -> &StepRecipe {
-        &self.0
-    }
+/// Independent decisions about which rows can match and whether to use an index.
+#[derive(Clone, Debug)]
+pub struct SelectionPolicies<Planner, Access> {
+    /// Identify the best candidate source from the predicate.
+    pub planner: Planner,
+    /// Select a scan or probe given that candidate and the admission status.
+    pub access: Access,
 }
 
 /// One operation's plan, data loans, and output state.
@@ -40,14 +26,10 @@ pub struct KernelRun<'r, S: Tables> {
     pub(crate) program: &'r PreparedProgram,
     /// Currently executing node.
     pub(crate) node: PlanNodeId,
-    /// Worker state and store used by this invocation.
-    pub(crate) buffers: &'r mut FileBuffers<S>,
     /// Explicitly scoped cells omitted by restricted as-of execution.
     pub(crate) excluded: Option<&'r [CellWord]>,
     /// Stable handles for a gated source and the partner of a paired read.
     pub(crate) frame_slots: &'r [OnceCell<S::Table>; 2],
-    /// Reader retained when the frame already opened that input to decide emptiness.
-    pub(crate) primary_reader: Option<S::Reader<'r>>,
     /// Input rows observed by the kernel.
     pub(crate) rows_in: CountAmount,
     /// Result awaiting publication in the worker frame.
@@ -65,38 +47,10 @@ pub struct KernelOutcome<T> {
     pub(crate) output: NodeTable<TableHandle<T>>,
 }
 
-/// Transfer a replacement kernel's table to the driver. An absent result cannot be published.
-impl<T> From<(CountAmount, NodeTable<T>)> for KernelOutcome<T> {
-    fn from((rows_in, result): (CountAmount, NodeTable<T>)) -> Self {
-        let (answer, output) = match result {
-            NodeTable::Absent => (Err(OperatorFault::NotRun), NodeTable::Absent),
-            NodeTable::Empty => (Ok(()), NodeTable::Empty),
-            NodeTable::Materialized(table) => {
-                (Ok(()), NodeTable::Materialized(TableHandle::Owned(table)))
-            }
-        };
-        Self {
-            answer,
-            rows_in,
-            output,
-        }
-    }
-}
-
 /// Allow routing workers to measure completion without borrowing the owned table.
 impl<T> AsRef<Result<(), OperatorFault>> for KernelOutcome<T> {
     fn as_ref(&self) -> &Result<(), OperatorFault> {
         &self.answer
-    }
-}
-
-impl<T> From<OperatorFault> for KernelOutcome<T> {
-    fn from(fault: OperatorFault) -> Self {
-        Self {
-            answer: Err(fault),
-            rows_in: 0_u64.into(),
-            output: NodeTable::Absent,
-        }
     }
 }
 
@@ -144,5 +98,39 @@ impl<D, S: Tables, P, R> AsRef<PreparedProgram> for Evaluation<'_, D, S, P, R> {
 impl<D, S: Tables, P, R> From<&Evaluation<'_, D, S, P, R>> for PlanNodeId {
     fn from(run: &Evaluation<'_, D, S, P, R>) -> Self {
         run.node
+    }
+}
+
+/// File ports and plan bound to a single operation.
+pub(crate) struct DispatchFrame<'a, D, S: Tables, P, R> {
+    /// Recursive execution of earlier steps.
+    pub(crate) driver: &'a D,
+    /// File-local inputs.
+    pub(crate) inputs: &'a mut P,
+    /// File-local rendering and symbol resources.
+    pub(crate) resources: &'a mut R,
+    /// Reusable storage for the worker.
+    pub(crate) buffers: FrameLoan<&'a mut FileBuffers<S>>,
+    /// A source reader already opened by the driver to check emptiness.
+    pub(crate) primary_reader: Option<S::Reader<'a>>,
+    /// Plan and publication state retained through execution.
+    pub(crate) run: KernelRun<'a, S>,
+}
+
+/// Borrowed worker scratch passed into `select` and sorted-band evaluation.
+#[derive(Debug)]
+pub struct SelectScratch<'a> {
+    /// Deduplication table for single-source distinct projections.
+    pub(crate) seen: &'a mut DistinctRows,
+    /// Lock-free 2-bit answer pages owned by the worker.
+    pub(crate) answers: &'a mut AnswerBank,
+}
+
+impl<'a, T, P> From<&'a mut WorkerStorage<T, P>> for SelectScratch<'a> {
+    fn from(storage: &'a mut WorkerStorage<T, P>) -> Self {
+        Self {
+            seen: &mut storage.projected,
+            answers: &mut storage.answers,
+        }
     }
 }

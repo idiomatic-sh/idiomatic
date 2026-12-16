@@ -1,21 +1,22 @@
 //! Bind logical plans to reusable kernel recipes.
-use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorCall};
-use crate::prepare::concepts::binding::interface::BindingServicePort;
-use crate::prepare::concepts::demands::interface::DemandsServicePort;
+use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
+use crate::prepare::concepts::graph_binding::interface::GraphBindingServicePort;
 use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort;
 use crate::prepare::concepts::subgraph::interface::SubgraphServicePort;
 use crate::prepare::interface::PrepareServicePort;
+use crate::prepare::types::PreparingGraph;
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, DirectRelationInput, EmissionMode, FaultRisk, InputNumber,
     InputSet, LogicalProgram, PreparedNode, PreparedOverview, PreparedProgram, Producer,
     RelationInputs, RowFailure, RuleDemands, RuleOrdinal, SelectCall,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
@@ -26,13 +27,9 @@ use std::sync::{Arc, Mutex};
 
 /// Bind an entire logical graph before asking the selected kernels for reusable records.
 #[derive(Clone, Debug)]
-pub(super) struct PrepareService<K, B, D, M, S, P, I> {
-    /// Resolve shapes and prepare their reusable recipes.
-    kernels: K,
+pub(super) struct PrepareService<B, M, S, P, I> {
     /// Validate dependencies and construct the bound graph.
     binding: B,
-    /// Determine input columns and compile conservative row tests.
-    demands: D,
     /// Precompute static emptiness propagation.
     stops: M,
     /// Discover closed partitions for probe execution.
@@ -43,29 +40,17 @@ pub(super) struct PrepareService<K, B, D, M, S, P, I> {
     instruments: I,
 }
 impl<
-    K: KernelPrepareServicePort,
-    B: BindingServicePort,
-    D: DemandsServicePort,
+    B: GraphBindingServicePort,
     M: StopMetaServicePort,
     S: SubgraphServicePort,
     P: PrefixCompilationServicePort + Sync,
     I: Instruments,
-> PrepareService<K, B, D, M, S, P, I>
+> PrepareService<B, M, S, P, I>
 {
     /// Retain the stages selected by the caller.
-    pub(super) fn new(
-        kernels: K,
-        binding: B,
-        demands: D,
-        stops: M,
-        subgraphs: S,
-        prefixes: P,
-        instruments: I,
-    ) -> Self {
+    pub(super) fn new(binding: B, stops: M, subgraphs: S, prefixes: P, instruments: I) -> Self {
         Self {
-            kernels,
             binding,
-            demands,
             stops,
             subgraphs,
             prefixes,
@@ -79,17 +64,16 @@ impl<
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
-        let mut graph = self
-            .binding
-            .build_graph(&self.kernels, &self.demands, logical, symbols)?;
+        let mut graph = self.binding.build_graph(logical, symbols)?;
         let admission_faults = self.bind_steps(&mut graph, kind_words, symbols)?;
-        self.demands
+        self.binding
+            .demands()
             .collect_demands(&mut graph, logical, &admission_faults)?;
         self.subgraphs.precompute_partition_subgraphs(&mut graph);
         let prefix = self
             .prefixes
             .compile_program(graph.as_ref(), kind_words, symbols);
-        graph.0.prefix = prefix;
+        PreparingGraph::from(&mut graph).0.prefix = prefix;
         Ok(graph)
     }
 
@@ -100,7 +84,7 @@ impl<
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<FxHashMap<PlanNodeId, OperatorFault>, OperatorFault> {
-        graph.0.compile_cache = Some(Mutex::default());
+        PreparingGraph::from(&mut *graph).0.compile_cache = Some(Mutex::default());
         let mut faults = FxHashMap::default();
         let outcome = (|| -> Result<(), OperatorFault> {
             for index in 0..graph.as_ref().nodes.len() {
@@ -122,15 +106,16 @@ impl<
                 }
                 let shapes = node.source_shapes.iter().collect::<Vec<_>>();
                 let result = self
-                    .kernels
+                    .binding
+                    .kernels()
                     .prepare(graph, id, &shapes, kind_words, symbols);
                 record_step_result(graph, id, result, &mut faults)?;
             }
             Ok(())
         })();
-        graph.0.compile_cache = None;
+        PreparingGraph::from(&mut *graph).0.compile_cache = None;
         outcome?;
-        let nodes = &mut graph.0.nodes;
+        let nodes = &mut PreparingGraph::from(&mut *graph).0.nodes;
         for index in 0..nodes.len() {
             let upstream_fault = nodes.get(index).is_some_and(|node| {
                 node.profile.subgraph_may_fault == FaultRisk::Clean
@@ -149,14 +134,12 @@ impl<
     }
 }
 impl<
-    K: KernelPrepareServicePort,
-    B: BindingServicePort,
-    D: DemandsServicePort,
+    B: GraphBindingServicePort,
     M: StopMetaServicePort,
     S: SubgraphServicePort,
     P: PrefixCompilationServicePort + Sync,
     I: Instruments,
-> PrepareServicePort for PrepareService<K, B, D, M, S, P, I>
+> PrepareServicePort for PrepareService<B, M, S, P, I>
 {
     fn prepare(
         &self,
@@ -197,7 +180,7 @@ fn record_step_result(
     result: Result<PreparedStep, OperatorFault>,
     faults: &mut FxHashMap<PlanNodeId, OperatorFault>,
 ) -> Result<(), OperatorFault> {
-    let record = graph
+    let record = PreparingGraph::from(&mut *graph)
         .0
         .nodes
         .get_mut(NodeAddress::from(id).0)

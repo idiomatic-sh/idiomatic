@@ -1,6 +1,6 @@
 corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
 engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
-workload = "One independent starts_with bind invocation over captured symbol spellings."
+workload = "Bind starts_with through worker dispatch and through the item alone on the same captured spellings."
 source = "src/compare/collections/functions/starts_with/item_test.rs"
 producer = "Fixed expected spellings and verdicts from the historical scalar contract and its elementary boundary examples."
 
@@ -15,9 +15,11 @@ roles = ["expected"]
 sha256 = "03b1740f64596ad6848ef03955a8a8ef8217d92eff77381c94908838ad7ab2e6"
 
 [components]
+"compare.bind-prefix-item" = "src/compare/collections/functions/starts_with/item.rs"
 "scalar.starts_with.bind" = "src/compare/collections/functions/starts_with/item.rs"
 
 [operations]
+"compare.bind-prefix-item" = 1
 "scalar.starts_with.bind" = 1
 
 [[points]]
@@ -26,5 +28,12 @@ point = "ryo_operators::compare::collections::functions::starts_with::item::bind
 calls = 1
 counts = {}
 
+[[points]]
+operation = "compare.bind-prefix-item"
+point = "ryo_operators::compare::collections::functions::starts_with::item::bind"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"compare.bind-prefix-item" = ["bound-verdicts"]
 "scalar.starts_with.bind" = ["bound-verdicts"]

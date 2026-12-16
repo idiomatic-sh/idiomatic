@@ -1,5 +1,5 @@
-pub mod binding;
 pub mod demands;
+pub mod graph_binding;
 pub mod logical_program;
 pub(crate) mod predicates;
 pub mod prefix;

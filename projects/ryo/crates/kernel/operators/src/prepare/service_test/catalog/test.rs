@@ -1,6 +1,7 @@
 //! Independent results of the original admission cases and the public rule-fault boundary.
 #![cfg(test)]
 use crate::compare::types::{ExpressionColumn, PlanConstant, SourceAlias};
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PreparedNode;
@@ -14,11 +15,10 @@ use crate::{
     operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorItems, operator_catalog::types::OperatorName,
-    operator_catalog::types::ProjectArguments, operator_catalog::types::SetArguments,
-    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
-    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::PreparedProgram,
-    prepare::types::StepScope, test_admission, test_worker,
+    operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::SetArguments, prepare::interface::PrepareServicePort as _,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::PreparedProgram, prepare::types::StepScope, test_admission, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -309,7 +309,7 @@ fn catalog_coverage(
     execute: impl Fn(OperatorName) -> bool,
 ) -> (BTreeSet<String>, BTreeSet<String>) {
     let recorder = Recorder::default();
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let mut lowered = BTreeSet::new();
     for call in crate::test_operations::calls() {
         let name = catalog.name(&call);

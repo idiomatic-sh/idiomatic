@@ -1,4 +1,5 @@
 //! Source-bound prechecks cannot turn a disjunction across two columns into a rejection.
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
 use crate::{
     compare::types::ExpressionColumn, compare::types::ExpressionPair, compare::types::Function,
@@ -7,9 +8,9 @@ use crate::{
     operands::types::RowCondition, operands::types::SelectSource, operands::types::SelectedColumns,
     operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorItems, operator_catalog::types::ProjectArguments,
-    operator_catalog::types::SelectArguments, operator_catalog::types::UnionArguments,
-    prepare::types::ColumnOrigin, prepare::types::Gate, prepare::types::StepScope,
+    operator_catalog::types::ProjectArguments, operator_catalog::types::SelectArguments,
+    operator_catalog::types::UnionArguments, prepare::types::ColumnOrigin, prepare::types::Gate,
+    prepare::types::StepScope,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -95,7 +96,7 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
             })
             .to_vec(),
     );
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),

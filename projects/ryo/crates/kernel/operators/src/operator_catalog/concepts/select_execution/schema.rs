@@ -1,5 +1,6 @@
 //! Row cursors, lookup constraints and projection mappings used during selection.
 use crate::compare::types::Scalar;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::types::SelectArguments;
@@ -36,7 +37,9 @@ pub(crate) enum ScanPhase {
 }
 
 /// A direct column list joined to a closure origin with an optional destination equality.
-pub(crate) struct SeedProjection<'selection> {
+/// Obtain the checked projection from a [`SeedJoin`] before opening a writer.
+#[derive(Debug)]
+pub struct SeedProjection<'selection> {
     /// Caller-side column supplying the closure root.
     pub(crate) key: ColumnNumber,
     /// Optional driving column compared with the reached destination.
@@ -89,7 +92,10 @@ pub(crate) struct SourcePredicate<'a>(pub &'a Scalar, pub SourceOrdinal);
 pub(crate) struct ColumnPredicate<'a>(pub &'a Scalar, pub SourceOrdinal, pub ColumnNumber);
 
 /// A selection and its authored probe and count policy.
-pub(crate) struct SeedJoin<'a, 'args>(pub &'a Selection, pub &'args SelectArguments);
+/// Conversion to an optional [`SeedProjection`] rejects non-select steps, probe and count
+/// modes, computed projections and predicates without a closure origin equality.
+#[derive(Debug)]
+pub struct SeedJoin<'a, 'args>(pub &'a PreparedStep, pub &'args SelectArguments);
 
 /// An output key whose input column must be recovered.
 pub(crate) struct ProjectionKey<'a>(pub &'a Selection, pub ColumnNumber);

@@ -1,17 +1,22 @@
 //! Observe the actual worker's early exits and request/file frame boundaries.
-use crate::compare::types::FunctionItems;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::types::OperatorName;
-use crate::prepare::types::StepScope;
-use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
+use crate::prefix::interface::PrefixServicePort;
+use crate::prefix::types::PrefixEpoch;
+use crate::prepare::concepts::prefix::types::PrefixMatcherId;
+use crate::prepare::types::{PreparedProgram, StepScope};
+use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::Publication;
+use crate::run::types::WordBindingSlot;
 use crate::run::types::{
     ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
 };
+use crate::run_driver::interface::RunDriverServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::steps::types::PlanNodeId;
 use crate::test_streams::all_selected;
 use crate::test_tables::Store;
@@ -22,8 +27,8 @@ use crate::{
     operator_catalog::types::ProjectArguments, operator_catalog::types::UnionArguments,
     prepare::types::PlanInput, run::types::NodeRows,
 };
-use instrumentation::Off;
-use instrumentation::recording::Recorder;
+use instrumentation::recording::{Recorder, Snapshot};
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
@@ -36,16 +41,22 @@ use ryo_table::table::types::{
     AnswerLocation, CellKind, CellWord, Count, PackedColumn, PopulationEquality, ShapeColumn,
     WordRenumbering,
 };
+use ryo_tree::tree_read::types::Presence;
 
+use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
+use crate::run::types::FileBuffers;
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::sync::Arc;
 use tables::TestTable;
 use test_tables as tables;
 use test_worker as builder;
 use test_worker::Work;
+#[cfg(test)]
+#[path = "../../tests/support/file_loans/builder.rs"]
+pub(crate) mod file_loans;
 #[cfg(test)]
 #[path = "../../tests/support/admission/builder.rs"]
 pub(crate) mod test_admission;
@@ -74,8 +85,63 @@ pub(crate) mod test_tables;
 #[path = "../../tests/support/run/builder.rs"]
 pub(crate) mod test_worker;
 
+/// Distinguish the selected observer from the independent matcher and merger recorders.
+#[derive(Clone)]
+pub(crate) struct ScanRecorder {
+    /// Scope selected at worker construction.
+    pub(crate) scope: &'static str,
+    /// Real observations made by the worker.
+    pub(crate) events: Recorder,
+}
+
+impl Instruments for ScanRecorder {
+    type Start = <Recorder as Instruments>::Start;
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        self.events.enter(point)
+    }
+
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        self.events.measure(point, operation)
+    }
+
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        self.events.outcome(point, outcome);
+    }
+
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+        self.events.leave(start, counts);
+    }
+}
+
+/// A completed operation count on the worker thread.
+#[derive(Debug)]
+pub(crate) struct Calls(pub(crate) &'static str, pub(crate) u64);
+
+impl PartialEq<Calls> for Recorder {
+    fn eq(&self, other: &Calls) -> bool {
+        let snapshot = self.snapshot().expect("all operation scopes closed");
+        snapshot
+            .threads
+            .get(&std::thread::current().id())
+            .and_then(|thread| thread.points.get(other.0))
+            .map_or(0, |point| point.calls)
+            == other.1
+    }
+}
+
+/// Compare a borrowed recorder with all completed calls, including attribution.
+#[derive(Debug)]
+pub(in crate::run) struct Recording(pub(in crate::run) Snapshot);
+
+impl PartialEq<Recording> for Recorder {
+    fn eq(&self, other: &Recording) -> bool {
+        self.snapshot().as_ref() == Ok(&other.0)
+    }
+}
+
 /// Project a second node from the first over the given source rows.
-fn projections(
+pub(super) fn projections(
     source_rows: &[&[u64]],
 ) -> Work<
     impl TreeReadServicePort + use<>,
@@ -144,16 +210,82 @@ fn stop_and_gate_answer_before_the_kernel() {
 }
 
 #[test]
+fn only_publishing_the_first_dictionary_records_the_worker_write() {
+    let kit = Recorder::default();
+    let mut work = test_operations::workload(OperatorName::Project, 3, kit.clone()).unwrap();
+    let worker = &mut work.worker;
+    let layout = worker
+        .writes()
+        .prepare(&worker_shape(&[("name", CellKind::Symbol)]));
+    let mut fill = worker.writes().write_filled(&layout);
+    TableFill::column(&mut fill, vec![1.into(), 0.into(), 1.into()]);
+    let slot = FillWriterServicePort::filled(fill).unwrap();
+    let tables = ryo_table::factory::new(Off, IndexSpare::default());
+    // Merely borrowing a write does not install a map or count a publication.
+    assert!(matches!(
+        worker.word_slot(&slot),
+        WordBindingSlot::Vacant(_)
+    ));
+    let WordBindingSlot::Vacant(write) = worker.word_slot(&slot) else {
+        panic!("unused word slot must remain vacant");
+    };
+    write(tables.word_map(
+        WordRenumbering(&[29.into(), 53.into()]),
+        tables.reserved_words(CellWord::from(99)),
+    ));
+    assert!(matches!(worker.word_slot(&slot), WordBindingSlot::Bound));
+    assert_eq!(
+        worker.as_ref().bound(&slot).rows_as_words(),
+        [[53], [29], [53]]
+    );
+    let snapshot = kit.snapshot().expect("the production write ended");
+    let point =
+        &snapshot.threads[&std::thread::current().id()].points["operators.worker.bind_words"];
+    assert_eq!(point.calls, 1);
+    assert_eq!(point.counts["rows_in"], 3);
+}
+
+#[test]
+fn seeding_records_input_rows_and_replaces_the_request_table() {
+    let kit = Recorder::default();
+    let mut work = test_operations::workload(OperatorName::Project, 3, kit.clone()).unwrap();
+    let shape = test_dispatch::numeric_shape(1);
+    let node = work.node;
+    work.worker
+        .seed(node, TestTable::from_rows(&shape, &[&[8], &[13]]));
+    let first = kit.snapshot().expect("the seed transfer completed");
+    let first_point = &first.threads[&std::thread::current().id()].points["operators.worker.frame"];
+    assert_eq!(first_point.calls, 1);
+    assert_eq!(first_point.counts["rows_in"], 2);
+    work.worker.ended();
+    let NodeTable::Materialized(carried) = work.worker.table(node) else {
+        panic!("the request table must survive the file boundary");
+    };
+    assert_eq!(carried.rows_as_words(), [[8], [13]]);
+    work.worker
+        .seed(node, TestTable::from_rows(&shape, &[&[21]]));
+    let NodeTable::Materialized(replacement) = work.worker.table(node) else {
+        panic!("the replacement must be visible to subsequent reads");
+    };
+    assert_eq!(replacement.rows_as_words(), [[21]]);
+    let snapshot = kit.snapshot().expect("both seed transfers completed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["operators.worker.frame"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.counts["rows_in"], 3);
+}
+
+#[test]
 fn request_ended_clears_the_constant_memo() {
     let mut work = projections(&[&[15], &[19]]);
     assert!(matches!(
         builder::execute(&mut work).unwrap(),
         NodeTable::Materialized(_)
     ));
-    let staging = work.worker.with_restricted_frame(|worker| {
+    let staging = {
+        let worker = &mut work.worker.restricted_frame();
         assert!(matches!(worker.rows(0.into()), NodeRows::Absent));
         Err::<(), _>(OperatorFault::NotRun)
-    });
+    };
     assert_eq!(staging, Err(OperatorFault::NotRun));
     let NodeRows::Materialized(source) = work.worker.rows(0.into()) else {
         panic!("original source missing")
@@ -373,7 +505,7 @@ fn worker_shape(fields: &[(&str, CellKind)]) -> Shape {
 #[test]
 fn worker_storage_retains_column_order_and_bind_identity() {
     let mut work = projections(&[]);
-    let buffers = work.worker.frame_mut();
+    let buffers = &mut work.worker;
     let one = buffers
         .writes()
         .prepare(&worker_shape(&[("name", CellKind::Symbol)]));
@@ -386,20 +518,24 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let mut filled = buffers.writes().write_filled(&one);
     TableFill::column(&mut filled, vec![1.into(), 0.into()]);
     let slot = FillWriterServicePort::filled(filled).expect("one complete column");
-    let raw = buffers.store.raw(&slot);
+    let raw = buffers.as_ref().raw(&slot);
     assert_eq!(raw.cell(0.into(), 0.into()), 1.into());
     let tables = ryo_table::factory::new(Off, IndexSpare::default());
-    buffers.bind_words(&slot, || {
-        tables.word_map(
-            WordRenumbering(&[47.into(), 31.into()]),
-            tables.reserved_words(CellWord::from(99)),
-        )
-    });
-    buffers.bind_words(&slot, || panic!("the same slot is bound only once"));
-    let mapped = buffers.store.bound(&slot);
+    let WordBindingSlot::Vacant(bind) = buffers.word_slot(&slot) else {
+        panic!("new slot must be unbound");
+    };
+    bind(tables.word_map(
+        WordRenumbering(&[47.into(), 31.into()]),
+        tables.reserved_words(CellWord::from(99)),
+    ));
+    assert!(
+        matches!(buffers.word_slot(&slot), WordBindingSlot::Bound),
+        "the same slot is bound only once"
+    );
+    let mapped = buffers.as_ref().bound(&slot);
     assert_eq!(raw.cell(0.into(), 0.into()), 1.into());
     assert_eq!(
-        buffers.store.read(&mapped).cell(0.into(), 0.into()),
+        buffers.as_ref().read(&mapped).cell(0.into(), 0.into()),
         31.into()
     );
     assert_eq!(mapped.rows_as_words(), [vec![31], vec![47]]);
@@ -413,32 +549,29 @@ fn worker_storage_retains_column_order_and_bind_identity() {
         .expect("same schema");
     assert_eq!(combined.rows_as_words(), [vec![31], vec![47], vec![73]]);
     assert_eq!(
-        buffers.store.same_rows(&combined, &mapped),
+        buffers.as_ref().same_rows(&combined, &mapped),
         PopulationEquality::Different
     );
     assert_eq!(
-        buffers.store.same_rows(&mapped, &mapped),
+        buffers.as_ref().same_rows(&mapped, &mapped),
         PopulationEquality::Same
     );
     let two = buffers.writes().prepare(&worker_shape(&[
         ("name", CellKind::Symbol),
         ("rank", CellKind::Number),
     ]));
-    let reader = buffers.store.read(&mapped);
-    let opened = TableWrite::finish(buffers.store.write_prefix(
+    let reader = buffers.as_ref().read(&mapped);
+    let opened = TableWrite::finish(buffers.frame_mut().store.write_prefix(
         &two,
         reader.width(),
         reader.rows(),
     ));
     assert_eq!(opened.rows_as_words(), Vec::<Vec<u64>>::new());
     let mut prefix = buffers
+        .frame_mut()
         .store
         .write_prefix(&two, reader.width(), reader.rows());
-    RowWriteServicePort::append(
-        &mut prefix,
-        column_access::new(&reader).batches(),
-        reader.rows(),
-    );
+    RowWriteServicePort::append(&mut prefix, reader.batches(), reader.rows());
     TableWrite::column(&mut prefix, vec![11.into(), 13.into()]);
     let extended = TableWrite::finish(prefix);
     assert_eq!(extended.rows_as_words(), [vec![31, 11], vec![47, 13]]);
@@ -451,7 +584,7 @@ fn worker_storage_retains_column_order_and_bind_identity() {
 #[test]
 fn answer_writer_preserves_each_rows_location() {
     let mut work = projections(&[]);
-    let buffers = work.worker.frame_mut();
+    let buffers = &mut work.worker;
     let three = buffers.writes().prepare(&worker_shape(&[
         ("rule", CellKind::Number),
         ("line", CellKind::Number),
@@ -501,18 +634,19 @@ mod ordered_existence;
 
 #[cfg(test)]
 mod worker_contract;
+mod worker_frame;
 
 #[test]
 fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     let mut work = projections(&[]);
-    let buffers = work.worker.frame_mut();
+    let buffers = &mut work.worker;
     let coloring = FrameColoring::Colored(Arc::new(SlotColoring {
         fingerprint: ColoringFingerprint(1_u64),
         node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(0_u32), FrameSlot(1_u32)]),
         slot_count: Count::from(2_usize),
     }));
     buffers.set_coloring(coloring.clone());
-    assert_eq!(buffers.scratch.frame.len(), 2_usize);
+    assert_eq!(buffers.frame().scratch.frame.len(), 2_usize);
 
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
@@ -522,8 +656,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     let table_b = TestTable::from_rows(&shape, &[&[2]]);
 
     // Node 0 writes Empty into shared FrameSlot(0); node 1 sharing FrameSlot(0) still sees Absent.
-    crate::run::concepts::evaluate::factory::new(Off).install(
-        buffers,
+    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
         PlanNodeId::from(0_u32),
         Publication(NodeTable::Empty),
         StepScope::PerFile,
@@ -543,19 +676,17 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
         buffers.rows(PlanNodeId::from(0_u32)),
         NodeRows::Absent
     ));
-    crate::run::concepts::evaluate::factory::new(Off).install(
-        buffers,
+    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
         PlanNodeId::from(1_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(table_b))),
         StepScope::PerFile,
     );
-    crate::run::concepts::evaluate::factory::new(Off).install(
-        buffers,
+    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
         PlanNodeId::from(2_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(table_a))),
         StepScope::PerFile,
     );
-    assert_eq!(buffers.scratch.frame.len(), 2_usize);
+    assert_eq!(buffers.frame().scratch.frame.len(), 2_usize);
     assert!(matches!(
         buffers.rows(PlanNodeId::from(1_u32)),
         NodeRows::Materialized(_)
@@ -577,98 +708,23 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
         NodeRows::Absent
     ));
     buffers.set_coloring(FrameColoring::Identity);
-    assert_eq!(buffers.scratch.frame.len(), 0_usize);
+    assert_eq!(buffers.frame().scratch.frame.len(), 0_usize);
 }
 
-#[test]
-fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
-    let mut work = projections(&[]);
-    let buffers = work.worker.frame_mut();
-    // Nodes 0 and 1 share physical FrameSlot(0).
-    let coloring_a = FrameColoring::Colored(Arc::new(SlotColoring {
-        fingerprint: ColoringFingerprint(7_u64),
-        node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(0_u32)]),
-        slot_count: Count::from(1_usize),
-    }));
-    buffers.set_coloring(coloring_a);
+/// A node that must outlive its final consumer in the selected frame.
+#[derive(Debug)]
+pub(crate) struct Protected(pub(crate) PlanNodeId);
 
-    let shape = Shape::from(vec![ShapeColumn {
-        name: String::from("id").into(),
-        kind: CellKind::Node,
-    }]);
-
-    // Case 1: protect node 0 BEFORE install, then release node 0 and install slot-mate node 1.
-    buffers.protect(&[PlanNodeId::from(0_u32)]);
-    crate::run::concepts::evaluate::factory::new(Off).install(
-        buffers,
-        PlanNodeId::from(0_u32),
-        Publication(NodeTable::Materialized(TableHandle::Owned(
-            TestTable::from_rows(&shape, &[&[11]]),
-        ))),
-        StepScope::PerFile,
-    );
-    buffers.release_frame_nodes(&[PlanNodeId::from(0_u32)]);
-    crate::run::concepts::evaluate::factory::new(Off).install(
-        buffers,
-        PlanNodeId::from(1_u32),
-        Publication(NodeTable::Materialized(TableHandle::Owned(
-            TestTable::from_rows(&shape, &[&[22]]),
-        ))),
-        StepScope::PerFile,
-    );
-    let NodeTable::Materialized(n0) = buffers.table(PlanNodeId::from(0_u32)) else {
-        panic!("protected node 0 was evicted by slot-mate node 1")
-    };
-    let NodeTable::Materialized(n1) = buffers.table(PlanNodeId::from(1_u32)) else {
-        panic!("slot-mate node 1 missing")
-    };
-    assert_eq!(n0.rows_as_words(), [vec![11]]);
-    assert_eq!(n1.rows_as_words(), [vec![22]]);
-
-    // Releasing and re-writing slot-mate node 1 must not push duplicate FrameSlot(0) entries.
-    let dirty_before = buffers.scratch.frame_dirty.len();
-    buffers.release_frame_nodes(&[PlanNodeId::from(1_u32)]);
-    buffers.ended();
-    assert_eq!(buffers.scratch.frame_dirty.len(), 0_usize);
-    assert!(dirty_before <= 2_usize);
-
-    // Case 2: install node 1 into colored slot, then protect AFTER install, then overwrite with node 0.
-    buffers.request_ended();
-    crate::run::concepts::evaluate::factory::new(Off).install(
-        buffers,
-        PlanNodeId::from(1_u32),
-        Publication(NodeTable::Materialized(TableHandle::Owned(
-            TestTable::from_rows(&shape, &[&[33]]),
-        ))),
-        StepScope::PerFile,
-    );
-    buffers.protect(&[PlanNodeId::from(1_u32)]);
-    crate::run::concepts::evaluate::factory::new(Off).install(
-        buffers,
-        PlanNodeId::from(0_u32),
-        Publication(NodeTable::Materialized(TableHandle::Owned(
-            TestTable::from_rows(&shape, &[&[44]]),
-        ))),
-        StepScope::PerFile,
-    );
-    let NodeTable::Materialized(n1_after) = buffers.table(PlanNodeId::from(1_u32)) else {
-        panic!("post-install protected node 1 was evicted")
-    };
-    assert_eq!(n1_after.rows_as_words(), [vec![33]]);
-
-    // Case 3: switching to a coloring with colliding fingerprint + slot_count but different
-    // node_to_slot must NOT be treated as unchanged.
-    let coloring_b = FrameColoring::Colored(Arc::new(SlotColoring {
-        fingerprint: ColoringFingerprint(7_u64),
-        node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(u32::MAX)]),
-        slot_count: Count::from(1_usize),
-    }));
-    buffers.set_coloring(coloring_b);
-    assert!(matches!(
-        buffers.rows(PlanNodeId::from(0_u32)),
-        NodeRows::Absent
-    ));
+impl PartialEq<Protected> for &FileBuffers<Store> {
+    fn eq(&self, other: &Protected) -> bool {
+        self.scratch.protected.contains(&other.0)
+    }
 }
+
+#[cfg(test)]
+mod coloring;
+#[cfg(test)]
+mod write_loan;
 
 #[test]
 fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
@@ -751,28 +807,153 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
     );
 }
 
+/// Assemble the same worker for the baseline and fused prefix paths.
+fn prefix_driver(
+    prefix: impl PrefixServicePort,
+    instruments: impl Instruments,
+) -> impl RunDriverServicePort<Store> {
+    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let functions = kernels.selected_functions().clone();
+    let stops = crate::stops::factory::new(
+        crate::stops::concepts::decision::factory::new(
+            builder::evaluation(functions, &instruments),
+            crate::stops::concepts::sets::factory::new(instruments.clone()),
+            instruments.clone(),
+        ),
+        prefix,
+        &instruments,
+    );
+    crate::run_driver::factory::new(
+        kernels,
+        stops,
+        builder::evaluator(instruments.clone()),
+        crate::fact_selection::factory::new(instruments.clone()),
+        instruments,
+    )
+}
+
+/// Pair the selected traversal policy with a fresh store for each differential run.
+fn prefix_worker(
+    prefix: impl PrefixServicePort,
+    instruments: impl Instruments,
+) -> impl RunServicePort<Store> {
+    super::factory::new(
+        prefix_driver(prefix, instruments.clone()),
+        crate::frame_owner::factory::new(Store::<false>::default(), instruments),
+    )
+}
+
 #[test]
 fn executes_only_the_requested_operation_in_the_requested_frame() {
     let tree = builder::empty_tree();
-    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let stops = crate::stops::factory::new(
-        builder::evaluation(FunctionItems, &Off),
-        builder::prefix(Off, &tree),
-        Off,
-    );
-    check_run(&mut super::factory::new(
-        crate::run_driver::factory::new(
-            kernels,
-            stops,
-            super::concepts::evaluate::factory::new(Off),
-            Off,
-        ),
-        Store::<false>::default(),
-        Off,
+    let driver = prefix_driver(builder::prefix(Off, &tree), Off);
+    check(&mut super::factory::new(
+        driver,
+        crate::frame_owner::factory::new(Store::<false>::default(), Off),
     ));
 }
 
-fn check_run(service: &mut impl RunServicePort<Store>) {
+fn check(service: &mut impl RunServicePort<Store>) {
+    check_invalid_requests(service);
+    let mut project = test_operations::workload(OperatorName::Project, 2, Off).unwrap();
+    assert_eq!(
+        service.prefix().has_matchers(&project.plan),
+        Presence::Absent
+    );
+    check_selection(service, &project.plan);
+    assert_eq!(
+        file_run::new(service, &mut project.input, &mut project.context)
+            .run(&project.plan, project.node),
+        Ok(())
+    );
+    assert_eq!(service.counts().step_runs, 1_u64.into());
+    assert_eq!(service.counts().nodes_made, 1_u64.into());
+    let shape = worker_shape(&[("key", CellKind::Number), ("node", CellKind::Node)]);
+    let expected = NodeTable::Materialized(TestTable::from_rows(&shape, &[&[0, 0], &[0, 1]]));
+    assert_eq!(service.table(project.node), expected);
+    assert_eq!(service.rows(project.node), expected);
+    assert_eq!(
+        service.restricted_frame().table(project.node),
+        NodeTable::Absent
+    );
+    assert_eq!(service.table(project.node), expected);
+    let projected = materialized(
+        service.table(project.node),
+        "projection must publish both rows",
+    );
+    assert_eq!(projected.rows_as_words(), [[0, 0], [0, 1]]);
+    check_split_frame(service, &project.plan, project.node);
+    let projection = project.node;
+    let missing = NodeTable::Absent;
+    assert_ne!(service.table(projection), missing);
+    service.ended();
+    assert_eq!(service.table(projection), missing);
+    check_after_file(service, &projected);
+    let request = PlanNodeId::from(4);
+    let required = NodeTable::Materialized(TestTable::from_rows(&shape, &[&[5, 13]]));
+    let seed = TestTable::from_rows(&shape, &[&[5, 13]]);
+    assert_ne!(service.table(request), required);
+    service.seed(request, seed);
+    assert_eq!(service.table(request), required);
+    let absent = NodeTable::Absent;
+    assert_ne!(service.table(request), absent);
+    service.request_ended();
+    assert_eq!(service.table(request), absent);
+    let mut ordered = test_operations::workload(OperatorName::AsOf, 3, Off).unwrap();
+    assert_eq!(
+        file_run::new(service, &mut ordered.input, &mut ordered.context).as_of_excluding(
+            &ordered.plan,
+            ordered.node,
+            &[1.into()]
+        ),
+        Ok(())
+    );
+    let output = materialized(
+        service.table(ordered.node),
+        "as-of must produce a match for each retained key",
+    );
+    assert_eq!(output.rows_as_words(), [[0, 0], [2, 2]]);
+    let local = ordered.node;
+    assert_ne!(service.table(local), absent);
+    service.clear_file_memo();
+    assert_eq!(service.table(local), absent);
+    // After explicit eviction, the same plan must include the previously excluded file.
+    assert_eq!(
+        file_run::new(service, &mut ordered.input, &mut ordered.context).run(&ordered.plan, local),
+        Ok(())
+    );
+    let full = materialized(
+        service.table(local),
+        "as-of must include all keys after eviction",
+    );
+    // Only rows within a key have a defined order.
+    let mut pairs = full.rows_as_words();
+    pairs.sort_unstable();
+    assert_eq!(pairs, [[0, 0], [1, 1], [2, 2]]);
+    let released = [local];
+    assert_ne!(service.table(local), absent);
+    service.release_frame_nodes(&released);
+    assert_eq!(service.table(local), absent);
+    assert_eq!(output.rows_as_words(), [[0, 0], [2, 2]]);
+}
+
+fn check_after_file(service: &impl RunServicePort<Store>, projected: &TestTable) {
+    assert_eq!(service.counts().step_runs, 0_u64.into());
+    assert_eq!(
+        service.frame().scratch.prefix.as_ref().unwrap().file_epoch,
+        PrefixEpoch(13)
+    );
+    assert_eq!(projected.rows_as_words(), [[0, 0], [0, 1]]);
+}
+
+fn materialized(table: NodeTable<TestTable>, reason: &str) -> TestTable {
+    let NodeTable::Materialized(result) = table else {
+        panic!("{reason}")
+    };
+    result
+}
+
+fn check_invalid_requests(service: &mut impl RunServicePort<Store>) {
     let mut project = test_operations::workload(OperatorName::Project, 2, Off).unwrap();
     assert_eq!(
         file_run::new(service, &mut project.input, &mut project.context).as_of_excluding(
@@ -787,25 +968,60 @@ fn check_run(service: &mut impl RunServicePort<Store>) {
             .run(&project.plan, u32::MAX.into()),
         Err(OperatorFault::NotRun)
     );
-    assert_eq!(u64::from(service.counts().step_runs), 0);
+    assert_eq!(service.table(project.node), NodeTable::Absent);
+    assert_eq!(service.rows(project.node), NodeTable::Absent);
+}
+
+fn check_selection(service: &mut impl RunServicePort<Store>, plan: &PreparedProgram) {
     assert_eq!(
-        file_run::new(service, &mut project.input, &mut project.context)
-            .run(&project.plan, project.node),
-        Ok(())
+        service.prefix().compiled_matcher_count(plan),
+        0_usize.into()
     );
-    assert_eq!(u64::from(service.counts().step_runs), 1);
-    service.request_ended();
-    let mut ordered = test_operations::workload(OperatorName::AsOf, 3, Off).unwrap();
+    assert_eq!(service.counts().step_runs, 0_u64.into());
+    // Starting a selection alone must not allocate scratch for a matcher-free plan.
+    assert!(service.frame().scratch.prefix.is_none());
+    {
+        let _selection =
+            service.selection()(|_| panic!("an unopened pass cannot request an extent"));
+    }
+    assert!(service.frame().scratch.prefix.is_none());
+    let scratch = service.frame_mut().scratch.prefix.get_or_insert_default();
+    scratch.active_epoch = PrefixEpoch(3);
+    scratch.active_marks = vec![PrefixEpoch(3)];
+    scratch.active_list.push(PrefixMatcherId(0));
+    scratch.file_epoch = PrefixEpoch(12);
+    {
+        let _selection =
+            service.selection()(|_| panic!("an unopened pass cannot request an extent"));
+    }
+    let selected = service.frame().scratch.prefix.as_ref().unwrap();
+    assert_eq!(selected.active_epoch, PrefixEpoch(4));
+    assert_eq!(selected.active_list, []);
+    assert_eq!(selected.active_marks, [PrefixEpoch(3)]);
+    assert_eq!(selected.file_epoch, PrefixEpoch(12));
+}
+
+fn check_split_frame(
+    service: &mut impl RunServicePort<Store>,
+    program: &PreparedProgram,
+    node: PlanNodeId,
+) {
+    let split = service.split_frame();
     assert_eq!(
-        file_run::new(service, &mut ordered.input, &mut ordered.context).as_of_excluding(
-            &ordered.plan,
-            ordered.node,
-            &[1.into()]
-        ),
-        Ok(())
+        split.driver.prefix().has_matchers(program),
+        Presence::Absent
     );
-    let NodeTable::Materialized(output) = service.table(ordered.node) else {
-        panic!("as-of must produce a match for each retained key")
+    let NodeRows::Materialized(rows) = NodeRows::from((&*split.buffers, node)) else {
+        panic!("the split frame must contain the worker's projection")
     };
-    assert_eq!(output.rows_as_words(), [[0, 0], [2, 2]]);
+    assert_eq!(rows.cell(1.into(), 1.into()), 1.into());
+}
+
+/// Open the worker's publication session for a fixture with an opaque policy.
+pub(crate) fn publisher<'a, E, S>(policy: &'a E, frame: &'a mut FileBuffers<S>) -> E::Session<'a, S>
+where
+    E: NodePublicationServicePort,
+    S: Tables,
+{
+    E::Session::from((policy, FrameLoan(&mut *frame)))
 }

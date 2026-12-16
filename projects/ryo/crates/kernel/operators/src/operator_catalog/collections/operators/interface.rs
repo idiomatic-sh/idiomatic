@@ -1,9 +1,8 @@
 //! Calls on each catalog item and its own typed arguments.
-use crate::kernels::types::PreparedStep;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::{OperatorName, SelectedRecipe};
-use ryo_symbols::intern::types::Dictionary;
+use crate::operator_catalog::types::OperatorName;
 use ryo_table::table::schema::Shape;
 
 /// Row-free operations supplied by each private kernel item.
@@ -12,10 +11,10 @@ use ryo_table::table::schema::Shape;
 /// implements inside the crate. A kernel must supply its execution step, including when it delegates
 /// preparation to another kernel.
 ///
-/// ```compile_fail,E0277
+/// ```compile_fail,E0046
 /// # use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 /// # use ryo_operators::kernels::interface::KernelsServicePort;
-/// # use ryo_operators::{operator_catalog::errors::OperatorFault, steps::types::PlanNodeId, prepare::types::PreparedProgram, kernels::types::PreparedStep};
+/// # use ryo_operators::{operator_catalog::errors::OperatorFault, steps::types::PlanNodeId, prepare::types::PreparedProgram, kernel_prepare::types::PreparedStep};
 /// # #[derive(Clone)]
 /// # struct MissingKernel<K>(K);
 /// # impl<K: KernelPrepareServicePort> ryo_operators::kernel_prepare::interface::OperatorShapeServicePort<ryo_operators::operator_catalog::types::OperatorCall> for MissingKernel<K> {
@@ -28,15 +27,20 @@ use ryo_table::table::schema::Shape;
 /// #         self.0.prepare(p, n, shapes, kinds, words)
 /// #     }
 /// # }
-/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort, K: KernelPrepareServicePort> KernelsServicePort<S> for MissingKernel<K> { type Selection = (); }
+/// # use ryo_operators::scalar_bindings::interface::ScalarBindingsServicePort;
+/// # impl<K: ScalarBindingsServicePort> ScalarBindingsServicePort for MissingKernel<K> {
+/// #     type Selection = K::Selection;
+/// #     fn selected_functions(&self) -> &Self::Selection { self.0.selected_functions() }
+/// # }
+/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort, K: KernelPrepareServicePort + ScalarBindingsServicePort> KernelsServicePort<S> for MissingKernel<K> {}
 /// ```
 ///
-/// An active kernel factory must actually bind a scoped execution.
+/// The selected execution must implement the operation on the scoped loan.
 ///
 /// ```compile_fail,E0046
-/// use ryo_operators::active_kernel::interface::ActiveKernelFactory;
+/// use ryo_operators::active_kernel::interface::ActiveKernelServicePort;
 /// struct MissingExecution;
-/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> ActiveKernelFactory<S> for MissingExecution {}
+/// impl<'a, S: ryo_table::worker_tables::interface::WorkerTablesServicePort + 'a> ActiveKernelServicePort<'a, S> for MissingExecution {}
 /// ```
 ///
 /// The preparation port requires a recipe even for an operator that never sees input rows.
@@ -80,12 +84,13 @@ use ryo_table::table::schema::Shape;
 /// The node view borrows its worker buffers. Returning the view requires an owner that still lives.
 ///
 /// ```compile_fail,E0515
-/// use ryo_operators::run::types::FileBuffers;
+/// use ryo_operators::frame_owner::factory;
 /// use ryo_operators::run::types::NodeRows;
 /// use ryo_operators::steps::types::PlanNodeId;
 /// use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
-/// fn detached<'a, S: ryo_table::worker_tables::interface::WorkerTablesServicePort + 'a>(buffers: FileBuffers<S>, node: PlanNodeId) -> NodeRows<'a, S> {
-///     buffers.rows(node)
+/// fn detached<'a, S: ryo_table::worker_tables::interface::WorkerTablesServicePort + 'a>(store: S, node: PlanNodeId) -> NodeRows<'a, S> {
+///     let owner = factory::new(store, instrumentation::Off);
+///     owner.rows(node)
 /// }
 /// ```
 pub trait OperatorsItem {
@@ -133,53 +138,29 @@ macro_rules! item {
             fn prepare(
                 &self,
                 inputs: &[&ryo_table::table::schema::Shape],
-                    ) -> Result<crate::operator_catalog::types::SelectedRecipe, crate::operator_catalog::errors::OperatorFault> {
-                ($bind)(self.0, inputs).map(|data| crate::operator_catalog::types::SelectedRecipe::Ready((self.name(), data).into()))
+            ) -> Result<
+                crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe,
+                crate::operator_catalog::errors::OperatorFault,
+            > {
+                ($bind)(self.0, inputs).map(|data| {
+                    crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe::Ready(
+                        (self.name(), data).into(),
+                    )
+                })
             }
         }
     };
 }
 
-/// Supply the bindings chosen for schema lookup to the kernel using that catalog.
-pub trait OperatorSelection {
-    /// The catalog's configured collection.
-    type Items;
-    /// Borrow the selected operators without performing an observed lookup.
-    fn selected_operators(&self) -> &Self::Items;
-}
-
-/// Closed collection shared by catalog lookup, logical binding and kernel preparation.
-/// Clones supplied to a catalog and kernel must preserve configured behavior. Authored
-/// operator names and observation identities remain those of the query vocabulary.
-pub trait OperatorBindings<Call> {
-    /// Resolve the producers in authored order.
-    fn sources(&self, call: &Call) -> StepInputs;
-    /// Derive the result shape without entering a second observation window.
-    ///
-    /// # Errors
-    /// Rejects incompatible source schemas or operator arguments.
-    fn shape_of(&self, call: &Call, inputs: &[&Shape]) -> Result<Shape, OperatorFault>;
-    /// Bind a non-select operation to the prepared input schema.
-    ///
-    /// # Errors
-    /// Returns the selected operator’s preparation fault.
-    fn bind_item(&self, call: &Call, inputs: &[&Shape]) -> Result<SelectedRecipe, OperatorFault>;
-}
-
-/// Bind a typed operator through the collection chosen by the worker.
-pub(crate) trait OperatorRecipeServicePort<Call> {
-    /// Materialize the selected item's exact output with this worker's dictionary.
-    fn bind_selected(
-        &self,
-        selection: SelectedRecipe,
-        symbols: &mut Dictionary,
-    ) -> Result<PreparedStep, OperatorFault>;
-
-    /// Compile the recipe for an ordinary catalog call.
-    fn bind_item(
-        &self,
-        call: &Call,
-        inputs: &[&Shape],
-        symbols: &mut Dictionary,
-    ) -> Result<PreparedStep, OperatorFault>;
+/// Each test chooses its own variant and factory independently of catalog dispatch.
+#[cfg(test)]
+macro_rules! operator_sample {
+    ($variant:ident, $factory:path) => {
+        |call| match call {
+            crate::operator_catalog::types::OperatorCall::$variant(arguments) => {
+                Some($factory(arguments))
+            }
+            _ => None,
+        }
+    };
 }

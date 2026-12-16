@@ -5,7 +5,7 @@ use ryo_table::table::types::{CellWord, RowNumber};
 
 /// A fault resolving input against the supplied table or addressing an inconsistent graph.
 #[derive(Debug)]
-pub(crate) enum GraphFault {
+pub enum GraphFault {
     /// A named source column was absent from the input shape.
     Table(TableError),
     /// The supplied rows or endpoint kinds are incompatible.
@@ -18,11 +18,20 @@ pub(crate) struct Vertex(pub CellWord);
 
 /// One directed edge in the ordered component input.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct DirectedEdge {
+pub struct DirectedEdge {
     /// Vertex where traversal begins.
     pub(crate) origin: Vertex,
     /// Vertex reached by this edge.
     pub(crate) successor: Vertex,
+}
+
+impl From<(CellWord, CellWord)> for DirectedEdge {
+    fn from((origin, successor): (CellWord, CellWord)) -> Self {
+        Self {
+            origin: Vertex(origin),
+            successor: Vertex(successor),
+        }
+    }
 }
 
 /// A source vertex together with the row identifying its partition.

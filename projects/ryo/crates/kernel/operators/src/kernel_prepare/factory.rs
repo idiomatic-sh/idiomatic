@@ -1,12 +1,7 @@
 //! Bind one replacement into the worker's kernel selection.
 use super::service::KernelPrepareService;
-use super::service::RoutedKernelService;
-use crate::active_kernel::interface::{ActiveKernelFactory, ActiveKernelServicePort};
-use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::operator_catalog::types::OperatorName;
-use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run_driver::interface::RunDriverServicePort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
@@ -23,23 +18,4 @@ where
     X: KernelsServicePort<S, Selection = K::Selection>,
 {
     KernelPrepareService::new(primary, name, replacement, kit)
-}
-
-impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>, X: KernelsServicePort<S>, I: Instruments>
-    ActiveKernelFactory<S> for KernelPrepareService<K, X, I>
-{
-    fn bind<'a, D, P, R>(
-        kernels: &'a Self,
-        driver: &'a D,
-        inputs: &'a mut P,
-        resources: &'a mut R,
-    ) -> impl ActiveKernelServicePort<'a, S> + 'a
-    where
-        S: 'a,
-        D: RunDriverServicePort<S>,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        RoutedKernelService::new(kernels, driver, inputs, resources)
-    }
 }

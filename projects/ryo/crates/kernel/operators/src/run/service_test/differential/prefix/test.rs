@@ -1,7 +1,6 @@
 //! Deterministic seeded Shield A differential oracle for syntax prefix execution comparing
 //! fused single-pass prefix ON vs baseline `RunService` OFF over synthetic `FileTree` + UTF-8 inputs.
 #![cfg(test)]
-use crate::compare::types::FunctionItems;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, PlanConstant,
     PlanExpression, RowComparison, SourceAlias,
@@ -23,7 +22,7 @@ use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::interface::PrefixSelectionServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prefix::types::PrefixResolution;
-use crate::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
+use crate::prefix_pass::interface::PrefixPassServicePort as _;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort;
 use crate::prepare::types::BoundObservationPlace;
@@ -41,9 +40,10 @@ use crate::render_rows::interface::RenderRowsServicePort;
 use crate::render_rows::types::RenderOutcome;
 use crate::render_rows::types::RenderRequest;
 use crate::run::interface::RunServicePort;
+use crate::run::service_test;
 use crate::run::types::{
-    ColoringFingerprint, FactRows, FieldWords, FrameColoring, FrameSlot, HeldRows, NativeExtent,
-    NodeRows, NodeTable, PrefixPassInput, RunPhase, SlotColoring, TextCarriage,
+    ColoringFingerprint, FactRows, FrameColoring, FrameSlot, HeldRows, NativeExtent, NodeRows,
+    NodeTable, PrefixPassInput, RunPhase, SlotColoring, TextCarriage, TraversalFieldWords,
 };
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
@@ -126,12 +126,8 @@ impl RenderRowsServicePort for NoopRender {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
-        mut each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault> {
-        for _ in requests {
-            each(RenderOutcome::NotApplicable)?;
-        }
-        Ok(())
+    ) -> impl Iterator<Item = Result<RenderOutcome, OperatorFault>> {
+        requests.map(|_| Ok(RenderOutcome::NotApplicable))
     }
 }
 
@@ -220,8 +216,8 @@ impl<T: TreeReadServicePort> PlanInputsServicePort<Store> for SynthInputs<'_, T>
     fn kind_words(&self) -> &[CellWord] {
         self.kind_words
     }
-    fn field_words(&self) -> FieldWords<'_> {
-        FieldWords::Fixed(&[])
+    fn field_words(&self) -> TraversalFieldWords<'_> {
+        TraversalFieldWords::Fixed(&[])
     }
     fn native_extent(&self, relation: RelationInput) -> NativeExtent {
         if u32::from(relation) == 0 {
@@ -605,20 +601,7 @@ fn assert_prefix_parity(
     run: &ParityRun<'_, impl TreeReadServicePort>,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(Off, run.tree);
-    let mut buf_on = crate::run::factory::new(
-        crate::run_driver::factory::new(
-            builder::kernels(ryo_symbols::factory::new(Off), Off),
-            crate::stops::factory::new(
-                builder::evaluation(FunctionItems, &Off),
-                prefix.clone(),
-                Off,
-            ),
-            crate::run::concepts::evaluate::factory::new(Off),
-            Off,
-        ),
-        Store::<false>::default(),
-        Off,
-    );
+    let mut buf_on = service_test::prefix_worker(prefix.clone(), Off);
     let shape = PreparedNode::from((run.program, run.root)).shape;
     let filled_vec = match run.antijoin_table {
         Some(tbl) => vec![TestTable::from_rows(&elements_shape(), &[]), tbl.clone()],
@@ -638,17 +621,15 @@ fn assert_prefix_parity(
         extent: run.extent,
         filled: filled_vec.clone(),
     };
-    let mut selection = buf_on.selection();
-    selection.begin_active_selection();
-    selection.activate_root(run.program, run.root);
-    prefix_pass::new(selection, |rel| {
+    let mut selection = buf_on.selection()(|rel| {
         if u32::from(rel) == 0 {
             run.extent
         } else {
             NativeExtent::Filled
         }
-    })
-    .execute_active_pass(
+    });
+    selection.activate_root(run.program, run.root);
+    selection.execute_active_pass(
         run.program,
         &PrefixPassInput {
             tree: run.tree.as_ref(),
@@ -662,20 +643,7 @@ fn assert_prefix_parity(
     let out_on =
         out_on.map(|()| extract_decoded_rows(buf_on.table(run.root), shape, &res_on.symbols));
 
-    let mut buf_off = crate::run::factory::new(
-        crate::run_driver::factory::new(
-            builder::kernels(ryo_symbols::factory::new(Off), Off),
-            crate::stops::factory::new(
-                builder::evaluation(FunctionItems, &Off),
-                prefix.clone(),
-                Off,
-            ),
-            crate::run::concepts::evaluate::factory::new(Off),
-            Off,
-        ),
-        Store::<false>::default(),
-        Off,
-    );
+    let mut buf_off = service_test::prefix_worker(prefix.clone(), Off);
 
     let mut res_off = SynthResources {
         dictionaries: ryo_symbols::factory::new(Off),
@@ -1385,17 +1353,7 @@ fn build_coloring_tree() -> impl TreeReadServicePort {
     tree
 }
 fn coloring_worker(tree: &impl TreeReadServicePort) -> impl RunServicePort<Store> {
-    let prefix = builder::prefix(Off, tree);
-    crate::run::factory::new(
-        crate::run_driver::factory::new(
-            builder::kernels(ryo_symbols::factory::new(Off), Off),
-            crate::stops::factory::new(builder::evaluation(FunctionItems, &Off), prefix, Off),
-            crate::run::concepts::evaluate::factory::new(Off),
-            Off,
-        ),
-        Store::<false>::default(),
-        Off,
-    )
+    service_test::prefix_worker(builder::prefix(Off, tree), Off)
 }
 
 #[test]
@@ -1427,31 +1385,60 @@ fn empty_selection_invalidates_previous_prefix_hits() {
         field_words: &[],
         text_kinds: &text_kinds,
     };
-    prefix_pass::new(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
-        &program,
-        &[node],
-        &scan,
-    );
-    let PrefixResolution::Ready(NodeTable::Materialized(table)) =
-        file_run::new(&mut worker, &mut inputs, &mut resources)
+    // Re-establish a real hit before both kinds of empty pass. A program
+    // with no matchers must expire an earlier program's answers too.
+    for next in [&program, &PreparedProgram::default()] {
+        let mut active_selection = worker.selection()(|_| NativeExtent::Own);
+        active_selection.activate_nodes(&program, &[node]);
+        active_selection.execute_active_pass(&program, &scan);
+        let PrefixResolution::Ready(NodeTable::Materialized(table)) =
+            file_run::new(&mut worker, &mut inputs, &mut resources)
+                .try_materialize(&program, node)
+                .unwrap()
+        else {
+            panic!("expected the singleton token to match")
+        };
+        assert_eq!(table.rows_as_words().len(), 1);
+        let mut next_selection = worker.selection()(|_| NativeExtent::Own);
+        next_selection.activate_nodes(next, &[]);
+        next_selection.execute_active_pass(next, &scan);
+        let resolution = file_run::new(&mut worker, &mut inputs, &mut resources)
             .try_materialize(&program, node)
-            .unwrap()
-    else {
-        panic!("expected the singleton token to match")
-    };
-    assert_eq!(table.rows_as_words().len(), 1);
-    prefix_pass::new(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
-        &program,
-        &[],
-        &scan,
-    );
-    let resolution = file_run::new(&mut worker, &mut inputs, &mut resources)
-        .try_materialize(&program, node)
-        .unwrap();
-    assert!(
-        matches!(resolution, PrefixResolution::Fallback),
-        "empty selection reused an earlier match"
-    );
+            .unwrap();
+        assert!(
+            matches!(resolution, PrefixResolution::Fallback),
+            "empty selection reused an earlier match"
+        );
+    }
+
+    // A selected matcher with zero hits is conclusive. It must never retry the ordinary kernel.
+    let miss = b"eval none".as_slice();
+    resources.source = miss.to_vec();
+    for extent in [NativeExtent::Own, NativeExtent::Whole] {
+        inputs.extent = extent;
+        let mut active_selection = worker.selection()(|_| extent);
+        active_selection.activate_nodes(&program, &[node]);
+        active_selection.execute_active_pass(
+            &program,
+            &PrefixPassInput {
+                tree: tree.as_ref(),
+                source: OpenFileBytes::from(miss),
+                kind_words,
+                field_words: &[],
+                text_kinds: &text_kinds,
+            },
+        );
+        let mut file = file_run::new(&mut worker, &mut inputs, &mut resources);
+        assert_eq!(file.is_known_empty(&program, node), Presence::Present);
+        assert!(
+            matches!(
+                file.try_materialize(&program, node).unwrap(),
+                PrefixResolution::Ready(NodeTable::Empty)
+            ),
+            "a proven miss must not fall back, extent {extent:?}"
+        );
+    }
+    assert_eq!(inputs.filled, []);
 }
 
 #[test]
@@ -1470,9 +1457,10 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         node_to_slot: Box::from([FrameSlot(1), FrameSlot(0), FrameSlot(0)]),
         slot_count: Count::from(2_usize),
     })));
-    prefix_pass::new(buffers.selection(), |_| NativeExtent::Own).run_prefix_pass(
+    let mut active_selection = buffers.selection()(|_| NativeExtent::Own);
+    active_selection.activate_nodes(&program, &[first_node, second_node]);
+    active_selection.execute_active_pass(
         &program,
-        &[first_node, second_node],
         &PrefixPassInput {
             tree: tree.as_ref(),
             source: OpenFileBytes::from(source.as_slice()),
@@ -1499,7 +1487,8 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         extent: NativeExtent::Own,
         filled: Vec::new(),
     };
-    buffers.with_restricted_frame(|buf| {
+    {
+        let buf = &mut buffers.restricted_frame();
         assert_eq!(
             buf.frame()
                 .scratch
@@ -1510,7 +1499,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
                 .0,
             1
         );
-    });
+    };
     assert_eq!(
         buffers
             .frame()

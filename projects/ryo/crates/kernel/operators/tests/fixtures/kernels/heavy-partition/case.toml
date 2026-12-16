@@ -16,10 +16,19 @@ roles = ["expected"]
 sha256 = "ee310083a096093bb35e599fa13d9d7448ea06dafcdf7aa927b91d8acd35f8d5"
 
 [components]
-"kernel.restrict-partition" = "src/kernels/concepts/subgraph/service.rs"
+"kernel.partition-slots" = "src/kernels/concepts/partition_binding/service.rs"
+"kernel.partition-lookup" = "src/kernels/concepts/partition_binding/service.rs"
+"kernel.restrict-partition" = "src/kernels/concepts/partition_binding/service.rs"
 "kernel.partition-probe" = "src/kernels/concepts/keyed/service.rs"
 
+[batch_clocks]
+"kernel.partition-slots" = "ryo_operators::kernels::concepts::partition_binding::service::slots"
+"kernel.partition-lookup" = "ryo_operators::kernels::concepts::partition_binding::service::lookup"
+
 [operations]
+"kernel.partition-slots" = 3
+"kernel.partition-lookup" = 2
+"policy.ordered" = 1
 "kernel.restrict-partition" = 1
 "kernel.partition-probe" = 1
 
@@ -32,11 +41,206 @@ outcomes = { Eligible = 1 }
 
 [[points]]
 operation = "kernel.restrict-partition"
-point = "ryo_operators::kernels::concepts::subgraph::service::restrict_source"
+point = "ryo_operators::kernels::concepts::partition_binding::service::restrict_source"
 calls = 1
 counts = { rows_in = 132, rows_out = 9 }
 outcomes = { Selected = 1 }
 
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.partition_lookup"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.partition_slots"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.restrict_source"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.bind_sets"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.choose_pair_partner"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.finish_antijoin"
+calls = 12
+counts = {}
+outcomes = { Succeeded = 12 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.kept_ordinal"
+calls = 5
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.order_pair_readers"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.selection"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.single_source"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.writers"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.open_node_input"
+calls = 14
+counts = {}
+outcomes = { Succeeded = 14 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.partner"
+calls = 1
+counts = {}
+outcomes = { Declined = 1 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.resolve_input"
+calls = 16
+counts = {}
+outcomes = { Fact = 2, Node = 14 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.select_bucket"
+calls = 5
+counts = {}
+outcomes = { Declined = 5 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.admission.decision"
+calls = 16
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.bands"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.pair_paths"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.empty_input"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.general"
+calls = 3
+counts = {}
+outcomes = { Succeeded = 3 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.pushed"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.run_pair"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.scan"
+calls = 4
+counts = {}
+outcomes = { Succeeded = 4 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.select_pair"
+calls = 4
+counts = {}
+outcomes = { Fallback = 3, Handled = 1 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.sorted"
+calls = 1
+counts = {}
+outcomes = { Fallback = 1 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.columns.active_pair"
+calls = 24
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.columns.recorder"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.kernel"
+calls = 16
+counts = {}
+outcomes = { Succeeded = 16 }
+
 [expected_outputs]
+"kernel.partition-lookup" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"kernel.partition-slots" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"policy.ordered" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.partition-probe" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.restrict-partition" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+
+[[points]]
+operation = "kernel.partition-lookup"
+point = "ryo_operators::kernels::concepts::partition_binding::service::lookup"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "kernel.partition-slots"
+point = "ryo_operators::kernels::concepts::partition_binding::service::slots"
+calls = 3
+counts = {}

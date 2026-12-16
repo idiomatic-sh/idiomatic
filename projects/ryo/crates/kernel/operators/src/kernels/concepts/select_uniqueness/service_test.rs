@@ -15,12 +15,14 @@ use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, StepScope, TreeForm, TreeInput,
 };
+use crate::prepare::types_test as prepared;
 use crate::run::interface::RunServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs, Work};
 use crate::{
-    compare::types::ExpressionColumn, compare::types::FunctionItems, compare::types::LiteralText,
-    compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
+    compare::types::ExpressionColumn, compare::types::LiteralText, compare::types::PlanExpression,
+    compare::types::RowComparison, compare::types::SourceAlias,
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::CaptureArguments, operator_catalog::types::GroupCountArguments,
     operator_catalog::types::GroupOrderArguments, operator_catalog::types::OperatorCall,
@@ -86,7 +88,7 @@ fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_w
         Scalar::Column(0.into(), ColumnNumber::from(1_u32), CellKind::Node),
         Scalar::Column(1.into(), ColumnNumber::from(1_u32), CellKind::Symbol),
     ];
-    if let Some(bound) = work.plan.0.nodes.get_mut(0) {
+    if let Some(bound) = prepared::edit_graph(&mut work.plan).nodes.get_mut(0) {
         bound.profile.multiplicity_blind = MultiplicityBlindness::Blind;
         bound.producers = vec![
             crate::prepare::types::Producer::Node(0.into()),
@@ -150,20 +152,25 @@ fn work_from_prepared(
 ) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let tree = crate::builder::empty_tree();
+    let functions = kernels.selected_functions().clone();
     Work {
         worker: crate::run::factory::new(
             crate::run_driver::factory::new(
                 kernels,
                 crate::stops::factory::new(
-                    crate::builder::evaluation(FunctionItems, &Off),
+                    crate::stops::concepts::decision::factory::new(
+                        crate::builder::evaluation(functions, &Off),
+                        crate::stops::concepts::sets::factory::new(Off),
+                        Off,
+                    ),
                     crate::builder::prefix(Off, &tree),
-                    Off,
+                    &Off,
                 ),
-                crate::run::concepts::evaluate::factory::new(Off),
+                crate::builder::evaluator(Off),
+                crate::fact_selection::factory::new(Off),
                 Off,
             ),
-            Store::<false>::default(),
-            Off,
+            crate::frame_owner::factory::new(Store::<false>::default(), Off),
         ),
         plan,
         input: Inputs {
@@ -288,14 +295,14 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once() -> Result
     Ok(())
 }
 
-fn group_min_pair_calls() -> [OperatorCall; 4] {
+fn group_min_pair_calls(probe: ProbeMark) -> [OperatorCall; 4] {
     let col = |alias: &str, name: &str| {
         PlanExpression::Column(ExpressionColumn {
             alias: SourceAlias::Written(alias.to_owned().into()),
             column: name.to_owned().into(),
         })
     };
-    let select_items: Arc<[SelectItem]> = Arc::from(vec![
+    let mut select_items = vec![
         SelectItem {
             name: "k".to_owned().into(),
             value: col("l", "k"),
@@ -304,7 +311,19 @@ fn group_min_pair_calls() -> [OperatorCall; 4] {
             name: "ord".to_owned().into(),
             value: col("l", "ord"),
         },
-    ]);
+    ];
+    // A probe on a non-key leaves the right id unprojected. Keeping the entire
+    // left row makes its own distinctness decisive for pair uniqueness.
+    let right_on = if matches!(probe, ProbeMark::Probed(_)) {
+        select_items.push(SelectItem {
+            name: "v".to_owned().into(),
+            value: col("l", "v"),
+        });
+        "witness"
+    } else {
+        "id"
+    };
+    let select_items: Arc<[SelectItem]> = Arc::from(select_items);
     [
         OperatorCall::GroupMin(GroupOrderArguments {
             from: 0.into(),
@@ -337,11 +356,11 @@ fn group_min_pair_calls() -> [OperatorCall; 4] {
                 PlanExpression::Compare(RowComparison {
                     comparator: Comparator::Equal,
                     left: Box::new(col("l", "k")),
-                    right: Box::new(col("r", "id")),
+                    right: Box::new(col("r", right_on)),
                 })
                 .into(),
             ),
-            probe: ProbeMark::Unmarked,
+            probe,
             count: CountMark::Unmarked,
         }),
         OperatorCall::Antijoin(AntijoinArguments {
@@ -354,10 +373,11 @@ fn group_min_pair_calls() -> [OperatorCall; 4] {
 }
 
 fn build_group_min_pair_plan(
+    probe: ProbeMark,
     dup_shape: &Shape,
     right_shape: &Shape,
 ) -> Result<(PreparedProgram, PlanNodeId, Dictionary), OperatorFault> {
-    let [gmin_call, right_wrap_call, join_call, anti_call] = group_min_pair_calls();
+    let [gmin_call, right_wrap_call, join_call, anti_call] = group_min_pair_calls(probe);
     let dup_input = PlanInput::Relation(0.into());
     let right_cols = [ColumnNumber::from(0_u32), ColumnNumber::from(1_u32)];
     let right_tree = PlanInput::Tree(TreeInput {
@@ -423,13 +443,26 @@ fn build_group_min_pair_plan(
 
 #[test]
 fn group_min_duplicate_ties_deduplicated_in_pair_select() -> Result<(), OperatorFault> {
+    assert_group_min_ties(ProbeMark::Unmarked, &[1, 99], &[1, 5])
+}
+
+#[test]
+fn retaining_every_group_min_column_does_not_make_tied_rows_unique() -> Result<(), OperatorFault> {
+    assert_group_min_ties(ProbeMark::Probed(1.into()), &[99, 1], &[1, 5, 100])
+}
+
+fn assert_group_min_ties(
+    probe: ProbeMark,
+    right: &[u64],
+    expected: &[u64],
+) -> Result<(), OperatorFault> {
     let dup_shape = shape_of(&[
         ("k", CellKind::Node),
         ("ord", CellKind::Number),
         ("v", CellKind::Node),
     ]);
     let right_shape = shape_of(&[("id", CellKind::Node), ("witness", CellKind::Node)]);
-    let (plan, join_id, dictionary) = build_group_min_pair_plan(&dup_shape, &right_shape)?;
+    let (plan, join_id, dictionary) = build_group_min_pair_plan(probe, &dup_shape, &right_shape)?;
 
     let bound_join = Index::index(plan.as_ref(), join_id);
     let Some(step) = bound_join.binding.as_deref() else {
@@ -438,42 +471,38 @@ fn group_min_duplicate_ties_deduplicated_in_pair_select() -> Result<(), Operator
     let BoundOperation::Select(sel) = &step.as_ref().data else {
         panic!("join must bind as Select");
     };
+    let facts = ProjectionFacts::from(BoundProjectionFacts {
+        program: &plan,
+        node: join_id,
+        shapes: &[&dup_shape, &right_shape],
+        condition: &sel.condition,
+        values: &sel.values,
+    });
     assert_eq!(
-        super::service::source_is_distinct(
-            &plan,
-            bound_join,
-            0.into(),
-            ryo_table::table::types::Count::from(0)
-        ),
-        KeyUniqueness::NonUnique,
-        "GroupMin over non-distinct input must NOT be classified as distinct"
-    );
-    let all_left_values = vec![
-        Scalar::Column(0.into(), ColumnNumber::from(0_u32), CellKind::Node),
-        Scalar::Column(0.into(), ColumnNumber::from(1_u32), CellKind::Number),
-        Scalar::Column(0.into(), ColumnNumber::from(2_u32), CellKind::Node),
-    ];
-    assert_eq!(
-        super::service::preserves_pair_unique_key(&plan, join_id, &sel.condition, &all_left_values),
-        KeyUniqueness::NonUnique,
-        "keeping all columns of GroupMin(non-distinct) must NOT claim pair uniqueness"
+        facts,
+        ProjectionFacts::Join {
+            witness: KeyUniqueness::NonUnique,
+            pair: KeyUniqueness::NonUnique,
+        },
+        "GroupMin inherits duplicate ties from its input even when every left column survives"
     );
     assert_eq!(
-        sel.multiplicity,
-        Multiplicity::Distinct,
-        "GroupMin over non-distinct input retains duplicate ties and must NOT bypass Multiplicity::Distinct"
+        super::factory::new(Off).select_multiplicity(facts),
+        RowDelivery::Distinct,
+        "the pair must collapse duplicate GroupMin rows"
     );
+    assert_eq!(sel.multiplicity, Multiplicity::Distinct);
 
     let dup_table = TestTable::from_rows(
         &dup_shape,
         &[&[1_u64, 5_u64, 100_u64], &[1_u64, 5_u64, 100_u64]],
     );
-    let right_table = TestTable::from_rows(&right_shape, &[&[1_u64, 99_u64]]);
+    let right_table = TestTable::from_rows(&right_shape, &[right]);
     let mut work = work_from_prepared(plan, join_id, vec![dup_table, right_table], dictionary);
     assert_eq!(
         crate::test_streams::output(&mut work, u32::from(join_id))?,
-        vec![vec![1_u64, 5_u64]],
-        "duplicate tied rows from GroupMin must be deduplicated to a single row in the 2-source Select"
+        [expected],
+        "the projection must emit the tied GroupMin row once"
     );
     Ok(())
 }

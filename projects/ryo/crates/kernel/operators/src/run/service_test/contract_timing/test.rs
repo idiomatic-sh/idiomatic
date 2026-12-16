@@ -1,5 +1,6 @@
 //! Static field refusals and run-time short-circuits meet real supplied populations.
 #![cfg(test)]
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort;
 use crate::test_tables::Store;
@@ -10,9 +11,8 @@ use crate::{
     operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::AxisArguments, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorItems, operator_catalog::types::OperatorName,
-    prepare::types::Gate, prepare::types::InputSet, prepare::types::PlanInput, test_operations,
-    test_streams, test_worker,
+    operator_catalog::types::OperatorName, prepare::types::Gate, prepare::types::InputSet,
+    prepare::types::PlanInput, test_operations, test_streams, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -277,7 +277,7 @@ fn stored_prefix_admission() -> Result<(), OperatorFault> {
 
 #[test]
 fn registered_admission() -> Result<(), OperatorFault> {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let mut checked = HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);

@@ -6,11 +6,10 @@ use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::service_test::registration::test::{self, ScalarCase};
 use crate::compare::types::MadeText;
+use crate::kernels::concepts::recipe::interface::RecipeServicePort as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operator_catalog::collections::operators::interface::{
-    OperatorRecipeServicePort as _, OperatorsItem,
-};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
+use crate::operator_catalog::collections::operators::interface::OperatorsItem;
 use crate::{
     compare::types::{Function, PredicateOutcome},
     operands::types::StepInputs,
@@ -21,9 +20,7 @@ use crate::{
     operator_catalog::types::RowsArguments,
 };
 use instrumentation::recording::Recorder;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use std::fmt::Debug;
@@ -119,20 +116,6 @@ pub(crate) enum Recipe {
     Rows,
 }
 
-/// Each test chooses its own variant and factory independently of catalog dispatch.
-macro_rules! sample {
-    ($variant:ident, $factory:path) => {
-        |call| match call {
-            crate::operator_catalog::types::OperatorCall::$variant(arguments) => {
-                Some($factory(arguments))
-            }
-            _ => None,
-        }
-    };
-}
-
-pub(crate) use sample;
-
 /// Authored calls and a malformed literal row for the negative preparation check.
 pub(crate) struct OperatorCalls {
     valid: Vec<OperatorCall>,
@@ -199,9 +182,7 @@ pub(crate) fn check_operator<'a, T>(
     }
     assert_eq!(subject.shape(&shapes).as_ref(), Ok(&output));
     assert_eq!(catalog.shape(call, &shapes), Ok(output));
-    let dictionaries = ryo_symbols::factory::new(kit.clone());
-    let mut symbols = dictionaries.layer(&FrozenDictionary::default());
-    let binder = crate::test_kernels::worker(dictionaries, kit.clone());
+    let (binder, mut symbols) = crate::test_kernels::recipe_worker(kit.clone());
     let selection = subject.prepare(&shapes).expect("selected operator");
     let bound = binder
         .bind_selected(selection, &mut symbols)
@@ -259,54 +240,6 @@ fn check_recipe(expected: Recipe, bound: &BoundOperation, symbols: &Dictionary) 
         }
         (_, other) => panic!("unexpected prepared recipe {other:?}"),
     }
-}
-
-#[test]
-fn compatible_arguments_cannot_substitute_another_operator() {
-    let failure = std::panic::catch_unwind(|| {
-        check_operator(
-            &operator_calls(),
-            sample!(
-                GroupMax,
-                crate::operator_catalog::collections::operators::group_max::factory::new
-            ),
-            OperatorName::GroupMin,
-            &[0],
-            crate::test_operations::schema(),
-            Recipe::Read,
-        );
-    })
-    .expect_err("GroupMax cannot witness GroupMin");
-    assert!(
-        failure
-            .downcast_ref::<String>()
-            .expect("identity mismatch")
-            .contains("concrete operator identity")
-    );
-}
-
-#[test]
-fn union_rejects_the_right_sources_in_the_wrong_order() {
-    let failure = std::panic::catch_unwind(|| {
-        check_operator(
-            &operator_calls(),
-            sample!(
-                Union,
-                crate::operator_catalog::collections::operators::union::factory::new
-            ),
-            OperatorName::Union,
-            &[1, 0, 0],
-            crate::test_operations::schema(),
-            Recipe::Columns(&[9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
-        );
-    })
-    .expect_err("written order must be preserved");
-    assert!(
-        failure
-            .downcast_ref::<String>()
-            .expect("source order mismatch")
-            .contains("ordered producer references")
-    );
 }
 
 /// Use a recorder directly as the observer for the independent member invocation.

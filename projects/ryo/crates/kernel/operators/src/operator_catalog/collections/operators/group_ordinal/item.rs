@@ -1,20 +1,20 @@
 //! Catalog and execution behavior for the group-ordinal operator.
 use crate::kernels::concepts::group_ordinal_kernel::interface::GroupOrdinalKernelServicePort;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{
+use crate::operator_catalog::concepts::paired_columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices, ExtendedFields,
 };
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupOrdinalArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::Groups;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -58,21 +58,20 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let access = column_access::new(source);
-                let whole = access.all_columns()?;
-                let key = access.cursors(&Vec::try_from(DeclaredFieldIndices(
+                let whole = source.all_columns()?;
+                let key = source.cursors(&Vec::from(DeclaredFieldIndices::try_from((
                     shape,
-                    &arguments.keys,
-                ))?);
-                let order = source.column(ColumnNumber::try_from(DeclaredFieldIndex(
+                    arguments.keys.as_slice(),
+                ))?));
+                let order = source.column(ColumnNumber::from(DeclaredFieldIndex::try_from((
                     shape,
                     &arguments.order,
-                ))?);
+                ))?));
                 let mut distinct = Groups::<()>::default();
                 let mut groups = Groups::<Vec<i64>>::default();
                 let mut emitted = Vec::new();
-                let projected = grouping.bind_columns(&key);
-                let unique = grouping.bind_columns(&whole);
+                let projected = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &key));
+                let unique = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, whole.as_ref()));
                 for index in RowNumbers::try_from(source.rows())? {
                     if unique.position(&mut distinct, index).0 < emitted.len() {
                         continue;
@@ -99,7 +98,12 @@ where
                     let suffix = u64::try_from(rank)
                         .map_err(|_overflow| OperatorFault::ShapeMismatch)?
                         .into();
-                    writer.project_row(access.with_field(&whole, index, CellKind::Number, suffix));
+                    writer.project_row(ProjectedRow::from((
+                        &whole,
+                        index,
+                        CellKind::Number,
+                        suffix,
+                    )));
                 }
                 Ok(())
             },

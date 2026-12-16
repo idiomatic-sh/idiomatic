@@ -1,10 +1,11 @@
 //! Run the authenticated single-file operator workloads.
 use divan::Divan;
-use fixtures::DirectKernel;
 use instrumentation::{Instruments, Off};
 use ordered_study::Study;
-use ryo_operators::compare::types::FunctionItems;
-use ryo_operators::run::concepts::{row_groups, writers};
+use ryo_operators::operator_catalog::collections::operators::project::types::ProjectWriter;
+use ryo_operators::operator_catalog::concepts::operator_bindings;
+use ryo_operators::run::concepts::{native_tables, row_groups, writers};
+use ryo_operators::scalar_selection;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     operator_catalog::types::OperatorName, snapshot::interface::SnapshotServicePort,
@@ -17,34 +18,43 @@ use std::io;
 use std::io::{Error as IoError, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use suites::active_kernel::ActiveKernelReplay;
+use suites::active_kernel::{self, ActiveKernelReplay, NestedPolicies, OrderedPolicies};
 use suites::compare::CompareReplay;
-use suites::file_run::{KindBucketReplay, KindReplay, ProjectReplay, RowGroupsReplay};
-use suites::kernel_prepare::ReplacementReplay;
+use suites::file_run::{
+    KindBucketReplay, KindReplay, NativeAxisReplay, ProjectReplay, RowGroupsReplay,
+};
+use suites::frame_owner::{WorkerFrameReplay, WorkerWordsReplay};
+use suites::kernel_prepare::{self, ReplacementReplay};
 use suites::kernels::{
     AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, FirstRows, Install,
-    IsolatedReplay, OpenCandidates, Pair, Projection, PushedPair, ResolveInput, SelectReplay,
-    SelectionPair, SelectionScan, SortedBand,
+    IsolatedReplay, OpenCandidates, Pair, PhysicalOperation, Projection, PushedPair, ResolveInput,
+    SelectReplay, SelectionPair, SelectionScan, SortedBand,
 };
-use suites::operator_catalog::CatalogReplay;
-use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget};
-use suites::prefix_stages::StagesReplay;
+use suites::operator_catalog::{BindingsReplay, CatalogReplay, ScanIntervals, SourceIntervals};
+use suites::prefix::{HitReplay, PrefixMatchReplay, PrefixReplay, PrefixTarget, StagesReplay};
 use suites::prepare::{
-    BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions, Graph,
-    Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
+    BandPolicies, BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions,
+    Graph, Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay,
+    StopMetadata,
 };
 use suites::run::{
-    BoundItemReplay, NestedAnti, OutputReplay, PartitionReplay, PlacesReplay, Probe, Restrict,
-    UnionReplay, WorkerFrameReplay, WorkerWriteReplay,
+    BoundItemReplay, HistoricalWorkerReplay, NestedAnti, OutputReplay, PlacesReplay, Probe,
+    Restrict, RestrictedRunReplay, UnionReplay, WorkerWriteReplay,
 };
-use suites::run_driver::RunDriverReplay;
+use suites::run_driver::{
+    self, AsOfPolicy, DifferencePolicy, DirectKernel, Lookup, OrderedMatchPolicy, PartitionReplay,
+    RunDriverReplay, Vacancy,
+};
 use suites::snapshot::SnapshotReplay;
+use suites::stops::FileGateReplay;
 use suites::stops::{StopBindingReplay, StopsReplay};
-use suites::worker::WorkerReplay;
-use suites::{compare, kernels, operator_catalog, prepare, run, stops};
+use suites::worker::{GatherPolicy, RenderPolicy, WorkerReplay};
+use suites::{compare, fact_selection, kernels, operator_catalog, prepare, run, stops};
 use tables::Store;
 #[path = "../tests/support/run/builder.rs"]
 mod builder;
+#[path = "../tests/support/file_loans/builder.rs"]
+mod file_loans;
 #[path = "../tests/support/function_file/builder.rs"]
 mod function_file;
 #[path = "../tests/support/projection/recorder.rs"]
@@ -67,20 +77,36 @@ mod suites;
 
 /// Replay file binding and admission separately over the same restored projection.
 fn stop_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
-    suite.run_corpus_matrix_with::<StopBindingReplay, _>(run_dir, |kit| {
-        let recorder = kit.at_point("operators.stop.bind");
+    stop_replay::<true>(suite, run_dir)?;
+    stop_replay::<false>(suite, run_dir)
+}
+/// Select the worker construction or file binding point for all saved repositories.
+fn stop_replay<const POLICY: bool>(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
+    suite.run_corpus_matrix_with::<StopBindingReplay<POLICY>, _>(run_dir, |kit| {
+        let recorder = kit.at_point(if POLICY {
+            "operators.stop.policy"
+        } else {
+            "operators.stop.bind"
+        });
         let (kit, words) = fixtures::bind_words(kit);
         let tree = builder::empty_tree();
-        let policy = ryo_operators::stops::factory::new::<Store, _, _, _>(
-            builder::evaluation(FunctionItems, &recorder),
+        let selected = (
+            ryo_operators::stops::concepts::decision::factory::new(
+                builder::evaluation(scalar_selection::factory::new(recorder.clone()), &recorder),
+                ryo_operators::stops::concepts::sets::factory::new(recorder.clone()),
+                recorder.clone(),
+            ),
             builder::prefix(recorder.clone(), &tree),
-            recorder,
         );
+        let frame = ryo_operators::frame_owner::factory::new(Store::default(), kit.clone());
+        let policy = move || {
+            ryo_operators::stops::factory::new::<_, Store, _, _>(selected.0, selected.1, &recorder)
+        };
         (
             kit,
             words,
             (tree, fixtures::services::<RecordingKit, _, _>),
-            policy,
+            (policy, frame),
         )
     })?;
     Ok(())
@@ -89,15 +115,50 @@ fn stop_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
 /// Project the captured kind index with the worker's physical table policy.
 fn bucket_replay(suite: &mut Suite, manifest: &Path) -> Result<(), ReplayError> {
     suite.run_with::<KindBucketReplay, _>(manifest, |kit| {
-        fixtures::bind_scan(
-            builder::empty_tree(),
-            fixtures::bind_words(kit),
-            ryo_operators::run::concepts::native_tables::factory::new(Off),
-        )
+        let frame = ryo_operators::frame_owner::factory::new(Store::default(), kit.clone());
+        let tables = native_tables::factory::new(Off, writers::factory::new(Off));
+        let words = fixtures::bind_words(kit);
+        fixtures::bind_scan(builder::empty_tree(), words, (tables, frame))
     })?;
     Ok(())
 }
 
+/// The historical paths are all distinct, so all sixteen reach the dictionary.
+struct GroupLookups;
+impl PhysicalOperation<CaptureReplay> for GroupLookups {
+    const ISOLATED: OperationId = OperationId::new("capture.match-groups");
+    const CALLS: u64 = 16;
+    const POINT: Option<&'static str> = Some(run_driver::GROUPS);
+}
+/// Inclusive lookup time includes traversal. The walk replay selects only the
+/// inner span on a separate run, so the two measurements must not be added.
+struct DictionaryLookup;
+impl PhysicalOperation<CaptureReplay> for DictionaryLookup {
+    const ISOLATED: OperationId = OperationId::new("capture.lookup");
+    const CALLS: u64 = 16;
+    const POINT: Option<&'static str> = Some(run_driver::LOOKUP);
+}
+/// The capture fixture has 16 distinct valid paths. Each takes one top-level walk.
+struct SplitPaths;
+impl PhysicalOperation<CaptureReplay> for SplitPaths {
+    const ISOLATED: OperationId = OperationId::new("capture.walk");
+    const CALLS: u64 = 16;
+    const POINT: Option<&'static str> = Some(run_driver::WALK);
+}
+/// Register item and service measurements against the same independent answers.
+fn capture_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    let paths = Capture::manifest(&directory.join("capture"));
+    let spans = Capture::manifest(&directory.join("source-matches"));
+    let bind = |kit| {
+        let words = fixtures::bind_words(kit);
+        fixtures::bind_scan(builder::empty_tree(), words, run_driver::capture_worker)
+    };
+    suite.run_with::<IsolatedReplay<CaptureReplay, GroupLookups>, _>(&paths, bind)?;
+    suite.run_with::<IsolatedReplay<CaptureReplay, DictionaryLookup>, _>(&paths, bind)?;
+    suite.run_with::<IsolatedReplay<CaptureReplay, SplitPaths>, _>(&paths, bind)?;
+    suite.run_with::<HistoricalWorkerReplay<ScanIntervals>, _>(&spans, bind)?;
+    suite.run_with::<HistoricalWorkerReplay<SourceIntervals>, _>(&spans, bind)
+}
 /// Restore and check the measured service and hot-operator boundaries.
 fn replay() -> Result<(), ReplayError> {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -107,6 +168,9 @@ fn replay() -> Result<(), ReplayError> {
     function_file::register(&mut suite)?;
     let scalar_manifest = Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
     run::historical_worker_replays(&mut suite, &kernels_dir)?;
+    fact_selection::fact_replay(&mut suite, &kernels_dir)?;
+    capture_replays(&mut suite, &kernels_dir)?;
+    paired_policies(&mut suite, &kernels_dir)?;
     let bind_scan = |kit| {
         fixtures::bind_scan(
             builder::empty_tree(),
@@ -121,6 +185,7 @@ fn replay() -> Result<(), ReplayError> {
             fixtures::services::<RecordingKit, _, _>,
         )
     };
+    suite.run_corpus_matrix_with::<RestrictedRunReplay, _>(&run_dir, bind_scan)?;
     syntax_replays(&mut suite, &kernels_dir)?;
     let native_kind = Capture::manifest(&kernels_dir.join("native-kind"));
     bucket_replay(&mut suite, &native_kind)?;
@@ -130,11 +195,31 @@ fn replay() -> Result<(), ReplayError> {
         &Capture::manifest(&kernels_dir.join("native-places")),
         bind_scan,
     )?;
+    suites::scalar_selection::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
     compare::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
+    suite.run_with::<FileGateReplay, _>(&scalar_manifest, |kit| {
+        let (kit, words) = fixtures::bind_words(kit);
+        (
+            ryo_operators::compare::factory::new(
+                builder::evaluation(scalar_selection::factory::new(Off), &Off),
+                Off,
+            ),
+            words,
+            kit,
+        )
+    })?;
     suite.run_with::<CompareReplay, _>(&scalar_manifest, |kit| {
-        ryo_operators::compare::factory::new(builder::evaluation(FunctionItems, &kit), kit)
+        ryo_operators::compare::factory::new(
+            builder::evaluation(scalar_selection::factory::new(kit.clone()), &kit),
+            kit,
+        )
     })?;
     suite.run_corpus_matrix_with::<CatalogReplay, _>(&run_dir, builder::operator_catalog)?;
+    suite.run_corpus_matrix_with::<BindingsReplay, _>(&run_dir, |kit| {
+        operator_bindings::factory::new(kit.at_point(
+            "ryo_operators::operator_catalog::concepts::operator_bindings::service::shape_of",
+        ))
+    })?;
     suite.run_corpus_matrix_with::<ReplacementReplay, _>(&run_dir, |kit| {
         let router_kit = kit.clone();
         let (kit, words) = fixtures::bind_words(kit);
@@ -142,35 +227,11 @@ fn replay() -> Result<(), ReplayError> {
         ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
             kernels.clone(),
             OperatorName::Project,
-            DirectKernel(kernels),
+            DirectKernel(kernels, Off),
             router_kit,
         )
     })?;
-    suite.run_corpus_matrix_with::<PrepareReplay, _>(&run_dir, |kit| {
-        let catalog = builder::relation_catalog(kit.clone());
-        let (kit, words) = fixtures::bind_words(kit);
-        prepare::planner(kit, catalog, words)
-    })?;
-    suite.run_corpus_matrix_with::<CaptureLogicalReplay, _>(&run_dir, |kit| {
-        let catalog = builder::relation_catalog(kit.clone());
-        let (kit, words) = fixtures::bind_words(kit);
-        prepare::planner(
-            kit.at_point(
-                "ryo_operators::prepare::concepts::logical_program::service::capture_logical",
-            ),
-            catalog,
-            words,
-        )
-    })?;
-    suite.run_corpus_matrix_with::<DemandReplay, _>(&run_dir, |kit| {
-        let catalog = builder::relation_catalog(kit.clone());
-        let (kit, words) = fixtures::bind_words(kit);
-        prepare::planner(
-            kit.at_point("ryo_operators::prepare::concepts::demands::service::collect_demands"),
-            catalog,
-            words,
-        )
-    })?;
+    preparation_replays(&mut suite, &run_dir)?;
     suite.run_corpus_matrix_with::<BindingReplay<Graph>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<BindingReplay<Project>, _>(&run_dir, bind_scan)?;
     stop_replays(&mut suite, &run_dir)?;
@@ -187,9 +248,8 @@ fn replay() -> Result<(), ReplayError> {
         &run_dir, bind_scan,
     )?;
     suite.run_corpus_matrix_with::<RowGroupsReplay, _>(&run_dir, |kit| {
-        (kit, row_groups::factory::new(Off))
+        (kit, row_groups::factory::new(Off, ProjectWriter::default()))
     })?;
-    suite.run_corpus_matrix_with::<UnionReplay, _>(&run_dir, bind_worker)?;
     transfer_replays(&mut suite, &run_dir)?;
     suite.run_corpus_matrix_with::<BoundItemReplay<true>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<BoundItemReplay<false>, _>(&run_dir, bind_scan)?;
@@ -210,15 +270,33 @@ fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), Replay
         fixtures::bind_scan(
             builder::empty_tree(),
             fixtures::bind_words(kit),
-            fixtures::services::<RecordingKit, _, _>,
+            active_kernel::workflow,
         )
     };
     let partition = Capture::manifest(&kernels_dir.join("heavy-partition"));
     suite.run_with::<PartitionReplay<Probe>, _>(&partition, bind_scan)?;
+    suite.run_with::<PartitionReplay<Lookup>, _>(&partition, bind_scan)?;
+    suite.run_with::<PartitionReplay<Vacancy>, _>(&partition, bind_scan)?;
     suite.run_with::<PartitionReplay<Restrict>, _>(&partition, bind_scan)?;
     suite.run_with::<PartitionReplay<NestedAnti>, _>(
         &Capture::manifest(&kernels_dir.join("nested-antijoin")),
         bind_scan,
+    )?;
+    let policies = |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            active_kernel::policy_services,
+        )
+    };
+    suite.run_with::<NativeAxisReplay, _>(
+        &Capture::manifest(&kernels_dir.join("native-kind")),
+        policies,
+    )?;
+    suite.run_with::<PartitionReplay<OrderedPolicies>, _>(&partition, policies)?;
+    suite.run_with::<PartitionReplay<NestedPolicies>, _>(
+        &Capture::manifest(&kernels_dir.join("nested-antijoin")),
+        policies,
     )?;
     let select = Capture::manifest(&kernels_dir.join("select"));
     suite.run_with::<SelectReplay, _>(&select, bind_worker)?;
@@ -228,6 +306,7 @@ fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), Replay
     suite.run_with::<SelectionPlanReplay<StopMetadata>, _>(&select, with_snapshots)?;
     suite.run_with::<SelectionPlanReplay<Partitions>, _>(&select, with_snapshots)?;
     let band = Capture::manifest(&kernels_dir.join("band"));
+    suite.run_with::<BindingReplay<BandPolicies>, _>(&band, policies)?;
     suite.run_with::<BindingReplay<Expressions>, _>(&band, bind_scan)?;
     suite.run_with::<BindingReplay<Selection>, _>(&band, bind_scan)?;
     suite.run_with::<BindingReplay<Multiplicity>, _>(&band, bind_scan)?;
@@ -291,6 +370,7 @@ benchmarks!(
     compare::compare_holds,
     prepare::prepare_new,
     prepare::kernels_new,
+    kernel_prepare::plan_candidates,
     prepare::kernels_with,
     prepare::swapped_with,
     prepare::prepare_program,
@@ -488,8 +568,22 @@ fn syntax_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError
         DispatchHits,
         aliases,
         "run.materialize-prefix",
-        "ryo_operators::run::concepts::prefix::service::try_materialize"
+        "ryo_operators::run::concepts::prefix::service::try_materialize",
+        |kit| fixtures::bind_scan(builder::empty_tree(), fixtures::bind_words(kit), suites::prefix::observed_worker)
     );
+    struct ProbeUnion;
+    impl PrefixTarget for ProbeUnion {
+        const OPERATION: OperationId = OperationId::new("run.probe-union");
+        const POINT: &'static str =
+            "ryo_operators::run::concepts::prefix_union::service::eval_pending_union";
+    }
+    suite.run_with::<HitReplay<ProbeUnion, true>, _>(&union, |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            suites::prefix::observed_worker,
+        )
+    })?;
     syntax_case!(suite;
         HitReplay,
         UnionHits,
@@ -503,6 +597,13 @@ fn syntax_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError
 /// Check each stage of the captured edge query against its ordered answer.
 fn edge_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
     let edge = Capture::manifest(&directory.join("prefix-edge"));
+    suite.run_with::<PrefixMatchReplay, _>(&edge, |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            fixtures::services,
+        )
+    })?;
     suite.run_with::<StagesReplay, _>(&edge, |kit| {
         fixtures::bind_scan(
             builder::empty_tree(),
@@ -599,16 +700,99 @@ fn plan_snapshots(kit: impl Instruments) -> impl SnapshotServicePort + Clone + S
 
 /// Select the worker and output policies independently of union reconstruction.
 fn transfer_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    suite.run_corpus_matrix_with::<UnionReplay, _>(directory, |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            active_kernel::workflow,
+        )
+    })?;
     let bind_union = |kit| {
         let (kit, words) = fixtures::bind_words(kit);
         (kit, words, run::restore_union::<_>)
     };
-    suite.run_corpus_matrix_with::<WorkerFrameReplay, _>(directory, bind_union)?;
+    suite.run_corpus_matrix_with::<WorkerFrameReplay, _>(directory, |kit| {
+        let (kit, words) = fixtures::bind_words(kit);
+        // Exclude the isolation probe from the publication measurement.
+        (kit, words, |frame: RecordingKit, dictionaries, data| {
+            run::restore_union(frame.at_point("operators.worker.frame"), dictionaries, data)
+        })
+    })?;
+    suite.run_corpus_matrix_with::<WorkerWordsReplay, _>(directory, |kit| {
+        (
+            bind_union(kit),
+            ryo_table::factory::new(Off, IndexSpare::default()),
+        )
+    })?;
     suite.run_corpus_matrix_with::<WorkerWriteReplay, _>(directory, bind_union)?;
     suite.run_corpus_matrix_with::<OutputReplay, _>(directory, |kit| {
         // Time the complete transfer once. The independent run.finish-lazy case
         // records the production writer span without timing the column handoff.
         (bind_union(kit), writers::factory::new(Off))
     })?;
+    Ok(())
+}
+
+/// Run planner workflows separately from the production component clocks.
+fn preparation_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
+    suite
+        .run_corpus_matrix_with::<DemandReplay<true>, _>(run_dir, kernel_prepare::observed_plan)?;
+    suite.run_corpus_matrix_with::<PrepareReplay, _>(run_dir, |kit| {
+        let catalog = builder::relation_catalog(kit.clone());
+        let (kit, words) = fixtures::bind_words(kit);
+        prepare::planner(kit, catalog, words)
+    })?;
+    suite.run_corpus_matrix_with::<CaptureLogicalReplay, _>(run_dir, |kit| {
+        let catalog = builder::relation_catalog(kit.clone());
+        let (kit, words) = fixtures::bind_words(kit);
+        prepare::planner(
+            kit.at_point(
+                "ryo_operators::prepare::concepts::logical_program::service::capture_logical",
+            ),
+            catalog,
+            words,
+        )
+    })?;
+    suite.run_corpus_matrix_with::<DemandReplay, _>(run_dir, |kit| {
+        let catalog = builder::relation_catalog(kit.clone());
+        let (kit, words) = fixtures::bind_words(kit);
+        prepare::planner(
+            kit.at_point("ryo_operators::prepare::concepts::demands::service::collect_demands"),
+            catalog,
+            words,
+        )
+    })?;
+    Ok(())
+}
+
+/// Check the unary, set and ordered dispatches against the complete archived worker answers.
+fn paired_policies(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    let bind = |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            active_kernel::policy_services,
+        )
+    };
+    suite.run_with::<HistoricalWorkerReplay<RenderPolicy>, _>(
+        &Capture::manifest(&directory.join("render-syntax")),
+        bind,
+    )?;
+    suite.run_with::<HistoricalWorkerReplay<GatherPolicy>, _>(
+        &Capture::manifest(&directory.join("group-min")),
+        bind,
+    )?;
+    suite.run_with::<HistoricalWorkerReplay<DifferencePolicy>, _>(
+        &Capture::manifest(&directory.join("difference")),
+        bind,
+    )?;
+    suite.run_with::<HistoricalWorkerReplay<AsOfPolicy>, _>(
+        &Capture::manifest(&directory.join("as-of")),
+        bind,
+    )?;
+    suite.run_with::<HistoricalWorkerReplay<OrderedMatchPolicy>, _>(
+        &Capture::manifest(&directory.join("ordered-match")),
+        bind,
+    )?;
     Ok(())
 }

@@ -52,7 +52,7 @@ counts = { rows_in = 1, rows_out = 1 }
 operation = "function-file"
 point = "operators.prepare.select"
 calls = 1
-counts = {}
+counts = { kind_words = 0 }
 outcomes = { Succeeded = 1 }
 
 [[points]]
@@ -70,6 +70,12 @@ counts = { rows_out = 1 }
 [[points]]
 operation = "function-file"
 point = "operators.stop.bind"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "function-file"
+point = "operators.stop.policy"
 calls = 1
 counts = {}
 
@@ -95,7 +101,7 @@ counts = { columns = 1 }
 
 [[points]]
 operation = "function-file"
-point = "ryo_operators::kernels::concepts::select::service::build_selection"
+point = "ryo_operators::kernels::concepts::selection_access::service::build_selection"
 calls = 1
 counts = {}
 outcomes = { Admitted = 1 }
@@ -116,7 +122,7 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "function-file"
-point = "ryo_operators::kernels::service::kernel"
+point = "ryo_operators::kernels::concepts::kernel_execution::service::execute"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
@@ -150,7 +156,7 @@ outcomes = { All = 1 }
 
 [[points]]
 operation = "function-file"
-point = "ryo_operators::prepare::concepts::binding::service::build_graph"
+point = "ryo_operators::prepare::concepts::graph_binding::service::build_graph"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
