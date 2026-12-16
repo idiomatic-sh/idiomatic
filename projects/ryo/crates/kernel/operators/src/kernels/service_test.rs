@@ -59,7 +59,7 @@ pub(crate) fn worker<I, Words>(
 ) -> KernelsService<
     impl CompareServicePort + ScalarBindingsServicePort<Selection = FunctionItems> + Clone + Send + Sync,
     I,
-    Words,
+    impl crate::compare::concepts::binding::interface::BindingServicePort<Words = Words>,
     impl SelectServicePort,
     impl SelectUniquenessServicePort,
     impl ExecutionPoliciesServicePort,
@@ -71,7 +71,7 @@ where
     KernelsService::new(
         &crate::operator_catalog::factory::new(OperatorItems, kit.clone()),
         crate::compare::factory::new(FunctionItems, crate::builder::globs(&kit), kit.clone()),
-        dictionaries,
+        crate::compare::concepts::binding::factory::new(kit.clone(), dictionaries),
         kit.clone(),
         crate::kernels::concepts::select::factory::new(kit.clone()),
         crate::kernels::concepts::select_uniqueness::factory::new(kit.clone()),

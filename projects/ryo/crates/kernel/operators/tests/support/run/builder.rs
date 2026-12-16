@@ -112,7 +112,7 @@ where
     ryo_operators::kernels::factory::new(
         &operator_catalog(kit.clone()),
         ryo_operators::compare::factory::new(FunctionItems, globs(&kit), kit.clone()),
-        dictionaries,
+        ryo_operators::compare::concepts::binding::factory::new(kit.clone(), dictionaries),
         kit.clone(),
         ops::kernels::concepts::select::factory::new(kit.clone()),
         ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
@@ -459,7 +459,7 @@ where
     let kernels = ryo_operators::kernels::factory::new(
         &operator_catalog(kit.clone()),
         compare,
-        dictionaries.clone(),
+        ryo_operators::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
         ops::kernels::concepts::select::factory::new(kit.clone()),
         ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),

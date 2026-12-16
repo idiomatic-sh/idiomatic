@@ -211,7 +211,7 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     let planner = KernelsService::new(
         &crate::operator_catalog::factory::new(OperatorItems, Off),
         crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off),
-        ryo_symbols::factory::new(Off),
+        crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
         Off,
         ScanOnly,
         Deduplicate,

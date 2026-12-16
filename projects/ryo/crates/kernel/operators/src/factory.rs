@@ -34,7 +34,6 @@ use crate::prefix::interface::PrefixServicePort;
 use crate::snapshot::interface::SnapshotServicePort;
 use crate::worker::interface::WorkerServicePort;
 use instrumentation::Instruments;
-use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::types::RowNumber;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
@@ -55,23 +54,6 @@ where
     F: PrefixServicePort,
 {
     crate::worker::factory::new(recorder, codec, prefix)
-}
-
-impl<
-    Policies: ExecutionPoliciesServicePort,
-    Select,
-    Uniqueness,
-    C,
-    I: Instruments,
-    Words: InternServicePort,
-    Ops,
-    Fns: ScalarSelectionServicePort,
-> KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
-{
-    /// Bind the worker's column resolver and recorder for an entire selection.
-    pub(crate) fn select_resolver(&self) -> impl BindingServicePort {
-        crate::compare::concepts::binding::factory::new(self.operation_observer(), self)
-    }
 }
 
 impl<Owner> EvaluationBindingServicePort for Owner
@@ -96,7 +78,7 @@ impl<Policies: ExecutionPoliciesServicePort, Select, Uniqueness, C, I, Words, Op
     UnaryBindingServicePort for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 where
     I: Instruments,
-    Words: InternServicePort,
+    Words: BindingServicePort,
     Fns: ScalarSelectionServicePort,
 {
     fn unary<'scan, Source, File, Writer>(

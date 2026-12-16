@@ -1,5 +1,5 @@
-pub(crate) mod binding;
-pub(crate) mod binding_words;
+pub mod binding;
+pub mod binding_words;
 pub(crate) mod evaluation_binding;
 pub(crate) mod expression_binding;
 pub mod glob_compiler;

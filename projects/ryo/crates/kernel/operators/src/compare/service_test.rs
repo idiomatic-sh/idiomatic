@@ -412,7 +412,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         KernelsService::new(
             &crate::operator_catalog::factory::new(OperatorItems, Off),
             counting,
-            ryo_symbols::factory::new(Off),
+            crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
             Off,
             crate::kernels::concepts::select::factory::new(Off),
             crate::kernels::concepts::select_uniqueness::factory::new(Off),
@@ -563,13 +563,15 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
     let compare = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kit = Recorder::default();
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
-    let resolver = crate::compare::concepts::binding::factory::new(&kit, &kernels);
+    let resolver = crate::compare::concepts::binding::factory::new(
+        kit.clone(),
+        ryo_symbols::factory::new(Off),
+    );
     let mut binder = SelectBinder::from(&args);
     let mut compiled = None;
     let bound = loop {
         match resolver
-            .bind_select_step(&mut binder, compiled.take(), &[&shape], &mut symbols)
+            .bind_select_step(&mut binder, compiled.take().into(), &[&shape], &mut symbols)
             .expect("bind")
         {
             SelectBindStep::Done(done) => break done,

@@ -9,6 +9,7 @@ use crate::operator_catalog::types::SelectArguments;
 use std::sync::Arc;
 
 /// Explicit continuation frame for iterative expression binding.
+#[derive(Debug)]
 pub(crate) enum BindFrame<'a> {
     /// Binding the left operand of a binary comparison.
     CompareLeft {
@@ -91,6 +92,7 @@ pub(crate) enum BindFrame<'a> {
 }
 
 /// Bound projected columns before `SelectedColumns::All` expansion.
+#[derive(Debug)]
 pub(crate) enum BoundColumns {
     /// Expand every distinct column across the input shapes.
     All,
@@ -99,16 +101,18 @@ pub(crate) enum BoundColumns {
 }
 
 /// Completed bound condition and column expressions ready for `Selection` assembly.
-pub(crate) struct BoundSelect {
+#[derive(Debug)]
+pub struct BoundSelect {
     /// Bound row condition.
-    pub condition: Scalar,
+    pub(crate) condition: Scalar,
     /// Bound projected columns.
-    pub columns: BoundColumns,
+    pub(crate) columns: BoundColumns,
     /// Deferred regex admission fault, if any.
-    pub admission: Option<Box<OperatorFault>>,
+    pub(crate) admission: Option<Box<OperatorFault>>,
 }
 
 /// Active phase of binding a `SelectArguments` condition and projected columns.
+#[derive(Debug)]
 pub(crate) enum SelectStage<'a> {
     /// Currently binding the `RowCondition::Tested` expression.
     Condition,
@@ -131,25 +135,49 @@ pub(crate) enum SelectStage<'a> {
 }
 
 /// Resumable state for binding one `SelectArguments` without passing `CompareServicePort` into helpers.
-pub(crate) struct SelectBinder<'a> {
+#[derive(Debug)]
+pub struct SelectBinder<'a> {
     /// Original select arguments providing source aliases and column list.
-    pub arguments: &'a SelectArguments,
+    pub(crate) arguments: &'a SelectArguments,
     /// Next expression to descend into.
-    pub pending: Option<&'a PlanExpression>,
+    pub(crate) pending: Option<&'a PlanExpression>,
     /// Explicit continuation stack for the current expression.
-    pub frames: Vec<BindFrame<'a>>,
+    pub(crate) frames: Vec<BindFrame<'a>>,
     /// Deferred invalid-pattern fault from `matches`, if any.
-    pub admission: Option<Box<OperatorFault>>,
+    pub(crate) admission: Option<Box<OperatorFault>>,
     /// Current binding stage (condition, projected values, or ready to finish).
-    pub stage: SelectStage<'a>,
+    pub(crate) stage: SelectStage<'a>,
 }
 
 /// One non-recursive step result from `bind_select_step`.
-pub(crate) enum SelectBindStep {
+#[derive(Debug)]
+pub enum SelectBindStep {
     /// Selection expressions are fully bound.
     Done(BoundSelect),
     /// Caller must invoke `CompareServicePort::bind_globs` with these patterns and resume.
     NeedGlobs(Vec<LiteralText>),
     /// Caller must invoke `CompareServicePort::bind` with this function and pattern and resume.
     NeedLiteral(Function, LiteralText),
+}
+
+/// Input supplied when starting a binding or resuming a compiler request.
+#[derive(Debug)]
+pub enum BindingReply {
+    /// The traversal has not requested a compiled expression yet.
+    Start,
+    /// The result of the immediately preceding request.
+    Compiled(Result<BoundComparison, OperatorFault>),
+}
+
+impl From<Option<Result<BoundComparison, OperatorFault>>> for BindingReply {
+    fn from(result: Option<Result<BoundComparison, OperatorFault>>) -> Self {
+        result.map_or(Self::Start, Self::Compiled)
+    }
+}
+
+/// Expose only the original select arguments to alternative binders.
+impl AsRef<SelectArguments> for SelectBinder<'_> {
+    fn as_ref(&self) -> &SelectArguments {
+        self.arguments
+    }
 }

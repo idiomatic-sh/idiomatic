@@ -110,6 +110,7 @@ impl<'scan> AxisServicePort<'scan> for &'scan RejectAxis {
 fn the_selected_hierarchy_controls_axis_dispatch() {
     let normal = execute(
         OperatorName::Axis,
+        4,
         crate::run::concepts::native_keyed::factory::new(Off),
         crate::kernels::concepts::axis::factory::new(Off),
     );
@@ -117,6 +118,7 @@ fn the_selected_hierarchy_controls_axis_dispatch() {
     let calls = Arc::new(AtomicUsize::default());
     let rejected = execute(
         OperatorName::Axis,
+        4,
         crate::run::concepts::native_keyed::factory::new(Off),
         RejectAxis {
             kit: Off,
@@ -130,6 +132,7 @@ fn the_selected_hierarchy_controls_axis_dispatch() {
 fn select_using(native: impl NativeKeyedServicePort + Clone + Send + Sync) -> NodeTable<TestTable> {
     execute(
         OperatorName::Select,
+        3,
         native,
         crate::kernels::concepts::axis::factory::new(Off),
     )
@@ -138,10 +141,11 @@ fn select_using(native: impl NativeKeyedServicePort + Clone + Send + Sync) -> No
 
 fn execute(
     kind: OperatorName,
+    size: u32,
     native: impl NativeKeyedServicePort + Clone + Send + Sync,
     hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
 ) -> Result<NodeTable<TestTable>, OperatorFault> {
-    let mut work = test_operations::workload(kind, 4, Off)?;
+    let mut work = test_operations::workload(kind, size, Off)?;
     let policies = super::factory::new(
         crate::run::concepts::evaluate::factory::new(Off),
         crate::run::concepts::inputs::factory::new(
@@ -155,7 +159,7 @@ fn execute(
     let kernels = crate::kernels::factory::new(
         &builder::operator_catalog(Off),
         crate::compare::factory::new(FunctionItems, builder::globs(&Off), Off),
-        ryo_symbols::factory::new(Off),
+        crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
         Off,
         crate::kernels::concepts::select::factory::new(Off),
         crate::kernels::concepts::select_uniqueness::factory::new(Off),

@@ -2,6 +2,7 @@
 use super::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use super::interface::KernelsServicePort;
 use super::service::KernelsService;
+use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
@@ -12,14 +13,14 @@ use crate::operator_catalog::collections::operators::interface::{
 };
 use crate::operator_catalog::types::OperatorCall;
 use instrumentation::Instruments;
-use ryo_symbols::intern::interface::InternServicePort;
+
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Select the worker's catalog, scalar implementation, dictionary and projection policies.
 pub fn new<S, C, I, Words, Select, Uniqueness, Ops, Fns, Catalog, Policies>(
     catalog: &Catalog,
     compare: C,
-    dictionaries: Words,
+    binder: Words,
     instruments: I,
     select: Select,
     uniqueness: Uniqueness,
@@ -34,14 +35,14 @@ where
     Uniqueness: SelectUniquenessServicePort,
     C: CompareServicePort + Clone + Send + Sync + ScalarBindingsServicePort<Selection = Fns>,
     I: Instruments,
-    Words: InternServicePort,
+    Words: BindingServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 {
     KernelsService::new(
         catalog,
         compare,
-        dictionaries,
+        binder,
         instruments,
         select,
         uniqueness,

@@ -67,7 +67,7 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
             ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
                 &ops::operator_catalog::factory::new(OperatorItems, Off),
                 hint::black_box(compare.clone()),
-                dictionaries.clone(),
+                ryo_operators::compare::concepts::binding::factory::new(Off, dictionaries.clone()),
                 Off,
                 select.clone(),
                 uniqueness.clone(),

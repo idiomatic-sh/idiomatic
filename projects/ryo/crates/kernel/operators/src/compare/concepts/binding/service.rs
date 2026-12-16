@@ -1,6 +1,7 @@
 // ignore: idiomatic.arch/file-length - scalar expression binder state machine (descend/resume/finish across PlanExpression variants) is one cohesive unit; splitting would drill mutable BindingState across files
 //! Bind source-column references and scalar calls once before scanning rows.
 use super::interface::BindingServicePort;
+use super::schema::BindingReply;
 use super::schema::{
     BindFrame, BoundColumns, BoundSelect, SelectBindStep, SelectBinder, SelectStage,
 };
@@ -381,33 +382,44 @@ fn reduce_list_frame<'a>(
 }
 
 /// Resume an expression traversal with the same dictionary across binding requests.
-pub(super) struct BindingService<'a, I, L> {
-    /// Operation recorder borrowed from the selecting worker.
-    kit: &'a I,
-    /// The worker's configured literal and column resolver.
-    literals: &'a L,
+#[derive(Clone)]
+pub(super) struct BindingService<I, W> {
+    /// Recorder selected by the worker owner.
+    kit: I,
+    /// The same dictionary service used by the other preparation steps.
+    words: W,
 }
 
-impl<'a, I: Instruments, L: ScalarLiteralsServicePort> BindingService<'a, I, L> {
-    /// Bind once before starting a selection, including all resumed steps.
-    pub(super) const fn new(kit: &'a I, literals: &'a L) -> Self {
-        Self { kit, literals }
+impl<I: Instruments, W: InternServicePort> BindingService<I, W> {
+    /// Retain a single word resolver across resumed binding steps.
+    pub(super) const fn new(kit: I, words: W) -> Self {
+        Self { kit, words }
     }
 }
 
-impl<I: Instruments, L: ScalarLiteralsServicePort> BindingServicePort for BindingService<'_, I, L> {
+impl<I, W: InternServicePort> BindingWordsServicePort for BindingService<I, W> {
+    type Words = W;
+    fn literals(&self) -> &W {
+        &self.words
+    }
+}
+
+impl<I: Instruments, W: InternServicePort> BindingServicePort for BindingService<I, W> {
     fn bind_select_step(
         &self,
         binder: &mut SelectBinder<'_>,
-        compiled: Option<Result<BoundComparison, OperatorFault>>,
+        reply: BindingReply,
         shapes: &[&Shape],
         symbols: &mut Dictionary,
     ) -> Result<SelectBindStep, OperatorFault> {
-        let kit = self.kit;
+        let compiled = match reply {
+            BindingReply::Start => None,
+            BindingReply::Compiled(answer) => Some(answer),
+        };
+        let kit = &self.kit;
         let point = concat!(module_path!(), stringify!(::bind_select_step)).into();
         let start = kit.enter(point);
         let result = self
-            .literals
             .step_select_inner(binder, compiled, shapes, symbols)
             .map_err(|later| binder.admission.take().map_or(later, |first| *first));
         let outcome = match &result {

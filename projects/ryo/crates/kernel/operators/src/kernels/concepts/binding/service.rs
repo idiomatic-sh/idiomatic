@@ -1,5 +1,5 @@
 //! Operator catalog identity lookup, item binding, regex compilation.
-use crate::compare::concepts::binding::interface::BindingServicePort as _;
+use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BoundColumns, SelectBindStep, SelectBinder};
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort as _;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
@@ -32,7 +32,7 @@ use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use regex::bytes::Regex;
 use rustc_hash::FxHashSet;
-use ryo_symbols::intern::interface::InternServicePort;
+
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
@@ -278,7 +278,7 @@ impl<
     I: Instruments,
     Ops: OperatorBindings<Call> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
-    Words: InternServicePort,
+    Words: BindingServicePort,
 > KernelPrepareServicePort for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn prepare(
@@ -312,7 +312,7 @@ impl<
                     loop {
                         match resolver.bind_select_step(
                             &mut binder,
-                            compiled.take(),
+                            compiled.take().into(),
                             inputs,
                             symbols,
                         ) {

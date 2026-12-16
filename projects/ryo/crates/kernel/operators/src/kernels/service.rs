@@ -10,6 +10,7 @@ use super::interface::KernelsServicePort;
 use super::schema::{
     PairDescent, PairPartner, PairProbeOutcome, RestrictedSelectFrame, SubgraphDescent,
 };
+use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
@@ -110,7 +111,7 @@ use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;
 use operators::base::types::BaseTable;
 use operators::interface::{OperatorBindings, OperatorRecipeServicePort, OperatorSelection};
-use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -140,7 +141,7 @@ pub(crate) struct KernelsService<
     /// Scalar evaluation supplied by the composition root.
     compare: C,
     /// Resolve literals for this worker.
-    dictionaries: Words,
+    binder: Words,
     /// Operator recipes selected with the worker.
     operators: Ops,
     /// Scalar operations bound to the worker's selected instrumentation.
@@ -160,7 +161,7 @@ where
     pub(crate) fn new(
         catalog: &impl OperatorSelection<Items = Ops>,
         compare: C,
-        dictionaries: Words,
+        binder: Words,
         instruments: I,
         select: Select,
         uniqueness: Uniqueness,
@@ -169,7 +170,7 @@ where
         let items = compare.selected_functions().clone();
         Self {
             compare,
-            dictionaries,
+            binder,
             operators: catalog.selected_operators().clone(),
             select,
             uniqueness,
@@ -186,7 +187,7 @@ impl<
     Uniqueness,
     C,
     I,
-    Words: InternServicePort,
+    Words: BindingServicePort,
     Ops: OperatorBindings<OperatorCall>,
     Fns,
 > OperatorShapeServicePort<OperatorCall>
@@ -203,7 +204,7 @@ impl<
     Uniqueness,
     C,
     I,
-    Words: InternServicePort,
+    Words: BindingServicePort,
     Ops: OperatorBindings<OperatorCall>,
     Fns,
 > OperatorRecipeServicePort<OperatorCall>
@@ -236,7 +237,8 @@ impl<
                         row.cells
                             .iter()
                             .map(|text| {
-                                self.dictionaries
+                                self.binder
+                                    .literals()
                                     .intern(symbols, text.as_ref().as_bytes().into())
                             })
                             .collect(),
@@ -267,7 +269,7 @@ impl<
     Uniqueness: SelectUniquenessServicePort,
     C: CompareServicePort + Clone + Send + Sync,
     I: Instruments,
-    Words: InternServicePort,
+    Words: BindingServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 > KernelsServicePort<Store>
@@ -276,20 +278,25 @@ impl<
     type Selection = <Self as ScalarBindingsServicePort>::Selection;
 }
 
-impl<Policies, Select, Uniqueness, C, I, Ops, Fns, Words: InternServicePort> BindingWordsServicePort
+impl<Policies, Select, Uniqueness, C, I, Ops, Fns, Words: BindingServicePort>
+    BindingWordsServicePort
     for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
-    type Words = Words;
-    fn literals(&self) -> &Words {
-        &self.dictionaries
+    type Words = Words::Words;
+    fn literals(&self) -> &Self::Words {
+        self.binder.literals()
     }
 }
 
-impl<Policies, Select, Uniqueness, C: CompareServicePort, I, Words, Ops, Fns>
+impl<Policies, Select, Uniqueness, C: CompareServicePort, I, Words: BindingServicePort, Ops, Fns>
     KernelBindingServicePort
     for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 {
     type Comparison = C;
+    type Resolver = Words;
+    fn select_resolver(&self) -> &Words {
+        &self.binder
+    }
     fn comparison(&self) -> &C {
         &self.compare
     }

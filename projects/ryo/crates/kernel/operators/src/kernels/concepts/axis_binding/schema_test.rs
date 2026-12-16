@@ -8,5 +8,5 @@ fn a_materialized_empty_domain_is_not_a_native_domain() {
     assert_eq!(Option::from(materialized), Some(empty));
     let native = AxisRows::from(None::<&[u32]>);
     assert!(matches!(native, AxisRows::Native));
-    assert_eq!(Option::from(native), None);
+    assert_eq!(Option::<&[u32]>::from(native), None);
 }

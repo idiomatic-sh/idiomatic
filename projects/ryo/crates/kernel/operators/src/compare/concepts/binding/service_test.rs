@@ -243,8 +243,10 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
 #[test]
 fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
     let kit = Recorder::default();
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
-    check(&super::factory::new(&kit, &kernels));
+    check(&super::factory::new(
+        kit.clone(),
+        ryo_symbols::factory::new(Off),
+    ));
     let snapshot = kit.snapshot().expect("binding faults close their own call");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::compare::concepts::binding::service::bind_select_step"];
     assert_eq!(point.calls, 6);
@@ -273,7 +275,7 @@ fn check(service: &impl BindingServicePort) {
     assert!(matches!(
         service.bind_select_step(
             &mut binder,
-            Some(Err(OperatorFault::NotRun)),
+            Some(Err(OperatorFault::NotRun)).into(),
             &[],
             &mut symbols
         ),
@@ -283,7 +285,7 @@ fn check(service: &impl BindingServicePort) {
         let mut active = SelectBinder::from(&args);
         active.admission = first.clone().map(Box::new);
         let Ok(SelectBindStep::NeedGlobs(patterns)) =
-            service.bind_select_step(&mut active, None, &[], &mut symbols)
+            service.bind_select_step(&mut active, None.into(), &[], &mut symbols)
         else {
             panic!("expected a request to compile the literal glob");
         };
@@ -292,7 +294,7 @@ fn check(service: &impl BindingServicePort) {
             service
                 .bind_select_step(
                     &mut active,
-                    Some(Err(OperatorFault::NotRun)),
+                    Some(Err(OperatorFault::NotRun)).into(),
                     &[],
                     &mut symbols
                 )
@@ -311,7 +313,7 @@ fn check(service: &impl BindingServicePort) {
         condition: Scalar::Value(kind, word),
         columns: BoundColumns::All,
         admission: None,
-    })) = service.bind_select_step(&mut all, None, &[], &mut symbols)
+    })) = service.bind_select_step(&mut all, None.into(), &[], &mut symbols)
     else {
         panic!("an unfiltered selection binds every row without a predicate");
     };

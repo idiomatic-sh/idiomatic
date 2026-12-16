@@ -392,7 +392,10 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
         ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
             &catalog,
             compare,
-            ryo_symbols::factory::new(Off),
+            ryo_operators::compare::concepts::binding::factory::new(
+                Off,
+                ryo_symbols::factory::new(Off),
+            ),
             Off,
             ops::kernels::concepts::select::factory::new(Off),
             ops::kernels::concepts::select_uniqueness::factory::new(Off),
@@ -475,7 +478,10 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     let kernels = ryo_operators::kernels::factory::new(
         &catalog,
         compare,
-        ryo_symbols::factory::new(Off),
+        ryo_operators::compare::concepts::binding::factory::new(
+            Off,
+            ryo_symbols::factory::new(Off),
+        ),
         Off,
         ops::kernels::concepts::select::factory::new(Off),
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
@@ -772,7 +778,10 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
         &ops::operator_catalog::factory::new(OperatorItems, Off),
         compare,
-        ryo_symbols::factory::new(Off),
+        ryo_operators::compare::concepts::binding::factory::new(
+            Off,
+            ryo_symbols::factory::new(Off),
+        ),
         Off,
         ops::kernels::concepts::select::factory::new(Off),
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
