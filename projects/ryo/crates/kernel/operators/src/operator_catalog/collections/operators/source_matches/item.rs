@@ -98,7 +98,8 @@ where
         let owner = self.worker();
         let io = self.active_io();
         let source = io.source;
-        owner.operation_observer().measure(
+        let observer = owner.operation_observer();
+        observer.measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 if usize::from(source.rows()) > 0 {
@@ -175,14 +176,14 @@ where
                             Ok(())
                         },
                     );
-                    <<Session::Worker as UnaryBindingServicePort>::Occurrences as OccurrenceSink>::Session::from(sink_inputs)
-                    .occurrences(
-                        arguments,
-                        search,
-                        OccurrenceRow {
-                            fields: &mut row,
-                            prefix: 0_usize.into(),
-                        },
+                    let sink = <<Session::Worker as UnaryBindingServicePort>::Occurrences as OccurrenceSink>::Session::from(sink_inputs);
+                    let destination = OccurrenceRow {
+                        fields: &mut row,
+                        prefix: 0_usize.into(),
+                    };
+                    observer.measure_leaf(
+                        concat!(module_path!(), stringify!(::occurrences)).into(),
+                        || sink.occurrences(arguments, search, destination),
                     )?;
                 }
                 Ok(())

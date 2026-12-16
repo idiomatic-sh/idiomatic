@@ -16,6 +16,7 @@ use ryo_table::table::interface::TableServicePort as _;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::io;
 use std::io::{Error as IoError, Result as IoResult, Write as _};
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use suites::active_kernel::{self, ActiveKernelReplay, NestedPolicies, OrderedPolicies};
@@ -27,10 +28,10 @@ use suites::frame_owner::{WorkerFrameReplay, WorkerWordsReplay};
 use suites::kernel_prepare::{self, ReplacementReplay};
 use suites::kernels::{
     AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, FirstRows, Install,
-    IsolatedReplay, OpenCandidates, Pair, Projection, PushedPair, ResolveInput, SelectReplay,
-    SelectionPair, SelectionScan, SortedBand,
+    IsolatedReplay, OpenCandidates, Pair, PhysicalOperation, Projection, PushedPair, ResolveInput,
+    SelectReplay, SelectionPair, SelectionScan, SortedBand,
 };
-use suites::operator_catalog::{BindingsReplay, CatalogReplay};
+use suites::operator_catalog::{BindingsReplay, CatalogReplay, GROUPS, OCCURRENCES};
 use suites::prefix::{HitReplay, PrefixMatchReplay, PrefixReplay, PrefixTarget, StagesReplay};
 use suites::prepare::{
     BandPolicies, BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions,
@@ -42,8 +43,8 @@ use suites::run::{
     Restrict, RestrictedRunReplay, UnionReplay, WorkerWriteReplay,
 };
 use suites::run_driver::{
-    AsOfPolicy, DifferencePolicy, DirectKernel, Lookup, OrderedMatchPolicy, PartitionReplay,
-    RunDriverReplay, Vacancy,
+    self, AsOfPolicy, DifferencePolicy, DirectKernel, Lookup, OrderedMatchPolicy, PartitionReplay,
+    RunDriverReplay, Vacancy, WorkerCase,
 };
 use suites::snapshot::SnapshotReplay;
 use suites::stops::FileGateReplay;
@@ -124,6 +125,42 @@ fn bucket_replay(suite: &mut Suite, manifest: &Path) -> Result<(), ReplayError> 
     Ok(())
 }
 
+/// The historical paths are all distinct, so all sixteen reach the dictionary.
+struct GroupLookups;
+impl PhysicalOperation<CaptureReplay> for GroupLookups {
+    const ISOLATED: OperationId = OperationId::new("capture.match-groups");
+    const CALLS: u64 = 16;
+    const POINT: Option<&'static str> = Some(GROUPS);
+}
+/// The historical source table has six live spans.
+struct SourceIntervals;
+impl WorkerCase for SourceIntervals {
+    const OPERATION: OperationId = OperationId::new("source-matches.occurrences");
+    const KIND: OperatorName = OperatorName::SourceMatches;
+    const CALLS: NonZeroU64 = NonZeroU64::new(6).expect("six captured spans");
+    type Observer = ComponentKit;
+    fn observer(kit: RecordingKit) -> ComponentKit {
+        kit.at_batch_point(OCCURRENCES)
+    }
+}
+/// Observe only the selected dictionary or source interval call.
+fn capture_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), ReplayError> {
+    let capture_worker = |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            run_driver::capture_worker,
+        )
+    };
+    suite.run_with::<IsolatedReplay<CaptureReplay, GroupLookups>, _>(
+        &Capture::manifest(&kernels_dir.join("capture")),
+        capture_worker,
+    )?;
+    suite.run_with::<HistoricalWorkerReplay<SourceIntervals>, _>(
+        &Capture::manifest(&kernels_dir.join("source-matches")),
+        capture_worker,
+    )
+}
 /// Restore and check the measured service and hot-operator boundaries.
 fn replay() -> Result<(), ReplayError> {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -133,6 +170,7 @@ fn replay() -> Result<(), ReplayError> {
     function_file::register(&mut suite)?;
     let scalar_manifest = Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
     run::historical_worker_replays(&mut suite, &kernels_dir)?;
+    capture_replays(&mut suite, &kernels_dir)?;
     paired_policies(&mut suite, &kernels_dir)?;
     let bind_scan = |kit| {
         fixtures::bind_scan(

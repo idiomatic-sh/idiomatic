@@ -286,12 +286,32 @@ impl ProjectionOutput for TracedOutput {
         Writer: RowWriteServicePort + 'a;
 }
 
-struct TracedProjection<'a, Worker, Source, Writer>(&'a Worker, &'a Source, &'a mut Writer);
-impl<'a, Worker, Source, Writer> From<(&'a Worker, &'a Source, &'a mut Writer)>
-    for TracedProjection<'a, Worker, Source, Writer>
+struct TracedProjection<'a, Worker, Source, Writer>(
+    &'a Worker,
+    &'a Source,
+    &'a mut Writer,
+    &'a mut DistinctRows,
+    &'a mut Vec<RowNumber>,
+);
+impl<'a, Worker, Source, Writer>
+    From<(
+        &'a Worker,
+        &'a Source,
+        &'a mut Writer,
+        &'a mut DistinctRows,
+        &'a mut Vec<RowNumber>,
+    )> for TracedProjection<'a, Worker, Source, Writer>
 {
-    fn from((owner, source, writer): (&'a Worker, &'a Source, &'a mut Writer)) -> Self {
-        Self(owner, source, writer)
+    fn from(
+        (owner, source, writer, seen, kept): (
+            &'a Worker,
+            &'a Source,
+            &'a mut Writer,
+            &'a mut DistinctRows,
+            &'a mut Vec<RowNumber>,
+        ),
+    ) -> Self {
+        Self(owner, source, writer, seen, kept)
     }
 }
 impl<Worker, Source, Writer> ProjectKernelServicePort
@@ -301,19 +321,14 @@ where
     Source: TableColumnsServicePort,
     Writer: RowWriteServicePort,
 {
-    fn project(
-        self,
-        selected: &[ColumnNumber],
-        seen: &mut DistinctRows,
-        kept: &mut Vec<RowNumber>,
-    ) -> Result<(), OperatorFault> {
-        let Self(owner, source, writer) = self;
+    fn project_distinct(self, selected: &[ColumnNumber]) -> Result<(), OperatorFault> {
+        let Self(owner, source, writer, seen, kept) = self;
         let policy = owner.row_groups().as_ref();
         let _previous = policy.calls.projections.fetch_add(1, Ordering::Relaxed);
         if matches!(policy.projection, Projection::Refuse) {
             return Err(OperatorFault::WrongBinding);
         }
-        ProjectWriter::from((owner, source, writer)).project(selected, seen, kept)
+        ProjectWriter::from((owner, source, writer, seen, kept)).project_distinct(selected)
     }
 }
 impl<G: RowGroupsServicePort + ProjectionBindingServicePort<Output = TracedOutput>>

@@ -241,7 +241,8 @@ where
         let owner = self.worker();
         let io = self.active_io();
         let source = io.source;
-        owner.operation_observer().measure(
+        let observer = owner.operation_observer();
+        observer.measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let captures = columns(arguments);
@@ -276,7 +277,11 @@ where
                         recent.swap(0, 1);
                     }
                     if !cache.contains_key(&key) {
-                        let CaptureLookup::Examined(groups) = dictionary.match_groups(key, kind)? else {
+                        let lookup = observer.measure_leaf(
+                            concat!(module_path!(), stringify!(::match_groups)).into(),
+                            || dictionary.match_groups(key, kind),
+                        )?;
+                        let CaptureLookup::Examined(groups) = lookup else {
                             continue;
                         };
                         if !project {

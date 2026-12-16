@@ -50,7 +50,13 @@ fn bind_recipe(
 
 impl ProjectionOutput for ProjectWriter {
     type Writer<'a, Worker, Source, Writer>
-        = ProjectWriter<&'a Worker, &'a Source, &'a mut Writer>
+        = ProjectWriter<
+        &'a Worker,
+        &'a Source,
+        &'a mut Writer,
+        &'a mut DistinctRows,
+        &'a mut Vec<RowNumber>,
+    >
     where
         Self: 'a,
         Worker: GroupWorkerServicePort<Groups: AsRef<Self>> + ObservationServicePort + 'a,
@@ -58,20 +64,16 @@ impl ProjectionOutput for ProjectWriter {
         Writer: RowWriteServicePort + 'a;
 }
 
-impl<Owner, Source, Writer> ProjectKernelServicePort for ProjectWriter<&Owner, &Source, &mut Writer>
+impl<Owner, Source, Writer> ProjectKernelServicePort
+    for ProjectWriter<&Owner, &Source, &mut Writer, &mut DistinctRows, &mut Vec<RowNumber>>
 where
     Owner: ObservationServicePort + GroupWorkerServicePort,
     Source: TableColumnsServicePort,
     Writer: RowWriteServicePort,
 {
     /// Emit the first occurrence of each projection using one store gather in input order.
-    fn project(
-        self,
-        selected: &[ColumnNumber],
-        seen: &mut DistinctRows,
-        kept: &mut Vec<RowNumber>,
-    ) -> Result<(), OperatorFault> {
-        let Self(owner, source, writer) = self;
+    fn project_distinct(self, selected: &[ColumnNumber]) -> Result<(), OperatorFault> {
+        let Self(owner, source, writer, seen, kept) = self;
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::project)).into(),
             || {
@@ -87,10 +89,31 @@ where
     }
 }
 
-impl<'a, Owner, Source, Writer> From<(&'a Owner, &'a Source, &'a mut Writer)>
-    for ProjectWriter<&'a Owner, &'a Source, &'a mut Writer>
+impl<'a, Owner, Source, Writer>
+    From<(
+        &'a Owner,
+        &'a Source,
+        &'a mut Writer,
+        &'a mut DistinctRows,
+        &'a mut Vec<RowNumber>,
+    )>
+    for ProjectWriter<
+        &'a Owner,
+        &'a Source,
+        &'a mut Writer,
+        &'a mut DistinctRows,
+        &'a mut Vec<RowNumber>,
+    >
 {
-    fn from((owner, source, writer): (&'a Owner, &'a Source, &'a mut Writer)) -> Self {
-        Self(owner, source, writer)
+    fn from(
+        (owner, source, writer, seen, kept): (
+            &'a Owner,
+            &'a Source,
+            &'a mut Writer,
+            &'a mut DistinctRows,
+            &'a mut Vec<RowNumber>,
+        ),
+    ) -> Self {
+        Self(owner, source, writer, seen, kept)
     }
 }

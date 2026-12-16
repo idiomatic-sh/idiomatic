@@ -238,8 +238,10 @@ where
             self.owner,
             self.source,
             &mut *self.writer,
+            self.scratch.projected,
+            self.scratch.numbers,
         ))
-        .project(columns, self.scratch.projected, self.scratch.numbers)
+        .project_distinct(columns)
     }
     /// Evaluate row-emitting unary field and spelling transforms against their borrowed input.
     fn transform(

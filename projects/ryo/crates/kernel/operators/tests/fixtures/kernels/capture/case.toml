@@ -16,9 +16,14 @@ roles = ["expected"]
 sha256 = "6f5ab4acf3734da0e47637ebbd2d9843bc2ee6009934fb2ff4beef03027c7819"
 
 [components]
+"capture.match-groups" = "src/operator_catalog/collections/operators/capture/item.rs"
 "item.capture" = "src/operator_catalog/collections/operators/capture/item.rs"
 
+[batch_clocks]
+"capture.match-groups" = "ryo_operators::operator_catalog::collections::operators::capture::item::match_groups"
+
 [operations]
+"capture.match-groups" = 16
 "item.capture" = 1
 capture = 1
 
@@ -133,6 +138,14 @@ calls = 1
 counts = {}
 outcomes = { Ready = 1 }
 
+[[points]]
+operation = "capture.match-groups"
+point = "ryo_operators::operator_catalog::collections::operators::capture::item::match_groups"
+calls = 16
+counts = {}
+outcomes = { Examined = 16 }
+
 [expected_outputs]
+"capture.match-groups" = ["logical-row-count", "ordered-output-names", "ordered-captured-spellings"]
 "item.capture" = ["logical-row-count", "ordered-output-names", "ordered-captured-spellings"]
 "capture" = ["logical-row-count", "ordered-output-names", "ordered-captured-spellings"]

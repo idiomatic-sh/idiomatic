@@ -277,8 +277,14 @@ impl<
         let dedup_res = {
             let state = &mut frame.scratch;
             let reader = frame.store.read(&raw_table);
-            <G::Output as ProjectionOutput>::Writer::from((self.owner, &reader, &mut dedup_out))
-                .project(&selected, &mut state.projected, &mut state.numbers)
+            <G::Output as ProjectionOutput>::Writer::from((
+                self.owner,
+                &reader,
+                &mut dedup_out,
+                &mut state.projected,
+                &mut state.numbers,
+            ))
+            .project_distinct(&selected)
         };
         frame.store.release(raw_table);
         let dedup_table = dedup_out.finish();

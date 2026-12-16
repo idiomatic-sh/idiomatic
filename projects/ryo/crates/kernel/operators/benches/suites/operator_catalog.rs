@@ -3,11 +3,28 @@ use crate::fixtures::Oracle;
 use crate::tables::TestTable;
 use crate::{fixtures, test_operations};
 use divan::Bencher;
-use instrumentation::Off;
+use instrumentation::{Instruments as _, Off};
 use ops::compare::types::Comparator::{Equal, Greater};
 use ops::prepare::types::PlanInput::Node;
+use regex::bytes::Regex;
 use ryo_operators as ops;
+use ryo_operators::file_resources::interface::FileResourcesServicePort;
+use ryo_operators::kernels::concepts::unary_binding::interface::{
+    CaptureDictionary, OccurrenceSink,
+};
+use ryo_operators::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryServicePort;
+use ryo_operators::operator_catalog::concepts::capture_dictionary::types::{
+    CaptureLookup, SlotOrdinal,
+};
+use ryo_operators::operator_catalog::concepts::capture_walk::types::{
+    PathFragment, PatternFragment,
+};
+use ryo_operators::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkServicePort;
+use ryo_operators::operator_catalog::concepts::occurrence_sink::types::{
+    OccurrenceRow, SourceInterval,
+};
 use ryo_operators::operator_catalog::concepts::operator_bindings;
+use ryo_operators::operator_catalog::types::SourceMatchesArguments;
 use ryo_operators::{
     compare::types::Comparator, compare::types::PlanConstant, compare::types::PlanExpression,
     compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
@@ -25,6 +42,7 @@ use ryo_operators::{
     operands::types::{Direction, ExistsMark, ExtendedValue, SelectSource},
     operator_catalog::types::{AntijoinArguments, AxisArguments, ExtendArguments},
 };
+use ryo_replay::ComponentKit;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
@@ -32,6 +50,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 
@@ -622,4 +641,100 @@ pub(super) fn extend_edge(steps: &mut Vec<(OperatorCall, Vec<PlanInput<'_>>)>) {
     steps.push((anti(), vec![node(8), node(4)]));
     steps.push((anti(), vec![node(10), node(9)]));
     steps.push((require_parent(), vec![node(11), node(6)]));
+}
+
+/// Record outcomes on the worker's component clock without starting another span.
+#[derive(Clone)]
+pub(super) struct ObservedCapture<P>(pub(super) P, pub(super) ComponentKit);
+/// One actual dictionary lookup on a cache miss.
+pub(crate) const GROUPS: &str =
+    "ryo_operators::operator_catalog::collections::operators::capture::item::match_groups";
+/// One actual scan of the input row's source interval.
+pub(crate) const OCCURRENCES: &str =
+    "ryo_operators::operator_catalog::collections::operators::source_matches::item::occurrences";
+impl<D: CaptureDictionary> CaptureDictionary for ObservedCapture<D> {
+    type Session<'a, F: FileResourcesServicePort + 'a>
+        = ObservedCapture<D::Session<'a, F>>
+    where
+        Self: 'a;
+}
+impl<'a, D: CaptureDictionary, F: FileResourcesServicePort + 'a>
+    From<(
+        &'a ObservedCapture<D>,
+        &'a mut F,
+        PatternFragment<'a>,
+        PathFragment<'a>,
+        &'a [Option<SlotOrdinal>],
+    )> for ObservedCapture<D::Session<'a, F>>
+{
+    fn from(
+        (owner, file, pattern, separators, columns): (
+            &'a ObservedCapture<D>,
+            &'a mut F,
+            PatternFragment<'a>,
+            PathFragment<'a>,
+            &'a [Option<SlotOrdinal>],
+        ),
+    ) -> Self {
+        Self(
+            D::Session::from((&owner.0, file, pattern, separators, columns)),
+            owner.1.clone(),
+        )
+    }
+}
+impl<D: CaptureDictionaryServicePort> CaptureDictionaryServicePort for ObservedCapture<D> {
+    type Traversal = D::Traversal;
+    fn match_groups(
+        &mut self,
+        key: CellWord,
+        kind: CellKind,
+    ) -> Result<CaptureLookup, OperatorFault> {
+        let result = self.0.match_groups(key, kind);
+        let outcome = match &result {
+            Ok(CaptureLookup::Examined(_)) => "Examined",
+            Ok(CaptureLookup::Unavailable) => "Unavailable",
+            Err(_) => "Refused",
+        };
+        self.1.outcome(GROUPS.into(), outcome.into());
+        result
+    }
+}
+impl<S: OccurrenceSink> OccurrenceSink for ObservedCapture<S> {
+    type Session<'a, F: FileResourcesServicePort + 'a, E>
+        = ObservedCapture<S::Session<'a, F, E>>
+    where
+        Self: 'a,
+        E: FnMut(&[CellWord]) -> Result<(), OperatorFault>;
+}
+impl<
+    'a,
+    S: OccurrenceSink,
+    F: FileResourcesServicePort + 'a,
+    E: FnMut(&[CellWord]) -> Result<(), OperatorFault>,
+> From<(&'a ObservedCapture<S>, &'a Regex, &'a mut F, E)>
+    for ObservedCapture<S::Session<'a, F, E>>
+{
+    fn from((owner, regex, file, emit): (&'a ObservedCapture<S>, &'a Regex, &'a mut F, E)) -> Self {
+        Self(
+            S::Session::from((&owner.0, regex, file, emit)),
+            owner.1.clone(),
+        )
+    }
+}
+impl<S: OccurrenceSinkServicePort> OccurrenceSinkServicePort for ObservedCapture<S> {
+    fn occurrences(
+        self,
+        arguments: &SourceMatchesArguments,
+        search: SourceInterval<'_>,
+        row: OccurrenceRow<'_>,
+    ) -> Result<(), OperatorFault> {
+        let result = self.0.occurrences(arguments, search, row);
+        let outcome = if result.is_ok() {
+            "Completed"
+        } else {
+            "Refused"
+        };
+        self.1.outcome(OCCURRENCES.into(), outcome.into());
+        result
+    }
 }

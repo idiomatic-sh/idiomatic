@@ -863,7 +863,11 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
 
 impl<Owner: ?Sized> Counterexample<Owner> for CaptureExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
-        <Vec<String> as Counterexample<Owner>>::change(&mut self.names)?;
+        let row = self
+            .rows
+            .first_mut()
+            .ok_or_else(|| fixtures::err("no captured group to corrupt"))?;
+        <String as Counterexample<Owner>>::change(&mut row.leaf)?;
         Ok(())
     }
 }
@@ -872,6 +876,8 @@ impl<Owner: ?Sized> Counterexample<Owner> for CaptureExpected {
 pub(crate) trait PhysicalOperation<T> {
     /// Independently runnable operation.
     const ISOLATED: OperationId;
+    /// Number of measured calls in one authenticated worker invocation.
+    const CALLS: u64 = 1;
     /// The named service, or the physical item's own dispatch.
     const POINT: Option<&'static str> = None;
 }
@@ -990,7 +996,16 @@ where
         kit: (RecordingKit, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, (file, bind)) = kit;
-        let observer = Scope::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point));
+        if capture.operation_count(Scope::ISOLATED)? != Scope::CALLS {
+            return Err(fixtures::err(
+                "physical operation count differs from capture",
+            ));
+        }
+        let observer = match Scope::POINT {
+            Some(point) if Scope::CALLS > 1 => kit.at_batch_point(point),
+            Some(point) => kit.at_point(point),
+            None => kit.component(),
+        };
         T::prepare(capture, (observer, dictionaries, (file, bind)))
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {

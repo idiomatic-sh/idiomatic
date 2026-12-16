@@ -12,7 +12,9 @@ use ops::kernels::concepts::scan_bindings::interface::TraversalPolicies;
 use ops::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use ops::kernels::concepts::selection_access::interface::SelectionAccessServicePort;
 use ops::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
-use ops::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use ops::kernels::concepts::unary_binding::interface::{
+    CaptureDictionary, OccurrenceSink, UnaryBindingServicePort,
+};
 use ops::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use ops::operator_catalog::collections::operators::base::types::BaseWriter;
 use ops::operator_catalog::collections::operators::rows::types::RowsWriter;
@@ -131,6 +133,20 @@ pub(crate) fn unary(
     kit: impl Instruments,
     words: impl InternServicePort,
 ) -> impl UnaryBindingServicePort + Clone + Send + Sync {
+    unary_with(
+        kit,
+        words,
+        CaptureDictionaryService(CaptureWalkService::default()),
+        OccurrenceSinkService::default(),
+    )
+}
+/// Supply the two selected capture policies to the normal worker factory.
+pub(crate) fn unary_with(
+    kit: impl Instruments,
+    words: impl InternServicePort,
+    dictionary: impl CaptureDictionary + Clone + Send + Sync,
+    occurrences: impl OccurrenceSink + Clone + Send + Sync,
+) -> impl UnaryBindingServicePort + Clone + Send + Sync {
     ops::kernels::concepts::unary_binding::factory::new(
         kit.clone(),
         words,
@@ -139,8 +155,8 @@ pub(crate) fn unary(
             kit.clone(),
             ops::kernels::concepts::graph_read_binding::factory::new(kit),
         ),
-        CaptureDictionaryService(CaptureWalkService::default()),
-        OccurrenceSinkService::default(),
+        dictionary,
+        occurrences,
     )
 }
 /// Select each execution collaborator before binding the worker.
@@ -148,9 +164,16 @@ pub(crate) fn execution(
     kit: impl Instruments,
     words: impl InternServicePort,
 ) -> impl ExecutionPoliciesServicePort {
+    execution_with_unary(kit.clone(), unary(kit, words))
+}
+/// Retain every native scan choice outside the selected unary worker.
+fn execution_with_unary(
+    kit: impl Instruments,
+    unary: impl UnaryBindingServicePort + Clone + Send + Sync,
+) -> impl ExecutionPoliciesServicePort {
     execution_with_scans(
         kit.clone(),
-        unary(kit.clone(), words),
+        unary,
         ops::run::concepts::writers::factory::new(kit.clone()),
         paired_columns(kit.clone()),
         ops::kernels::concepts::axis::factory::new(kit.clone()),
@@ -252,13 +275,21 @@ where
     I: Instruments,
     Words: InternServicePort,
 {
+    kernels_with_unary(dictionaries.clone(), kit.clone(), unary(kit, dictionaries))
+}
+/// Configure the complete worker around one selected unary binding.
+pub(crate) fn kernels_with_unary(
+    dictionaries: impl InternServicePort,
+    kit: impl Instruments,
+    unary: impl UnaryBindingServicePort + Clone + Send + Sync,
+) -> impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync> {
     configured_kernels(
         operator_bindings::factory::new(kit.clone()),
-        ops::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
+        ops::compare::concepts::binding::factory::new(kit.clone(), dictionaries),
         kit.clone(),
         ops::kernels::concepts::selection_access::factory::new(kit.clone()),
         ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
-        execution(kit, dictionaries),
+        execution_with_unary(kit, unary),
     )
 }
 

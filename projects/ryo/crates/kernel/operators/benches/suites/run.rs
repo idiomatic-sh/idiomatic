@@ -25,10 +25,24 @@ use ryo_operators::kernels::concepts::graph_index_binding::interface::{
     GraphPublishServicePort as _,
 };
 use ryo_operators::kernels::concepts::graph_read_binding::factory as readers;
+use ryo_operators::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use ryo_operators::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort as _;
+use ryo_operators::kernels::concepts::rows_kernel::interface::RowsKernelServicePort as _;
 use ryo_operators::kernels::concepts::storage::schema::{DirectedEdge, GraphFault};
 use ryo_operators::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use ryo_operators::operator_catalog::collections::operators::base::types::BaseWriter;
+use ryo_operators::operator_catalog::collections::operators::ordered_dfs::types::Walk;
+use ryo_operators::operator_catalog::collections::operators::rows::types::RowsWriter;
+use ryo_operators::operator_catalog::collections::operators::union::types::UnionWriter;
+use ryo_operators::operator_catalog::concepts::ordered_dfs_kernel::{
+    factory as ordered_dfs, interface::OrderedDfsKernelServicePort as _,
+};
+use ryo_operators::operator_catalog::concepts::output_binding::{
+    factory as output_binding,
+    interface::{OutputBindingServicePort, RowsOutput},
+};
 use ryo_operators::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use ryo_operators::operator_catalog::types::OrderedDfsArguments;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use ryo_operators::run::concepts::worker_output::types::WrittenTable;
@@ -49,7 +63,7 @@ use ryo_replay::{
 };
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextId};
 use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
@@ -592,6 +606,8 @@ pub(crate) fn historical_worker_replays(
     suite: &mut Suite,
     directory: &Path,
 ) -> Result<(), ReplayError> {
+    direct_ordered_dfs(suite, directory)?;
+    direct_rows(suite, directory)?;
     worker_case!(suite, directory;
         (ExtendReplay, Extend, "extend"),
         (OrderReplay, Order, "order"),
@@ -950,6 +966,329 @@ impl<G: GraphIndexBindingServicePort + 'static, const CYCLES: bool> ReplayCase<R
     }
 }
 
+/// Observe only the selected write under each symbol order.
+fn direct_rows(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    let literals = Capture::manifest(&directory.join("rows"));
+    let literal_outputs = |kit: RecordingKit| {
+        output_binding::new(
+            kit.at_point(
+                "ryo_operators::operator_catalog::collections::operators::rows::item::run",
+            ),
+            BaseWriter::default(),
+            RowsWriter::default(),
+            UnionWriter::default(),
+        )
+    };
+    suite.run_with::<DirectRowsReplay<false>, _>(&literals, literal_outputs)?;
+    suite.run_with::<DirectRowsReplay<true>, _>(&literals, literal_outputs)
+}
+
+/// The selected output worker and one table of bound literal words.
+struct LiteralBatch<P> {
+    /// Worker retained across the complete write.
+    worker: P,
+    /// Physical symbol columns from the typed call.
+    shape: Shape,
+    /// Bound independently of the historical output.
+    rows: Vec<Box<[TextId]>>,
+}
+
+/// Reordering the dictionary preserves the text but changes the required output words.
+struct DirectRowsReplay<const REVERSE: bool>;
+impl<P: OutputBindingServicePort + 'static, const REVERSE: bool> ReplayCase<RecordingKit, P>
+    for DirectRowsReplay<REVERSE>
+{
+    const OPERATION: OperationId = if REVERSE {
+        OperationId::new("kernel.write-rows-reversed")
+    } else {
+        OperationId::new("kernel.write-rows")
+    };
+    type Prepared = LiteralBatch<P>;
+    type Expected = Vec<Vec<u64>>;
+    type Output<'a>
+        = TestTable
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: P,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        if capture.operation_count(<Self as ReplayCase<RecordingKit, P>>::OPERATION)? != 1 {
+            return Err(fixtures::err("expected one literal table write"));
+        }
+        let mut input: WorkerInput =
+            serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
+        let answer: WorkerAnswer =
+            serde_json::from_slice(capture.file("expected.capture")?).map_err(fixtures::err)?;
+        let call = crate::test_operations::calls()
+            .into_iter()
+            .find(|call| matches!(call, OperatorCall::Rows(_)))
+            .ok_or_else(|| fixtures::err("missing literal call"))?;
+        if format!("{call:?}") != input.call || !input.tables.is_empty() {
+            return Err(fixtures::err("literal input differs from capture"));
+        }
+        let shape = builder::operator_catalog(Off)
+            .shape(&call, &[])
+            .map_err(fixtures::err)?;
+        let OperatorCall::Rows(literals) = call else {
+            return Err(fixtures::err("expected a literal table"));
+        };
+        let literals = literals.as_ref();
+        if answer.rows.is_empty()
+            || answer.rows.len() != literals.rows.len()
+            || answer.names.is_empty()
+            || answer.names.len() != answer.kinds.len()
+            || !literals
+                .columns
+                .iter()
+                .map(AsRef::as_ref)
+                .eq(answer.names.iter().map(String::as_str))
+            || answer.kinds.iter().any(|kind| kind != "Symbol")
+            || answer
+                .rows
+                .iter()
+                .any(|row| row.len() != answer.names.len())
+            || answer.symbols.len() != input.symbols.len()
+            || !input.symbols.iter().enumerate().all(|(index, symbol)| {
+                u32::try_from(index)
+                    .ok()
+                    .and_then(|id| answer.symbols.get(&id))
+                    == Some(symbol)
+            })
+        {
+            return Err(fixtures::err("invalid literal table or dictionary"));
+        }
+        let mut expected = answer.rows;
+        if REVERSE {
+            input.symbols.reverse();
+            // The frozen answer uses ordinal IDs. Derive the new expected IDs by
+            // reflection, independently of the live interner and writer.
+            let count = u64::try_from(input.symbols.len()).map_err(fixtures::err)?;
+            let mut changed = false;
+            for id in expected.iter_mut().flatten() {
+                if *id >= count {
+                    return Err(fixtures::err("unknown literal ID"));
+                }
+                let reversed = count - 1 - *id;
+                changed |= *id != reversed;
+                *id = reversed;
+            }
+            if !changed {
+                return Err(fixtures::err("reversal must distinguish the literal IDs"));
+            }
+        }
+        let words = ryo_symbols::factory::new(Off);
+        let mut dictionary = words.layer(&FrozenDictionary::default());
+        for (ordinal, symbol) in input.symbols.iter().enumerate() {
+            let id = words.intern(&mut dictionary, symbol.as_bytes().into());
+            if usize::try_from(u32::from(id)) != Ok(ordinal) {
+                return Err(fixtures::err(
+                    "literal dictionary IDs must follow insertion order",
+                ));
+            }
+        }
+        let rows = literals
+            .rows
+            .iter()
+            .map(|row| {
+                row.cells
+                    .iter()
+                    .map(|text| words.intern(&mut dictionary, text.as_ref().as_bytes().into()))
+                    .collect()
+            })
+            .collect();
+        Ok(Preparation {
+            prepared: LiteralBatch {
+                worker: kit,
+                shape,
+                rows,
+            },
+            expected,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let mut out = TestWriter::new(&state.shape);
+        <P::Rows as RowsOutput<_>>::Writer::from((state.worker.output_policy(), &mut out))
+            .write_rows(&state.rows);
+        TableWrite::finish(out)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "literal-words",
+            if actual.rows_as_words() == *expected {
+                Ok(())
+            } else {
+                Err(fixtures::err("literal words differ from captured ordinals"))
+            },
+        );
+    }
+}
+
+/// Restore the two inputs and keep one traversal workspace for the measured call.
+struct DfsInputs<P> {
+    /// Worker selected at registration.
+    pair: P,
+    /// Root and edge tables in argument order.
+    inputs: [(Shape, TestTable); 2],
+    /// Captured column choices.
+    arguments: OrderedDfsArguments,
+    /// Output layout derived from the typed call.
+    output: Shape,
+    /// Storage borrowed by the kernel.
+    walk: Walk,
+}
+
+/// Change one visit number without changing the schema or the number of rows.
+#[derive(PartialEq)]
+struct Visits(WorkerAnswer);
+impl Counterexample<DirectDfsReplay> for Visits {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        let first = self
+            .0
+            .rows
+            .first_mut()
+            .and_then(|row| row.last_mut())
+            .ok_or_else(|| fixtures::err("missing captured visit number"))?;
+        *first ^= 1;
+        Ok(())
+    }
+}
+
+/// Measure only the traversal entered through the open pair.
+struct DirectDfsReplay;
+impl<P: PairedBindingServicePort + 'static> ReplayCase<RecordingKit, P> for DirectDfsReplay {
+    const OPERATION: OperationId = OperationId::new("kernel.direct-ordered-dfs");
+    type Prepared = DfsInputs<P>;
+    type Expected = Visits;
+    type Output<'a>
+        = Result<TestTable, OperatorFault>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: P,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        if capture.operation_count(<Self as ReplayCase<RecordingKit, P>>::OPERATION)? != 1 {
+            return Err(fixtures::err("expected a single direct DFS invocation"));
+        }
+        let input: WorkerInput =
+            serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
+        let answer: WorkerAnswer =
+            serde_json::from_slice(capture.file("expected.capture")?).map_err(fixtures::err)?;
+        if answer.rows.is_empty()
+            || answer.names.is_empty()
+            || answer.kinds.len() != answer.names.len()
+            || answer
+                .rows
+                .iter()
+                .any(|row| row.len() != answer.names.len())
+        {
+            return Err(fixtures::err("expected complete nonempty DFS visits"));
+        }
+        let [roots, edges] = input.tables.as_slice() else {
+            return Err(fixtures::err("expected DFS roots and edges"));
+        };
+        let inputs = [roots.to_table()?, edges.to_table()?];
+        let call = crate::test_operations::calls()
+            .into_iter()
+            .find(|call| matches!(call, OperatorCall::OrderedDfs(_)))
+            .ok_or_else(|| fixtures::err("captured DFS call changed"))?;
+        if format!("{call:?}") != input.call {
+            return Err(fixtures::err("DFS arguments differ from capture"));
+        }
+        let output = builder::operator_catalog(Off)
+            .shape(&call, &[&inputs[0].0, &inputs[1].0])
+            .map_err(fixtures::err)?;
+        let OperatorCall::OrderedDfs(arguments) = call else {
+            return Err(fixtures::err("expected ordered DFS"));
+        };
+        // This kernel emits the numeric visit ordinal last and does not intern words.
+        // Reject captures that would need a different oracle before touching the worker.
+        if answer.names.last().map(String::as_str) != Some(arguments.output.as_ref())
+            || answer.kinds.last().map(String::as_str) != Some("Number")
+            || !answer
+                .symbols
+                .iter()
+                .enumerate()
+                .all(|(index, (key, text))| {
+                    usize::try_from(*key) == Ok(index) && input.symbols.get(index) == Some(text)
+                })
+            || answer.symbols.len() != input.symbols.len()
+        {
+            return Err(fixtures::err(
+                "invalid DFS visit column or changed dictionary",
+            ));
+        }
+        Ok(Preparation {
+            prepared: DfsInputs {
+                pair: kit,
+                inputs,
+                arguments,
+                output,
+                walk: Walk::default(),
+            },
+            expected: Visits(answer),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let [(root_shape, roots), (edge_shape, edges)] = &state.inputs;
+        let mut writer = TestWriter::new(&state.output);
+        {
+            let left = roots.reader();
+            let right = edges.reader();
+            let pair = P::Pair::from((state.pair.pair_policy(), &left, &right, [], &mut writer));
+            ordered_dfs::new(pair, &mut state.walk).write_ordered_dfs(
+                &state.arguments,
+                root_shape,
+                edge_shape,
+            )?;
+        }
+        Ok(TableWrite::finish(writer))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "ordered-visits",
+            actual.map_err(fixtures::err).and_then(|table| {
+                let answer = &expected.0;
+                if !table.names().eq(answer.names.iter().map(String::as_str))
+                    || !table
+                        .shape()
+                        .as_ref()
+                        .iter()
+                        .map(|column| format!("{:?}", column.kind))
+                        .eq(answer.kinds.iter().cloned())
+                    || table.rows_as_words() != answer.rows
+                {
+                    return Err(fixtures::err(
+                        "ordered DFS schema or visit rows differ from capture",
+                    ));
+                }
+                Ok(())
+            }),
+        );
+    }
+}
+
+/// Restore a fresh pair and observe one kernel call per sample.
+fn direct_ordered_dfs(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    const POINT: &str =
+        "ryo_operators::operator_catalog::concepts::ordered_dfs_kernel::service::write_ordered_dfs";
+    suite
+        .run_with::<DirectDfsReplay, _>(&Capture::manifest(&directory.join("ordered-dfs")), |kit| {
+            builder::paired_columns(kit.at_point(POINT))
+        })
+}
+
 /// Measure the physical edge stream and publication separately from worker dispatch.
 fn graph_loan_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
     suite.run_with::<GraphReplay<true>, _>(
@@ -1207,7 +1546,11 @@ impl PartitionCase for NestedAnti {
 }
 impl<Owner: ?Sized> Counterexample<Owner> for WorkerAnswer {
     fn change(&mut self) -> Result<(), ReplayError> {
-        <Vec<String> as Counterexample<Owner>>::change(&mut self.names)?;
+        if let Some(cell) = self.rows.first_mut().and_then(|row| row.last_mut()) {
+            <u64 as Counterexample<Owner>>::change(cell)?;
+        } else {
+            <Vec<String> as Counterexample<Owner>>::change(&mut self.names)?;
+        }
         Ok(())
     }
 }

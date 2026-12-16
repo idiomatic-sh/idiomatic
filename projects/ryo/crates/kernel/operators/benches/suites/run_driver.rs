@@ -1,4 +1,5 @@
 //! Replay the run driver and observe its active kernel dispatch in worker workflows.
+use super::operator_catalog::ObservedCapture;
 use crate::builder::{self, Work};
 use crate::fixtures::{self, Oracle, PartitionGraph, Services};
 use crate::tables::TestWriter;
@@ -17,6 +18,9 @@ use ryo_operators::kernels::concepts::worklist_kernel::interface::{
 use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::kernels::types::{KernelOutcome, KernelRun};
 use ryo_operators::operator_catalog::collections::operators::worklist::types::WorkQueue;
+use ryo_operators::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryService;
+use ryo_operators::operator_catalog::concepts::capture_walk::interface::CaptureWalkService;
+use ryo_operators::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::types::WorklistArguments;
 use ryo_operators::operator_catalog::types::{OperatorCall, OperatorName};
@@ -377,4 +381,34 @@ where
         ));
     }
     Ok(())
+}
+
+/// Preserve the original dispatch, cache and publication around the timed policy.
+pub(crate) fn capture_worker<Tree, Words>(
+    kit: ComponentKit,
+    tree: &Tree,
+    words: Words,
+) -> Services<
+    impl KernelPrepareServicePort + use<Tree, Words>,
+    impl RunServicePort<Store> + use<Tree, Words>,
+    impl LogicalProgramServicePort + use<Tree, Words>,
+>
+where
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
+{
+    let unary = builder::unary_with(
+        kit.clone(),
+        words.clone(),
+        ObservedCapture(
+            CaptureDictionaryService(CaptureWalkService::default()),
+            kit.clone(),
+        ),
+        ObservedCapture(OccurrenceSinkService::default(), kit.clone()),
+    );
+    fixtures::configured(
+        kit.clone(),
+        builder::prefix(kit.clone(), tree),
+        builder::kernels_with_unary(words, kit, unary),
+    )
 }
