@@ -15,6 +15,7 @@ use crate::prepare::concepts::prefix::types::{
     SyntaxPrefixProgram, TreePattern,
 };
 use crate::prepare::concepts::prefix_fields::interface::PrefixFieldsServicePort;
+use crate::prepare::schema::KindDispatch;
 use crate::prepare::types::{BoundGraph, BoundNode};
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHasher};
@@ -397,47 +398,31 @@ fn build_pattern_dispatch_from_map(
 }
 
 /// Build the flat CSR [`PatternKindDispatch`] resolving every `TreePattern` kind word to `KindBits` once.
-pub(crate) fn build_pattern_dispatch(
-    matchers: &[PrefixMatcher],
-    kind_words: &[CellWord],
-) -> PatternKindDispatch {
-    if kind_words.is_empty()
-        || !matchers
-            .iter()
-            .any(|matcher| matches!(matcher.plan, MatcherPlan::TreePattern(_)))
-    {
-        return PatternKindDispatch::default();
+impl From<(&[PrefixMatcher], &[CellWord])> for PatternKindDispatch {
+    fn from((matchers, kind_words): (&[PrefixMatcher], &[CellWord])) -> Self {
+        if kind_words.is_empty()
+            || !matchers
+                .iter()
+                .any(|matcher| matches!(matcher.plan, MatcherPlan::TreePattern(_)))
+        {
+            return PatternKindDispatch::default();
+        }
+        let word_to_codes =
+            map_kind_word_codes(kind_words.iter().map(|word| LiteralWord(u64::from(*word))));
+        build_pattern_dispatch_from_map(matchers, &word_to_codes)
     }
-    let word_to_codes = map_kind_word_codes(kind_words);
-    build_pattern_dispatch_from_map(matchers, &word_to_codes)
 }
-
-/// Map each interned [`LiteralWord`] kind word to the grammar codes that carry it.
-fn map_literal_word_codes(kind_words: &[LiteralWord]) -> FxHashMap<LiteralWord, Vec<KindBits>> {
-    let mut word_to_codes: FxHashMap<LiteralWord, Vec<KindBits>> = FxHashMap::default();
-    for (code_idx, &word) in kind_words.iter().enumerate() {
-        if let Ok(code) = u16::try_from(code_idx) {
-            word_to_codes
-                .entry(word)
-                .or_default()
-                .push(KindBits::from(code));
+/// Map every dictionary word to the grammar codes that carry it.
+fn map_kind_word_codes(
+    words: impl Iterator<Item = LiteralWord>,
+) -> FxHashMap<LiteralWord, Vec<KindBits>> {
+    let mut codes: FxHashMap<LiteralWord, Vec<KindBits>> = FxHashMap::default();
+    for (index, word) in words.enumerate() {
+        if let Ok(code) = u16::try_from(index) {
+            codes.entry(word).or_default().push(KindBits::from(code));
         }
     }
-    word_to_codes
-}
-
-/// Map each dictionary kind word in `kind_words` to the grammar codes that carry it.
-fn map_kind_word_codes(kind_words: &[CellWord]) -> FxHashMap<LiteralWord, Vec<KindBits>> {
-    let mut word_to_codes: FxHashMap<LiteralWord, Vec<KindBits>> = FxHashMap::default();
-    for (code_idx, &word) in kind_words.iter().enumerate() {
-        if let Ok(code) = u16::try_from(code_idx) {
-            word_to_codes
-                .entry(LiteralWord(u64::from(word)))
-                .or_default()
-                .push(KindBits::from(code));
-        }
-    }
-    word_to_codes
+    codes
 }
 
 /// Scatter one single-node matcher into CSR `entries` across all grammar codes for its required kinds.
@@ -524,25 +509,23 @@ fn build_kind_dispatch_from_map(
 }
 
 /// Build the flat CSR `(kind_offsets, kind_entries)` indexed by `u16 KindBits` for single-node matchers.
-pub(crate) fn build_kind_dispatch(
-    matchers: &[PrefixMatcher],
-    kind_words: &[CellWord],
-    offsets: &mut Vec<PrefixDispatchOffset>,
-    entries: &mut Vec<PrefixMatcherId>,
-) {
-    offsets.clear();
-    entries.clear();
-    if kind_words.is_empty() || matchers.is_empty() {
-        return;
+impl From<(&[PrefixMatcher], &[CellWord], Self)> for KindDispatch {
+    fn from((matchers, kind_words, mut index): (&[PrefixMatcher], &[CellWord], Self)) -> Self {
+        index.offsets.clear();
+        index.entries.clear();
+        if !kind_words.is_empty() && !matchers.is_empty() {
+            let codes =
+                map_kind_word_codes(kind_words.iter().map(|word| LiteralWord(u64::from(*word))));
+            build_kind_dispatch_from_map(
+                matchers,
+                Count::from(kind_words.len()),
+                &codes,
+                &mut index.offsets,
+                &mut index.entries,
+            );
+        }
+        index
     }
-    let word_to_codes = map_kind_word_codes(kind_words);
-    build_kind_dispatch_from_map(
-        matchers,
-        Count::from(kind_words.len()),
-        &word_to_codes,
-        offsets,
-        entries,
-    );
 }
 
 /// Hash the shared texts, matchers, and node topology tail of a prefix fingerprint.
@@ -655,7 +638,7 @@ impl From<RestoredPrefix<'_>> for SyntaxPrefixProgram {
         let mut entries = Vec::new();
         let mut pattern_dispatch = PatternKindDispatch::default();
         if !kind_words.is_empty() && !matchers.is_empty() {
-            let codes = map_literal_word_codes(&kind_words);
+            let codes = map_kind_word_codes(kind_words.iter().copied());
             build_kind_dispatch_from_map(
                 &matchers,
                 Count::from(kind_words.len()),
@@ -734,29 +717,13 @@ impl<I: Instruments, F: PrefixFieldsServicePort> PrefixAnchorsServicePort
         let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::finalize_program)).into();
         let start = kit.enter(point);
-        let mut kind_offsets = Vec::new();
-        let mut kind_entries = Vec::new();
-        let (kind_words_snapshot, pattern_dispatch) = if kind_words.is_empty() {
-            (
-                Box::<[LiteralWord]>::default(),
-                PatternKindDispatch::default(),
-            )
-        } else {
-            build_kind_dispatch(
-                &compiler.matchers,
-                kind_words,
-                &mut kind_offsets,
-                &mut kind_entries,
-            );
-            let pat_disp = build_pattern_dispatch(&compiler.matchers, kind_words);
-            (
-                kind_words
-                    .iter()
-                    .map(|word| LiteralWord(u64::from(*word)))
-                    .collect(),
-                pat_disp,
-            )
-        };
+        let inputs = (compiler.matchers.as_slice(), kind_words);
+        let index = KindDispatch::from((inputs.0, inputs.1, KindDispatch::default()));
+        let pattern_dispatch = PatternKindDispatch::from(inputs);
+        let kind_words_snapshot = kind_words
+            .iter()
+            .map(|word| LiteralWord(u64::from(*word)))
+            .collect();
         let fingerprint = compute_fingerprint(
             graph,
             &compiler.pred_index,
@@ -767,8 +734,8 @@ impl<I: Instruments, F: PrefixFieldsServicePort> PrefixAnchorsServicePort
         let program = SyntaxPrefixProgram {
             fingerprint,
             kind_words_snapshot,
-            kind_offsets: kind_offsets.into_boxed_slice(),
-            kind_entries: kind_entries.into_boxed_slice(),
+            kind_offsets: index.offsets.into_boxed_slice(),
+            kind_entries: index.entries.into_boxed_slice(),
             pattern_dispatch,
             predicates: compiler.predicates.into_boxed_slice(),
             texts: compiler.texts.into_boxed_slice(),

@@ -1,6 +1,8 @@
 //! Verify static closed partition-keyed subgraph precomputation at prepare time.
 use super::interface::SubgraphServicePort;
-use super::service::compute_static_partition_entry;
+use crate::prepare::schema::PartitionRoot;
+use crate::prepare::types::StaticPartitionEntry;
+
 use crate::compare::service_test::Calls;
 use crate::operands::types::{
     CountMark, OrderComparison, OrderKind, ProbeMark, RowCondition, SelectSource, SelectedColumns,
@@ -44,7 +46,9 @@ fn empty_program_has_no_precomputed_partition_subgraphs() {
     assert_eq!(measured.calls, 1);
     assert_eq!(measured.counts["rows_in"], 0);
     assert_eq!(measured.counts["rows_out"], 0);
-    assert!(compute_static_partition_entry(&program, 0.into(), 0.into()).is_none());
+    assert!(
+        Option::<StaticPartitionEntry>::from(PartitionRoot(&program, 0.into(), 0.into())).is_none()
+    );
 }
 
 fn pass_through_select() -> OperatorCall {
@@ -123,15 +127,15 @@ fn order_partition_entry_allows_key_column_and_rejects_passthrough_column() {
     .prepare(&logical, &[], &mut dictionary)
     .expect("prepare order graph");
     assert!(
-        compute_static_partition_entry(&plan, order_id, 0.into()).is_some(),
+        Option::<StaticPartitionEntry>::from(PartitionRoot(&plan, order_id, 0.into())).is_some(),
         "Order partition key column must be admitted into static partition entry"
     );
     assert!(
-        compute_static_partition_entry(&plan, order_id, 1.into()).is_none(),
+        Option::<StaticPartitionEntry>::from(PartitionRoot(&plan, order_id, 1.into())).is_none(),
         "Order non-key pass-through column must be rejected to avoid corrupting rank/step"
     );
     assert!(
-        compute_static_partition_entry(&plan, order_id, 2.into()).is_none(),
+        Option::<StaticPartitionEntry>::from(PartitionRoot(&plan, order_id, 2.into())).is_none(),
         "Order generated rank column must be rejected"
     );
 }
@@ -204,7 +208,7 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
         "SpanBetween has data-dependent InvalidSpan and must be marked FaultRisk::MayFault"
     );
     assert!(
-        compute_static_partition_entry(&plan, span_id, 0.into()).is_none(),
+        Option::<StaticPartitionEntry>::from(PartitionRoot(&plan, span_id, 0.into())).is_none(),
         "SpanBetween must not be admitted into static partition subgraphs"
     );
 }

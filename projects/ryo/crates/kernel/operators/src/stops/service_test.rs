@@ -23,8 +23,8 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prefix::interface::PrefixServicePort as _;
-use crate::prepare::concepts::stop_meta::service::has_stop_flag;
 use crate::prepare::constants::{STOP_FLAG_FILE, STOP_FLAG_KIND};
+use crate::prepare::schema::StopMask;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::TreeInput;
@@ -634,12 +634,12 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
     .unwrap();
     let clean_bound = Index::index(clean_work.plan.as_ref(), clean_work.node);
     assert_eq!(
-        has_stop_flag(clean_bound.stop_flags, STOP_FLAG_FILE),
+        Presence::from(StopMask(clean_bound.stop_flags, STOP_FLAG_FILE)),
         Presence::Present,
         "SingleFileClean tree select with file equality must set STOP_FLAG_FILE"
     );
     assert_eq!(
-        has_stop_flag(clean_bound.stop_flags, STOP_FLAG_KIND),
+        Presence::from(StopMask(clean_bound.stop_flags, STOP_FLAG_KIND)),
         Presence::Absent,
         "select without kind predicate must not set STOP_FLAG_KIND"
     );
@@ -671,7 +671,7 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
     .unwrap();
     let general_bound = Index::index(general_work.plan.as_ref(), general_work.node);
     assert_eq!(
-        has_stop_flag(general_bound.stop_flags, STOP_FLAG_FILE),
+        Presence::from(StopMask(general_bound.stop_flags, STOP_FLAG_FILE)),
         Presence::Absent,
         "FileDomain::General relation select must NOT set STOP_FLAG_FILE for file column test"
     );
@@ -719,7 +719,7 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
     .unwrap();
     let scan_bound = Index::index(work.plan.as_ref(), 0.into());
     assert_eq!(
-        has_stop_flag(scan_bound.stop_flags, STOP_FLAG_KIND),
+        Presence::from(StopMask(scan_bound.stop_flags, STOP_FLAG_KIND)),
         Presence::Present,
         "tree kind MemberSet select must set STOP_FLAG_KIND"
     );

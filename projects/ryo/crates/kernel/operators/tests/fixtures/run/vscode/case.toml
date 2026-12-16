@@ -36,7 +36,7 @@ sha256 = "53df7db74c8392e1a6e2e96370e8a3a569f23a55140247f10d01011c9877cdab"
 "run.resolve-input" = "src/run/concepts/inputs/service.rs"
 "run.first-rows" = "src/run/concepts/row_groups/service.rs"
 "kernel.bind-project" = "src/kernels/concepts/binding/service.rs"
-"prepare.graph" = "src/prepare/concepts/binding/service.rs"
+"prepare.graph" = "src/prepare/concepts/graph_binding/service.rs"
 project = "src/file_run/service.rs"
 "item.project" = "src/operator_catalog/collections/operators/project/item.rs"
 "item.union" = "src/operator_catalog/collections/operators/union/item.rs"
@@ -257,14 +257,14 @@ outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "prepare-union"
-point = "ryo_operators::prepare::concepts::binding::service::build_graph"
+point = "ryo_operators::prepare::concepts::graph_binding::service::build_graph"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "prepare.graph"
-point = "ryo_operators::prepare::concepts::binding::service::build_graph"
+point = "ryo_operators::prepare::concepts::graph_binding::service::build_graph"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }

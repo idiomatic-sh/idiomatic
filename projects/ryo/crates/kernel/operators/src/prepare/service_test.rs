@@ -469,9 +469,12 @@ fn preparation_installs_the_selected_prefix_compilers_output() {
 #[test]
 fn outputs_must_reference_an_existing_node() {
     check(&super::factory::new(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        super::concepts::binding::factory::new(crate::builder::relation_catalog(Off), Off),
-        super::concepts::demands::factory::new(ryo_symbols::factory::new(Off), Off),
+        super::concepts::graph_binding::factory::new(
+            test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+            super::concepts::demands::factory::new(ryo_symbols::factory::new(Off), Off),
+            crate::builder::relation_catalog(Off),
+            Off,
+        ),
         super::concepts::stop_meta::factory::new(Off),
         super::concepts::subgraph::factory::new(Off),
         crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),

@@ -1,6 +1,6 @@
 //! Bind public graph inputs to their shapes, consumers, and admission faults.
-use super::interface::BindingServicePort;
-use crate::kernel_prepare::interface::OperatorShapeServicePort;
+use super::interface::GraphBindingServicePort;
+use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::operands::types::{CountMark, CountedRows, FileDomain, RowCondition};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
@@ -340,22 +340,28 @@ fn compute_node_profile(
 }
 
 /// Bind graph inputs using the selected relation catalog.
-pub(super) struct BindingService<I, C> {
+pub(super) struct GraphBindingService<I, C, K, D> {
     /// Records planning operations for this worker.
     instruments: I,
     /// Resolves the file scope of catalog relations.
     catalog: C,
+    /// Resolve schemas with the kernels that will bind the recipes.
+    kernels: K,
+    /// Summarize nodes and collect demands with the same policy.
+    demands: D,
 }
-impl<I: Instruments, C> BindingService<I, C> {
+impl<I: Instruments, C, K, D> GraphBindingService<I, C, K, D> {
     /// Install the selected planning dependencies.
-    pub(super) fn new(catalog: C, instruments: I) -> Self {
+    pub(super) fn new(kernels: K, demands: D, catalog: C, instruments: I) -> Self {
         Self {
             instruments,
             catalog,
+            kernels,
+            demands,
         }
     }
 }
-impl<I, C: CatalogServicePort> BindingService<I, C> {
+impl<I, C: CatalogServicePort, K, D> GraphBindingService<I, C, K, D> {
     /// Only known file-local catalog rows, trees and clean producers qualify.
     fn file_local_inputs(
         &self,
@@ -389,11 +395,21 @@ impl<I, C: CatalogServicePort> BindingService<I, C> {
     }
 }
 
-impl<I: Instruments, C: CatalogServicePort + Sync> BindingServicePort for BindingService<I, C> {
+impl<
+    I: Instruments,
+    C: CatalogServicePort + Sync,
+    K: KernelPrepareServicePort,
+    D: DemandsServicePort,
+> GraphBindingServicePort for GraphBindingService<I, C, K, D>
+{
+    fn kernels(&self) -> &impl KernelPrepareServicePort {
+        &self.kernels
+    }
+    fn demands(&self) -> &impl DemandsServicePort {
+        &self.demands
+    }
     fn build_graph(
         &self,
-        shapes: &impl OperatorShapeServicePort<OperatorCall>,
-        demands: &impl DemandsServicePort,
         logical: &LogicalProgram<'_>,
         symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
@@ -426,14 +442,19 @@ impl<I: Instruments, C: CatalogServicePort + Sync> BindingServicePort for Bindin
                     // Retain every resolved input when the call itself fails. A missing
                     // source instead invalidates the entire input list and its consumers.
                     let (source_shapes, output, fault) = match sources {
-                        Ok(inputs) => match shapes.shape_of(node.call, &inputs) {
+                        Ok(inputs) => match self.kernels.shape_of(node.call, &inputs) {
                             Ok(shape) => (inputs, intern_shape(&mut interned_shapes, shape), None),
                             Err(fault) => (inputs, empty_shape.clone(), Some(fault)),
                         },
                         Err(fault) => (Vec::new(), empty_shape.clone(), Some(fault)),
                     };
-                    let summary =
-                        demands.describe(node.call, &source_shapes, &output, node.scope, symbols);
+                    let summary = self.demands.describe(
+                        node.call,
+                        &source_shapes,
+                        &output,
+                        node.scope,
+                        symbols,
+                    );
                     let file_domain = self.file_local_inputs(node.scope, node.inputs.0, &graph);
                     let profile = compute_node_profile(
                         node.call,

@@ -22,3 +22,15 @@ pub(crate) const STOP_FLAG_FACT_WORDS: StopFlags = StopFlags(1_u8 << 2_u32);
 
 /// Node is a non-tree `Base` over a direct relation whose already-filled emptiness stops it.
 pub(crate) const STOP_FLAG_BASE_FACT: StopFlags = StopFlags(1_u8 << 3_u32);
+
+/// Minimum static unique-DAG subgraph weight required before probing a shared node privately.
+pub(crate) const SHARED_PROBE_MIN_WEIGHT: u16 = 48;
+
+/// Maximum driving row count allowed before probing a shared node privately.
+pub(crate) const SHARED_PROBE_MAX_DRIVER_ROWS: usize = 32;
+
+/// Maximum fanout consumer count allowed before refusing private un-memoized probing of a shared node.
+pub(crate) const SHARED_PROBE_MAX_CONSUMERS: usize = 4;
+
+/// Minimum closed partition-keyed subgraph size required to qualify as a heavy pushdown target.
+pub(crate) const HEAVY_PARTITION_MIN_NODES: usize = 12;

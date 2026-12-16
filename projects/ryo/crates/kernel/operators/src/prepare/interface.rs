@@ -24,9 +24,9 @@ use ryo_table::table::types::CellWord;
 /// use ryo_operators::{operator_catalog::types::OperatorItems};
 /// use ryo_relations::catalog::interface::CatalogServicePort;
 /// fn mismatched<K: KernelPrepareServicePort>(kernel: K, catalog: impl CatalogServicePort + Sync, prefixes: impl ryo_operators::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort + Sync) {
-///     let _ = ryo_operators::prepare::factory::new(kernel,
-///         ryo_operators::prepare::concepts::binding::factory::new(catalog,Off),
-///         ryo_operators::prepare::concepts::demands::factory::new(ryo_symbols::factory::new(Off),Off),
+///     let _ = ryo_operators::prepare::factory::new(
+///         ryo_operators::prepare::concepts::graph_binding::factory::new(kernel,
+///             ryo_operators::prepare::concepts::demands::factory::new(ryo_symbols::factory::new(Off),Off),catalog,Off),
 ///         ryo_operators::prepare::concepts::stop_meta::factory::new(Off),
 ///         ryo_operators::prepare::concepts::subgraph::factory::new(Off),
 ///         prefixes, Off, OperatorItems);

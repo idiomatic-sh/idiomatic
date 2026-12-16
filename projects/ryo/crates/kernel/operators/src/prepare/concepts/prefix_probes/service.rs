@@ -6,7 +6,7 @@ use super::schema::{
 };
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operands::types::{Direction, ProbeMark, RowCondition};
+use crate::operands::types::{ProbeMark, RowCondition};
 use crate::operator_catalog::concepts::columns::schema::{BorrowedIndex, DeclaredFieldIndex};
 use crate::operator_catalog::constants::AXIS_ID;
 use crate::operator_catalog::types::{AntijoinArguments, AxisArguments, OperatorCall};
@@ -196,20 +196,6 @@ fn has_parent_child(chain: &ChainState, parent: PrefixReg, child: PrefixReg) -> 
         Presence::Present
     } else {
         Presence::Absent
-    }
-}
-
-/// Map an operator [`Direction`] to a compiled [`AxisPatternDir`].
-const fn map_axis_direction(dir: Direction) -> Option<AxisPatternDir> {
-    match dir {
-        Direction::Parent => Some(AxisPatternDir::Parent),
-        Direction::Child => Some(AxisPatternDir::Child),
-        Direction::Ancestor => Some(AxisPatternDir::Ancestor),
-        Direction::NearestAncestor => Some(AxisPatternDir::NearestAncestor),
-        Direction::NextSibling => Some(AxisPatternDir::NextSibling),
-        Direction::PreviousSibling => Some(AxisPatternDir::PreviousSibling),
-        Direction::Descendant => Some(AxisPatternDir::Descendant),
-        Direction::Deep => None,
     }
 }
 
@@ -615,7 +601,7 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
         chains: Chains<'_>,
     ) -> Lowering<ChainState> {
         let result = (|| {
-            let direction = map_axis_direction(args.direction)?;
+            let direction = Option::<AxisPatternDir>::from(args.direction)?;
             let mut from =
                 Option::<ResolvedInputChain>::from(ChainInput(graph, bound, 0.into(), chains))?
                     .chain;

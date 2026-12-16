@@ -6,7 +6,8 @@ use crate::kernels::concepts::partition_probe::interface::PartitionProbeServiceP
 use crate::operands::types::NullKeyPolicy;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_DRIVER_ROWS;
+use crate::prepare::constants::SHARED_PROBE_MAX_DRIVER_ROWS;
+
 use crate::prepare::types::{Consumers, PartitionTarget, PreparedProgram};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::FrameSlot;

@@ -40,13 +40,12 @@ use crate::fixtures;
 use crate::fixtures::Oracle;
 use instrumentation::{Instruments as _, Off};
 use ops::compare::types::PlanExpression;
-use ops::kernel_prepare::interface::OperatorShapeServicePort;
 use ops::operands::types::StepInputs;
 use ops::operator_catalog::collections::operators::interface::OperatorBindings;
 use ops::operator_catalog::types::OperatorItems;
 use ops::operator_catalog::types::{SelectArguments, SelectedRecipe};
-use ops::prepare::concepts::binding::interface::BindingServicePort;
 use ops::prepare::concepts::demands::interface::DemandsServicePort;
+use ops::prepare::concepts::graph_binding::interface::GraphBindingServicePort;
 use ops::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ops::prepare::concepts::stop_meta::interface::StopMetaServicePort;
 use ops::prepare::concepts::subgraph::interface::SubgraphServicePort;
@@ -156,13 +155,16 @@ pub(crate) fn observed_plan(
         builder::execution(Off, words.clone()),
     );
     let planner = ops::prepare::factory::new(
-        kernels,
         Stage(
-            ops::prepare::concepts::binding::factory::new(builder::relation_catalog(Off), Off),
-            kit.clone(),
-        ),
-        Stage(
-            ops::prepare::concepts::demands::factory::new(words.clone(), Off),
+            ops::prepare::concepts::graph_binding::factory::new(
+                kernels,
+                Stage(
+                    ops::prepare::concepts::demands::factory::new(words.clone(), Off),
+                    kit.clone(),
+                ),
+                builder::relation_catalog(Off),
+                Off,
+            ),
             kit.clone(),
         ),
         Stage(
@@ -179,17 +181,21 @@ pub(crate) fn observed_plan(
         dictionary,
     )
 }
-impl<T: BindingServicePort> BindingServicePort for Stage<T> {
+impl<T: GraphBindingServicePort> GraphBindingServicePort for Stage<T> {
+    fn kernels(&self) -> &impl KernelPrepareServicePort {
+        self.0.kernels()
+    }
+    fn demands(&self) -> &impl DemandsServicePort {
+        self.0.demands()
+    }
     fn build_graph(
         &self,
-        shapes: &impl OperatorShapeServicePort<OperatorCall>,
-        demands: &impl DemandsServicePort,
         logical: &LogicalProgram<'_>,
         symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
         self.1
             .measure_result("operators.plan.build_graph".into(), || {
-                self.0.build_graph(shapes, demands, logical, symbols)
+                self.0.build_graph(logical, symbols)
             })
     }
 }

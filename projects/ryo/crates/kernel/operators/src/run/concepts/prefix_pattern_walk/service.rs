@@ -11,7 +11,7 @@ use crate::prepare::concepts::prefix::types::{
     PatternChildOrdinal, PatternGuard, PatternKindDispatch, PrefixMatcherId, PrefixReg, ProbeStep,
     SyntaxPrefixProgram, TreePattern,
 };
-use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
+use crate::prepare::schema::KindDispatch;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::types::{
     EvalOutcome, FieldTest, GuardEvalCtx, OrdinalTest, SeedLookup, SeedStatus,
@@ -83,15 +83,17 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
                         cache
                             .kind_words
                             .extend(kind_words.iter().map(|word| LiteralWord(u64::from(*word))));
-                        prefix_anchors::build_kind_dispatch(
-                            &program.matchers,
-                            kind_words,
-                            &mut cache.kind_offsets,
-                            &mut cache.kind_entries,
-                        );
+                        let index = KindDispatch {
+                            offsets: std::mem::take(&mut cache.kind_offsets),
+                            entries: std::mem::take(&mut cache.kind_entries),
+                        };
+                        let rebuilt =
+                            KindDispatch::from((program.matchers.as_ref(), kind_words, index));
+                        cache.kind_offsets = rebuilt.offsets;
+                        cache.kind_entries = rebuilt.entries;
                     }
                     cache.pattern_dispatch =
-                        prefix_anchors::build_pattern_dispatch(&program.matchers, kind_words);
+                        PatternKindDispatch::from((program.matchers.as_ref(), kind_words));
                 }
                 &cache.pattern_dispatch
             },

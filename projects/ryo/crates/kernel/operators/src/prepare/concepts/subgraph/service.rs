@@ -3,10 +3,14 @@ use super::interface::SubgraphServicePort;
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, FileDomain, ProbeMark};
+use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
-use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::concepts::select_execution::schema::{Conjuncts, ProjectionKey};
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall, SelectArguments};
+use crate::prepare::constants::{
+    HEAVY_PARTITION_MIN_NODES, SHARED_PROBE_MAX_CONSUMERS, SHARED_PROBE_MIN_WEIGHT,
+};
+use crate::prepare::schema::{EquijoinKey, PartitionRoot};
 use crate::prepare::types::{
     BoundNode, Consumers, EmissionMode, FaultRisk, PartitionTarget, PreparedProgram,
     ProbeReachability, Producer, StaticPartitionEntry, StepScope,
@@ -18,18 +22,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName};
 use std::collections::BTreeMap;
-
-/// Minimum static unique-DAG subgraph weight required before probing a shared node privately.
-pub(crate) const SHARED_PROBE_MIN_WEIGHT: u16 = 48;
-
-/// Maximum driving row count allowed before probing a shared node privately.
-pub(crate) const SHARED_PROBE_MAX_DRIVER_ROWS: usize = 32;
-
-/// Maximum fanout consumer count allowed before refusing private un-memoized probing of a shared node.
-pub(crate) const SHARED_PROBE_MAX_CONSUMERS: usize = 4;
-
-/// Minimum closed partition-keyed subgraph size required to qualify as a heavy pushdown target.
-pub(crate) const HEAVY_PARTITION_MIN_NODES: usize = 12;
 
 /// One upstream input edge carrying the same partition key.
 #[derive(Clone, Copy)]
@@ -89,35 +81,32 @@ fn find_column_ordinal(shape: &Shape, name: &ColumnName) -> Option<ColumnNumber>
 }
 
 /// Find a non-`File` equijoin partner column for `(source, column)` in a two-source `Selection`.
-pub(crate) fn equijoin_partner_column(
-    selection: &Selection,
-    source: SourceOrdinal,
-    column: ColumnNumber,
-) -> Option<ColumnNumber> {
-    let other = other_source(source);
-    let Conjuncts(conjuncts) = Conjuncts::from(&selection.condition);
-    for conjunct in conjuncts {
-        let Scalar::Compare(Comparator::Equal, left, right) = conjunct else {
-            continue;
-        };
-        let (Scalar::Column(ls, lc, lk), Scalar::Column(rs, rc, rk)) =
-            (left.as_ref(), right.as_ref())
-        else {
-            continue;
-        };
-        if lk != rk || *lk == CellKind::File {
-            continue;
+impl From<EquijoinKey<'_>> for Option<ColumnNumber> {
+    fn from(EquijoinKey(selection, source, column): EquijoinKey<'_>) -> Self {
+        let other = other_source(source);
+        let Conjuncts(conjuncts) = Conjuncts::from(&selection.condition);
+        for conjunct in conjuncts {
+            let Scalar::Compare(Comparator::Equal, left, right) = conjunct else {
+                continue;
+            };
+            let (Scalar::Column(ls, lc, lk), Scalar::Column(rs, rc, rk)) =
+                (left.as_ref(), right.as_ref())
+            else {
+                continue;
+            };
+            if lk != rk || *lk == CellKind::File {
+                continue;
+            }
+            if *ls == source && *lc == column && *rs == other {
+                return Some(*rc);
+            }
+            if *rs == source && *rc == column && *ls == other {
+                return Some(*lc);
+            }
         }
-        if *ls == source && *lc == column && *rs == other {
-            return Some(*rc);
-        }
-        if *rs == source && *rc == column && *ls == other {
-            return Some(*lc);
-        }
+        None
     }
-    None
 }
-
 /// Map a group-operator output column back to its input-0 ordinal when it is one of `keys`.
 fn group_key_input_column(
     node: &BoundNode,
@@ -151,12 +140,12 @@ fn partition_select_inputs(
         column: mapped.column,
     };
     let second = if node.producers.len() == 2 {
-        equijoin_partner_column(selection, mapped.source, mapped.column).map(|other_col| {
-            PartitionEdge {
+        Option::<ColumnNumber>::from(EquijoinKey(selection, mapped.source, mapped.column)).map(
+            |other_col| PartitionEdge {
                 ordinal: other_source(mapped.source),
                 column: other_col,
-            }
-        })
+            },
+        )
     } else {
         None
     };
@@ -437,58 +426,57 @@ fn single_boundary_entry(
 }
 
 /// Compute the static closed partition-keyed subgraph entry rooted at `(target_id, target_col)`.
-pub(crate) fn compute_static_partition_entry(
-    program: &PreparedProgram,
-    target_id: PlanNodeId,
-    target_col: ColumnNumber,
-) -> Option<StaticPartitionEntry> {
-    if EmissionMode::from(program) != EmissionMode::Declared {
-        return None;
-    }
-    let nodes = &program.as_ref().nodes;
-    let target_node = nodes.get(NodeAddress::from(target_id).0)?;
-    let target_ok = target_node.consumers == Consumers::Single
-        || (target_node.consumers == Consumers::Shared
-            && usize::from(target_node.consumer_count) <= SHARED_PROBE_MAX_CONSUMERS
-            && target_node.profile.subgraph_weight.0 >= SHARED_PROBE_MIN_WEIGHT);
-    if !target_ok || static_eligible_subgraph_node(target_node) != SubgraphEligibility::Eligible {
-        return None;
-    }
-    let mut candidate = discover_static_partition_subgraph(program, target_id, target_col)?;
-    prune_non_closed(program, target_id, &mut candidate);
-    let boundary = single_boundary_entry(program, &candidate)?;
-    let entry_node = nodes.get(NodeAddress::from(boundary.entry_id).0)?;
-    let OperatorCall::Select(entry_args) = &entry_node.call else {
-        return None;
-    };
-    if entry_args.count == CountMark::Counted || !(1..=2).contains(&entry_node.producers.len()) {
-        return None;
-    }
-    let mut external_nodes = Vec::new();
-    for &id in candidate.cols.keys() {
-        let Some(node) = nodes.get(NodeAddress::from(id).0) else {
-            continue;
+impl From<PartitionRoot<'_>> for Option<StaticPartitionEntry> {
+    fn from(PartitionRoot(program, target_id, target_col): PartitionRoot<'_>) -> Self {
+        if EmissionMode::from(program) != EmissionMode::Declared {
+            return None;
+        }
+        let nodes = &program.as_ref().nodes;
+        let target_node = nodes.get(NodeAddress::from(target_id).0)?;
+        let target_ok = target_node.consumers == Consumers::Single
+            || (target_node.consumers == Consumers::Shared
+                && usize::from(target_node.consumer_count) <= SHARED_PROBE_MAX_CONSUMERS
+                && target_node.profile.subgraph_weight.0 >= SHARED_PROBE_MIN_WEIGHT);
+        if !target_ok || static_eligible_subgraph_node(target_node) != SubgraphEligibility::Eligible
+        {
+            return None;
+        }
+        let mut candidate = discover_static_partition_subgraph(program, target_id, target_col)?;
+        prune_non_closed(program, target_id, &mut candidate);
+        let boundary = single_boundary_entry(program, &candidate)?;
+        let entry_node = nodes.get(NodeAddress::from(boundary.entry_id).0)?;
+        let OperatorCall::Select(entry_args) = &entry_node.call else {
+            return None;
         };
-        for producer in &node.producers {
-            if let Producer::Node(ext_id) = producer
-                && !candidate.cols.contains_key(ext_id)
-            {
-                external_nodes.push(*ext_id);
+        if entry_args.count == CountMark::Counted || !(1..=2).contains(&entry_node.producers.len())
+        {
+            return None;
+        }
+        let mut external_nodes = Vec::new();
+        for &id in candidate.cols.keys() {
+            let Some(node) = nodes.get(NodeAddress::from(id).0) else {
+                continue;
+            };
+            for producer in &node.producers {
+                if let Producer::Node(ext_id) = producer
+                    && !candidate.cols.contains_key(ext_id)
+                {
+                    external_nodes.push(*ext_id);
+                }
             }
         }
+        external_nodes.sort_unstable();
+        external_nodes.dedup();
+        let subgraph_nodes = candidate.cols.keys().copied().collect::<Box<[_]>>();
+        Some(StaticPartitionEntry {
+            entry_id: boundary.entry_id,
+            keyed_source: boundary.edge.ordinal,
+            keyed_col: boundary.edge.column,
+            external_nodes: external_nodes.into_boxed_slice(),
+            subgraph_nodes,
+        })
     }
-    external_nodes.sort_unstable();
-    external_nodes.dedup();
-    let subgraph_nodes = candidate.cols.keys().copied().collect::<Box<[_]>>();
-    Some(StaticPartitionEntry {
-        entry_id: boundary.entry_id,
-        keyed_source: boundary.edge.ordinal,
-        keyed_col: boundary.edge.column,
-        external_nodes: external_nodes.into_boxed_slice(),
-        subgraph_nodes,
-    })
 }
-
 /// Discover closed partition subgraphs in the bound plan.
 pub(super) struct SubgraphService<I> {
     /// Records planning operations for this worker.
@@ -541,7 +529,9 @@ fn discover_partitions(
         if !seen.insert(target) {
             return;
         }
-        if let Some(entry) = compute_static_partition_entry(program, node, column) {
+        if let Some(entry) =
+            Option::<StaticPartitionEntry>::from(PartitionRoot(program, node, column))
+        {
             let _prior = entries.insert(target, entry);
         }
     };

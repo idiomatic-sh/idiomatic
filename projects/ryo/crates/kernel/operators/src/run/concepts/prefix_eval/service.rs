@@ -13,7 +13,7 @@ use crate::prefix::types::{
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixMatcherId, SyntaxPrefixProgram,
 };
-use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
+use crate::prepare::schema::KindDispatch;
 use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
@@ -105,12 +105,13 @@ fn resolve_dispatch<'a>(
         cache
             .kind_words
             .extend(kind_words.iter().map(|word| LiteralWord(u64::from(*word))));
-        prefix_anchors::build_kind_dispatch(
-            &program.matchers,
-            kind_words,
-            &mut cache.kind_offsets,
-            &mut cache.kind_entries,
-        );
+        let index = KindDispatch {
+            offsets: std::mem::take(&mut cache.kind_offsets),
+            entries: std::mem::take(&mut cache.kind_entries),
+        };
+        let rebuilt = KindDispatch::from((program.matchers.as_ref(), kind_words, index));
+        cache.kind_offsets = rebuilt.offsets;
+        cache.kind_entries = rebuilt.entries;
     }
     KindDispatchView {
         offsets: &cache.kind_offsets,

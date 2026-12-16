@@ -156,7 +156,7 @@ outcomes = { All = 1 }
 
 [[points]]
 operation = "function-file"
-point = "ryo_operators::prepare::concepts::binding::service::build_graph"
+point = "ryo_operators::prepare::concepts::graph_binding::service::build_graph"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }

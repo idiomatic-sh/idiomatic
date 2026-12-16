@@ -9,6 +9,11 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
+use crate::prepare::constants::{
+    HEAVY_PARTITION_MIN_NODES, SHARED_PROBE_MAX_CONSUMERS, SHARED_PROBE_MAX_DRIVER_ROWS,
+    SHARED_PROBE_MIN_WEIGHT,
+};
+use crate::prepare::schema::EquijoinKey;
 
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::select_execution::schema::ProjectionKey;
@@ -47,11 +52,11 @@ fn form<'a>(
                 && term.source == probed
             {
                 let equijoined = node.producers.len() == 2
-                    && crate::prepare::concepts::subgraph::service::equijoin_partner_column(
+                    && Option::<ColumnNumber>::from(EquijoinKey(
                         bound,
                         term.source,
                         term.column,
-                    )
+                    ))
                     .is_some();
                 if !equijoined {
                     return None;
@@ -121,8 +126,7 @@ impl<'work, I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServic
         if let PartitionLookup::Ready(entry) =
             self.partitions
                 .lookup(program, phase, target_id, target_col, driver_rows)
-            && entry.subgraph_nodes.len()
-                >= crate::prepare::concepts::subgraph::service::HEAVY_PARTITION_MIN_NODES
+            && entry.subgraph_nodes.len() >= HEAVY_PARTITION_MIN_NODES
         {
             Ok(ProbeEligibility::Eligible)
         } else {
@@ -239,12 +243,9 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServicePort<S
         };
         let consumer_ok = producer.consumers == Consumers::Single
             || (producer.consumers == Consumers::Shared
-                && usize::from(producer.consumer_count)
-                    <= crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_CONSUMERS
-                && producer.profile.subgraph_weight.0
-                    >= crate::prepare::concepts::subgraph::service::SHARED_PROBE_MIN_WEIGHT
-                && usize::from(driver_rows)
-                    <= crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_DRIVER_ROWS);
+                && usize::from(producer.consumer_count) <= SHARED_PROBE_MAX_CONSUMERS
+                && producer.profile.subgraph_weight.0 >= SHARED_PROBE_MIN_WEIGHT
+                && usize::from(driver_rows) <= SHARED_PROBE_MAX_DRIVER_ROWS);
         if !consumer_ok
             || producer.lifetime != StepScope::PerFile
             || producer.fault.is_some()

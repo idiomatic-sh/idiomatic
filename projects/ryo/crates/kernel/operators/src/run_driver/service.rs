@@ -11,6 +11,7 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix_file::{factory as prefix_file, interface::PrefixFileServicePort as _};
+use crate::prepare::schema::FrameGate;
 use crate::prepare::types::BoundNode;
 use crate::prepare::types::Producer;
 use crate::prepare::types::StepScope;
@@ -324,7 +325,7 @@ where
     ) -> Result<(), OperatorFault> {
         let frame_slots = [const { OnceCell::new() }; 2];
         let primary_reader = if let Some(&Producer::Node(producer)) =
-            crate::prepare::concepts::stop_meta::service::frame_gate_producer(program, bound)
+            Option::<&Producer>::from(FrameGate(program, bound))
         {
             let Some(reader) = self.gate(program, producer, &frame_slots[0])? else {
                 self.driver.evaluator.install(

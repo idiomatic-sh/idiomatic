@@ -7,7 +7,9 @@ use crate::kernels::concepts::partition_probe::interface::PartitionProbeServiceP
 use crate::operands::types::NullKeyPolicy;
 use crate::operands::types::{SelectItem, SharedItems};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
-use crate::prepare::concepts::subgraph::service as subgraph;
+use crate::prepare::schema::PartitionRoot;
+use crate::prepare::types::StaticPartitionEntry;
+
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
@@ -186,7 +188,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
     )
     .prepare(&logical, &[], &mut dictionary)
     .expect("prepare self-join graph");
-    let entry = subgraph::compute_static_partition_entry(&plan, join_id, 0.into())
+    let entry = Option::<StaticPartitionEntry>::from(PartitionRoot(&plan, join_id, 0.into()))
         .expect("self-join root forms a single-entry partition subgraph");
     assert_eq!(entry.entry_id, join_id);
     assert_eq!(usize::from(entry.keyed_source), 1);

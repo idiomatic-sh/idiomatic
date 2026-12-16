@@ -18,7 +18,7 @@ use ops::operator_catalog::collections::operators::interface::{
 };
 use ops::operator_catalog::interface::OperatorCatalogServicePort;
 use ops::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
-use ops::prepare::concepts::{binding, demands, stop_meta, subgraph};
+use ops::prepare::concepts::{demands, graph_binding, stop_meta, subgraph};
 use ops::prepare::concepts::{
     prefix_anchors, prefix_compilation, prefix_expand, prefix_fields, prefix_joins,
     prefix_patterns, prefix_predicates, prefix_probes, prefix_semijoins,
@@ -846,9 +846,12 @@ pub(crate) fn planner(
     kit: impl Instruments,
 ) -> impl PrepareServicePort {
     ops::prepare::factory::new(
-        kernels,
-        binding::factory::new(catalog, kit.clone()),
-        demands::factory::new(dictionaries, kit.clone()),
+        graph_binding::factory::new(
+            kernels,
+            demands::factory::new(dictionaries, kit.clone()),
+            catalog,
+            kit.clone(),
+        ),
         stop_meta::factory::new(kit.clone()),
         subgraph::factory::new(kit.clone()),
         prefixes,

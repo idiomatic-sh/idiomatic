@@ -191,7 +191,7 @@ fn original_function_file_points() {
                 "ryo_operators::operator_catalog::collections::operators::select::item::run",
                 "ryo_operators::operator_catalog::concepts::candidate_cursor::service::open",
                 "ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates",
-                "ryo_operators::prepare::concepts::binding::service::build_graph",
+                "ryo_operators::prepare::concepts::graph_binding::service::build_graph",
                 "ryo_operators::prepare::concepts::demands::service::collect_demands",
                 "ryo_operators::prepare::concepts::prefix::service::compile_program",
                 "ryo_operators::prepare::concepts::stop_meta::service::populate_stop_metadata",

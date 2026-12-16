@@ -11,10 +11,10 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prefix_file::interface::PrefixFileServicePort as _;
-use crate::prepare::concepts::stop_meta::service as stop_meta;
 use crate::prepare::constants::{
     STOP_FLAG_BASE_FACT, STOP_FLAG_FACT_WORDS, STOP_FLAG_FILE, STOP_FLAG_KIND,
 };
+use crate::prepare::schema::StopMask;
 use crate::prepare::types::{
     BoundNode, PreparedProgram, RelationOverflow, StepScope, StopDeps, StopFlags,
 };
@@ -234,19 +234,19 @@ impl<
     ) -> StopAnswer {
         let flags = bound.stop_flags;
         let select_mask = StopFlags(STOP_FLAG_KIND.0 | STOP_FLAG_FILE.0 | STOP_FLAG_FACT_WORDS.0);
-        let select = if stop_meta::has_stop_flag(flags, select_mask) == Presence::Present {
+        let select = if Presence::from(StopMask(flags, select_mask)) == Presence::Present {
             condition(bound)
         } else {
             None
         };
         let fact_mask = StopFlags(STOP_FLAG_BASE_FACT.0 | STOP_FLAG_FACT_WORDS.0);
-        let known_empty = (stop_meta::has_stop_flag(flags, STOP_FLAG_KIND) == Presence::Present
+        let known_empty = (Presence::from(StopMask(flags, STOP_FLAG_KIND)) == Presence::Present
             && select.is_some_and(|test| {
                 B::Probe::from((&self.owner.sets, &*self.buffers, self.inputs))
                     .excludes_kinds(program, bound, test)
                     == StopAnswer::Empty
             }))
-            || (stop_meta::has_stop_flag(flags, STOP_FLAG_FILE) == Presence::Present
+            || (Presence::from(StopMask(flags, STOP_FLAG_FILE)) == Presence::Present
                 && select.is_some_and(|test| {
                     matches!(
                         self.owner
@@ -257,7 +257,7 @@ impl<
                     )
                 }))
             || self.needs_known(program, bound, file) == StopAnswer::Empty
-            || (stop_meta::has_stop_flag(flags, fact_mask) == Presence::Present && {
+            || (Presence::from(StopMask(flags, fact_mask)) == Presence::Present && {
                 let predicate = match select {
                     Some(test) => {
                         FactPredicate::Select(test, self.resources.find_word([].as_slice().into()))

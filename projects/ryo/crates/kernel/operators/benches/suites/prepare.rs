@@ -518,7 +518,7 @@ macro_rules! target {
 target!(
     Graph,
     "prepare.graph",
-    "ryo_operators::prepare::concepts::binding::service::build_graph",
+    "ryo_operators::prepare::concepts::graph_binding::service::build_graph",
     projection
 );
 target!(

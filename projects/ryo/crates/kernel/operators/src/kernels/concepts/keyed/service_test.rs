@@ -3,6 +3,8 @@ use super::interface::KeyedServicePort;
 use super::schema::{PairEquijoinColumns, ProbeEligibility};
 use crate::compare::types::Scalar;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
+use crate::prepare::schema::PartitionRoot;
+use crate::prepare::types::StaticPartitionEntry;
 
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns, SharedItems,
@@ -254,11 +256,11 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), Oper
     let (unmarked_plan, unmarked_inner, _, _) =
         prepare_probed_antijoin_plan(ProbeMark::Unmarked, &shape_a, &shape_b, &shape_driver)?;
     assert!(
-        crate::prepare::concepts::subgraph::service::compute_static_partition_entry(
+        Option::<StaticPartitionEntry>::from(PartitionRoot(
             &unmarked_plan,
             unmarked_inner,
-            1.into(),
-        )
+            1.into()
+        ))
         .is_some(),
         "control: unmarked SingleFileClean select must admit static partition entry"
     );
@@ -270,12 +272,7 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), Oper
         &shape_driver,
     )?;
     assert!(
-        crate::prepare::concepts::subgraph::service::compute_static_partition_entry(
-            &plan,
-            inner_id,
-            1.into(),
-        )
-        .is_none(),
+        Option::<StaticPartitionEntry>::from(PartitionRoot(&plan, inner_id, 1.into())).is_none(),
         "Probed(0) select must not allow partition pushdown on non-equijoined column of source 0"
     );
     let table_a = TestTable::from_rows(

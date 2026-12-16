@@ -1,15 +1,18 @@
 //! Verify logical graph binding resolves shapes, demands, and recipes.
-use super::interface::BindingServicePort;
+use super::interface::GraphBindingServicePort;
+use crate::kernel_prepare::interface::OperatorShapeServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::EmissionMode;
 use crate::prepare::types::LogicalProgram;
-use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
+use crate::prepare::types::{PreparedNode, PreparedProgram};
 use crate::{operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use rustc_hash::FxHashMap;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
@@ -47,11 +50,11 @@ fn binds_logical_projection_graph() {
         Off,
     );
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let binding = super::factory::new(crate::builder::relation_catalog(Off), Off);
     let demands =
         crate::prepare::concepts::demands::factory::new(ryo_symbols::factory::new(Off), Off);
+    let binding = super::factory::new(kernels, demands, crate::builder::relation_catalog(Off), Off);
     let skeleton = binding
-        .build_graph(&kernels, &demands, &logical, &mut symbols)
+        .build_graph(&logical, &mut symbols)
         .expect("graph builds");
     assert_eq!(skeleton.as_ref().nodes.len(), 1);
     let prepared = prepare
@@ -98,7 +101,7 @@ fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding(
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points.len(), 2);
     assert_eq!(points["operators.prepare"].calls, 2);
-    let graph = &points["ryo_operators::prepare::concepts::binding::service::build_graph"];
+    let graph = &points["ryo_operators::prepare::concepts::graph_binding::service::build_graph"];
     assert_eq!(graph.calls, 2);
     assert_eq!(graph.outcomes["Failed"], 2);
 }
@@ -109,7 +112,7 @@ fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
     let mut symbols = words.layer(&FrozenDictionary::default());
     let kernels = crate::test_worker::kernels(words.clone(), Off);
     let demands = crate::prepare::concepts::demands::factory::new(words, Off);
-    let service = super::factory::new(crate::builder::relation_catalog(Off), Off);
+    let service = super::factory::new(kernels, demands, crate::builder::relation_catalog(Off), Off);
     let requested = ColumnName::from("absent".to_owned());
     let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
@@ -135,7 +138,7 @@ fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
         );
     }
     let bound = service
-        .build_graph(&kernels, &demands, &logical, &mut symbols)
+        .build_graph(&logical, &mut symbols)
         .expect("valid graph ordinals");
     let [rejected, missing] = bound.as_ref().nodes.as_slice() else {
         panic!("both faulty nodes must keep their ordinal");
@@ -156,23 +159,53 @@ fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
 
 #[test]
 fn binding_rejects_a_dangling_output_and_accepts_its_declared_producer() {
+    let words = ryo_symbols::factory::new(Off);
     check(&super::factory::new(
+        crate::test_worker::kernels(words.clone(), Off),
+        crate::prepare::concepts::demands::factory::new(words, Off),
         crate::builder::relation_catalog(Off),
         Off,
     ));
 }
 
-fn check(service: &impl BindingServicePort) {
+fn check(service: &impl GraphBindingServicePort) {
     let builder = crate::prepare::concepts::logical_program::factory::new(Off);
     let words = ryo_symbols::factory::new(Off);
     let mut symbols = words.layer(&FrozenDictionary::default());
-    let kernels = crate::test_worker::kernels(words.clone(), Off);
-    let demands = crate::prepare::concepts::demands::factory::new(words, Off);
+    let projection = OperatorCall::Project(ProjectArguments {
+        from: 0.into(),
+        columns: vec!["id".to_owned().into()],
+    });
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "id".to_owned().into(),
+        kind: CellKind::Node,
+    }]);
+    assert_eq!(
+        service.kernels().shape_of(&projection, &[&shape]),
+        Ok(shape.clone())
+    );
+    assert_eq!(
+        service.kernels().shape_of(&projection, &[]),
+        Err(OperatorFault::MissingInput)
+    );
+    let mut empty = PreparedProgram::default();
     let mut program = LogicalProgram::default();
+    assert_eq!(
+        service
+            .demands()
+            .collect_demands(&mut empty, &program, &FxHashMap::default()),
+        Ok(())
+    );
     builder.emit(&mut program, 0.into(), 0.into(), 0.into());
     assert_eq!(
         service
-            .build_graph(&kernels, &demands, &program, &mut symbols)
+            .demands()
+            .collect_demands(&mut empty, &program, &FxHashMap::default()),
+        Err(OperatorFault::MissingInput)
+    );
+    assert_eq!(
+        service
+            .build_graph(&program, &mut symbols)
             .map(|value| EmissionMode::from(&value)),
         Err(OperatorFault::WrongOperation)
     );
@@ -197,7 +230,7 @@ fn check(service: &impl BindingServicePort) {
     );
     assert_eq!(
         service
-            .build_graph(&kernels, &demands, &program, &mut symbols)
+            .build_graph(&program, &mut symbols)
             .map(|value| EmissionMode::from(&value)),
         Ok(EmissionMode::Declared)
     );
