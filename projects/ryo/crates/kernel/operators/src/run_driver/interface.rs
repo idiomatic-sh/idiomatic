@@ -1,6 +1,6 @@
 //! Execute a producer in the calling node's frame.
-use super::concepts::demand::interface::DemandServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_run::interface::FileRunServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::run::types::FileBuffers;
@@ -12,7 +12,7 @@ pub trait RunDriverServicePort<S: WorkerTablesServicePort>: Sync {
     /// Borrow the configured syntax worker.
     fn prefix(&self) -> &Self::Prefix;
     /// Scoped demand with the same borrowed worker frame used by the enclosing evaluation.
-    type Demand<'a, P, R>: DemandServicePort
+    type Demand<'a, P, R>: FileRunServicePort<Table = S::Table>
         + From<(&'a Self, &'a mut FileBuffers<S>, &'a mut P, &'a mut R)>
         + 'a
     where

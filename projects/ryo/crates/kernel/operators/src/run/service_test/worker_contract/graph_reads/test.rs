@@ -1,6 +1,6 @@
 //! Verify physical graph reads through real file workers, including wide and reordered partition keys.
 #![cfg(test)]
-use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::test_tables::{PORTS, PortCall, TestTable};
 use crate::test_worker::Inputs;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;

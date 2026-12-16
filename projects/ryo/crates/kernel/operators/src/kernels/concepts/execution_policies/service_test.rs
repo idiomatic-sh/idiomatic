@@ -1,6 +1,7 @@
 //! Verify selected policies through actual kernel dispatch.
 use super::interface::ExecutionPoliciesServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernels::concepts::axis::interface::AxisServicePort;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_binding::schema::AxisRows;
@@ -14,7 +15,6 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
-use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::steps::types::SourceOrdinal;

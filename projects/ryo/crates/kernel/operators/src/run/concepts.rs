@@ -1,7 +1,5 @@
 /// Publication of completed node tables.
 pub mod evaluate;
-/// Bound file execution and prefix decisions.
-pub mod file_run;
 pub(crate) mod frame_accounting;
 pub(in crate::run) mod frame_storage;
 pub mod inputs;

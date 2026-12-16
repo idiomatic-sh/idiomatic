@@ -1,16 +1,15 @@
 //! Lifetime and access of a worker's table handles.
-use super::concepts::file_run::interface::FileRunServicePort;
 use super::interface::RunServicePort;
 use super::schema::FrameLoan;
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
 use super::types::{NativeExtent, PrefixPassInput};
 use crate::compare::types::AnswerBank;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_run::FileRunService;
 use crate::kernels::schema::GraphScratch;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
-use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::types::PreparedProgram;
@@ -22,16 +21,13 @@ use crate::run::constants::{
     SOFT_CAP_FRAME_DIRTY, SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ, SOFT_CAP_GRAPH_EDGES, SOFT_CAP_LINES,
     SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES, SOFT_CAP_TEMPORARIES,
 };
-use crate::run::types::OperatorsPoint;
 use crate::run::types::{
     EmptyRelationMask as RunEmptyRelationMask, FileBuffers, FrameColoring, NodeRows, NodeTable,
     OverflowEpoch as RunOverflowEpoch, RunCounts, TableHandle,
 };
-use crate::run_driver::concepts::demand::interface::DemandServicePort as _;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
-use crate::stops::types::StopAnswer;
 use crate::worker_frame::interface::WorkerFrameServicePort;
 use crate::worker_write::interface::WorkerWriteServicePort;
 use instrumentation::Instruments;
@@ -42,7 +38,6 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellWord, Count, PackedColumn, RowCount, WordBinding, WordMap};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
 
@@ -474,7 +469,7 @@ where
         self.driver.prefix()
     }
     type File<'a, P, R>
-        = FileRunService<'a, D, S, I, P, R>
+        = FileRunService<'a, I, D::Demand<'a, P, R>>
     where
         Self: 'a,
         S: 'a,
@@ -606,98 +601,19 @@ fn shrink_graph_scratch(graph: &mut GraphScratch) {
     shrink_vec(&mut comp.members, graph_cap);
 }
 
-/// An exclusive loan of a reusable worker and the ports of the current file.
-pub(super) struct FileRunService<'a, D, S: Tables, I, P, R> {
-    /// Configured worker, including its recorder and producer policy.
-    worker: &'a mut RunService<D, S, I>,
-    /// Input relations available for this evaluation.
-    inputs: &'a mut P,
-    /// File-local symbol and rendering providers.
-    resources: &'a mut R,
-}
-impl<'a, D, S: Tables, I, P, R> From<(&'a mut RunService<D, S, I>, &'a mut P, &'a mut R)>
-    for FileRunService<'a, D, S, I, P, R>
+impl<'a, D, S, I, P, R> From<(&'a mut RunService<D, S, I>, &'a mut P, &'a mut R)>
+    for FileRunService<'a, I, D::Demand<'a, P, R>>
+where
+    S: Tables,
+    D: RunDriverServicePort<S>,
+    I: Instruments,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
 {
     fn from(
         (worker, inputs, resources): (&'a mut RunService<D, S, I>, &'a mut P, &'a mut R),
     ) -> Self {
-        Self {
-            worker,
-            inputs,
-            resources,
-        }
-    }
-}
-impl<D, S: Tables, I: Instruments, P, R> FileRunServicePort for FileRunService<'_, D, S, I, P, R>
-where
-    D: RunDriverServicePort<S>,
-    P: PlanInputsServicePort<S>,
-    R: FileResourcesServicePort,
-{
-    type Table = S::Table;
-    fn run(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Result<(), OperatorFault> {
-        let start = self
-            .worker
-            .instruments
-            .enter(OperatorsPoint::WorkerRun.into());
-        let answer = D::Demand::from((
-            &self.worker.driver,
-            &mut self.worker.frame,
-            &mut *self.inputs,
-            &mut *self.resources,
-        ))
-        .run(program, node);
-        self.worker.instruments.leave(start, &[]);
-        answer
-    }
-    fn as_of_excluding(
-        &mut self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        excluded_files: &[CellWord],
-    ) -> Result<(), OperatorFault> {
-        D::Demand::from((
-            &self.worker.driver,
-            &mut self.worker.frame,
-            &mut *self.inputs,
-            &mut *self.resources,
-        ))
-        .as_of_excluding(program, node, excluded_files)
-    }
-    fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
-        D::Demand::from((
-            &self.worker.driver,
-            &mut self.worker.frame,
-            &mut *self.inputs,
-            &mut *self.resources,
-        ))
-        .stopped(program, node)
-    }
-    fn is_known_empty(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence {
-        self.worker.driver.prefix().is_known_empty(
-            program,
-            node,
-            &mut self.worker.frame.scratch,
-            self.inputs,
-            self.resources,
-        )
-    }
-    fn try_materialize(
-        &mut self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-    ) -> Result<NodeTable<S::Table>, OperatorFault> {
-        Ok(self
-            .worker
-            .driver
-            .prefix()
-            .try_materialize(
-                program,
-                node,
-                &mut self.worker.frame,
-                self.inputs,
-                self.resources,
-            )?
-            .unwrap_or(NodeTable::Absent))
+        let demand = D::Demand::from((&worker.driver, &mut worker.frame, inputs, resources));
+        Self::new(&worker.instruments, demand)
     }
 }

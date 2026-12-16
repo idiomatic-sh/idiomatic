@@ -22,6 +22,8 @@ pub mod completeness;
 pub mod factory;
 /// File bytes, path handles and dictionary access for a worker.
 pub mod file_resources;
+/// Per-file worker operations over the selected ports.
+pub mod file_run;
 /// Bind and execute operator kernels.
 pub mod kernel_prepare;
 /// Execute prepared steps against the worker store.

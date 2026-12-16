@@ -1,10 +1,10 @@
 //! Kernel invocation without access to the worker's internal frame.
 use super::types::PrefixPassInput;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_run::interface::FileRunServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::file_run::interface::FileRunServicePort;
 #[cfg(test)]
 use crate::run::types::FileBuffers;
 use crate::run::types::NativeExtent;

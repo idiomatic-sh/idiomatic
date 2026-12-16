@@ -1,6 +1,6 @@
 //! Repeated readers use the same completed capture and preserve each file's split order.
 #![cfg(test)]
-use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::test_streams::{node, relation};
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;

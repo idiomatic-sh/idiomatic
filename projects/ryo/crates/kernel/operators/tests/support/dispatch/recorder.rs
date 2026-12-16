@@ -19,10 +19,8 @@ use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::{Inputs, Work};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
+use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::prefix::interface::PrefixServicePort;
-use ryo_operators::run::concepts::file_run::{
-    factory as file_run, interface::FileRunServicePort as _,
-};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_symbols::intern::interface::InternServicePort;

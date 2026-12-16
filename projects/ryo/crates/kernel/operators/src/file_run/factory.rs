@@ -1,4 +1,5 @@
 //! Borrow a worker and both file ports together.
+use super::interface::FileRunServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::interface::RunServicePort;
@@ -9,7 +10,7 @@ pub fn new<'a, S, W, P, R>(
     worker: &'a mut W,
     inputs: &'a mut P,
     resources: &'a mut R,
-) -> W::File<'a, P, R>
+) -> impl FileRunServicePort<Table = S::Table> + 'a
 where
     S: WorkerTablesServicePort + 'a,
     W: RunServicePort<S>,

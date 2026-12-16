@@ -3,13 +3,13 @@
 use super::interface::PrefixServicePort as _;
 use super::service;
 use super::types::{MatcherEvalStatus, MatcherFileState, PrefixHitOffset, PrefixSuspendDepth};
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
     PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::interface::RunServicePort;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::Work;

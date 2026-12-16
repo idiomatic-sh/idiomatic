@@ -9,6 +9,7 @@ use instrumentation::{Instruments, Off};
 use ryo_operators as op;
 use ryo_operators::compare::types::{Comparator, FunctionItems, SharedExpression, SourceAlias};
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
+use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::operands::types::{
     CaptureSeparator, CountMark, Direction, ExistsMark, ProbeMark, RowCondition, SelectedColumns,
@@ -22,9 +23,6 @@ use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgram
 use ryo_operators::prepare::interface::PrepareServicePort;
 use ryo_operators::prepare::types::{
     LogicalNode, LogicalProgram, PlanInput, PlanInputList, StepScope,
-};
-use ryo_operators::run::concepts::file_run::{
-    factory as file_run, interface::FileRunServicePort as _,
 };
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::{NativeExtent, NodeTable};

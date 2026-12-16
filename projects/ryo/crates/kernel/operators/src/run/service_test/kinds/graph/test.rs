@@ -1,6 +1,6 @@
 //! Run the archived graph operations over their actual input rows and field kinds.
 #![cfg(test)]
-use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::service_test::graphs::test;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::TestTable;

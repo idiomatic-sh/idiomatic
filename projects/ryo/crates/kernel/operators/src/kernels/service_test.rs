@@ -9,6 +9,7 @@ use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServiceP
 use crate::compare::interface::CompareServicePort;
 use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
@@ -42,7 +43,6 @@ use crate::prepare::types::PlanInputList;
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{FaultRisk, InputNumber, InputSet, LogicalNode, RowFailure};
-use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;

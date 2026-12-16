@@ -4,12 +4,10 @@ use crate::fixtures::Services;
 use crate::tables::{Store, TestTable};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::types::PreparedNode;
-use ryo_operators::run::concepts::file_run::{
-    factory as file_run, interface::FileRunServicePort as _,
-};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::FileBuffers;
 use ryo_operators::stops::concepts::decision::interface::DecisionServicePort as _;

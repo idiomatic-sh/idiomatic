@@ -1,6 +1,6 @@
 //! Verify first-row identity and hosted table ownership through actual consumers.
 #![cfg(test)]
-use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, DistinctSlot, GroupHash};
 

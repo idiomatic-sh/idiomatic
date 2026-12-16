@@ -5,9 +5,7 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ops::compare::types::Function;
 use ryo_operators as ops;
-use ryo_operators::run::concepts::file_run::{
-    factory as file_run, interface::FileRunServicePort as _,
-};
+use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::{
     compare::interface::CompareServicePort as _, compare::types::FunctionItems,
     operator_catalog::errors::OperatorFault,

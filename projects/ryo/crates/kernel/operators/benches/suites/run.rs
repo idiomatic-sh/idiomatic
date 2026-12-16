@@ -8,11 +8,9 @@ use divan::Bencher;
 use instrumentation::{Instruments, MeasurementCount, Off};
 use op::operator_catalog::interface::OperatorCatalogServicePort as _;
 use ryo_operators as op;
+use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
-use ryo_operators::run::concepts::file_run::{
-    factory as file_run, interface::FileRunServicePort as _,
-};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::{FrameColoring, FrameSlot, SlotColoring};
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;

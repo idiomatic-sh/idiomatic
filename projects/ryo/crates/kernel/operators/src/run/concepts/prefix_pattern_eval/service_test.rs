@@ -4,6 +4,7 @@ use super::interface::PrefixPatternEvalServicePort;
 use super::types::{AnchorBudget, PatternState};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::types::OpenFileBytes;
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prefix::types::{
@@ -16,7 +17,6 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix::types::{PrefixDedup, UnionBranch};
 use crate::prepare::types::PlanInput;
-use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::prefix_union::interface::{

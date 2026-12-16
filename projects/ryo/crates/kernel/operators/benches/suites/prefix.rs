@@ -6,14 +6,12 @@ use crate::fixtures::Oracle;
 use crate::fixtures::Services;
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
+use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use ryo_operators::prepare::types::LogicalProgram;
-use ryo_operators::run::concepts::file_run::{
-    factory as file_run, interface::FileRunServicePort as _,
-};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     operator_catalog::errors::OperatorFault, prepare::interface::PrepareServicePort as _,

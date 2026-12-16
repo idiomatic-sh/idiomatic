@@ -5,6 +5,7 @@ use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, PlanNumber,
     RowComparison, SourceAlias,
 };
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::operands::types::{
     CaptureSeparator, CountMark, CountedRows, FileDomain, OrderComparison, OrderKind, ProbeMark,
     RowCondition, SelectItem, SelectSource, SelectedColumns, SortDirection,
@@ -20,7 +21,6 @@ use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, ProbeReachability, StepScope,
 };
-use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};

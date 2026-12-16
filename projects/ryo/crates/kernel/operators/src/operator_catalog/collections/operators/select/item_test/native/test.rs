@@ -1,8 +1,8 @@
 //! Compare native join answers and actual source reads on the original four-element file.
 #![cfg(test)]
 
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::prepare::types::PreparedNode;
-use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::interface::RunServicePort;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 

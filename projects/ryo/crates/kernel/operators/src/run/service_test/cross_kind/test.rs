@@ -1,6 +1,6 @@
 //! Replay the cross-operator population through the public prepare and worker ports.
 #![cfg(test)]
-use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::test_observed::{Observed, Supply};
 use crate::test_streams::number;
 use crate::{

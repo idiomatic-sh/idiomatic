@@ -1,6 +1,6 @@
 //! Closure walks over cyclic, partitioned and independently seeded graphs.
 #![cfg(test)]
-use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::interface::RunServicePort;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::Store;

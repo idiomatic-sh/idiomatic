@@ -1,9 +1,8 @@
 //! Exercise a recursive driver independently from the worker's normal stop policy.
 use super::factory;
-use super::interface::RunDriverServicePort as _;
+use super::interface::RunDriverServicePort;
+use crate::file_run::interface::FileRunServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
-use crate::run::interface::RunServicePort as _;
-use crate::run_driver::concepts::demand::{factory as demand, interface::DemandServicePort as _};
 use crate::test_tables::Store;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{compare::types::FunctionItems, run::types::FileBuffers};
@@ -19,20 +18,32 @@ use std::sync::Arc;
 #[test]
 fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
 -> Result<(), OperatorFault> {
-    let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
+    let tree = crate::builder::empty_tree();
     let driver = factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         crate::stops::factory::new(
             crate::builder::evaluation(FunctionItems, &Off),
-            work.worker.prefix().clone(),
+            crate::builder::prefix(Off, &tree),
             Off,
         ),
         crate::run::concepts::evaluate::factory::new(Off),
         Off,
     );
+    check(&driver)
+}
+
+fn check<D>(driver: &D) -> Result<(), OperatorFault>
+where
+    D: RunDriverServicePort<Store>,
+{
+    let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
     assert_eq!(driver.prefix().has_matchers(&work.plan), Presence::Absent);
     let frame = &mut FileBuffers::from(Store::<false>::default());
-    demand::new(&driver, frame, &mut work.input, &mut work.context).run(&work.plan, work.node)?;
+    crate::file_run::interface_test::check(
+        &mut D::Demand::from((driver, &mut *frame, &mut work.input, &mut work.context)),
+        &work.plan,
+        work.node,
+    );
     let NodeTable::Materialized(original) = frame.table(work.node) else {
         panic!("projected rows were not published")
     };
@@ -40,12 +51,12 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
     let counts = frame.counts();
     let temporary_count = frame.scratch.temporaries.len();
     assert_eq!(
-        demand::new(&driver, frame, &mut work.input, &mut work.context)
+        D::Demand::from((driver, &mut *frame, &mut work.input, &mut work.context))
             .stopped(&work.plan, work.node),
         StopAnswer::Proceed
     );
     assert_eq!(
-        demand::new(&driver, frame, &mut work.input, &mut work.context).as_of_excluding(
+        D::Demand::from((driver, &mut *frame, &mut work.input, &mut work.context)).as_of_excluding(
             &work.plan,
             u32::MAX.into(),
             &[]
@@ -53,7 +64,7 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
         Err(OperatorFault::NotRun)
     );
     assert_eq!(
-        demand::new(&driver, frame, &mut work.input, &mut work.context).as_of_excluding(
+        D::Demand::from((driver, &mut *frame, &mut work.input, &mut work.context)).as_of_excluding(
             &work.plan,
             work.node,
             &[]
@@ -70,7 +81,8 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
     frame.ended();
     frame.request_ended();
     assert!(matches!(frame.table(work.node), NodeTable::Absent));
-    demand::new(&driver, frame, &mut work.input, &mut work.context).run(&work.plan, work.node)?;
+    D::Demand::from((driver, &mut *frame, &mut work.input, &mut work.context))
+        .run(&work.plan, work.node)?;
     let NodeTable::Materialized(output) = frame.table(work.node) else {
         panic!("projected rows were not published")
     };

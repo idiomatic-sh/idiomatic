@@ -29,6 +29,7 @@ use ryo_operators::compare::types::FunctionItems;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::file_resources::types::OpenFileBytes;
+use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::types::OperatorCall;
@@ -52,9 +53,6 @@ use ryo_operators::relation_fill::interface::RelationFillServicePort;
 use ryo_operators::render_rows::interface::RenderRowsServicePort;
 use ryo_operators::render_rows::types::RenderOutcome;
 use ryo_operators::render_rows::types::RenderRequest;
-use ryo_operators::run::concepts::file_run::{
-    factory as file_run, interface::FileRunServicePort as _,
-};
 use ryo_operators::run::types::AdmittedSubjects;
 use ryo_operators::run::types::FactRows;
 use ryo_operators::run::types::FieldWords;

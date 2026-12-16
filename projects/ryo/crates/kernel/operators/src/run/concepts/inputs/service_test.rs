@@ -1,9 +1,9 @@
 //! Verify frame input resolution supplies relation and producer rows.
 use super::interface::InputsServicePort as _;
 use super::service::lent_relation;
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernels::types::Evaluation;
 use crate::prepare::types::Producer;
-use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::RunPhase;

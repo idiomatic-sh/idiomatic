@@ -8,6 +8,17 @@ use ryo_table::table::types::CellWord;
 use ryo_tree::tree_read::types::Presence;
 
 /// A worker with its input provider and file resources borrowed for the same scope.
+///
+/// A request cannot swap out the bound file resources.
+///
+/// ```compile_fail,E0061
+/// use ryo_operators::file_run::interface::FileRunServicePort;
+/// use ryo_operators::prepare::types::PreparedProgram;
+/// use ryo_operators::steps::types::PlanNodeId;
+/// fn change<F: FileRunServicePort, R>(file: &mut F, plan: &PreparedProgram, node: PlanNodeId, other: &mut R) {
+///     let _ = file.run(plan, node, other);
+/// }
+/// ```
 pub trait FileRunServicePort {
     /// Storage chosen by this worker.
     type Table;

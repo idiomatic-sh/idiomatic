@@ -1,9 +1,9 @@
 //! Evaluate demanded producers in dependency order.
-use super::concepts::demand::interface::DemandServicePort;
 use super::interface::RunDriverServicePort;
 use crate::active_kernel;
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_run::interface::FileRunServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::operator_catalog::errors::OperatorFault;
@@ -34,6 +34,7 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::{CellWord, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::Presence;
 /// Immutable collaborators shared by every demanded node.
 pub(super) struct RunDriverService<K, T, E, I> {
     /// Bind and execute prepared operations.
@@ -392,7 +393,7 @@ impl<'a, D, S: Tables, P, R> From<(&'a D, &'a mut FileBuffers<S>, &'a mut P, &'a
         }
     }
 }
-impl<Store, K, T, E, I, P, R> DemandServicePort
+impl<Store, K, T, E, I, P, R> FileRunServicePort
     for DemandService<'_, RunDriverService<K, T, E, I>, Store, P, R>
 where
     Store: Tables,
@@ -403,6 +404,7 @@ where
     P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
 {
+    type Table = Store::Table;
     fn run(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Result<(), OperatorFault> {
         let (driver, buffers, inputs, resources) = (
             self.driver,
@@ -447,5 +449,27 @@ where
             .stops
             .for_file(self.buffers, self.inputs, self.resources)
             .stopped(program, node)
+    }
+
+    fn is_known_empty(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence {
+        self.driver.stops.prefix().is_known_empty(
+            program,
+            node,
+            &mut self.buffers.scratch,
+            self.inputs,
+            self.resources,
+        )
+    }
+    fn try_materialize(
+        &mut self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+    ) -> Result<NodeTable<Self::Table>, OperatorFault> {
+        Ok(self
+            .driver
+            .stops
+            .prefix()
+            .try_materialize(program, node, self.buffers, self.inputs, self.resources)?
+            .unwrap_or(NodeTable::Absent))
     }
 }

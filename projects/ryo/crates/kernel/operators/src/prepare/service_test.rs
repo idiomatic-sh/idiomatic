@@ -1,10 +1,10 @@
 //! Check the actual owner and worker lifetimes of the immutable graph.
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::prepare::concepts::prefix::schema::{PrefixCompiler, StepResult, Unions};
 use crate::prepare::concepts::prefix::types::{Lowering, PrefixFingerprint, SyntaxPrefixProgram};
 use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
 use crate::prepare::types::BoundGraph;
-use crate::run::concepts::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::CellWord;
 
