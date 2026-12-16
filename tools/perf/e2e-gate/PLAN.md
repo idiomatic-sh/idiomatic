@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · Worker output and replay verification** · 2026-12-16
+
+- Full workspace at [cda971e1d](https://github.com/idiomatic-sh/idiomatic/commit/cda971e1d) fell from 7,081 to 6,872 findings and from 28 to 27 suppressions. Operators fell from 1,466 to 1,254. Relations remains at zero. Three duplicate names reached Plan, RyoQL and Go. Renamed the Operators types in eb2d2239b. Workspace confirmation pending.
+- Focused Operators at [615d27356](https://github.com/idiomatic-sh/idiomatic/commit/615d27356) has 1,200 findings and three suppressions, down from 1,276 at ff11224a9 and 1,207 at cda971e1d. Across both batches 193 findings disappeared and 117 appeared by path, rule and message. This is a separate scan with a smaller dependency context.
+- Selection inherits unary grouping, projection uses its owner recorder, and the worker binds its chosen output policy. Opus caught a worklist timer missing early errors. The integrated audit then rejected a kernel clock attributed to the item. The catalog now owns entry. Tests cover the empty lattice, mismatched partition, reordered columns, replacement frontier and lattice. The nested antijoin must receive three of four rows and return groups 4 and 9. Worker frame replays verify the seed survives file end and expires at request end.
+- Local gates passed 818 unit, 19 allocation, 32 contract, 6 positive and 38 negative documentation tests with matching diagnostics, strict rustdoc, Clippy and Asymptote formatting. After the final benchmark-only nonzero batch check, strict Clippy, 2,729 replay audit checks and 76 two-sample frame checks passed. [CI on 6474ac2f2](https://github.com/idiomatic-sh/idiomatic/actions/runs/49694975653) was still running when checked. The earlier [361677177 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49691308171) was cancelled.
+- Remaining focused debt includes 312 shared test findings, 289 operation dependency findings, 80 replay method findings and 70 collaborator fields. Next address Run and kernel contracts, including explicit factory selection and verification that writer choices remain consistent across paths. Keep each downstream caller in its own PR.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · Keyed probes, grouped rows, ordered matching and worklist execution** · 2026-12-16
 
 - [cda971e1d](https://github.com/idiomatic-sh/idiomatic/commit/cda971e1d) binds readers and scratch at the worker boundary. Missing antijoin input must release exactly the held left table. Worklist has separate lattice and execution replays. The usage example now supplies the grouping policy.
