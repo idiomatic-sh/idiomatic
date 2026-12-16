@@ -22,6 +22,7 @@ sha256 = "0abc3ea787b001eebcef082b86e957fee83d05bb30cfc6e4f2734c17d29997cf"
 "item.ordered-match" = "src/operator_catalog/collections/operators/ordered_match/item.rs"
 
 [operations]
+"policy.ordered-match" = 1
 "kernel.bind-projection" = 1
 "kernel.merge-keys" = 1
 "kernel.ordered-groups" = 1
@@ -75,7 +76,39 @@ calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
+[[points]]
+operation = "policy.ordered-match"
+point = "operators.policy.run_paired"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.ordered-match"
+point = "operators.policy.bind_sets"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.ordered-match"
+point = "operators.policy.choose_paired_first"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.ordered-match"
+point = "operators.policy.kept_ordinal"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.ordered-match"
+point = "operators.policy.order_pair_readers"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"policy.ordered-match" = ["ordered-table-and-dictionary"]
 "kernel.merge-keys" = ["ordered-table-and-dictionary"]
 "kernel.ordered-groups" = ["ordered-table-and-dictionary"]
 "item.ordered-match" = ["ordered-table-and-dictionary"]

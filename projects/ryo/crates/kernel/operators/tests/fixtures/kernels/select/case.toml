@@ -180,6 +180,42 @@ calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
+[[points]]
+operation = "select"
+point = "operators.policy.choose_pair_partner"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "select"
+point = "operators.policy.kept_ordinal"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "select"
+point = "operators.policy.order_pair_readers"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "select"
+point = "operators.policy.selection"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "select"
+point = "operators.policy.single_source"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "select"
+point = "operators.policy.writers"
+calls = 2
+counts = {}
+
 [expected_outputs]
 "kernel.pushed-pair" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.open-candidates" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

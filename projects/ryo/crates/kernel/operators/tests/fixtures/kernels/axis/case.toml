@@ -123,6 +123,18 @@ calls = 1
 counts = {}
 outcomes = { FirstWrite = 1 }
 
+[[points]]
+operation = "axis"
+point = "operators.policy.hierarchy"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "axis"
+point = "operators.policy.writers"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "kernel.run-filled" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "item.axis" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

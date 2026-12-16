@@ -404,6 +404,19 @@ point = "operators.run.group-keys"
 calls = 1
 counts = { rows_in = 30 }
 
+[[points]]
+operation = "union"
+point = "operators.policy.bind_sets"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "union"
+point = "operators.policy.union_many"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
 "run.output" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.group-keys" = ["bulk-rows", "incremental-rows", "field-rows", "group-counts", "membership"]

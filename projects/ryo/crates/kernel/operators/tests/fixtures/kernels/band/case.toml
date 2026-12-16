@@ -28,6 +28,7 @@ sha256 = "5617fd5694128c92eb15245004a82f5c8fbde9565eb8f71621be5144f29a8893"
 "item.select" = "src/operator_catalog/collections/operators/select/item.rs"
 
 [operations]
+"policy.band" = 1
 "kernel.sorted-band" = 1
 "kernel.scan-selection" = 1
 "kernel.select-pair" = 1
@@ -261,7 +262,80 @@ calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
+[[points]]
+operation = "band"
+point = "operators.policy.choose_pair_partner"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "band"
+point = "operators.policy.kept_ordinal"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "band"
+point = "operators.policy.order_pair_readers"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "band"
+point = "operators.policy.selection"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "band"
+point = "operators.policy.writers"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.build_selection"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.choose_pair_partner"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.kept_ordinal"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.order_pair_readers"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.select_multiplicity"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.selection"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.writers"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"policy.band" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.sorted-band" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.scan-selection" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.select-pair" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

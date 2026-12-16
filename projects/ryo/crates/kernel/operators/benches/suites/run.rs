@@ -201,16 +201,6 @@ impl<
     }
 }
 
-/// Choose exactly one source of attribution for a historical execution.
-pub(crate) enum WorkerEntry {
-    /// Measure the top-level catalog item.
-    Item,
-    /// Observe one named service call.
-    Point(&'static str),
-    /// Count consecutive calls to a named leaf inside the worker.
-    Batch(&'static str, NonZeroU64),
-}
-
 /// Typed selection of one kernel call preserved by the historical worker capture.
 pub(crate) trait WorkerCase {
     /// Operation selected by the replay CLI.
@@ -218,7 +208,11 @@ pub(crate) trait WorkerCase {
     /// Real registered operator whose arguments must match the historical invocation.
     const KIND: OperatorName;
     /// The measured entry and its call cardinality.
-    const ENTRY: WorkerEntry = WorkerEntry::Item;
+    const CALLS: NonZeroU64 = NonZeroU64::MIN;
+    /// Recorder matching the selected operation.
+    type Observer: Instruments;
+    /// Choose the recorder before constructing the worker.
+    fn observer(kit: RecordingKit) -> Self::Observer;
 }
 
 /// Inputs read from the pre-instrumentation worker.
@@ -249,10 +243,10 @@ pub(crate) struct WorkerAnswer {
     symbols: BTreeMap<u32, String>,
 }
 
-/// Restore, run and observe one actual bound worker call using the component recorder.
+/// Restore, run and observe one actual bound worker call using the selected recorder.
 pub(crate) struct HistoricalWorkerReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
+    Bind: FnOnce(T::Observer, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
     G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
@@ -273,10 +267,7 @@ impl<
         kit: (RecordingKit, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, (file, bind)) = kit;
-        let expected_calls = match T::ENTRY {
-            WorkerEntry::Batch(_, calls) => calls.get(),
-            WorkerEntry::Item | WorkerEntry::Point(_) => 1,
-        };
+        let expected_calls = T::CALLS.get();
         if capture.operation_count(T::OPERATION)? != expected_calls {
             return Err(fixtures::err(
                 "unexpected operation count for the captured worker invocation",
@@ -335,11 +326,7 @@ impl<
         let sources = (0..count)
             .map(|id| PlanInput::Relation(id.into()))
             .collect::<Vec<_>>();
-        let observer = match T::ENTRY {
-            WorkerEntry::Batch(point, _) => kit.at_batch_point(point),
-            WorkerEntry::Point(point) => kit.at_point(point),
-            WorkerEntry::Item => kit.component(),
-        };
+        let observer = T::observer(kit);
         let services = bind(observer.clone(), &file, dictionaries.clone());
         let file_tree = (file, services);
         let mut prepared = fixtures::restore_dictionary(
@@ -405,6 +392,8 @@ impl<
 
 /// Register worker invocations and their optional nested service spans.
 macro_rules! worker_case {
+    (@observe $kit:ident)=>{$kit.component()};
+    (@observe $kit:ident,$point:literal)=>{$kit.at_point($point)};
     ($suite:ident, $directory:ident; $( ($($parameters:tt)*) ),+ $(,)?) => {
         $(worker_case!($suite, $directory, $($parameters)*);)+
     };
@@ -415,7 +404,10 @@ macro_rules! worker_case {
         struct $case;
         impl WorkerCase for $case {
             const OPERATION: OperationId = OperationId::new($operation);
-            $(const ENTRY: WorkerEntry = WorkerEntry::Point($point);)?
+            type Observer = ComponentKit;
+            fn observer(kit: RecordingKit) -> ComponentKit {
+                worker_case!(@observe kit$(, $point)?)
+            }
             const KIND: op::operator_catalog::types::OperatorName = op::operator_catalog::types::OperatorName::$kind;
         }
         $suite.run_with::<HistoricalWorkerReplay<$case>,_>(&Capture::manifest(
@@ -529,10 +521,13 @@ struct WorklistFrontierReplay;
 impl WorkerCase for WorklistFrontierReplay {
     const OPERATION: OperationId = OperationId::new("kernel.worklist-frontier");
     const KIND: OperatorName = OperatorName::Worklist;
-    const ENTRY: WorkerEntry = WorkerEntry::Batch(
-        "ryo_operators::operator_catalog::concepts::worklist_traversal::service::start",
-        NonZeroU64::new(6).expect("the captured worklist has six roots"),
-    );
+    const CALLS: NonZeroU64 = NonZeroU64::new(6).expect("the captured worklist has six roots");
+    type Observer = ComponentKit;
+    fn observer(kit: RecordingKit) -> ComponentKit {
+        kit.at_batch_point(
+            "ryo_operators::operator_catalog::concepts::worklist_traversal::service::start",
+        )
+    }
 }
 
 /// Replay graph traversal and syntax tree operations on their captured inputs.
@@ -705,8 +700,10 @@ impl<
 pub(crate) trait PartitionCase {
     /// Select this independent operation from the capture.
     const OPERATION: OperationId;
-    /// Exact point recorded inside the production service.
-    const POINT: &'static str;
+    /// Select a production component or the ordinary policy workflow.
+    type Observer: Instruments;
+    /// Select the recorder at the replay boundary.
+    fn observer(kit: RecordingKit) -> Self::Observer;
     /// Reconstruct the plan matching the expected rows.
     const GRAPH: PartitionGraph;
 }
@@ -714,76 +711,34 @@ pub(crate) trait PartitionCase {
 pub(crate) struct Probe;
 impl PartitionCase for Probe {
     const OPERATION: OperationId = OperationId::new("kernel.partition-probe");
-    const POINT: &'static str =
-        "ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility";
+    type Observer = ComponentKit;
+    fn observer(kit: RecordingKit) -> ComponentKit {
+        kit.at_point("ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility")
+    }
     const GRAPH: PartitionGraph = PartitionGraph::Ordered;
 }
 /// Materialize the qualifying partner keys.
 pub(crate) struct Restrict;
 impl PartitionCase for Restrict {
     const OPERATION: OperationId = OperationId::new("kernel.restrict-partition");
-    const POINT: &'static str =
-        "ryo_operators::kernels::concepts::subgraph::service::restrict_source";
+    type Observer = ComponentKit;
+    fn observer(kit: RecordingKit) -> ComponentKit {
+        kit.at_point("ryo_operators::kernels::concepts::subgraph::service::restrict_source")
+    }
     const GRAPH: PartitionGraph = PartitionGraph::Ordered;
 }
 /// Unwind a restricted nested antijoin.
 pub(crate) struct NestedAnti;
 impl PartitionCase for NestedAnti {
     const OPERATION: OperationId = OperationId::new("kernel.restricted-anti");
-    const POINT: &'static str =
-        "ryo_operators::kernels::concepts::restricted::service::finish_restricted_anti";
+    type Observer = ComponentKit;
+    fn observer(kit: RecordingKit) -> ComponentKit {
+        kit.at_point(
+            "ryo_operators::kernels::concepts::restricted::service::finish_restricted_anti",
+        )
+    }
     const GRAPH: PartitionGraph = PartitionGraph::Nested;
 }
-/// Rebuild the selected graph outside the measured call.
-pub(crate) struct PartitionReplay<P>(PhantomData<P>);
-impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
-    K: KernelPrepareServicePort + 'static,
-    G: LogicalProgramServicePort + 'static,
-    D: RunServicePort<Store> + 'static,
-    Tree: TreeReadServicePort,
-    Words: InternServicePort,
-    P: PartitionCase,
-> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for PartitionReplay<P>
-{
-    const OPERATION: OperationId = P::OPERATION;
-    type Prepared = Work<Tree, Words, D>;
-    type Expected = Oracle;
-    type Output<'a> = Result<NodeTable<TestTable>, OperatorFault>;
-    fn prepare(
-        capture: &Capture,
-        kit: (RecordingKit, Words, (Tree, Bind)),
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, (file, bind)) = kit;
-        if capture.operation_count(
-            <Self as ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))>>::OPERATION,
-        )? != 1
-        {
-            return Err(fixtures::err("expected a single partition probe"));
-        }
-        let input =
-            serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
-        let expected = fixtures::validate_oracle(
-            serde_json::from_slice(capture.file("expected.capture")?).map_err(fixtures::err)?,
-        )?;
-        let observer = kit.at_point(P::POINT);
-        let services = bind(observer.clone(), &file, dictionaries.clone());
-        let file_tree = (file, services);
-        let prepared =
-            fixtures::partition_work(file_tree, dictionaries.clone(), input, P::GRAPH, observer)?;
-        Ok(Preparation { prepared, expected })
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        fixtures::verify(expected, actual, checks);
-    }
-}
-
 impl<Owner: ?Sized> Counterexample<Owner> for WorkerAnswer {
     fn change(&mut self) -> Result<(), ReplayError> {
         <Vec<String> as Counterexample<Owner>>::change(&mut self.names)?;

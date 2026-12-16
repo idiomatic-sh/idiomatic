@@ -17,7 +17,9 @@ use std::io;
 use std::io::{Error as IoError, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use suites::active_kernel::ActiveKernelReplay;
+use suites::active_kernel::{
+    self, ActiveKernelReplay, NestedPolicies, OrderedPolicies, PartitionReplay,
+};
 use suites::compare::CompareReplay;
 use suites::file_run::{KindBucketReplay, KindReplay, ProjectReplay, RowGroupsReplay};
 use suites::kernel_prepare::ReplacementReplay;
@@ -30,12 +32,13 @@ use suites::operator_catalog::CatalogReplay;
 use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget};
 use suites::prefix_stages::{PrefixMatchReplay, StagesReplay};
 use suites::prepare::{
-    BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions, Graph,
-    Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
+    BandPolicies, BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions,
+    Graph, Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay,
+    StopMetadata,
 };
 use suites::run::{
-    BoundItemReplay, NestedAnti, OutputReplay, PartitionReplay, PlacesReplay, Probe, Restrict,
-    UnionReplay, WorkerFrameReplay, WorkerWriteReplay,
+    BoundItemReplay, NestedAnti, OutputReplay, PlacesReplay, Probe, Restrict, UnionReplay,
+    WorkerFrameReplay, WorkerWriteReplay,
 };
 use suites::run_driver::RunDriverReplay;
 use suites::snapshot::SnapshotReplay;
@@ -107,6 +110,7 @@ fn replay() -> Result<(), ReplayError> {
     function_file::register(&mut suite)?;
     let scalar_manifest = Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
     run::historical_worker_replays(&mut suite, &kernels_dir)?;
+    active_kernel::paired_policies(&mut suite, &kernels_dir)?;
     let bind_scan = |kit| {
         fixtures::bind_scan(
             builder::empty_tree(),
@@ -189,7 +193,6 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<RowGroupsReplay, _>(&run_dir, |kit| {
         (kit, row_groups::factory::new(Off))
     })?;
-    suite.run_corpus_matrix_with::<UnionReplay, _>(&run_dir, bind_worker)?;
     transfer_replays(&mut suite, &run_dir)?;
     suite.run_corpus_matrix_with::<BoundItemReplay<true>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<BoundItemReplay<false>, _>(&run_dir, bind_scan)?;
@@ -210,7 +213,7 @@ fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), Replay
         fixtures::bind_scan(
             builder::empty_tree(),
             fixtures::bind_words(kit),
-            fixtures::services::<RecordingKit, _, _>,
+            active_kernel::workflow,
         )
     };
     let partition = Capture::manifest(&kernels_dir.join("heavy-partition"));
@@ -220,6 +223,18 @@ fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), Replay
         &Capture::manifest(&kernels_dir.join("nested-antijoin")),
         bind_scan,
     )?;
+    let policies = |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            active_kernel::policy_services,
+        )
+    };
+    suite.run_with::<PartitionReplay<OrderedPolicies>, _>(&partition, policies)?;
+    suite.run_with::<PartitionReplay<NestedPolicies>, _>(
+        &Capture::manifest(&kernels_dir.join("nested-antijoin")),
+        policies,
+    )?;
     let select = Capture::manifest(&kernels_dir.join("select"));
     suite.run_with::<SelectReplay, _>(&select, bind_worker)?;
     suite.run_with::<IsolatedReplay<SelectReplay, PushedPair>, _>(&select, bind_scan)?;
@@ -228,6 +243,7 @@ fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), Replay
     suite.run_with::<SelectionPlanReplay<StopMetadata>, _>(&select, with_snapshots)?;
     suite.run_with::<SelectionPlanReplay<Partitions>, _>(&select, with_snapshots)?;
     let band = Capture::manifest(&kernels_dir.join("band"));
+    suite.run_with::<BindingReplay<BandPolicies>, _>(&band, policies)?;
     suite.run_with::<BindingReplay<Expressions>, _>(&band, bind_scan)?;
     suite.run_with::<BindingReplay<Selection>, _>(&band, bind_scan)?;
     suite.run_with::<BindingReplay<Multiplicity>, _>(&band, bind_scan)?;
@@ -620,6 +636,13 @@ fn plan_snapshots(kit: impl Instruments) -> impl SnapshotServicePort + Clone + S
 
 /// Select the worker and output policies independently of union reconstruction.
 fn transfer_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    suite.run_corpus_matrix_with::<UnionReplay, _>(directory, |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            active_kernel::workflow,
+        )
+    })?;
     let bind_union = |kit| {
         let (kit, words) = fixtures::bind_words(kit);
         (kit, words, run::restore_union::<_>)

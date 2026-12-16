@@ -50,8 +50,7 @@ use ryo_operators::run_driver::interface::RunDriverServicePort;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
-    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
-    ReplayError,
+    Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayError,
 };
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -367,8 +366,19 @@ where
     Prefix: PrefixServicePort,
     Words: InternServicePort,
 {
+    configured(kit.clone(), prefix, builder::kernels(dictionaries, kit))
+}
+/// Keep the worker and planner on the same kernel implementation.
+pub(crate) fn configured(
+    kit: impl Instruments,
+    prefix: impl PrefixServicePort,
+    kernels: impl KernelsServicePort<Store, Selection = FunctionItems>,
+) -> Services<
+    impl KernelPrepareServicePort,
+    impl RunServicePort<Store>,
+    impl LogicalProgramServicePort,
+> {
     let builder = ryo_operators::prepare::concepts::logical_program::factory::new(kit.clone());
-    let kernels = builder::kernels(dictionaries, kit.clone());
     let stops = ryo_operators::stops::factory::new(
         builder::evaluation(FunctionItems, &kit),
         prefix,
@@ -820,7 +830,7 @@ pub(crate) fn partition_work<Tree, Words, K, D, G>(
     dictionaries: Words,
     input: PartitionInput,
     scenario: PartitionGraph,
-    kit: ComponentKit,
+    kit: impl Instruments,
 ) -> Result<Work<Tree, Words, D>, ReplayError>
 where
     K: KernelPrepareServicePort,

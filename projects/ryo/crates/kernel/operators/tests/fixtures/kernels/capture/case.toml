@@ -114,6 +114,18 @@ calls = 1
 counts = {}
 outcomes = { FirstWrite = 1 }
 
+[[points]]
+operation = "capture"
+point = "operators.policy.single_source"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "capture"
+point = "operators.policy.writers"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "item.capture" = ["logical-row-count", "ordered-output-names", "ordered-captured-spellings"]
 "capture" = ["logical-row-count", "ordered-output-names", "ordered-captured-spellings"]

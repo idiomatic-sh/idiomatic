@@ -20,6 +20,7 @@ sha256 = "ee310083a096093bb35e599fa13d9d7448ea06dafcdf7aa927b91d8acd35f8d5"
 "kernel.partition-probe" = "src/kernels/concepts/keyed/service.rs"
 
 [operations]
+"policy.ordered" = 1
 "kernel.restrict-partition" = 1
 "kernel.partition-probe" = 1
 
@@ -37,6 +38,56 @@ calls = 1
 counts = { rows_in = 132, rows_out = 9 }
 outcomes = { Selected = 1 }
 
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.bind_sets"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.choose_pair_partner"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.finish_antijoin"
+calls = 12
+counts = {}
+outcomes = { Succeeded = 12 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.kept_ordinal"
+calls = 5
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.order_pair_readers"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.selection"
+calls = 5
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.single_source"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.writers"
+calls = 4
+counts = {}
+
 [expected_outputs]
+"policy.ordered" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.partition-probe" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.restrict-partition" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
