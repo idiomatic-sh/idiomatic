@@ -272,6 +272,12 @@ fn fused_anchor_uses_only_hits_from_the_current_epoch_and_extent() {
     assert_eq!(choose(PrefixEpoch(4), Presence::Present), PrefixReg(1));
 }
 
+fn invalid_anchor_plan() -> MatcherPlan {
+    let mut malformed = build_parent_child_pattern();
+    malformed.anchors[0].anchor = PrefixReg(9);
+    MatcherPlan::TreePattern(Box::new(malformed))
+}
+
 #[test]
 fn speculative_anchor_fault_keeps_the_node_pending_and_preserves_prior_hits() {
     let kit = Recorder::default();
@@ -289,14 +295,12 @@ fn speculative_anchor_fault_keeps_the_node_pending_and_preserves_prior_hits() {
     .unwrap();
 
     work.input.extent = NativeExtent::Own;
-    let mut malformed = build_parent_child_pattern();
-    malformed.anchors[0].anchor = PrefixReg(9);
     let prefix = &mut work.plan.0.prefix;
     prefix.node_to_matcher = Box::new([Some(PrefixMatcherId(0))]);
     prefix.matchers = Box::new([PrefixMatcher {
         relation: 0.into(),
         edges_relation: Some(1.into()),
-        plan: MatcherPlan::TreePattern(Box::new(malformed)),
+        plan: invalid_anchor_plan(),
     }]);
     let file = work.worker.frame_mut().scratch.prefix_mut();
     file.evaluated_fingerprint = prefix.fingerprint;
@@ -312,9 +316,9 @@ fn speculative_anchor_fault_keeps_the_node_pending_and_preserves_prior_hits() {
             .is_known_empty(&work.plan, work.node, &work.input, &mut work.context),
         Presence::Absent
     );
-    let file = work.worker.frame_mut().scratch.prefix_mut();
-    assert_eq!(file.states[0].status, MatcherEvalStatus::PendingOwn);
-    assert_eq!(file.hit_positions, prior);
+    let after = work.worker.frame_mut().scratch.prefix_mut();
+    assert_eq!(after.states[0].status, MatcherEvalStatus::PendingOwn);
+    assert_eq!(after.hit_positions, prior);
     let recording = kit.snapshot().unwrap();
     let entry = &recording.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_pattern_eval::service::eval_pending_matcher"];
     assert_eq!(entry.outcomes["Failed"], 1);
@@ -335,8 +339,6 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
     )
     .unwrap();
     let valid = build_parent_child_pattern();
-    let mut malformed = valid.clone();
-    malformed.anchors[0].anchor = PrefixReg(9);
     let branch = UnionBranch {
         matcher: PrefixMatcherId(1),
         output: Box::new([]),
@@ -349,7 +351,7 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
     };
     work.plan.0.prefix.matchers = Box::new([
         matcher(MatcherPlan::TreePattern(Box::new(valid))),
-        matcher(MatcherPlan::TreePattern(Box::new(malformed))),
+        matcher(invalid_anchor_plan()),
         matcher(MatcherPlan::Union(Box::new([branch.clone()]))),
     ]);
     let program = &work.plan.0.prefix;
