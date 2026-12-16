@@ -380,18 +380,18 @@ fn bound_prefix_writer_retains_the_observer_and_distinct_policy() {
     let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
     let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
-    let kit = Recorder::default();
-    let mut store = Store::<false>::default();
-    let mut file = Context {
-        dictionaries: ryo_symbols::factory::new(Off),
-        rendered: BTreeMap::new(),
-        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
-        bytes: Vec::new(),
-    };
     for (choice, expected) in [
         (Projection::All, &[0_u32, 1, 3, 4][..]),
         (Projection::FirstTwo, &[0_u32, 1][..]),
     ] {
+        let kit = Recorder::default();
+        let mut store = Store::<false>::default();
+        let mut file = Context {
+            dictionaries: ryo_symbols::factory::new(Off),
+            rendered: BTreeMap::new(),
+            dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+            bytes: Vec::new(),
+        };
         let (groups, calls) = grouping::traced(choice);
         let worker = super::factory::new(kit.clone(), pass.clone(), patterns.clone(), groups);
         let bound = writer(&worker, &mut store, &mut file);

@@ -368,6 +368,7 @@ fn only_overwriting_a_live_slot_invalidates_cached_stop_answers() {
             events: observed.clone(),
         }),
     ));
+    // Publishing and rolling over these slots must not reinspect the recipe output.
     assert_eq!(observed, Calls(OUTPUT_ROWS, 1));
 }
 

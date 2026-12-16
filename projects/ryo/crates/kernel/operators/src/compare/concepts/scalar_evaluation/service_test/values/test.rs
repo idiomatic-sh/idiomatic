@@ -1,4 +1,5 @@
 //! Check value resolution, comparison and cache transitions on a worker dictionary.
+use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::interface::CompareServicePort as _;
 use crate::compare::schema::{
@@ -45,7 +46,7 @@ fn scalar_operations_use_the_active_dictionary_and_cache() {
 }
 
 fn check(
-    service: &mut impl ScalarValuesServicePort,
+    service: &mut (impl ScalarEvaluationServicePort + ScalarValuesServicePort),
     predicate: &BoundComparison,
     symbol: TextId,
     path_id: TextId,
@@ -56,6 +57,18 @@ fn check(
     let high = ScalarCell(CellKind::Number, 7_u64.into());
     let one = Scalar::Value(low.0, low.1);
     let seven = Scalar::Value(high.0, high.1);
+    // The file evaluator and its cell operations must agree on the active dictionary.
+    let lower = Scalar::Call(
+        Function::Lower,
+        vec![Scalar::Value(uppercase.0, uppercase.1)],
+    );
+    assert_eq!(
+        service.evaluate_file(&lower, file.1),
+        Ok(ScalarCell(
+            CellKind::Symbol,
+            u64::from(u32::from(path_id)).into()
+        ))
+    );
     let set = [1_u64].into_iter().map(LiteralWord).collect::<SymbolSet>();
     let mut bank = AnswerBank::default();
     let shared = AnswerScope::Shared;

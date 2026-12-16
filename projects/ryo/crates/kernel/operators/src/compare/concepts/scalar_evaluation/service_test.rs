@@ -11,6 +11,7 @@ use crate::compare::types::{
     AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundComparison, Comparator, Scalar,
 };
 use crate::operands::types::FileDomain;
+use crate::operator_catalog::concepts::columns::service_test::ScanRecorder;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault::WrongBinding;
 use crate::test_tables::{TestCursor, TestTable};
@@ -387,7 +388,11 @@ fn one_column_scan_reuses_the_workers_positive_and_negative_symbol_answers() {
         Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
         AnswerScope::Worker(AnswerSlot(0)),
     );
-    let mut evaluator = super::factory::new(&Off, &FunctionItems, &worker, &mut words);
+    let observer = ScanRecorder {
+        scope: "row scan",
+        events: Recorder::default(),
+    };
+    let mut evaluator = super::factory::new(&observer, &FunctionItems, &worker, &mut words);
     let mut bank = AnswerBank::default();
     bank.matchers.push(AnswerPages::default());
     {
@@ -399,6 +404,13 @@ fn one_column_scan_reuses_the_workers_positive_and_negative_symbol_answers() {
             );
         }
     }
+    assert_eq!(
+        observer.events,
+        Calls(
+            "ryo_operators::compare::concepts::scalar_evaluation::service::row_evaluator",
+            1
+        )
+    );
     assert_eq!(bank.matchers[0].evaluations.0, 2);
     assert_eq!(bank.dirty_local.len(), 1);
 }

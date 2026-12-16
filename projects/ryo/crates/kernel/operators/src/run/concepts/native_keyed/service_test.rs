@@ -112,6 +112,7 @@ where
             .err(),
         Some(OperatorFault::NotRun)
     );
+    // A missing plan refuses the partner before any bucket selection is recorded.
     let partner = OnceCell::new();
     let driving = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[0]]);
     assert_eq!(
