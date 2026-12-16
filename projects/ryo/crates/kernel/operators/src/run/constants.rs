@@ -280,6 +280,7 @@ impl From<OperatorsPoint> for PointName {
             }
             OperatorsPoint::WorkerRun => const { timing::point_literal(b"operators.worker.run") },
             OperatorsPoint::Run => const { timing::point_literal(b"operators.run") },
+            OperatorsPoint::StopBinding => const { timing::point_literal(b"operators.stop.bind") },
             OperatorsPoint::Stop => const { timing::point_literal(b"operators.stop") },
             OperatorsPoint::Fill => const { timing::point_literal(b"operators.fill") },
             OperatorsPoint::Kernel(name) => KernelPoint::Operation(name).into(),

@@ -545,7 +545,8 @@ fn the_selected_binder_controls_preparation_before_a_recipe_is_cached() {
     );
     let words = ryo_symbols::factory::new(Off);
     let selected = crate::compare::concepts::binding::factory::new(Off, words.clone());
-    let normal = bind(&graph, selected, work.context.symbols()).unwrap();
+    let seed = words.share(work.context.symbols());
+    let normal = bind(&graph, selected, &mut words.seeded(&seed)).unwrap();
     let ordinary = Index::index(normal.as_ref(), node);
     assert_eq!(
         ordinary
@@ -555,7 +556,8 @@ fn the_selected_binder_controls_preparation_before_a_recipe_is_cached() {
         Some(OperatorName::Select)
     );
     // A failed binding remains latent until this source actually contributes rows.
-    let deferred = bind(&graph, RejectSelect(words), work.context.symbols()).unwrap();
+    let mut fresh = words.seeded(&seed);
+    let deferred = bind(&graph, RejectSelect(words), &mut fresh).unwrap();
     let refused = Index::index(deferred.as_ref(), node);
     assert!(refused.binding.is_none());
     assert_eq!(

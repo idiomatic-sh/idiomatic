@@ -85,14 +85,17 @@ impl<
         P: PlanInputsServicePort<S>,
         R: FileResourcesServicePort,
     {
-        crate::stops::concepts::decision::factory::new(
+        let start = self.instruments.enter(crate::stops::constants::BIND.into());
+        let decision = crate::stops::concepts::decision::factory::new(
             &self.instruments,
             &self.prefix,
             self,
             buffers,
             inputs,
             resources,
-        )
+        );
+        self.instruments.leave(start, &[]);
+        decision
     }
 }
 impl<I, Prefix, Fns, G: GlobMatchingServicePort> GlobCompilerServicePort

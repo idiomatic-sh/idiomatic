@@ -61,6 +61,34 @@ mod ordered_study;
 /// Isolated benchmark and replay suites per concept.
 mod suites;
 
+/// Replay file binding and admission separately over the same restored projection.
+fn stop_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
+    let stop = |kit: RecordingKit, point| {
+        let recorder = kit.at_point(point);
+        let (kit, words) = fixtures::bind_words(kit);
+        let tree = builder::empty_tree();
+        let policy = ryo_operators::stops::factory::new::<Store, _, _, _>(
+            FunctionItems,
+            builder::prefix(recorder.clone(), &tree),
+            builder::globs(&recorder),
+            recorder,
+        );
+        (
+            kit,
+            words,
+            (tree, fixtures::services::<RecordingKit, _, _>),
+            policy,
+        )
+    };
+    suite.run_corpus_matrix_with::<StopsReplay<true>, _>(run_dir, |kit| {
+        stop(kit, "operators.stop.bind")
+    })?;
+    suite.run_corpus_matrix_with::<StopsReplay<false>, _>(run_dir, |kit| {
+        stop(kit, "operators.stop")
+    })?;
+    Ok(())
+}
+
 /// Restore and check the measured service and hot-operator boundaries.
 fn replay() -> Result<(), ReplayError> {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -138,7 +166,7 @@ fn replay() -> Result<(), ReplayError> {
     })?;
     suite.run_corpus_matrix_with::<BindingReplay<Graph>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<BindingReplay<Project>, _>(&run_dir, bind_scan)?;
-    suite.run_corpus_matrix_with::<StopsReplay, _>(&run_dir, bind_worker)?;
+    stop_replays(&mut suite, &run_dir)?;
     suite.run_corpus_matrix_with::<ProjectReplay, _>(&run_dir, bind_worker)?;
     suite.run_corpus_matrix_with::<ActiveKernelReplay, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<RunDriverReplay, _>(&run_dir, bind_scan)?;

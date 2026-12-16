@@ -7,6 +7,9 @@ use instrumentation::{Instruments, Off};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::types::FileBuffers;
+use ryo_operators::stops::concepts::decision::interface::DecisionServicePort as _;
+use ryo_operators::stops::interface::StopsServicePort;
 use ryo_operators::{
     compare::types::FunctionItems, operator_catalog::types::OperatorCall,
     operator_catalog::types::ProjectArguments, prepare::types::PlanInput, stops::types::StopAnswer,
@@ -95,7 +98,7 @@ pub(crate) fn stops_proceed(bencher: Bencher<'_, '_>, size: u32) {
 }
 
 /// The original projection produced fifteen rows, so its source must pass admission.
-pub(crate) struct StopsReplay;
+pub(crate) struct StopsReplay<const BIND: bool>;
 impl<
     Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
@@ -104,10 +107,16 @@ impl<
     Tree: TreeReadServicePort,
     Words: InternServicePort,
     I: Instruments,
-> ReplayCase<I, (I, Words, (Tree, Bind))> for StopsReplay
+    Policy: StopsServicePort<Store> + 'static,
+    const BIND: bool,
+> ReplayCase<I, (I, Words, (Tree, Bind), Policy)> for StopsReplay<BIND>
 {
-    const OPERATION: OperationId = OperationId::new("stop-project");
-    type Prepared = Work<Tree, Words, D>;
+    const OPERATION: OperationId = OperationId::new(if BIND {
+        "stop-bind-project"
+    } else {
+        "stop-project"
+    });
+    type Prepared = (Work<Tree, Words, D>, Policy, FileBuffers<Store>);
     type Expected = StopAnswer;
     type Output<'a>
         = StopAnswer
@@ -115,9 +124,9 @@ impl<
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words, (Tree, Bind)),
+        kit: (I, Words, (Tree, Bind), Policy),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, (tree, bind)) = kit;
+        let (kit, dictionaries, (tree, bind), policy) = kit;
         let services = bind(kit.clone(), &tree, dictionaries.clone());
         let file_tree = (tree, services);
         let result = crate::fixtures::prepare(
@@ -126,7 +135,7 @@ impl<
             capture,
             kit,
             true,
-            <Self as ReplayCase<I, (I, Words, (Tree, Bind))>>::OPERATION,
+            <Self as ReplayCase<I, (I, Words, (Tree, Bind), Policy)>>::OPERATION,
         )?;
         let answer = if result.expected.rows == 0 {
             return Err(crate::fixtures::err(
@@ -136,17 +145,15 @@ impl<
             StopAnswer::Proceed
         };
         Ok(Preparation {
-            prepared: result.prepared,
+            prepared: (result.prepared, policy, FileBuffers::from(Store::default())),
             expected: answer,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state.worker.stopped(
-            &state.plan,
-            state.node,
-            &mut state.input,
-            &mut state.context,
-        )
+        let (work, policy, buffers) = state;
+        policy
+            .for_file(buffers, &work.input, &mut work.context)
+            .stopped(&work.plan, work.node)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -163,7 +170,7 @@ impl<
     }
 }
 
-impl Counterexample<StopsReplay> for StopAnswer {
+impl<const BIND: bool> Counterexample<StopsReplay<BIND>> for StopAnswer {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = match self {
             Self::Empty => Self::Proceed,

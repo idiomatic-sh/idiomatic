@@ -354,6 +354,8 @@ pub(crate) enum OperatorsPoint {
     Run,
     /// Publish a finished table into its frame or request scope.
     Install,
+    /// Borrow the active file and bind its stop policy.
+    StopBinding,
     /// Around one `DecisionServicePort::stopped` decision.
     Stop,
     /// Around `PlanInputsServicePort::fill`.
