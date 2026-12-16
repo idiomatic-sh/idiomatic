@@ -1,7 +1,7 @@
 //! Arguments and execution kernels of the antijoin operator.
 use super::types::{
-    AntijoinContext, KeyEquality, KeyGroup, KeyHash, KeyMatch, KeyPair, LeftKeyEntry, PairKind,
-    ProbePolicy, RightKeyEntry, ScanDecision, SelectivityRank,
+    AntijoinContext, AntijoinKey, AntijoinKeys, KeyGroup, KeyHash, KeyMatch, KeyPair, LeftKeyEntry,
+    PairKind, ProbePolicy, RightKeyEntry, ScanDecision, SelectivityRank,
 };
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -17,14 +17,13 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use hashbrown::HashTable;
 use instrumentation::Instruments as _;
-use rustc_hash::{FxBuildHasher, FxHashMap, FxHasher};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, DirectSlice, KeyReach, RowCount, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
-use std::hash::Hasher as _;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &AntijoinArguments) -> StepInputs {
@@ -34,65 +33,6 @@ fn inputs(arguments: &AntijoinArguments) -> StepInputs {
 /// Derive this operator’s output columns without reading any rows.
 fn shape(_: &AntijoinArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(<&Shape>::try_from(InputShapes(shapes))?.clone())
-}
-
-/// Compute an order-sensitive Fx hash over two or more key columns at `row`.
-#[inline]
-fn composite_hash<C>(cols: &[C], row: RowNumber) -> KeyHash
-where
-    C: ColumnRead,
-{
-    let mut hasher = FxHasher::default();
-    match cols {
-        [first, second] => {
-            hasher.write_u64(u64::from(first.at(row)));
-            hasher.write_u64(u64::from(second.at(row)));
-        }
-        [first, second, third] => {
-            hasher.write_u64(u64::from(first.at(row)));
-            hasher.write_u64(u64::from(second.at(row)));
-            hasher.write_u64(u64::from(third.at(row)));
-        }
-        other => {
-            for col in other {
-                hasher.write_u64(u64::from(col.at(row)));
-            }
-        }
-    }
-    KeyHash(hasher.finish())
-}
-
-/// Compare two composite keys cell-by-cell across aligned cursors.
-#[inline]
-fn composite_equal<L, R>(
-    left: &[L],
-    left_row: RowNumber,
-    right: &[R],
-    right_row: RowNumber,
-) -> KeyEquality
-where
-    L: ColumnRead,
-    R: ColumnRead,
-{
-    let equal = match (left, right) {
-        ([l0, l1], [r0, r1]) => {
-            l0.at(left_row) == r0.at(right_row) && l1.at(left_row) == r1.at(right_row)
-        }
-        ([l0, l1, l2], [r0, r1, r2]) => {
-            l0.at(left_row) == r0.at(right_row)
-                && l1.at(left_row) == r1.at(right_row)
-                && l2.at(left_row) == r2.at(right_row)
-        }
-        _ => left
-            .iter()
-            .zip(right)
-            .all(|(left_col, right_col)| left_col.at(left_row) == right_col.at(right_row)),
-    };
-    if equal {
-        KeyEquality::Same
-    } else {
-        KeyEquality::Different
-    }
 }
 
 /// Priority rank for choosing the primary `right.find` probe column (lower is more selective).
@@ -112,69 +52,71 @@ const fn pair_selectivity_rank(kind: PairKind, file_domain: FileDomain) -> Selec
 }
 
 /// Index the right-hand composite keys and stream the unmatched left suffix.
-fn unmatched_against_right(
-    left_rows: RowCount,
-    right_rows: RowCount,
-    lhs: &[impl ColumnRead],
-    rhs: &[impl ColumnRead],
-    start_row: RowNumber,
-) -> Result<impl Iterator<Item = RowNumber>, OperatorFault> {
-    let mut table: HashTable<RightKeyEntry> = HashTable::with_capacity(usize::from(right_rows));
-    for row in RowNumbers::try_from(right_rows)? {
-        let hash = composite_hash(rhs, row);
+fn unmatched_against_right<L, R>(
+    left: AntijoinKeys<'_, L>,
+    right: AntijoinKeys<'_, R>,
+    start: usize,
+) -> impl Iterator<Item = RowNumber>
+where
+    L: ColumnRead,
+    R: ColumnRead,
+{
+    let mut table: HashTable<RightKeyEntry> = HashTable::with_capacity(right.size_hint().0);
+    let fields = right.0;
+    for key in right {
+        let hash = KeyHash::from(key);
         let _entry = table
             .entry(
                 hash.0,
-                |entry| {
-                    entry.hash == hash
-                        && composite_equal(rhs, entry.row, rhs, row) == KeyEquality::Same
-                },
+                |entry| entry.hash == hash && AntijoinKey(fields, entry.row) == key,
                 |entry| entry.hash.0,
             )
-            .or_insert(RightKeyEntry { hash, row });
+            .or_insert(RightKeyEntry { hash, row: key.1 });
     }
-    let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(usize::MAX);
-    Ok(RowNumbers::try_from(left_rows)?
-        .skip(start_idx)
-        .filter(move |&number| {
-            let hash = composite_hash(lhs, number);
-            table
-                .find(hash.0, |entry| {
-                    entry.hash == hash
-                        && composite_equal(lhs, number, rhs, entry.row) == KeyEquality::Same
-                })
-                .is_none()
-        }))
+    left.skip(start).filter_map(move |key| {
+        let hash = KeyHash::from(key);
+        table
+            .find(hash.0, |entry| {
+                entry.hash == hash && key == AntijoinKey(fields, entry.row)
+            })
+            .is_none()
+            .then_some(key.1)
+    })
 }
 
 /// Index distinct keys from the left suffix, and stop scanning as soon as every group matched.
-fn unmatched_left_groups(
-    left_rows: RowCount,
-    right_rows: RowCount,
-    lhs: &[impl ColumnRead],
-    rhs: &[impl ColumnRead],
+fn unmatched_left_groups<L, R>(
+    left: AntijoinKeys<'_, L>,
+    right: AntijoinKeys<'_, R>,
     start_row: RowNumber,
-) -> Result<impl Iterator<Item = RowNumber>, OperatorFault> {
+) -> Result<impl Iterator<Item = RowNumber>, OperatorFault>
+where
+    L: ColumnRead,
+    R: ColumnRead,
+{
     let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(usize::MAX);
-    let remaining_left = usize::from(left_rows).saturating_sub(start_idx);
+    let fields = left.0;
+    let suffix = left.skip(start_idx);
+    let remaining_left = suffix.size_hint().0;
     let mut table: HashTable<LeftKeyEntry> = HashTable::with_capacity(remaining_left);
     let mut row_groups: Vec<KeyGroup> = Vec::with_capacity(remaining_left);
     let mut distinct_count = 0_u32;
-    for row in RowNumbers::try_from(left_rows)?.skip(start_idx) {
-        let hash = composite_hash(lhs, row);
+    for key in suffix {
+        let hash = KeyHash::from(key);
         let entry = table
             .entry(
                 hash.0,
-                |existing| {
-                    existing.hash == hash
-                        && composite_equal(lhs, existing.row, lhs, row) == KeyEquality::Same
-                },
+                |existing| existing.hash == hash && AntijoinKey(fields, existing.row) == key,
                 |existing| existing.hash.0,
             )
             .or_insert_with(|| {
                 let group = KeyGroup(distinct_count);
                 distinct_count = distinct_count.saturating_add(1);
-                LeftKeyEntry { hash, row, group }
+                LeftKeyEntry {
+                    hash,
+                    row: key.1,
+                    group,
+                }
             });
         row_groups.push(entry.get().group);
     }
@@ -182,11 +124,10 @@ fn unmatched_left_groups(
         usize::try_from(distinct_count).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
     let mut matched = vec![KeyMatch::Unmatched; group_total];
     let mut remaining = group_total;
-    for right_row in RowNumbers::try_from(right_rows)? {
-        let hash = composite_hash(rhs, right_row);
+    for key in right {
+        let hash = KeyHash::from(key);
         if let Some(entry) = table.find(hash.0, |existing| {
-            existing.hash == hash
-                && composite_equal(lhs, existing.row, rhs, right_row) == KeyEquality::Same
+            existing.hash == hash && AntijoinKey(fields, existing.row) == key
         }) && let Some(slot) =
             matched.get_mut(usize::try_from(entry.group.0).unwrap_or(usize::MAX))
             && *slot == KeyMatch::Unmatched
@@ -201,8 +142,9 @@ fn unmatched_left_groups(
     if remaining == 0 {
         row_groups.clear();
     }
-    Ok(RowNumbers::try_from(left_rows)?
-        .skip(start_idx)
+    // The groups correspond exactly to the checked suffix and retain all duplicates.
+    Ok((u32::from(start_row)..=u32::MAX)
+        .map(RowNumber::from)
         .zip(row_groups)
         .filter_map(move |(number, group)| {
             usize::try_from(group.0)
@@ -219,39 +161,6 @@ const SMALL_SCAN_PRODUCT_LIMIT: usize = 64;
 
 /// Minimum `EveryPiece` cross-file right-side row count required to flip to build-left / scan-right.
 const ASYMMETRIC_SCAN_MIN_RIGHT: usize = 4_096;
-
-/// Stream the right column until every distinct left key is matched, including null words.
-fn unmatched_single_keys(
-    left_rows: RowCount,
-    right_rows: RowCount,
-    left_col: impl ColumnRead,
-    right_col: impl ColumnRead,
-) -> Result<impl Iterator<Item = RowNumber>, OperatorFault> {
-    let left_len = usize::from(left_rows);
-    let mut keys: FxHashMap<CellWord, KeyMatch> =
-        FxHashMap::with_capacity_and_hasher(left_len, FxBuildHasher);
-    for number in RowNumbers::try_from(left_rows)? {
-        let _entry = keys
-            .entry(left_col.at(number))
-            .or_insert(KeyMatch::Unmatched);
-    }
-    let mut remaining = keys.len();
-    for right_row in RowNumbers::try_from(right_rows)? {
-        if let Some(slot) = keys.get_mut(&right_col.at(right_row))
-            && *slot == KeyMatch::Unmatched
-        {
-            *slot = KeyMatch::Matched;
-            remaining = remaining.saturating_sub(1);
-            if remaining == 0 {
-                break;
-            }
-        }
-    }
-    let pending = if remaining == 0 { 0 } else { left_len };
-    Ok(RowNumbers::try_from(left_rows)?
-        .take(pending)
-        .filter(move |&number| keys.get(&left_col.at(number)) == Some(&KeyMatch::Unmatched)))
-}
 
 /// Decide whether to flip an asymmetric cross-file `EveryPiece` antijoin to build-left / scan-right.
 fn scan_decision(policy: ProbePolicy, left_rows: RowCount, right_rows: RowCount) -> ScanDecision {
@@ -449,8 +358,30 @@ where
             }
         }
         if scan_decision(policy, left.rows(), right.rows()) == ScanDecision::BuildLeftScanRight {
-            for number in
-                unmatched_single_keys(left.rows(), right.rows(), left_col, right.column(right_ord))?
+            let right_col = right.column(right_ord);
+            let mut keys: FxHashMap<CellWord, KeyMatch> =
+                FxHashMap::with_capacity_and_hasher(left_len, FxBuildHasher);
+            for number in RowNumbers::try_from(left.rows())? {
+                let _entry = keys
+                    .entry(left_col.at(number))
+                    .or_insert(KeyMatch::Unmatched);
+            }
+            let mut remaining = keys.len();
+            for right_row in RowNumbers::try_from(right.rows())? {
+                if let Some(slot) = keys.get_mut(&right_col.at(right_row))
+                    && *slot == KeyMatch::Unmatched
+                {
+                    *slot = KeyMatch::Matched;
+                    remaining = remaining.saturating_sub(1);
+                    if remaining == 0 {
+                        break;
+                    }
+                }
+            }
+            let pending = if remaining == 0 { 0 } else { left_len };
+            for number in RowNumbers::try_from(left.rows())?
+                .take(pending)
+                .filter(|&number| keys.get(&left_col.at(number)) == Some(&KeyMatch::Unmatched))
             {
                 writer.append(&left.selected(output_columns, number));
             }
@@ -490,7 +421,7 @@ where
         {
             for number in RowNumbers::try_from(left.rows())? {
                 let matched = RowNumbers::try_from(right.rows())?
-                    .any(|row| composite_equal(lhs, number, &rhs, row) == KeyEquality::Same);
+                    .any(|row| AntijoinKey(lhs, number) == AntijoinKey(&rhs, row));
                 if !matched {
                     writer.append(&left.selected(output_columns, number));
                 }
@@ -523,9 +454,7 @@ where
                     .find(primary_right, primary_left.at(number))
                     .any(|right_row| {
                         bucket_visits += 1;
-                        if composite_equal(rest_left, number, rest_right, right_row)
-                            == KeyEquality::Same
-                        {
+                        if AntijoinKey(rest_left, number) == AntijoinKey(rest_right, right_row) {
                             true
                         } else if bucket_visits > BUCKET_SKEW_LIMIT
                             && remaining_left > MIN_REMAINING_FOR_FALLBACK
@@ -558,14 +487,15 @@ where
             };
             start
         };
-        let rhs = rhs.as_slice();
+        let left_keys = AntijoinKeys(lhs, RowNumbers::try_from(left.rows())?);
+        let right_keys = AntijoinKeys(&rhs, RowNumbers::try_from(right.rows())?);
         let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(left_len);
         if right_len <= left_len.saturating_sub(start_idx) {
-            for number in unmatched_against_right(left.rows(), right.rows(), lhs, rhs, start_row)? {
+            for number in unmatched_against_right(left_keys, right_keys, start_idx) {
                 writer.append(&left.selected(output_columns, number));
             }
         } else {
-            for number in unmatched_left_groups(left.rows(), right.rows(), lhs, rhs, start_row)? {
+            for number in unmatched_left_groups(left_keys, right_keys, start_row)? {
                 writer.append(&left.selected(output_columns, number));
             }
         }

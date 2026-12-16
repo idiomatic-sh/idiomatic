@@ -1,5 +1,5 @@
 //! Observe the operation through its real file-worker and store ports.
-use super::types::AntijoinShapes;
+use super::types::{AntijoinKey, AntijoinShapes, KeyHash};
 use crate::cases::Recipe;
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -760,4 +760,67 @@ fn local_antijoin_context_inherits_the_clean_file_guarantee_only_from_its_domain
         assert_eq!(context.phase, phase);
         assert_eq!(context.right_reaches, &[]);
     }
+}
+
+#[test]
+fn both_composite_indexes_preserve_the_prefix_and_colliding_suffix() -> Result<(), OperatorFault> {
+    #[cfg(target_pointer_width = "64")]
+    let correction = 0_u64.wrapping_sub(0xf135_7aea_2e62_a9c5);
+    #[cfg(target_pointer_width = "32")]
+    let correction = u64::from(0_u32.wrapping_sub(0x93d7_65dd_u32.wrapping_pow(2)));
+    let shape = crate::test_dispatch::numeric_shape(4);
+    let names = ["0", "1", "2"].map(|name| name.to_owned().into());
+    let args = AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: names.to_vec(),
+        right_on: names.to_vec(),
+    };
+    let right = TestTable::from_rows(&shape, &[[0_u64; 4].as_slice(); 80]);
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let mut store = Store::<false>::default();
+    let prepared = store.prepare(&shape);
+    // The first three rows miss in postings. The fourth exceeds the 64-row skew
+    // threshold. Vary the suffix size to force each direction of the hash join.
+    for count in [48_u64, 112] {
+        let rows: Vec<[u64; 4]> = (0..count)
+            .map(|id| {
+                if id < 3 {
+                    [1, 0, 0, id]
+                } else if id % 2 == 1 {
+                    [0, 1, correction, id]
+                } else {
+                    [0, 0, 0, id]
+                }
+            })
+            .collect();
+        let left = TestTable::from_rows(
+            &shape,
+            &rows.iter().map(<[u64; 4]>::as_slice).collect::<Vec<_>>(),
+        );
+        let reader = left.reader();
+        let fields = [0_u32, 1, 2].map(|idx| reader.column(idx.into()));
+        let first = AntijoinKey(&fields, 3.into());
+        let second = AntijoinKey(&fields, 4.into());
+        assert!(first != second);
+        assert_eq!(KeyHash::from(first).0, KeyHash::from(second).0);
+        let mut writer = store.write(&prepared, rows.len().into());
+        worker
+            .paired(&reader, &right.reader(), [], &mut writer)
+            .antijoin(
+                &args,
+                AntijoinShapes {
+                    left: &shape,
+                    right: &shape,
+                },
+                FileDomain::General.into(),
+            )?;
+        let expected: Vec<_> = rows
+            .iter()
+            .filter(|row| row[3] < 3 || row[3] % 2 == 1)
+            .map(|row| row.to_vec())
+            .collect();
+        assert_eq!(writer.finish().rows_as_words(), expected);
+    }
+    Ok(())
 }

@@ -1,8 +1,12 @@
 //! Internal data types and execution context for the antijoin operator.
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operands::types::FileDomain;
+use crate::operator_catalog::concepts::columns::schema::RowNumbers;
+use rustc_hash::FxHasher;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, KeyReach, RowNumber};
+use std::hash::Hasher as _;
 
 /// Precomputed composite Fx hash over all antijoin key columns.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -12,13 +16,72 @@ pub(super) struct KeyHash(pub u64);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct KeyGroup(pub u32);
 
-/// Whether two composite keys match cell-for-cell across all key columns.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum KeyEquality {
-    /// Every key column holds the same cell word.
-    Same,
-    /// At least one key column differs.
-    Different,
+/// A row's projected key. Cells remain in the source even when keys collide.
+#[derive(Clone, Copy)]
+pub(super) struct AntijoinKey<'a, C>(pub &'a [C], pub RowNumber);
+
+impl<C: ColumnRead> From<AntijoinKey<'_, C>> for KeyHash {
+    #[inline]
+    fn from(AntijoinKey(cols, row): AntijoinKey<'_, C>) -> Self {
+        let mut hasher = FxHasher::default();
+        match cols {
+            [first, second] => {
+                hasher.write_u64(u64::from(first.at(row)));
+                hasher.write_u64(u64::from(second.at(row)));
+            }
+            [first, second, third] => {
+                hasher.write_u64(u64::from(first.at(row)));
+                hasher.write_u64(u64::from(second.at(row)));
+                hasher.write_u64(u64::from(third.at(row)));
+            }
+            other => {
+                for col in other {
+                    hasher.write_u64(u64::from(col.at(row)));
+                }
+            }
+        }
+        Self(hasher.finish())
+    }
+}
+
+impl<L: ColumnRead, R: ColumnRead> PartialEq<AntijoinKey<'_, R>> for AntijoinKey<'_, L> {
+    #[inline]
+    fn eq(&self, other: &AntijoinKey<'_, R>) -> bool {
+        let Self(left, left_row) = *self;
+        let AntijoinKey(right, right_row) = *other;
+        match (left, right) {
+            ([l0, l1], [r0, r1]) => {
+                l0.at(left_row) == r0.at(right_row) && l1.at(left_row) == r1.at(right_row)
+            }
+            ([l0, l1, l2], [r0, r1, r2]) => {
+                l0.at(left_row) == r0.at(right_row)
+                    && l1.at(left_row) == r1.at(right_row)
+                    && l2.at(left_row) == r2.at(right_row)
+            }
+            _ => {
+                left.len() == right.len()
+                    && left.iter().zip(right).all(|(left_col, right_col)| {
+                        left_col.at(left_row) == right_col.at(right_row)
+                    })
+            }
+        }
+    }
+}
+
+/// Checked physical positions projected onto one side of a composite antijoin.
+pub(super) struct AntijoinKeys<'a, C>(pub &'a [C], pub RowNumbers);
+
+impl<'a, C> Iterator for AntijoinKeys<'a, C> {
+    type Item = AntijoinKey<'a, C>;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.1.next().map(|row| AntijoinKey(self.0, row))
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.1.size_hint()
+    }
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.1.nth(n).map(|row| AntijoinKey(self.0, row))
+    }
 }
 
 /// One representative right-hand row stored in a composite-key antijoin hash table.
