@@ -1,5 +1,6 @@
 //! The original equality and key cases, through stored postings and borrowed row keys.
 #![cfg(test)]
+use super::interface::RowGroupsServicePort as _;
 use super::schema::{DistinctRows, Occurrence};
 use crate::compare::service_test::comparators::fixtures::PureComparison;
 use crate::compare::types::Scalar;
@@ -63,7 +64,7 @@ fn posting_rows() {
     }
     let capacity = scratch.slots.capacity();
     assert!(capacity >= 4);
-    scratch.clear();
+    groups.reset_distinct(&mut scratch);
     assert_eq!(
         grouping::project_keys(&groups, &distinct_cols).first(&mut scratch, 0.into()),
         Occurrence::First

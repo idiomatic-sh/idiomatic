@@ -25,12 +25,13 @@ use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
-use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
+use crate::run::concepts::row_groups::schema::Occurrence;
 use instrumentation::Instruments;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, Count, RowHit, RowNumber};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use std::cell::OnceCell;
 
 /// Pair policy configured for the worker owning this scan.
 type PairPolicy<O> =
@@ -105,25 +106,6 @@ impl ActiveDedupCols {
         match self {
             Self::Inline { cols, len } => cols.get(..usize::from(*len)).unwrap_or(&[]),
             Self::Spilled(vec) => vec.as_slice(),
-        }
-    }
-}
-
-/// Tracks whether the reusable `DistinctRows` scratch has been cleared for the current `Select`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SeenState {
-    /// Scratch still holds entries from an earlier step.
-    Dirty,
-    /// Scratch has already been cleared for this step.
-    Cleared,
-}
-
-impl SeenState {
-    /// Clear `seen` at most once per `Select` evaluation.
-    fn ensure_clear(&mut self, seen: &mut DistinctRows) {
-        if *self == Self::Dirty {
-            *self = Self::Cleared;
-            seen.clear();
         }
     }
 }
@@ -228,7 +210,7 @@ where
         let mut projections = None;
         let mut fields = Vec::new();
         let mut active_dedup_cols: Option<ActiveDedupCols> = None;
-        let mut seen_cleared = false;
+        let reset = OnceCell::new();
         let mut empty_emit = EmptyEmit::NoneYet;
         let seen = &mut *scratch.seen;
         let answers = &mut *scratch.answers;
@@ -257,10 +239,7 @@ where
                 writer.row(&[]);
                 return Ok(());
             }
-            if !seen_cleared {
-                seen_cleared = true;
-                seen.clear();
-            }
+            let &() = reset.get_or_init(|| groups.reset_distinct(seen));
             let projs =
                 projections.get_or_insert_with(|| compiler.compile_projections(&select.values));
             if fields.is_empty() {
@@ -419,8 +398,8 @@ where
 
         let width = select.values.len();
         let (mut projections, mut fields, mut active_dedup_cols) = (None, Vec::new(), None);
-        let (mut seen_state, mut empty_emit, mut last_hit) =
-            (SeenState::Dirty, EmptyEmit::NoneYet, RowHit::Miss);
+        let reset = OnceCell::new();
+        let (mut empty_emit, mut last_hit) = (EmptyEmit::NoneYet, RowHit::Miss);
         let compiler = flat_compiler::new(self.kit, &columns);
         let plan = compiler.plan_select_scan(select, inputs.len().into(), spec.bucketed[0]);
         let bound = BoundScan::try_from(Request {
@@ -451,7 +430,7 @@ where
                 }
                 last_hit = RowHit::Hit;
                 if let Some(keys) = projected.as_ref() {
-                    seen_state.ensure_clear(scratch.seen);
+                    let &() = reset.get_or_init(|| groups.reset_distinct(scratch.seen));
                     let [row] = current else {
                         return Err(OperatorFault::ShapeMismatch);
                     };
@@ -479,7 +458,7 @@ where
                     field.push(compiler.projection()(proj, &mut eval).evaluate(current)?);
                 }
                 if multi_distinct {
-                    seen_state.ensure_clear(scratch.seen);
+                    let &() = reset.get_or_init(|| groups.reset_distinct(scratch.seen));
                     let active = active_dedup_cols.get_or_insert_with(|| {
                         ActiveDedupCols::collect(&select.values, spec.phase)
                     });

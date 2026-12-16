@@ -146,6 +146,8 @@ impl<Owner: ?Sized> Counterexample<Owner> for GroupAnswers {
 }
 /// Observations from the bulk, incremental and output-field paths.
 pub(crate) struct GroupObservations {
+    /// Membership of the first input key immediately after worker reset.
+    after_reset: Option<RowHit>,
     /// Bulk distinct positions.
     bulk: Vec<RowNumber>,
     /// Incremental distinct positions.
@@ -304,9 +306,14 @@ impl<G: RowGroupsServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, 
                         emitted.push(row);
                     }
                 }
+                state.service.reset_distinct(&mut keys);
+                let after_reset = state.rows.first().map(|&row| {
+                    projected.membership(&keys, columns.iter().map(|column| column.at(row)))
+                });
                 let _kept = projected.first_rows(&mut keys, state.rows.iter().copied(), &mut bulk);
                 let counts = aggregate.into_iter().map(|record| record.value).collect();
                 Ok(GroupObservations {
+                    after_reset,
                     bulk,
                     incremental,
                     emitted,
@@ -328,6 +335,10 @@ impl<G: RowGroupsServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, 
                     ("field-rows", answer.emitted == expected.first),
                     ("group-counts", answer.counts == expected.counts),
                     ("membership", answer.probes == expected.probes),
+                    (
+                        "membership-after-reset",
+                        answer.after_reset == expected.first.first().map(|_| RowHit::Miss),
+                    ),
                 ] {
                     checks.check(
                         name,

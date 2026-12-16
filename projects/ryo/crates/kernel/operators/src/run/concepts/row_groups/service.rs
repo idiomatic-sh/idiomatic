@@ -14,6 +14,31 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellWord, DirectSlice, RowHit, RowNumber};
 use std::hash::Hasher as _;
 
+/// Maximum distinct-row slot capacity retained between calls (16384 × 16B = 256 KiB).
+const MAX_RETAINED_DISTINCT_SLOTS: usize = 16_384;
+
+impl DistinctRows {
+    /// Start a new projection within the worker's retained table capacity without memsetting slots.
+    pub(in crate::run) fn clear(&mut self) {
+        if self.len == 0 {
+            return;
+        }
+        self.len = 0;
+        if self.slots.len() > MAX_RETAINED_DISTINCT_SLOTS {
+            self.slots = Vec::new();
+            self.epoch = 1;
+            return;
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            for slot in &mut self.slots {
+                slot.epoch = 0;
+            }
+            self.epoch = 1;
+        }
+    }
+}
+
 /// Grouping strategy selected before opening input rows.
 #[derive(Clone)]
 pub(super) struct RowGroupsService<I, C> {
@@ -38,6 +63,9 @@ impl<I: Instruments> ObservationServicePort for RowGroupsService<I, ()> {
     }
 }
 impl<I: Instruments> RowGroupsServicePort for RowGroupsService<I, ()> {
+    fn reset_distinct(&self, keys: &mut DistinctRows) {
+        keys.clear();
+    }
     /// Borrow the accumulator for a previously resolved group.
     ///
     /// # Errors

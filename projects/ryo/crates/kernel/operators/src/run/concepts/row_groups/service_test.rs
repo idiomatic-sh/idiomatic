@@ -166,7 +166,13 @@ where
         W::Keys::from((service, columns)).membership(&keys, [1.into()].into_iter()),
         RowHit::Miss
     );
-    keys.clear();
+    assert_ne!(keys.len, 0);
+    service.reset_distinct(&mut keys);
+    assert_eq!(keys.len, 0);
+    assert_eq!(
+        W::Keys::from((service, columns)).membership(&keys, [0.into()].into_iter()),
+        RowHit::Miss
+    );
     let fields = [&words[..]];
     let active = [0.into()];
     assert_eq!(
@@ -249,6 +255,9 @@ impl<G: RowGroupsServicePort> RowGroupsServicePort for TracedGroups<G> {
     where
         Self: 'a,
         C: ColumnRead + 'a;
+    fn reset_distinct(&self, keys: &mut DistinctRows) {
+        self.inner.reset_distinct(keys);
+    }
     fn data<'a, T>(
         &self,
         groups: &'a mut Groups<T>,
@@ -489,4 +498,22 @@ where
     C: ColumnRead,
 {
     G::Keys::from((worker, columns))
+}
+
+/// Re-entering generation one must invalidate the very first keys stored there.
+#[test]
+fn wrapping_projection_preserves_capacity_without_resurrecting_prior_rows() {
+    let service = super::factory::new(Off);
+    let words = [CellWord::from(41_u64)];
+    let columns = [SliceColumn(&words)];
+    let projected = project_keys(&service, &columns);
+    let mut keys = DistinctRows::default();
+    assert_eq!(projected.first(&mut keys, 0.into()), Occurrence::First);
+    let capacity = keys.slots.capacity();
+    keys.epoch = u32::MAX;
+    service.reset_distinct(&mut keys);
+    assert_eq!(keys.epoch, 1);
+    assert_eq!(keys.slots.capacity(), capacity);
+    assert_eq!(projected.membership(&keys, words.into_iter()), RowHit::Miss);
+    assert_eq!(projected.first(&mut keys, 0.into()), Occurrence::First);
 }

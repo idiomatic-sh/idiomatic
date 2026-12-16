@@ -476,7 +476,7 @@ outcomes = { Ready = 2 }
 [expected_outputs]
 "policy.prepare" = ["ordered-output-names", "global-columns", "rule-columns"]
 "run.output" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
-"run.group-keys" = ["bulk-rows", "incremental-rows", "field-rows", "group-counts", "membership"]
+"run.group-keys" = ["bulk-rows", "incremental-rows", "field-rows", "group-counts", "membership", "membership-after-reset"]
 "kernel.active" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel_prepare.shape" = ["ordered-output-names"]
 "worker.frame" = ["frame-lifetime", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
