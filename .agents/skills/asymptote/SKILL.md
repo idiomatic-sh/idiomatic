@@ -17,7 +17,9 @@ Install the pinned CLI with `uv run --script tools/install.py --profile pull-req
 asymptote check --root projects/ryo --tool tastemaker
 ```
 
-TM scans the workspace. Check the crate’s actual findings even when the baseline passes. Compile early at your discretion only for a concrete blocker, such as confirming a lifetime before repeating a pattern or reproducing a defect. Explain why, run the smallest relevant check and return to TM.
+**For one crate**, run `tm check crates/kernel/operators` from `projects/ryo`. This filters reported findings. Analysis can still span the workspace. Asymptote uses positional paths to select tools. Adding a path to `--tool tastemaker` skips this untargeted tool. Confirm selection with `--plan`.
+
+Check the crate’s actual findings even when the baseline passes. Compile early at your discretion only for a concrete blocker, such as confirming a lifetime before repeating a pattern or reproducing a defect. Explain why, run the smallest relevant check and return to TM.
 
 | Group | Compiles Rust? | Scope |
 |---|---|---|
