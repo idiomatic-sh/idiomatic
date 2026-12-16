@@ -42,10 +42,7 @@ pub(crate) trait KernelExecutionServicePort<'scope, 'frame> {
     ) -> impl OrderedSetsServicePort<'active, 'frame, Self::Store>
     where
         'scope: 'active,
-        'frame: 'active,
-    {
-        self.worker().bind_sets(self.frame())
-    }
+        'frame: 'active;
     /// Resolve the prepared step and balance any outstanding probes on failure.
     fn execute(self, step: &PreparedStep) -> Result<(), OperatorFault>;
 }

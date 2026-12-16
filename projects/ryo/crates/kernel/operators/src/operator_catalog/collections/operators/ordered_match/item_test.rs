@@ -1,5 +1,5 @@
 //! Historical queue answers and exclusive source/reader boundaries for the ordered kernels.
-use super::types::{Input, Pairing};
+use super::types::{FileScope, Input, Pairing};
 use crate::cases::Recipe;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
@@ -82,7 +82,7 @@ pub(crate) fn outcomes(
         &right_input,
         &output,
         pairing,
-        excluded,
+        excluded.map_or(FileScope::All, FileScope::Excluding),
         &mut writer,
     )?;
     writer
@@ -352,7 +352,7 @@ fn distinct_ordinals(
         },
         &[picked],
         Pairing::Consume(&dictionary),
-        None,
+        FileScope::All,
         &mut writer,
     )?;
     Ok(writer.finish().rows_as_words())

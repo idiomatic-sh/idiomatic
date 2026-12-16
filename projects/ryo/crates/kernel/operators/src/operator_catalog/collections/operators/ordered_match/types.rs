@@ -74,3 +74,12 @@ pub enum Pairing<'a> {
     /// Include all ties at the nearest permitted position.
     Nearest(AsOfBound),
 }
+
+/// Eligibility of right-hand as-of rows, including those with no file identity.
+#[derive(Clone, Copy, Debug)]
+pub enum FileScope<'a> {
+    /// Accept every row regardless of its file identity.
+    All,
+    /// Require a file or node key and reject missing files and the named identities.
+    Excluding(&'a [CellWord]),
+}

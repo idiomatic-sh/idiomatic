@@ -1,5 +1,5 @@
 //! Catalog and execution behavior for the ordered-match operator.
-use super::types::{Input, Pairing};
+use super::types::{FileScope, Input, Pairing};
 use crate::kernels::concepts::ordered_match_kernel::interface::OrderedMatchKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
@@ -61,7 +61,7 @@ where
                     },
                     &arguments.output,
                     Pairing::Consume(dictionary),
-                    None,
+                    FileScope::All,
                     out,
                 )
             })

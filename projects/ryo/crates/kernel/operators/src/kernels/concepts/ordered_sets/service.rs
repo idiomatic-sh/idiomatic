@@ -7,6 +7,7 @@ use crate::kernels::concepts::difference_kernel::interface::DifferenceKernelServ
 use crate::kernels::concepts::intersection_kernel::interface::IntersectionKernelServicePort as _;
 use crate::kernels::concepts::ordered_match_kernel::interface::OrderedMatchKernelServicePort as _;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
+use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort as _;
@@ -30,7 +31,7 @@ use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::service as execution;
 use crate::run::types::RunPhase;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::KeyReach;
 use ryo_table::table::types::RowHit;
@@ -40,7 +41,9 @@ use ryo_table::{
 };
 
 /// Borrow the selected collaborators and the exclusive frame for one operation.
-pub(super) struct OrderedSetsService<'scan, 'frame, O, B, D, S: Tables, P, R> {
+pub(super) struct OrderedSetsService<'scan, 'frame, I, O, B, D, S: Tables, P, R> {
+    /// Instrument the complete paired operation on the worker's recorder.
+    kit: &'scan I,
     /// Observer for writes and group matches.
     owner: &'scan O,
     /// Paired implementation chosen with this set binder.
@@ -48,24 +51,28 @@ pub(super) struct OrderedSetsService<'scan, 'frame, O, B, D, S: Tables, P, R> {
     /// The frame entered by the caller.
     frame: &'scan mut Evaluation<'frame, D, S, P, R>,
 }
-impl<'scan, 'frame, O, B, D, S: Tables, P, R> OrderedSetsService<'scan, 'frame, O, B, D, S, P, R> {
+impl<'scan, 'frame, I: Instruments, O, B, D, S: Tables, P, R>
+    OrderedSetsService<'scan, 'frame, I, O, B, D, S, P, R>
+{
     /// Retain the active frame until publication completes.
     pub(super) const fn new(
+        kit: &'scan I,
         owner: &'scan O,
         paired: &'scan B,
         frame: &'scan mut Evaluation<'frame, D, S, P, R>,
     ) -> Self {
         Self {
+            kit,
             owner,
             paired,
             frame,
         }
     }
 }
-impl<'scan, 'frame, O, B, D, S, P, R> OrderedSetsServicePort<'scan, 'frame, S>
-    for OrderedSetsService<'scan, 'frame, O, B, D, S, P, R>
+impl<'scan, 'frame, I: Instruments, O, B, D, S, P, R> OrderedSetsServicePort<'scan, 'frame, S>
+    for OrderedSetsService<'scan, 'frame, I, O, B, D, S, P, R>
 where
-    O: ObservationServicePort,
+    O: ObservationServicePort<Kit = I>,
     B: PairedBindingServicePort,
     S: Tables + 'frame,
     P: PlanInputsServicePort<S>,
@@ -126,9 +133,8 @@ where
     ) -> Result<(), OperatorFault> {
         let worker = self.owner;
         let run = &mut *self.frame;
-        worker.operation_observer().measure_result(
-            concat!(module_path!(), stringify!(::as_of)).into(),
-            || {
+        self.kit
+            .measure_result(concat!(module_path!(), stringify!(::as_of)).into(), || {
                 let [left_shape, right_shape] = node.source_shapes.as_slice() else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
@@ -147,8 +153,7 @@ where
                 };
                 execution::publish_optional(run, result);
                 Ok(())
-            },
-        )
+            })
     }
 
     /// Publish consumed pairs of ordered input rows.
@@ -267,7 +272,7 @@ where
         arguments: &AntijoinArguments,
         left: &S::Reader<'_>,
         right: &S::Reader<'_>,
-        right_table: Option<&S::Table>,
+        access: RightAccess<'_, S::Table>,
     ) -> Result<(), OperatorFault> {
         let worker = self.owner;
         let run = &mut *self.frame;
@@ -288,7 +293,7 @@ where
             return Err(OperatorFault::ShapeMismatch);
         }
         let right_reaches: Vec<KeyReach> = if phase == PairPhase::CrossFile
-            && let Some(tbl) = right_table
+            && let RightAccess::Table(tbl) = access
             && let Ok(ords) = columns::ordinals(right_shape, &arguments.right_on)
         {
             let store = &run.buffers.store;
@@ -326,7 +331,7 @@ where
     ) -> Result<(), OperatorFault> {
         let outcome = {
             let right = self.frame.buffers.store.read(&owned);
-            self.finish_antijoin(node, args, left, &right, Some(&owned))
+            self.finish_antijoin(node, args, left, &right, RightAccess::Table(&owned))
         };
         self.frame.buffers.store.release(owned);
         outcome

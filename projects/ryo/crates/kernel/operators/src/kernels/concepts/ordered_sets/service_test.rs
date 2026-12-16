@@ -4,6 +4,7 @@ use crate::compare::types::FunctionItems;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
+use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::types::Evaluation;
 use crate::kernels::types::PreparedStep;
 use crate::operands::types::{OutputColumn, Side};
@@ -407,9 +408,13 @@ fn check_output_slot<'scope, 'frame>(
         verify_output(execution.frame(), mark, expected);
     } else if let OperatorCall::Antijoin(args) = &node.call {
         assert_eq!(
-            execution
-                .ordered_sets()
-                .finish_antijoin(node, args, &left, &right, Some(right_table)),
+            execution.ordered_sets().finish_antijoin(
+                node,
+                args,
+                &left,
+                &right,
+                RightAccess::Table(right_table)
+            ),
             *expected
         );
         verify_output(execution.frame(), mark, expected);
@@ -639,11 +644,11 @@ fn check<'scope, 'frame>(
         Ok(())
     );
     assert_eq!(
-        service.finish_antijoin(literal, args, &reader, &reader, None),
+        service.finish_antijoin(literal, args, &reader, &reader, RightAccess::ReaderOnly),
         Err(OperatorFault::MissingInput)
     );
     assert_eq!(
-        service.finish_antijoin(excluded, args, &reader, &reader, None),
+        service.finish_antijoin(excluded, args, &reader, &reader, RightAccess::ReaderOnly),
         Ok(())
     );
     assert_eq!(

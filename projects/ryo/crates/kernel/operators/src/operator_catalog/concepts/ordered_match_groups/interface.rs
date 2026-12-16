@@ -1,13 +1,14 @@
 //! Pair ordered rows from shaped sources.
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operands::types::OutputColumn;
-use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
+use crate::operator_catalog::collections::operators::ordered_match::types::{
+    FileScope, Input, Pairing,
+};
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{
-    table::types::{CellWord, RowNumber},
-    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table::types::RowNumber, table_columns::interface::TableColumnsServicePort as TableColumns,
 };
 
 /// Pair either the next unused row or the nearest point on an ordered timeline.
@@ -22,7 +23,7 @@ pub trait OrderedMatchGroupsServicePort {
         right: &Input<'_, Rows>,
         output: &[OutputColumn],
         pairing: Pairing<'_>,
-        excluded: Option<&[CellWord]>,
+        excluded: FileScope<'_>,
         writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>
     where

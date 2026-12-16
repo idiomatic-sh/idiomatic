@@ -2,6 +2,7 @@
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::prepare::types::BoundNode;
 use crate::test_tables::{Store, TestTable};
@@ -78,16 +79,24 @@ fn check<'scope, 'frame>(
     );
     super::super::verify_output(execution.frame(), mark, &Ok(()));
     assert_eq!(
-        execution
-            .ordered_sets()
-            .finish_antijoin(foreign, args, &left, &right, None),
+        execution.ordered_sets().finish_antijoin(
+            foreign,
+            args,
+            &left,
+            &right,
+            RightAccess::ReaderOnly
+        ),
         Err(OperatorFault::MissingInput)
     );
     super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::MissingInput));
     assert_eq!(
-        execution
-            .ordered_sets()
-            .finish_antijoin(anti, args, &left, &right, None),
+        execution.ordered_sets().finish_antijoin(
+            anti,
+            args,
+            &left,
+            &right,
+            RightAccess::ReaderOnly
+        ),
         Ok(())
     );
     super::super::verify_output(execution.frame(), mark, &Ok(()));

@@ -41,6 +41,7 @@ use crate::kernels::concepts::execute::schema::{
 };
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
+use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::select::types::{AccessPath, Admission};
@@ -2359,8 +2360,14 @@ where
                     let right = self.pull_ready(owner, 1.into(), &slot)?;
                     self.leave_probe(state);
                     let left = self.take_primary()?;
-                    self.ordered_sets()
-                        .finish_antijoin(node, args, &left, &right, slot.get())?;
+                    self.ordered_sets().finish_antijoin(
+                        node,
+                        args,
+                        &left,
+                        &right,
+                        slot.get()
+                            .map_or(RightAccess::ReaderOnly, RightAccess::Table),
+                    )?;
                     return Ok(KernelProgress::Done);
                 }
                 None => return Err(OperatorFault::NotRun),
@@ -2628,6 +2635,15 @@ where
     }
     fn frame(&mut self) -> &mut Evaluation<'r, D, Store, P, R> {
         self.run
+    }
+    fn ordered_sets<'active>(
+        &'active mut self,
+    ) -> impl OrderedSetsServicePort<'active, 'r, Self::Store>
+    where
+        'scope: 'active,
+        'r: 'active,
+    {
+        self.owner.bind_sets(self.run)
     }
     fn execute(mut self, step: &PreparedStep) -> Result<(), OperatorFault> {
         self.kit

@@ -2,7 +2,9 @@
 use super::interface::OrderedMatchGroupsServicePort as _;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::collections::operators::ordered_match::item_test::outcomes;
-use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
+use crate::operator_catalog::collections::operators::ordered_match::types::{
+    FileScope, Input, Pairing,
+};
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operands::types::AsOfBound, operator_catalog::errors::OperatorFault};
 use instrumentation::Off;
@@ -130,7 +132,7 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
             },
             &[],
             pairing,
-            None,
+            FileScope::All,
             &mut TestWriter::new(&Shape::from(Vec::new())),
         )
     };

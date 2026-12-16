@@ -1,4 +1,5 @@
 //! Ordered-pair and set operations over materialized inputs.
+use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::operator_catalog::errors::OperatorFault;
@@ -30,7 +31,7 @@ pub trait OrderedSetsServicePort<'scope, 'frame, S: Tables> {
         arguments: &AntijoinArguments,
         left: &S::Reader<'_>,
         right: &S::Reader<'_>,
-        right_table: Option<&S::Table>,
+        access: RightAccess<'_, S::Table>,
     ) -> Result<(), OperatorFault>;
     /// Test left rows for whole-row membership on the right.
     ///

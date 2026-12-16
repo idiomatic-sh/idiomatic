@@ -7,7 +7,9 @@ use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindin
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operands::types::OutputColumn;
-use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
+use crate::operator_catalog::collections::operators::ordered_match::types::{
+    FileScope, Input, Pairing,
+};
 use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort, RowWriteServicePort,
 };
@@ -20,7 +22,7 @@ use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::table::types::{CellWord, RowNumber};
+use ryo_table::table::types::RowNumber;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::sync::Arc;
@@ -111,7 +113,7 @@ fn traversal_and_membership_use_their_own_selected_readers() {
         calls: Arc::clone(&membership),
     };
     let sets = TraceSets {
-        inner: crate::kernels::concepts::ordered_sets::factory::new(Off, nested),
+        inner: crate::kernels::concepts::ordered_sets_binding::factory::new(Off, nested),
         calls: Arc::clone(&frames),
     };
     let walked = run(OperatorName::OrderedDfs, direct.clone(), sets.clone()).unwrap();
@@ -148,7 +150,7 @@ impl OrderedMatchGroupsServicePort for RefuseGroups {
         _right: &Input<'_, Rows>,
         _output: &[OutputColumn],
         pairing: Pairing<'_>,
-        _excluded: Option<&[CellWord]>,
+        _excluded: FileScope<'_>,
         _writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
@@ -176,16 +178,16 @@ impl OrderedMatchGroupsServicePort for RefuseGroups {
 #[test]
 fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
     let direct = builder::paired_columns(Off);
-    let normal = crate::kernels::concepts::ordered_sets::factory::new(Off, direct.clone());
+    let normal = crate::kernels::concepts::ordered_sets_binding::factory::new(Off, direct.clone());
     let NodeTable::Materialized(rows) = run(OperatorName::AsOf, direct.clone(), normal).unwrap()
     else {
         panic!("expected paired output")
     };
     assert_eq!(rows.rows_as_words(), [[0, 0], [2, 2], [1, 1], [3, 3]]);
-    let rejected = crate::operator_catalog::concepts::columns::factory::new(RefuseGroups(Off));
+    let rejected = crate::kernels::concepts::paired_binding::factory::new(RefuseGroups(Off));
     let calls = Arc::new(AtomicUsize::default());
     let replacement = TraceSets {
-        inner: crate::kernels::concepts::ordered_sets::factory::new(Off, rejected),
+        inner: crate::kernels::concepts::ordered_sets_binding::factory::new(Off, rejected),
         calls: Arc::clone(&calls),
     };
     assert!(matches!(

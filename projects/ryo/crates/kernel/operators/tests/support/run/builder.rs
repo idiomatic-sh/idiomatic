@@ -93,7 +93,7 @@ pub(crate) fn paired_columns(
 ) -> impl ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort + Clone + Send + Sync
 {
     let matcher = ops::operator_catalog::concepts::ordered_match_groups::factory::new(kit);
-    ops::operator_catalog::concepts::columns::factory::new(matcher)
+    ops::kernels::concepts::paired_binding::factory::new(matcher)
 }
 
 /// Select each execution collaborator before binding the worker.
@@ -112,7 +112,7 @@ pub(crate) fn execution(
             ops::kernels::concepts::axis::factory::new(kit.clone()),
             ops::kernels::concepts::unary_binding::factory::new(kit.clone(), words),
             paired.clone(),
-            ops::kernels::concepts::ordered_sets::factory::new(kit.clone(), paired),
+            ops::kernels::concepts::ordered_sets_binding::factory::new(kit.clone(), paired),
             ops::kernels::concepts::selection_scan::factory::new(
                 kit.clone(),
                 ops::kernels::concepts::band::factory::new(kit),

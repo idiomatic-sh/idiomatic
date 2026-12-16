@@ -5,51 +5,26 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
-
-/// Retain the caller's ordered matcher and its instruments across borrowed column sessions.
-pub fn new<M>(matcher: M) -> impl PairedBindingServicePort + Clone + Send + Sync
+/// Borrow all inputs and the writer until the operation finishes.
+pub(crate) fn new<'scan, M, L, R, W, const N: usize>(
+    matcher: &'scan M,
+    left: &'scan L,
+    right: &'scan R,
+    related: [&'scan R; N],
+    writer: &'scan mut W,
+) -> impl ColumnsServicePort<'scan, N, Left = L, Right = R, Writer = W, Matcher = M> + 'scan
 where
-    M: OrderedMatchGroupsServicePort + ObservationServicePort + Clone + Send + Sync,
+    M: OrderedMatchGroupsServicePort + ObservationServicePort,
+    L: TableColumnsServicePort,
+    R: TableColumnsServicePort,
+    W: RowWriteServicePort,
 {
-    ColumnsFactory { matcher }
-}
-
-/// Matcher shared by paired operations with independently typed readers.
-#[derive(Clone)]
-struct ColumnsFactory<M> {
-    /// Selected before the worker opens the first source.
-    matcher: M,
-}
-impl<M: OrderedMatchGroupsServicePort + ObservationServicePort> PairedBindingServicePort
-    for ColumnsFactory<M>
-{
-    fn paired<'scan, L, R, W, const N: usize>(
-        &'scan self,
-        left: &'scan L,
-        right: &'scan R,
-        related: [&'scan R; N],
-        writer: &'scan mut W,
-    ) -> impl ColumnsServicePort<
-        'scan,
-        N,
-        Left = L,
-        Right = R,
-        Writer = W,
-        Matcher: OrderedMatchGroupsServicePort,
-    > + 'scan
-    where
-        L: TableColumnsServicePort,
-        R: TableColumnsServicePort,
-        W: RowWriteServicePort,
-    {
-        ColumnsService::new(
-            self.matcher.operation_observer(),
-            &self.matcher,
-            left,
-            right,
-            related,
-            writer,
-        )
-    }
+    ColumnsService::new(
+        matcher.operation_observer(),
+        matcher,
+        left,
+        right,
+        related,
+        writer,
+    )
 }

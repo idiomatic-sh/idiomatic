@@ -6,7 +6,9 @@ use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as 
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operands::types::{AsOfBound, OutputColumn, Side, StepInputs};
-use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
+use crate::operator_catalog::collections::operators::ordered_match::types::{
+    FileScope, Input, Pairing,
+};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -179,7 +181,7 @@ impl<M: OrderedMatchGroupsServicePort> OrderedMatchGroupsServicePort for Earlier
         right: &Input<'_, Rows>,
         output: &[OutputColumn],
         pairing: Pairing<'_>,
-        excluded: Option<&[CellWord]>,
+        excluded: FileScope<'_>,
         writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
@@ -241,7 +243,7 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
     assert_eq!(later.finish().rows_as_words(), [vec![8]]);
     let mut earlier = TestWriter::new(&output);
     assert_eq!(
-        super::factory::new(Earlier(
+        crate::kernels::concepts::paired_binding::factory::new(Earlier(
             crate::operator_catalog::concepts::ordered_match_groups::factory::new(kit.clone())
         ))
         .paired(&left.reader(), &right.reader(), [], &mut earlier)

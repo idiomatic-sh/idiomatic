@@ -1,5 +1,5 @@
 //! Catalog and execution behavior for the as-of operator.
-use super::super::ordered_match::types::{Input, Pairing};
+use super::super::ordered_match::types::{FileScope, Input, Pairing};
 use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
@@ -61,7 +61,7 @@ where
                     },
                     &arguments.output,
                     Pairing::Nearest(arguments.bound),
-                    excluded,
+                    excluded.map_or(FileScope::All, FileScope::Excluding),
                     out,
                 )
             })

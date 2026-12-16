@@ -22,6 +22,8 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
 use crate::compare::types::FunctionItems;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::interface::RunServicePort as _;
@@ -29,9 +31,9 @@ use crate::run::types::NodeTable;
 use crate::test_tables::{Store, TestTable};
 use crate::{builder, test_operations};
 use instrumentation::Off;
-mod pairs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+mod pairs;
 
 #[derive(Clone)]
 struct EmptyNative(Arc<AtomicUsize>);
@@ -165,10 +167,7 @@ pub(crate) fn configured(
     size: u32,
     native: impl NativeKeyedServicePort + Clone + Send + Sync,
     hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
-    unary: impl crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort
-    + Clone
-    + Send
-    + Sync,
+    unary: impl UnaryBindingServicePort + Clone + Send + Sync,
 ) -> Result<NodeTable<TestTable>, OperatorFault> {
     let paired = builder::paired_columns(Off);
     run_configured(
@@ -179,7 +178,7 @@ pub(crate) fn configured(
             hierarchy,
             unary,
             paired.clone(),
-            crate::kernels::concepts::ordered_sets::factory::new(Off, paired),
+            crate::kernels::concepts::ordered_sets_binding::factory::new(Off, paired),
             selection_policy(),
         ),
     )
@@ -213,7 +212,7 @@ fn run_configured(
     kind: OperatorName,
     size: u32,
     native: impl NativeKeyedServicePort + Clone + Send + Sync,
-    scans: impl crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort,
+    scans: impl ScanBindingsServicePort,
 ) -> Result<NodeTable<TestTable>, OperatorFault> {
     let mut work = test_operations::workload(kind, size, Off)?;
     if kind == OperatorName::RenderSyntax {
@@ -290,7 +289,7 @@ fn policies(
                 ryo_symbols::factory::new(Off),
             ),
             paired.clone(),
-            crate::kernels::concepts::ordered_sets::factory::new(Off, paired),
+            crate::kernels::concepts::ordered_sets_binding::factory::new(Off, paired),
             selection,
         ),
     )

@@ -1,6 +1,8 @@
 //! Verify the historical partition hash and physical-column ordering.
 use super::schema::Key;
-use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
+use crate::operator_catalog::collections::operators::ordered_match::types::{
+    FileScope, Input, Pairing,
+};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};
@@ -119,7 +121,7 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
                     },
                     &output,
                     pairing,
-                    None,
+                    FileScope::All,
                     &mut writer,
                 )
                 .expect("paired every group");
@@ -214,7 +216,7 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
                 },
                 &output,
                 Pairing::Consume(&dictionary),
-                None,
+                FileScope::All,
                 &mut writer,
             )
             .expect("specialized match succeeds");
@@ -311,7 +313,7 @@ fn as_of_with_excluded_files_binds_each_column_once() {
             },
             &output,
             Pairing::Nearest(AsOfBound::After),
-            Some(&excluded),
+            FileScope::Excluding(&excluded),
             &mut writer,
         )
         .expect("excluded as-of succeeds");
@@ -366,7 +368,7 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
             },
             &n_output,
             Pairing::Nearest(AsOfBound::After),
-            Some(&excluded),
+            FileScope::Excluding(&excluded),
             &mut n_writer,
         )
         .expect("unscoped excluded as-of returns empty");

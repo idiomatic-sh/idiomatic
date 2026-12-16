@@ -4,7 +4,7 @@ use crate::kernels::concepts::columns::interface::ColumnsServicePort as _;
 use crate::kernels::concepts::columns::schema::{OpenedColumns, Pick};
 use crate::operands::types::{AsOfBound, OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
-    Input, Matches, NumericKey, OrderedKey, OrderedRow, Pairing, Part,
+    FileScope, Input, Matches, NumericKey, OrderedKey, OrderedRow, Pairing, Part,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
@@ -187,14 +187,14 @@ fn groups<'a, 'b, Rows>(
     input: &Input<'a, Rows>,
     columns: &[ColumnNumber],
     bound: &'b [Rows::Cursor<'a>],
-    excluded: Option<&[CellWord]>,
+    excluded: FileScope<'_>,
     opened: &mut OpenedColumns<Rows::Cursor<'a>>,
 ) -> Result<Groups<'b, Rows::Cursor<'a>>, OperatorFault>
 where
     Rows: TableColumns,
 {
     let mut groups = Groups::default();
-    let filter = if let Some(files) = excluded {
+    let filter = if let FileScope::Excluding(files) = excluded {
         let Some((kind, cursor)) = columns.iter().zip(bound).find_map(|(&id, &cursor)| {
             let kind = input.rows.kind(id);
             matches!(kind, CellKind::File | CellKind::Node).then_some((kind, cursor))
@@ -324,7 +324,7 @@ pub(super) struct OrderedMatchGroupsService<I> {
     /// Shared across all matches in this worker.
     instruments: I,
 }
-impl<I> OrderedMatchGroupsService<I> {
+impl<I: Instruments> OrderedMatchGroupsService<I> {
     /// Install the caller's instruments.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
@@ -414,7 +414,7 @@ impl<I: Instruments> OrderedMatchGroupsServicePort for OrderedMatchGroupsService
         right: &Input<'_, Rows>,
         output: &[OutputColumn],
         pairing: Pairing<'_>,
-        excluded: Option<&[CellWord]>,
+        excluded: FileScope<'_>,
         writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>
     where
@@ -454,8 +454,13 @@ impl<I: Instruments> OrderedMatchGroupsServicePort for OrderedMatchGroupsService
             Pairing::Nearest(bound) => {
                 let left_ids = columns::ordinals(left.shape, left.keys)?;
                 let left_keys = left.rows.bind_columns(&mut left_opened, &left_ids);
-                let left_groups =
-                    groups(left, &left_ids, left_keys.as_ref(), None, &mut left_opened)?;
+                let left_groups = groups(
+                    left,
+                    &left_ids,
+                    left_keys.as_ref(),
+                    FileScope::All,
+                    &mut left_opened,
+                )?;
                 let right_ids = columns::ordinals(right.shape, right.keys)?;
                 let right_keys = right.rows.bind_columns(&mut right_opened, &right_ids);
                 let mut right_groups = groups(
