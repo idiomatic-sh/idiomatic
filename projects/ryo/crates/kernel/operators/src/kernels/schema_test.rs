@@ -2,7 +2,8 @@
 use super::schema::{Destinations, Endpoints, GraphScratch};
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
-use crate::kernels::concepts::traversal::service as traversal;
+use crate::kernels::concepts::traversal::service::SeededWalk;
+
 use crate::kernels::schema::Destinations as KernelsDestinations;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
@@ -102,21 +103,16 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
             .unwrap();
         for _ in 0_i32..2_i32 {
             let mut words = Vec::new();
-            traversal::reachable_from(
-                &mut worker,
-                &column,
-                &[CellWord::from(9_u64)],
-                CellWord::from(asked),
-                |w| words.push(u64::from(w)),
-            )
-            .unwrap();
+            SeededWalk::new(&mut worker, &column, |w| words.push(u64::from(w)))
+                .reachable_from(&[CellWord::from(9_u64)], CellWord::from(asked))
+                .unwrap();
             assert_eq!(words, expected);
         }
-        let wrong_partition_err =
-            traversal::reachable_from(&mut worker, &column, &[], CellWord::from(asked), |_| {
-                panic!("wrong partition produced a row")
-            })
-            .expect_err("wrong partition must fail");
+        let wrong_partition_err = SeededWalk::new(&mut worker, &column, |_| {
+            panic!("wrong partition produced a row")
+        })
+        .reachable_from(&[], CellWord::from(asked))
+        .expect_err("wrong partition must fail");
         assert!(
             !format!("{wrong_partition_err:?}").is_empty(),
             "partition failure must report a diagnostic"
@@ -164,9 +160,10 @@ fn reindexing_the_same_origin_discards_prior_destination_positions() {
             .unwrap();
         for _ in 0_u8..2 {
             let mut actual = Vec::new();
-            traversal::reachable_from(&mut worker, &destination, &[], 1_u64.into(), |word| {
+            SeededWalk::new(&mut worker, &destination, |word| {
                 actual.push(u64::from(word));
             })
+            .reachable_from(&[], 1_u64.into())
             .unwrap();
             assert_eq!(actual, expected);
         }
@@ -236,14 +233,9 @@ fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
         .unwrap();
     for (key, expected) in [(left, 2_u64), (right, 3_u64)] {
         let mut found = Vec::new();
-        traversal::reachable_from(
-            &mut scratch,
-            &bound,
-            &key.map(Into::into),
-            1.into(),
-            |word| found.push(u64::from(word)),
-        )
-        .unwrap();
+        SeededWalk::new(&mut scratch, &bound, |word| found.push(u64::from(word)))
+            .reachable_from(&key.map(Into::into), 1.into())
+            .unwrap();
         assert_eq!(found, [expected]);
     }
 }
@@ -328,14 +320,9 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
         )
         .expect("empty index succeeds");
     let mut reached = Vec::new();
-    traversal::reachable_from(
-        &mut scratch,
-        &bound,
-        &[1.into(), 1.into()],
-        1.into(),
-        |word| reached.push(u64::from(word)),
-    )
-    .expect("empty lookup succeeds");
+    SeededWalk::new(&mut scratch, &bound, |word| reached.push(u64::from(word)))
+        .reachable_from(&[1.into(), 1.into()], 1.into())
+        .expect("empty lookup succeeds");
     let index_calls = PORTS.take().expect("trace started");
     assert_eq!(reached, Vec::<u64>::new());
     assert!(!index_calls.contains(&PortCall::Cell(address)));

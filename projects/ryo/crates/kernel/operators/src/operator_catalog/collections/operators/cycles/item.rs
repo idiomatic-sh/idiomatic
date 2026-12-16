@@ -1,8 +1,10 @@
 //! Catalog and execution behavior for the cycles operator.
 use crate::kernels::concepts::cycles_kernel::interface::CyclesKernelServicePort;
-use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort as _;
+use crate::kernels::concepts::graph_traversal::interface::{
+    GraphTraversalService, GraphTraversalServicePort as _,
+};
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
-use crate::kernels::schema::{Endpoints, GraphScratch};
+use crate::kernels::schema::Endpoints;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::schema::InputShapes;
 use crate::operator_catalog::concepts::columns::schema::NamedField;
@@ -30,19 +32,14 @@ fn shape(arguments: &CyclesArguments, shapes: &[&Shape]) -> Result<Shape, Operat
 
 item!(CyclesItem, Cycles, CyclesArguments);
 
-impl<'scan, Session> CyclesKernelServicePort for Session
+impl<'scan, Session> CyclesKernelServicePort for GraphTraversalService<'_, Session>
 where
     Session: UnaryServicePort<'scan>,
 {
     type Arguments = CyclesArguments;
     /// Emit the members of cyclic components.
-    fn cycles(
-        &mut self,
-        arguments: &CyclesArguments,
-        scratch: &mut GraphScratch,
-        shape: &Shape,
-    ) -> Result<(), OperatorFault> {
-        let owner = self.worker();
+    fn cycles(&mut self, arguments: &CyclesArguments, shape: &Shape) -> Result<(), OperatorFault> {
+        let owner = self.session.worker();
 
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
@@ -51,7 +48,7 @@ where
                     start: &arguments.source,
                     end: &arguments.destination,
                 };
-                self.cyclic_vertices(scratch, endpoints, shape)
+                self.cyclic_vertices(endpoints, shape)
             },
         )
     }

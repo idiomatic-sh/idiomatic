@@ -1,8 +1,10 @@
 //! Operations for follow calls.
 use crate::kernels::concepts::follow_kernel::interface::FollowKernelServicePort;
-use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort as _;
+use crate::kernels::concepts::graph_traversal::interface::{
+    GraphTraversalService, GraphTraversalServicePort as _,
+};
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
-use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operands::types::{EdgeKeys, StepInputs};
 use crate::operator_catalog::concepts::columns::schema::InputShapes;
 use crate::operator_catalog::concepts::columns::schema::{NamedField, SelectedFields};
@@ -34,19 +36,14 @@ fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, Operator
 
 item!(FollowItem, Follow, EdgeArguments);
 
-impl<'scan, Session> FollowKernelServicePort for Session
+impl<'scan, Session> FollowKernelServicePort for GraphTraversalService<'_, Session>
 where
     Session: UnaryServicePort<'scan>,
 {
     type Arguments = EdgeArguments;
     /// Emit reachable fixed points per graph partition.
-    fn follow(
-        &mut self,
-        arguments: &EdgeArguments,
-        scratch: &mut GraphScratch,
-        shape: &Shape,
-    ) -> Result<(), OperatorFault> {
-        let owner = self.worker();
+    fn follow(&mut self, arguments: &EdgeArguments, shape: &Shape) -> Result<(), OperatorFault> {
+        let owner = self.session.worker();
 
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
@@ -59,7 +56,7 @@ where
                     EdgeKeys::Written(names) => names.as_slice(),
                     EdgeKeys::Unwritten => &[],
                 };
-                self.reach(scratch, endpoints, partitions, shape, Destinations::Fixed)
+                self.reach(endpoints, partitions, shape, Destinations::Fixed)
             },
         )
     }

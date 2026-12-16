@@ -1,8 +1,10 @@
 //! Catalog and execution behavior for the closure operator.
 use crate::kernels::concepts::closure_kernel::interface::ClosureKernelServicePort;
-use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort as _;
+use crate::kernels::concepts::graph_traversal::interface::{
+    GraphTraversalService, GraphTraversalServicePort as _,
+};
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
-use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operands::types::{EdgeKeys, StepInputs};
 use crate::operator_catalog::concepts::columns::schema::InputShapes;
 use crate::operator_catalog::concepts::columns::schema::{NamedField, SelectedFields};
@@ -34,19 +36,14 @@ fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, Operator
 
 item!(ClosureItem, Closure, EdgeArguments);
 
-impl<'scan, Session> ClosureKernelServicePort for Session
+impl<'scan, Session> ClosureKernelServicePort for GraphTraversalService<'_, Session>
 where
     Session: UnaryServicePort<'scan>,
 {
     type Arguments = EdgeArguments;
     /// Emit all reachable endpoints per graph partition.
-    fn closure(
-        &mut self,
-        arguments: &EdgeArguments,
-        scratch: &mut GraphScratch,
-        shape: &Shape,
-    ) -> Result<(), OperatorFault> {
-        let owner = self.worker();
+    fn closure(&mut self, arguments: &EdgeArguments, shape: &Shape) -> Result<(), OperatorFault> {
+        let owner = self.session.worker();
 
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
@@ -59,13 +56,7 @@ where
                     EdgeKeys::Written(names) => names.as_slice(),
                     EdgeKeys::Unwritten => &[],
                 };
-                self.reach(
-                    scratch,
-                    endpoints,
-                    partitions,
-                    shape,
-                    Destinations::Reachable,
-                )
+                self.reach(endpoints, partitions, shape, Destinations::Reachable)
             },
         )
     }

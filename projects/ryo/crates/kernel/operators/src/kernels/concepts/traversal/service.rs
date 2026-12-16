@@ -4,7 +4,9 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort;
-use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
+use crate::kernels::concepts::graph_traversal::interface::{
+    GraphTraversalService, GraphTraversalServicePort,
+};
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::partitions::schema::{PartitionProbe, PartitionRow};
@@ -375,117 +377,153 @@ pub(crate) fn cached_reach(scratch: &GraphScratch) -> [RowCount; 2] {
     [scratch.runs.len().into(), scratch.reached_rows.len().into()]
 }
 
-/// Inspect the indexed adjacency tables during graph tests.
-#[cfg(test)]
-pub(crate) fn scratch_edges(scratch: &GraphScratch) -> &Adjacency {
-    &scratch.edges
+/// One seeded lookup. The sink consumes discoveries as they are made.
+pub(crate) struct SeededWalk<'a, C, F> {
+    /// The index and its cached row positions.
+    scratch: &'a mut GraphScratch,
+    /// Cursors opened once for all origins.
+    columns: &'a GraphColumns<C>,
+    /// Projection for this driving row.
+    emit: F,
 }
-
-/// Inspect the traversal scratch buffers during graph tests.
-#[cfg(test)]
-pub(crate) fn scratch_walk(scratch: &GraphScratch) -> &Search {
-    &scratch.walk
-}
-
-/// Emit distinct reachable endpoints for one origin, including the origin only through an actual cycle.
-pub(crate) fn reachable_from(
-    scratch: &mut GraphScratch,
-    columns: &GraphColumns<impl ColumnReadServicePort>,
-    partition: &[CellWord],
-    origin: CellWord,
-    mut emit: impl FnMut(CellWord),
-) -> Result<(), GraphFault> {
-    if partition.len() != columns.keys.as_ref().len() {
-        return Err(GraphFault::ShapeMismatch);
-    }
-    let Some(group) = Option::<RowNumber>::from(PartitionProbe(
-        &scratch.edges.groups,
-        columns.keys.as_ref(),
-        partition,
-    )) else {
-        return Ok(());
-    };
-    let Some(&slot) = scratch
-        .edges
-        .starts
-        .get(&PartitionedVertex(group, Vertex(origin)))
-    else {
-        return Ok(());
-    };
-    let to = columns.destination;
-    if let Some(range) = scratch.runs.get(&slot) {
-        for &row in scratch
-            .reached_rows
-            .get(usize::from(range.start)..usize::from(range.end))
-            .ok_or(GraphFault::ShapeMismatch)?
-        {
-            emit(to.at(row));
+impl<'a, C: ColumnReadServicePort, F: FnMut(CellWord)> SeededWalk<'a, C, F> {
+    /// Borrow the opened cursors and the projection for one driving row.
+    pub(crate) const fn new(
+        scratch: &'a mut GraphScratch,
+        columns: &'a GraphColumns<C>,
+        emit: F,
+    ) -> Self {
+        Self {
+            scratch,
+            columns,
+            emit,
         }
-        return Ok(());
     }
-    let start = scratch.reached_rows.len();
-    walk(
-        &scratch.edges,
-        &mut scratch.walk,
-        &to,
-        group,
-        origin,
-        Destinations::Reachable,
-        |word, position| {
+    /// Emit distinct reachable endpoints for one origin, including the origin only through an actual cycle.
+    pub(crate) fn reachable_from(
+        self,
+        partition: &[CellWord],
+        origin: CellWord,
+    ) -> Result<(), GraphFault> {
+        let Self {
+            scratch,
+            columns,
+            mut emit,
+        } = self;
+        if partition.len() != columns.keys.as_ref().len() {
+            return Err(GraphFault::ShapeMismatch);
+        }
+        let Some(group) = Option::<RowNumber>::from(PartitionProbe(
+            &scratch.edges.groups,
+            columns.keys.as_ref(),
+            partition,
+        )) else {
+            return Ok(());
+        };
+        let Some(&slot) = scratch
+            .edges
+            .starts
+            .get(&PartitionedVertex(group, Vertex(origin)))
+        else {
+            return Ok(());
+        };
+        let to = &columns.destination;
+        if let Some(range) = scratch.runs.get(&slot) {
+            for &row in scratch
+                .reached_rows
+                .get(usize::from(range.start)..usize::from(range.end))
+                .ok_or(GraphFault::ShapeMismatch)?
+            {
+                emit(to.at(row));
+            }
+            return Ok(());
+        }
+        let start = scratch.reached_rows.len();
+        DepthFirst::new(&scratch.edges, &mut scratch.walk, to, |word, position| {
             if let Some(row) = position {
                 scratch.reached_rows.push(row);
             }
             emit(word);
-        },
-    )?;
-    let _previous = scratch
-        .runs
-        .insert(slot, start.into()..scratch.reached_rows.len().into());
-    Ok(())
+        })
+        .walk(group, origin, Destinations::Reachable)?;
+        let _previous = scratch
+            .runs
+            .insert(slot, start.into()..scratch.reached_rows.len().into());
+        Ok(())
+    }
 }
 
-/// Walk one graph in build-139 discovery order, sharing the implementation with full materialization.
-fn walk(
-    edges: &Adjacency,
-    search: &mut Search,
-    to: &impl ColumnReadServicePort,
-    partition: RowNumber,
-    origin: CellWord,
-    destinations: Destinations,
-    mut emit: impl FnMut(CellWord, Option<RowNumber>),
-) -> Result<(), GraphFault> {
-    let _reset_work = reset_search(search);
-    search.stack.push(Vertex(origin));
-    if destinations == Destinations::Fixed {
-        let _first = meet(search, Vertex(origin));
-    }
-    while let Some(node) = search.stack.pop() {
-        let key = PartitionedVertex(partition, node);
-        if destinations == Destinations::Fixed && edges.fixed.contains(&key) {
-            search.found.push(node);
+/// Share the same depth-first walk between full publication and seeded projections.
+struct DepthFirst<'a, C, F> {
+    /// Indexed edges in their original order.
+    edges: &'a Adjacency,
+    /// Membership and frontier reused across origins.
+    search: &'a mut Search,
+    /// Destination cursor borrowed from the open graph.
+    to: &'a C,
+    /// Receives the word and, when available, its source row.
+    emit: F,
+}
+impl<'a, C: ColumnReadServicePort, F: FnMut(CellWord, Option<RowNumber>)> DepthFirst<'a, C, F> {
+    /// Bind the cursor and sink before visiting an origin.
+    pub(super) const fn new(
+        edges: &'a Adjacency,
+        search: &'a mut Search,
+        to: &'a C,
+        emit: F,
+    ) -> Self {
+        Self {
+            edges,
+            search,
+            to,
+            emit,
         }
-        if let Some(slot) = edges.starts.get(&key) {
-            for &row in read_slot(&edges.outgoing, *slot)? {
-                let next = Vertex(to.at(row));
-                if meet(search, next) == RowHit::Hit {
-                    continue;
-                }
-                search.stack.push(next);
-                if destinations == Destinations::Reachable {
-                    emit(next.0, Some(row));
+    }
+    /// Walk one graph in build-139 discovery order.
+    fn walk(
+        self,
+        partition: RowNumber,
+        origin: CellWord,
+        destinations: Destinations,
+    ) -> Result<(), GraphFault> {
+        let Self {
+            edges,
+            search,
+            to,
+            mut emit,
+        } = self;
+        let _reset_work = reset_search(search);
+        search.stack.push(Vertex(origin));
+        if destinations == Destinations::Fixed {
+            let _first = meet(search, Vertex(origin));
+        }
+        while let Some(node) = search.stack.pop() {
+            let key = PartitionedVertex(partition, node);
+            if destinations == Destinations::Fixed && edges.fixed.contains(&key) {
+                search.found.push(node);
+            }
+            if let Some(slot) = edges.starts.get(&key) {
+                for &row in read_slot(&edges.outgoing, *slot)? {
+                    let next = Vertex(to.at(row));
+                    if meet(search, next) == RowHit::Hit {
+                        continue;
+                    }
+                    search.stack.push(next);
+                    if destinations == Destinations::Reachable {
+                        emit(next.0, Some(row));
+                    }
                 }
             }
         }
-    }
-    if destinations == Destinations::Fixed {
-        search.found.sort_unstable();
-        for &node in &search.found {
-            emit(node.0, None);
+        if destinations == Destinations::Fixed {
+            search.found.sort_unstable();
+            for &node in &search.found {
+                emit(node.0, None);
+            }
         }
+        Ok(())
     }
-    Ok(())
 }
-
 /// Translate graph addressing errors into the public operator refusal.
 impl From<GraphFault> for OperatorFault {
     fn from(fault: GraphFault) -> Self {
@@ -497,16 +535,25 @@ impl From<GraphFault> for OperatorFault {
         }
     }
 }
-impl<'scan, Session: UnaryServicePort<'scan>> GraphTraversalServicePort for Session {
+impl<'a, Session> From<(&'a mut Session, &'a mut GraphScratch)>
+    for GraphTraversalService<'a, Session>
+{
+    fn from((session, scratch): (&'a mut Session, &'a mut GraphScratch)) -> Self {
+        Self { session, scratch }
+    }
+}
+impl<'scan, Session: UnaryServicePort<'scan>> GraphTraversalServicePort
+    for GraphTraversalService<'_, Session>
+{
     fn reach(
         &mut self,
-        scratch: &mut GraphScratch,
         endpoints: Endpoints<'_>,
         partitions: &[ColumnName],
         shape: &Shape,
         destinations: Destinations,
     ) -> Result<(), OperatorFault> {
-        let io = self.active_io();
+        let io = self.session.active_io();
+        let scratch = &mut *self.scratch;
         let columns = io
             .source
             .index_graph(scratch, endpoints, partitions, shape, destinations)?;
@@ -516,11 +563,11 @@ impl<'scan, Session: UnaryServicePort<'scan>> GraphTraversalServicePort for Sess
     }
     fn cyclic_vertices(
         &mut self,
-        scratch: &mut GraphScratch,
         endpoints: Endpoints<'_>,
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
-        let io = self.active_io();
+        let io = self.session.active_io();
+        let scratch = &mut *self.scratch;
         let edges = io.source.component_edges(endpoints, shape)?;
         io.writer
             .emit_components(&mut scratch.components, edges)
@@ -663,13 +710,10 @@ impl<W: RowWriteServicePort> GraphOutputServicePort for W {
         destinations: Destinations,
     ) -> Result<(), GraphFault> {
         for &PartitionedVertex(partition, origin) in &scratch.edges.start_order {
-            walk(
+            DepthFirst::new(
                 &scratch.edges,
                 &mut scratch.walk,
                 &columns.destination,
-                partition,
-                origin.0,
-                destinations,
                 |word, _position| {
                     self.emit_partitioned(
                         columns,
@@ -679,7 +723,8 @@ impl<W: RowWriteServicePort> GraphOutputServicePort for W {
                         word,
                     );
                 },
-            )?;
+            )
+            .walk(partition, origin.0, destinations)?;
         }
         Ok(())
     }

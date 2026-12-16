@@ -1,13 +1,18 @@
 //! Execute the worker's bound unary operations over one live source and sink.
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::closure_kernel::interface::ClosureKernelServicePort;
+use crate::kernels::concepts::cycles_kernel::interface::CyclesKernelServicePort;
+use crate::kernels::concepts::follow_kernel::interface::FollowKernelServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch};
+use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::{CyclesArguments, EdgeArguments};
 use ryo_table::table::schema::Shape;
 use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
@@ -29,6 +34,14 @@ pub(crate) struct UnaryIo<
 
 /// One borrow spans a complete invocation. No item can select a different reader or writer per row.
 pub(crate) trait UnaryServicePort<'scan> {
+    /// Borrow the active unary session and exclusive graph storage together.
+    type Graph<'a>: ClosureKernelServicePort<Arguments = EdgeArguments>
+        + FollowKernelServicePort<Arguments = EdgeArguments>
+        + CyclesKernelServicePort<Arguments = CyclesArguments>
+        + From<(&'a mut Self, &'a mut GraphScratch)>
+        + 'a
+    where
+        Self: 'a;
     /// Selected instruments and dictionary.
     type Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort + 'scan;
     /// Primary table selected for this invocation.

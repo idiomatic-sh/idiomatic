@@ -2,6 +2,7 @@
 use super::interface::SelectServicePort;
 use super::types::{AccessPath, Admission, CandidateSource};
 use crate::kernels::concepts::partitions::schema::GraphColumns;
+use crate::kernels::concepts::traversal::service::SeededWalk;
 use crate::kernels::schema::GraphScratch;
 use crate::operands::types::EdgeKeys;
 use crate::operator_catalog::collections::operators::select::types::{
@@ -136,28 +137,23 @@ where
                 continue;
             }
             let residual = residuals.as_ref().map(|cursor| cursor.at(number));
-            crate::kernels::concepts::traversal::service::reachable_from(
-                scratch,
-                columns,
-                &[],
-                origin,
-                |reached| {
-                    if residual.is_some_and(|key| key != reached || u64::from(key) == u64::MAX) {
-                        return;
-                    }
-                    if fields.is_empty() {
-                        writer.row(&[]);
-                    }
-                    for (field, source) in &mut fields {
-                        let word = match source {
-                            ProjectedValue::Driver(cursor) => cursor.at(number),
-                            ProjectedValue::Origin => origin,
-                            ProjectedValue::Destination => reached,
-                        };
-                        field.push(word);
-                    }
-                },
-            )?;
+            SeededWalk::new(&mut *scratch, columns, |reached| {
+                if residual.is_some_and(|key| key != reached || u64::from(key) == u64::MAX) {
+                    return;
+                }
+                if fields.is_empty() {
+                    writer.row(&[]);
+                }
+                for (field, source) in &mut fields {
+                    let word = match source {
+                        ProjectedValue::Driver(cursor) => cursor.at(number),
+                        ProjectedValue::Origin => origin,
+                        ProjectedValue::Destination => reached,
+                    };
+                    field.push(word);
+                }
+            })
+            .reachable_from(&[], origin)?;
         }
         Ok(())
     })();

@@ -4,7 +4,8 @@ use crate::cases;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::partitions::schema::PartitionProbe;
 use crate::kernels::concepts::storage::schema::{GraphFault, PartitionedVertex, Vertex};
-use crate::kernels::concepts::traversal::service as traversal;
+use crate::kernels::concepts::traversal::service::{self as traversal, SeededWalk};
+
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch, Search};
 use crate::test_tables::TestTable;
 use ryo_table::table::errors::TableError;
@@ -40,9 +41,9 @@ fn domain_closure_adjacency_service_test_succeeds() {
         ORIGINAL,
         "the_sources_are_distinct",
         &2,
-        &traversal::scratch_edges(&graph).starts.len(),
+        &graph.edges.starts.len(),
     );
-    let capacity = traversal::scratch_edges(&graph).starts.capacity();
+    let capacity = graph.edges.starts.capacity();
     let key_reader = edges.reader();
     let bound = key_reader
         .index_graph(
@@ -54,22 +55,17 @@ fn domain_closure_adjacency_service_test_succeeds() {
         )
         .expect("two partitions");
     let isolated = Option::<RowNumber>::from(PartitionProbe(
-        &traversal::scratch_edges(&graph).groups,
+        &graph.edges.groups,
         bound.keys.as_ref(),
         &[1.into()],
     ))
     .expect("second partition");
-    let actual = traversal::scratch_edges(&graph)
+    let actual = graph
+        .edges
         .starts
         .iter()
         .filter(|(key, _)| key.0 == isolated)
-        .flat_map(|(_, slot)| {
-            traversal::scratch_edges(&graph)
-                .outgoing
-                .get(slot.0)
-                .into_iter()
-                .flatten()
-        })
+        .flat_map(|(_, slot)| graph.edges.outgoing.get(slot.0).into_iter().flatten())
         .map(|row| u32::from(*row))
         .collect::<Vec<_>>();
     cases::check(
@@ -88,8 +84,8 @@ fn domain_closure_adjacency_service_test_succeeds() {
         "a_recycled_partition_keeps_the_capacity_it_grew",
         &(1, true),
         &(
-            traversal::scratch_edges(&graph).starts.len(),
-            traversal::scratch_edges(&graph).starts.capacity() >= capacity,
+            graph.edges.starts.len(),
+            graph.edges.starts.capacity() >= capacity,
         ),
     );
 }
@@ -162,15 +158,10 @@ fn domain_membership_service_test_succeeds() {
         )
         .expect("original word column");
     let mut reached = Vec::new();
-    crate::kernels::concepts::traversal::service::reachable_from(
-        &mut graph,
-        &column,
-        &[],
-        0.into(),
-        |word| {
-            reached.push(u64::from(word));
-        },
-    )
+    SeededWalk::new(&mut graph, &column, |word| {
+        reached.push(u64::from(word));
+    })
+    .reachable_from(&[], 0.into())
     .expect("original origin");
     reached.sort_unstable();
     cases::check(
@@ -179,11 +170,7 @@ fn domain_membership_service_test_succeeds() {
         &vec![3, 7],
         &reached,
     );
-    let marks = [3_u64, 4, 7].map(|word| {
-        traversal::scratch_walk(&graph)
-            .visited
-            .contains(&Vertex(word.into()))
-    });
+    let marks = [3_u64, 4, 7].map(|word| graph.walk.visited.contains(&Vertex(word.into())));
     cases::check(
         MEMBERSHIP,
         "dense_marks_follow_the_vertex_list",
@@ -258,17 +245,19 @@ fn domain_partition_service_test_succeeds() {
         let mut physical = Vec::new();
         for key in queried {
             let group = Option::<RowNumber>::from(PartitionProbe(
-                &traversal::scratch_edges(&adjacency).groups,
+                &adjacency.edges.groups,
                 bound.keys.as_ref(),
                 &[CellWord::from(key)],
             ))
             .expect("present partition");
-            let slot = traversal::scratch_edges(&adjacency)
+            let slot = adjacency
+                .edges
                 .starts
                 .get(&PartitionedVertex(group, Vertex(0.into())))
                 .expect("partitioned origin");
             physical.extend(
-                traversal::scratch_edges(&adjacency)
+                adjacency
+                    .edges
                     .outgoing
                     .get(slot.0)
                     .expect("outgoing positions")
@@ -313,16 +302,14 @@ fn domain_partition_service_test_refuses() {
 #[test]
 fn domain_physical_plan_types_walk_scratch_value_test_succeeds() {
     let worker = GraphScratch::default();
-    let empty = traversal::scratch_walk(&worker).visited.is_empty()
-        && traversal::scratch_walk(&worker).touched.is_empty()
-        && traversal::scratch_walk(&worker).stack.is_empty()
-        && traversal::scratch_walk(&worker).found.is_empty()
-        && traversal::scratch_edges(&worker).starts.is_empty()
-        && traversal::scratch_edges(&worker).outgoing.is_empty()
-        && traversal::scratch_edges(&worker).fixed.is_empty()
-        && traversal::scratch_edges(&worker)
-            .partition_columns
-            .is_empty();
+    let empty = worker.walk.visited.is_empty()
+        && worker.walk.touched.is_empty()
+        && worker.walk.stack.is_empty()
+        && worker.walk.found.is_empty()
+        && worker.edges.starts.is_empty()
+        && worker.edges.outgoing.is_empty()
+        && worker.edges.fixed.is_empty()
+        && worker.edges.partition_columns.is_empty();
     cases::check(
         "crates/ryo/crates/operators/src/domain/physical_plan/types/walk_scratch/value_test.rs",
         "a_new_walk_scratch_holds_nothing",

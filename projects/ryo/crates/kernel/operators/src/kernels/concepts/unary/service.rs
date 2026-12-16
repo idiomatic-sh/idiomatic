@@ -7,6 +7,7 @@ use crate::kernels::concepts::cycles_kernel::interface::CyclesKernelServicePort 
 use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort as _;
 use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort as _;
 use crate::kernels::concepts::follow_kernel::interface::FollowKernelServicePort as _;
+use crate::kernels::concepts::graph_traversal::interface::GraphTraversalService;
 use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelServicePort as _;
 use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort as _;
 use crate::kernels::concepts::group_max_kernel::interface::GroupMaxKernelServicePort as _;
@@ -98,6 +99,10 @@ where
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
 {
+    type Graph<'a>
+        = GraphTraversalService<'a, Self>
+    where
+        Self: 'a;
     type Worker = Worker;
     type Source = Source;
     type File = File;
@@ -176,9 +181,14 @@ where
                 let shape = ctx.shape;
                 match operation {
                     Call::Project(_) => self.project_bound(step, scratch),
-                    Call::Closure(arguments) => self.closure(arguments, scratch.graph, shape),
-                    Call::Follow(arguments) => self.follow(arguments, scratch.graph, shape),
-                    Call::Cycles(arguments) => self.cycles(arguments, scratch.graph, shape),
+                    Call::Closure(arguments) => {
+                        Self::Graph::from((&mut *self, &mut *scratch.graph))
+                            .closure(arguments, shape)
+                    }
+                    Call::Follow(arguments) => Self::Graph::from((&mut *self, &mut *scratch.graph))
+                        .follow(arguments, shape),
+                    Call::Cycles(arguments) => Self::Graph::from((&mut *self, &mut *scratch.graph))
+                        .cycles(arguments, shape),
                     Call::GroupCount(arguments) => {
                         self.group_count(shape, arguments, ctx.file_domain)
                     }
