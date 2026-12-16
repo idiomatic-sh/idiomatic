@@ -89,7 +89,7 @@ fn capture_resident_dictionary() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Capture, super::factory::new),
+        operator_sample!(Capture, super::factory::new),
         OperatorName::Capture,
         &[0],
         crate::cases::appended(&[("part", CellKind::Symbol)]),

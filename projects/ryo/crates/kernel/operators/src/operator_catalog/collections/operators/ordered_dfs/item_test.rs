@@ -407,7 +407,7 @@ fn aliased_walk_arguments_open_each_physical_column_once() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(OrderedDfs, super::factory::new),
+        operator_sample!(OrderedDfs, super::factory::new),
         OperatorName::OrderedDfs,
         &[0, 1],
         crate::cases::projected(&[

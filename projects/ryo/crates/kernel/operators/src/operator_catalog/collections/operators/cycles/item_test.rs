@@ -237,7 +237,7 @@ fn domain_physical_plan_collections_kernels_components_item_test_succeeds() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Cycles, super::factory::new),
+        operator_sample!(Cycles, super::factory::new),
         OperatorName::Cycles,
         &[0],
         crate::cases::projected(&[("parent", CellKind::Node), ("child", CellKind::Node)]),

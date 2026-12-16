@@ -211,7 +211,7 @@ fn subtree_fixture() -> ([Shape; 4], [TestTable; 4]) {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(SubtreeClass, super::factory::new),
+        operator_sample!(SubtreeClass, super::factory::new),
         OperatorName::SubtreeClass,
         &[0, 1, 2, 3],
         crate::cases::appended(&[("output", CellKind::Number)]),

@@ -321,10 +321,31 @@ fn domain_set_rows_service_test_succeeds() -> Result<(), OperatorFault> {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Union, super::factory::new),
+        operator_sample!(Union, super::factory::new),
         OperatorName::Union,
         &[0, 1, 0],
         crate::test_operations::schema(),
         Recipe::Columns(&[9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+    );
+}
+
+#[test]
+fn union_rejects_the_right_sources_in_the_wrong_order() {
+    let failure = std::panic::catch_unwind(|| {
+        crate::cases::check_operator(
+            &crate::cases::operator_calls(),
+            operator_sample!(Union, super::factory::new),
+            OperatorName::Union,
+            &[1, 0, 0],
+            crate::test_operations::schema(),
+            Recipe::Columns(&[9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        );
+    })
+    .expect_err("written order must be preserved");
+    assert!(
+        failure
+            .downcast_ref::<String>()
+            .expect("source order mismatch")
+            .contains("ordered producer references")
     );
 }

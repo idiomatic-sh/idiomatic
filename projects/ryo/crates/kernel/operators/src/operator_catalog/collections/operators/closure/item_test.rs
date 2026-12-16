@@ -430,7 +430,7 @@ fn domain_physical_plan_collections_kernels_reach_item_test_succeeds() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Closure, super::factory::new),
+        operator_sample!(Closure, super::factory::new),
         OperatorName::Closure,
         &[0],
         crate::cases::projected(&[("parent", CellKind::Node), ("child", CellKind::Node)]),

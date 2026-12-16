@@ -137,3 +137,16 @@ macro_rules! item {
         }
     };
 }
+
+/// Each test chooses its own variant and factory independently of catalog dispatch.
+#[cfg(test)]
+macro_rules! operator_sample {
+    ($variant:ident, $factory:path) => {
+        |call| match call {
+            crate::operator_catalog::types::OperatorCall::$variant(arguments) => {
+                Some($factory(arguments))
+            }
+            _ => None,
+        }
+    };
+}

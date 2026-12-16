@@ -337,7 +337,7 @@ fn physical_project() -> Result<(), OperatorFault> {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Project, super::factory::new),
+        operator_sample!(Project, super::factory::new),
         OperatorName::Project,
         &[0],
         crate::cases::projected(&[("key", CellKind::Number), ("node", CellKind::Node)]),

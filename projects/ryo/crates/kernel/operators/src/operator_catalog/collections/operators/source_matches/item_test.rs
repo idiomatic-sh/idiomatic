@@ -380,7 +380,7 @@ fn physical_captures() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(SourceMatches, super::factory::new),
+        operator_sample!(SourceMatches, super::factory::new),
         OperatorName::SourceMatches,
         &[0],
         crate::cases::appended(&[("output", CellKind::Span)]),

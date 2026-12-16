@@ -241,7 +241,7 @@ fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(GroupDigest, super::factory::new),
+        operator_sample!(GroupDigest, super::factory::new),
         OperatorName::GroupDigest,
         &[0],
         crate::cases::projected(&[

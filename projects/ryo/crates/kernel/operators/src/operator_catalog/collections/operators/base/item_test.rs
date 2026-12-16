@@ -153,7 +153,7 @@ fn domain_tree_cells_service_test_succeeds() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Base, super::factory::new),
+        operator_sample!(Base, super::factory::new),
         OperatorName::Base,
         &[],
         crate::test_operations::schema(),

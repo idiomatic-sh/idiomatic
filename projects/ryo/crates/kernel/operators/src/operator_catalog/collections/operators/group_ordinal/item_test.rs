@@ -55,7 +55,7 @@ fn ordinal_counts_strictly_lower_distinct_rows() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(GroupOrdinal, super::factory::new),
+        operator_sample!(GroupOrdinal, super::factory::new),
         OperatorName::GroupOrdinal,
         &[0],
         crate::cases::appended(&[("output", CellKind::Number)]),

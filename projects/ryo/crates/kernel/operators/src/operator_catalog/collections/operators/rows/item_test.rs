@@ -187,7 +187,7 @@ fn rows_succeeds() -> Result<(), OperatorFault> {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Rows, super::factory::new),
+        operator_sample!(Rows, super::factory::new),
         OperatorName::Rows,
         &[],
         crate::cases::projected(&[("name", CellKind::Symbol)]),
@@ -220,7 +220,7 @@ fn item_contract_rejects_an_altered_selected_spelling() {
     let failure = std::panic::catch_unwind(|| {
         crate::cases::check_operator(
             &crate::cases::operator_calls(),
-            crate::cases::sample!(Rows, ChangedSpelling),
+            operator_sample!(Rows, ChangedSpelling),
             OperatorName::Rows,
             &[],
             crate::cases::projected(&[("name", CellKind::Symbol)]),

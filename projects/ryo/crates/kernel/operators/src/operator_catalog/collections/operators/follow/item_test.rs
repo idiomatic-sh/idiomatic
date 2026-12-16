@@ -118,7 +118,7 @@ fn scenario_follow_answers_each_source_s_fixed_points_and_no_row_for_a_dead_end(
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Follow, super::factory::new),
+        operator_sample!(Follow, super::factory::new),
         OperatorName::Follow,
         &[0],
         crate::cases::projected(&[("parent", CellKind::Node), ("child", CellKind::Node)]),

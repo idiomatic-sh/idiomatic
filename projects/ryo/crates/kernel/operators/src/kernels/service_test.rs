@@ -63,6 +63,7 @@ use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
@@ -71,6 +72,15 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::cell::OnceCell;
 use std::ops::Index;
 use std::ptr;
+
+/// Pair the recipe worker with a fresh dictionary from its own symbol service.
+pub(crate) fn recipe_worker(
+    kit: impl Instruments,
+) -> (impl RecipeServicePort<OperatorCall>, Dictionary) {
+    let dictionaries = ryo_symbols::factory::new(kit.clone());
+    let symbols = dictionaries.layer(&FrozenDictionary::default());
+    (worker(dictionaries, kit), symbols)
+}
 
 /// Assemble a worker for unit checks of its private execution and binding operations.
 pub(crate) fn worker<I, Words>(

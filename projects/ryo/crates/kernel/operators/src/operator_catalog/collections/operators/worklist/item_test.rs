@@ -214,7 +214,7 @@ fn cycles_and_multiple_minimal_upper_bounds_are_refused() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Worklist, super::factory::new),
+        operator_sample!(Worklist, super::factory::new),
         OperatorName::Worklist,
         &[0, 1, 2],
         crate::cases::projected(&[

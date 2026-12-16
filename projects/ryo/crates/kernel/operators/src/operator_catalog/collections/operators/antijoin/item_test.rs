@@ -718,7 +718,7 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Antijoin, super::factory::new),
+        operator_sample!(Antijoin, super::factory::new),
         OperatorName::Antijoin,
         &[0, 1],
         crate::test_operations::schema(),

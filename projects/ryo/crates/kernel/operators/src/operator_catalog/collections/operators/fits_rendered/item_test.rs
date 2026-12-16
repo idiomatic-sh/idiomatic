@@ -71,7 +71,7 @@ fn source_not_text_before_rows() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(FitsRendered, super::factory::new),
+        operator_sample!(FitsRendered, super::factory::new),
         OperatorName::FitsRendered,
         &[0],
         crate::test_operations::schema(),

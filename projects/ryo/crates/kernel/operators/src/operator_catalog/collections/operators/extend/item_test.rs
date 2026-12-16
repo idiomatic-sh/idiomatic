@@ -158,7 +158,7 @@ fn extend_refuses() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Extend, super::factory::new),
+        operator_sample!(Extend, super::factory::new),
         OperatorName::Extend,
         &[0],
         crate::cases::appended(&[("extra", CellKind::Symbol)]),
