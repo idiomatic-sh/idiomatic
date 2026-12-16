@@ -12,12 +12,12 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PreparedProgram;
 use crate::run::interface::RunServicePort;
+use crate::run::service_test::Calls;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::run::types::{NativeExtent, TextCarriage};
 use crate::steps::types::PlanNodeId;
 use crate::stops::types::StopAnswer;
-use crate::test_observed::Calls;
 use crate::test_operations;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{self, Work};

@@ -7,8 +7,8 @@ use crate::prepare::types::{
     OwnedLogicalGraph, OwnedLogicalProgram, OwnedPlanInput, PlanInput, PlanInputList, RuleOutput,
     StepScope, SubjectScope,
 };
+use crate::run::service_test::Calls;
 use crate::steps::types::PlanNodeId;
-use crate::test_observed::Calls;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;

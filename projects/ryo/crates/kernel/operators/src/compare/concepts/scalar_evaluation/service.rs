@@ -643,12 +643,15 @@ impl<'a, B, S, C> RowScan<'a, B, S, C> {
     where
         I: Instruments,
     {
-        kit.measure_leaf(concat!(module_path!(), "::row_evaluator").into(), || Self {
-            binder,
-            scan,
-            columns,
-            answers,
-        })
+        kit.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(row_evaluator)).into(),
+            || Self {
+                binder,
+                scan,
+                columns,
+                answers,
+            },
+        )
     }
 }
 impl<

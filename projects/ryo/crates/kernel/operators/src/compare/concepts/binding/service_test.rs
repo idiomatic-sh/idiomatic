@@ -24,7 +24,7 @@ use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::operator_catalog::errors::InvalidPatternFault;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::test_observed::Calls;
+use crate::run::service_test::Calls;
 use crate::test_worker::Context;
 use crate::{
     compare::types::FunctionItems, operands::types::CountMark, operands::types::ProbeMark,

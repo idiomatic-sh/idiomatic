@@ -21,7 +21,7 @@ use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServi
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::AsOfArguments;
-use crate::test_observed::ScanRecorder;
+use crate::run::service_test::ScanRecorder;
 use crate::test_tables::{TestCursor, TestTable, TestWriter};
 use instrumentation::Instruments as _;
 use instrumentation::Off;

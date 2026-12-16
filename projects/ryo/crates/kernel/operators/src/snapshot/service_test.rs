@@ -26,6 +26,7 @@ use crate::prepare::types::{
     BoundSource, EmissionMode, Gate, LogicalNode, PlanInput, PlanInputList, PreparedProgram,
     RowFailure, RuleOrdinal, StepScope, StepSummary, SubjectScope, TreeForm, TreeInput,
 };
+use crate::run::service_test::Calls;
 use crate::snapshot::schema::{
     AnchorPlanSnapshot, BranchWeight, BytePredicateSnapshot, ChildCountIndex,
     ChildCountSpecSnapshot, ChildOrdinalGuardSnapshot, FieldConditionSnapshot, GlobPoolId,
@@ -38,7 +39,6 @@ use crate::snapshot::schema::{
     SnapshotWord, SyntaxPrefixSnapshot, TreePatternSnapshot, UnionBranchSnapshot,
 };
 use crate::steps::types::{PlanNodeId, RelationInput, StepNumber};
-use crate::test_observed::Calls;
 use crate::worker::interface::WorkerServicePort as _;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};

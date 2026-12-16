@@ -6,8 +6,8 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::types::{EmissionMode, PlanInput, PreparedProgram, StepScope};
+use crate::run::service_test::Calls;
 use crate::run::types::{FileBuffers, NodeTable};
-use crate::test_observed::Calls;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;

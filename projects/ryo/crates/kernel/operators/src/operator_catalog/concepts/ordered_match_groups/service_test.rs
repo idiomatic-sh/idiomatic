@@ -14,7 +14,7 @@ use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
-use crate::test_observed::ScanRecorder;
+use crate::run::service_test::ScanRecorder;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operands::types::AsOfBound, operator_catalog::errors::OperatorFault};
 use instrumentation::Instruments as _;

@@ -25,8 +25,8 @@ use crate::{
     operator_catalog::types::ProjectArguments, operator_catalog::types::UnionArguments,
     prepare::types::PlanInput, run::types::NodeRows,
 };
-use instrumentation::Off;
 use instrumentation::recording::{Recorder, Snapshot};
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
@@ -80,6 +80,51 @@ pub(crate) mod test_tables;
 #[cfg(test)]
 #[path = "../../tests/support/run/builder.rs"]
 pub(crate) mod test_worker;
+
+/// Distinguish the selected observer from the independent matcher and merger recorders.
+#[derive(Clone)]
+pub(crate) struct ScanRecorder {
+    /// Scope selected at worker construction.
+    pub(crate) scope: &'static str,
+    /// Real observations made by the worker.
+    pub(crate) events: Recorder,
+}
+
+impl Instruments for ScanRecorder {
+    type Start = <Recorder as Instruments>::Start;
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        self.events.enter(point)
+    }
+
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        self.events.measure(point, operation)
+    }
+
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        self.events.outcome(point, outcome);
+    }
+
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+        self.events.leave(start, counts);
+    }
+}
+
+/// A completed operation count on the worker thread.
+#[derive(Debug)]
+pub(crate) struct Calls(pub(crate) &'static str, pub(crate) u64);
+
+impl PartialEq<Calls> for Recorder {
+    fn eq(&self, other: &Calls) -> bool {
+        let snapshot = self.snapshot().expect("all operation scopes closed");
+        snapshot
+            .threads
+            .get(&std::thread::current().id())
+            .and_then(|thread| thread.points.get(other.0))
+            .map_or(0, |point| point.calls)
+            == other.1
+    }
+}
 
 /// Compare a borrowed recorder with all completed calls, including attribution.
 #[derive(Debug)]

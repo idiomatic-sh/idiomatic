@@ -14,7 +14,7 @@ use crate::compare::types::{Function, PredicateOutcome, Scalar};
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::test_observed::Calls;
+use crate::run::service_test::Calls;
 use crate::test_worker::Context;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

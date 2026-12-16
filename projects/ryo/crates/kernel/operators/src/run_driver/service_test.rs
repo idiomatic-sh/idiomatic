@@ -5,7 +5,7 @@ use crate::file_run::service_test as files;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prefix::types::{MatcherEvalStatus, PrefixResolution};
 use crate::run::interface::RunServicePort;
-use crate::test_observed::Calls;
+use crate::run::service_test::Calls;
 use crate::test_tables::Store;
 use crate::test_worker::Work;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;

@@ -8,9 +8,9 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
+use crate::run::service_test::Calls;
 use crate::run::types::FileBuffers;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
-use crate::test_observed::Calls;
 use crate::test_tables::TestTable;
 use crate::{
     compare::types::Comparator,

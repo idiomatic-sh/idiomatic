@@ -11,7 +11,7 @@ use crate::prepare::concepts::logical_program::interface::LogicalProgramServiceP
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{Gate, InputSet, StepScope, StepTest};
 use crate::prepare::types::{PreparedProgram, Producer};
-use crate::test_observed::Calls;
+use crate::run::service_test::Calls;
 use crate::{operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

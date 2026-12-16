@@ -33,9 +33,9 @@ use crate::prepare::concepts::logical_program::interface::LogicalProgramServiceP
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
+use crate::run::service_test::Calls;
 use crate::run::types::FileBuffers;
 use crate::scalar_match::interface::ScalarMatchServicePort as _;
-use crate::test_observed::Calls;
 use crate::test_tables::Store;
 use crate::test_worker::Context;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;

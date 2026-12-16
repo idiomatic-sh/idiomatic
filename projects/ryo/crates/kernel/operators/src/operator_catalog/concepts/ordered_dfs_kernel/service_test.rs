@@ -6,7 +6,7 @@ use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as
 use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OrderedDfsArguments;
-use crate::test_observed::ScanRecorder;
+use crate::run::service_test::ScanRecorder;
 use crate::test_tables::{TestTable, TestWriter};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

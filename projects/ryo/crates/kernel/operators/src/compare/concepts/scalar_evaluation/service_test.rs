@@ -13,8 +13,8 @@ use crate::compare::types::{
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault::WrongBinding;
-use crate::test_observed::Calls;
-use crate::test_observed::ScanRecorder;
+use crate::run::service_test::Calls;
+use crate::run::service_test::ScanRecorder;
 use crate::test_tables::{TestCursor, TestTable};
 use crate::test_worker::Context;
 use crate::{

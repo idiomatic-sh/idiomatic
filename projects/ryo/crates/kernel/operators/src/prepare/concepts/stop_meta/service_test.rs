@@ -5,7 +5,7 @@ use crate::prepare::constants::{STOP_FLAG_BASE_FACT, STOP_FLAG_FILE, STOP_FLAG_K
 use crate::prepare::schema::StopMask;
 use crate::prepare::types::{PlanInput, StopDeps};
 use crate::prepare::types::{PreparedProgram, StopFlags};
-use crate::test_observed::Calls;
+use crate::run::service_test::Calls;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;

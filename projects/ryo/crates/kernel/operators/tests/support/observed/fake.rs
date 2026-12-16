@@ -1,4 +1,4 @@
-//! Observe worker operations and provider requests, including refused relations.
+//! Observe actual requests made to a file provider; optionally refuse a named relation.
 #![cfg(test)]
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -19,8 +19,6 @@ use crate::test_tables::{Store, TestTable};
 use crate::test_worker::FixtureFill;
 use crate::test_worker::Inputs;
 use crate::worker_write::interface::WorkerWriteServicePort;
-use instrumentation::recording::Recorder;
-use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::schema::Shape;
@@ -135,50 +133,5 @@ impl<Tree: TreeReadServicePort> PlanInputsServicePort<Store> for Observed<'_, Tr
     }
     fn text_kinds(&self) -> &[TextCarriage] {
         self.input.text_kinds()
-    }
-}
-
-/// Distinguish the selected observer from the independent matcher and merger recorders.
-#[derive(Clone)]
-pub(crate) struct ScanRecorder {
-    /// Scope selected at worker construction.
-    pub(crate) scope: &'static str,
-    /// Real observations made by the worker.
-    pub(crate) events: Recorder,
-}
-
-impl Instruments for ScanRecorder {
-    type Start = <Recorder as Instruments>::Start;
-
-    fn enter(&self, point: PointName) -> Self::Start {
-        self.events.enter(point)
-    }
-
-    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
-        self.events.measure(point, operation)
-    }
-
-    fn outcome(&self, point: PointName, outcome: OutcomeName) {
-        self.events.outcome(point, outcome);
-    }
-
-    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
-        self.events.leave(start, counts);
-    }
-}
-
-/// A completed operation count on the worker thread.
-#[derive(Debug)]
-pub(crate) struct Calls(pub(crate) &'static str, pub(crate) u64);
-
-impl PartialEq<Calls> for Recorder {
-    fn eq(&self, other: &Calls) -> bool {
-        let snapshot = self.snapshot().expect("all operation scopes closed");
-        snapshot
-            .threads
-            .get(&std::thread::current().id())
-            .and_then(|thread| thread.points.get(other.0))
-            .map_or(0, |point| point.calls)
-            == other.1
     }
 }

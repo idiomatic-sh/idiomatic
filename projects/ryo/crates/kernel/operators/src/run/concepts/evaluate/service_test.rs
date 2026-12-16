@@ -15,6 +15,8 @@ use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::schema::NodePhase;
+use crate::run::service_test::Calls;
+use crate::run::service_test::ScanRecorder;
 use crate::run::types::{FileBuffers, KnownStop, NativeExtent, Publication, StopEpoch};
 use crate::run::types::{
     FrameSlot, NodeRows, NodeTable, RunPhase, SlotDirty, TableHandle, WorkerStorage,
@@ -22,8 +24,6 @@ use crate::run::types::{
 use crate::steps::types::PlanNodeId;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
-use crate::test_observed::Calls;
-use crate::test_observed::ScanRecorder;
 use crate::test_operations;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;

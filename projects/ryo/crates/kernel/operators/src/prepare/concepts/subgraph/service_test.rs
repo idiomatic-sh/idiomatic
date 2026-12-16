@@ -14,8 +14,8 @@ use crate::prepare::types::{
     FaultRisk, LogicalNode, PartitionTarget, PlanInput, PlanInputList, PreparedProgram,
     ProbeReachability, StepScope,
 };
+use crate::run::service_test::Calls;
 use crate::snapshot::interface::SnapshotServicePort as _;
-use crate::test_observed::Calls;
 use crate::worker::interface::WorkerServicePort as _;
 use crate::{
     compare::types::SourceAlias, operator_catalog::types::AntijoinArguments,

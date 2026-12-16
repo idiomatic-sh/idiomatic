@@ -7,6 +7,7 @@ use crate::prepare::types::{
     BoundNode, Consumers, Gate, NodeProfile, RowFailure, StepScope, StepSummary, StopDeps,
     StopFlags, SubjectScope,
 };
+use crate::run::service_test::Calls;
 use crate::snapshot::schema::{GlobPoolId, RegexPoolId};
 use crate::snapshot::types::{
     BoundNodeSnapshot, CallPoolId, ConsumersSnapshot, FaultRiskSnapshot, FileDomainSnapshot,
@@ -17,7 +18,6 @@ use crate::snapshot::types::{
     TraversalCostSnapshot,
 };
 use crate::steps::types::RelationInput;
-use crate::test_observed::Calls;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;

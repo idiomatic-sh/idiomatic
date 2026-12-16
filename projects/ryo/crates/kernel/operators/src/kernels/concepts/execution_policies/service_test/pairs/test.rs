@@ -17,8 +17,8 @@ use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::run::service_test::ScanRecorder;
 use crate::run::types::NodeTable;
-use crate::test_observed::ScanRecorder;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
