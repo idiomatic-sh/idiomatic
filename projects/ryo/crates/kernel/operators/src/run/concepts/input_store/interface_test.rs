@@ -83,6 +83,7 @@ fn an_invalid_shape_does_not_hide_a_later_empty_relation() {
         Err(OperatorFault::ShapeMismatch)
     ));
     assert!(scratch.fills.contains(&source.relation));
+    assert_eq!(scratch.pending_loans, [source.relation]);
     assert_eq!(scratch.empty_fills_mask.0, 0);
     // A mismatched table consumed its loan slot. The next demand owns a fresh slot.
     let next = OnceCell::new();

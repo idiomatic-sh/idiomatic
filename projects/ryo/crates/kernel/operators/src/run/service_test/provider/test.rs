@@ -1,7 +1,9 @@
 //! Original two-provider delivery order observed through the running file worker.
 #![cfg(test)]
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::interface::RunServicePort as _;
+use crate::stops::types::StopAnswer;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::TestTable;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -280,7 +282,7 @@ fn empty_loan_after_refusal_invalidates_the_file_memo_without_refilling()
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(
-            &test_streams::project(&["file"]),
+            &OperatorCall::Base(relation),
             &[PlanInput::Relation(relation)],
         )],
         &[shape],
@@ -296,6 +298,11 @@ fn empty_loan_after_refusal_invalidates_the_file_memo_without_refilling()
     };
     assert_eq!(
         file_run::new(&mut work.worker, &mut observed, &mut work.context)
+            .stopped(&work.plan, work.node),
+        StopAnswer::Proceed
+    );
+    assert_eq!(
+        file_run::new(&mut work.worker, &mut observed, &mut work.context)
             .run(&work.plan, work.node)
             .unwrap_err(),
         OperatorFault::NotRun
@@ -307,5 +314,15 @@ fn empty_loan_after_refusal_invalidates_the_file_memo_without_refilling()
     assert_eq!(observed.fills, [0]);
     assert_eq!(work.worker.frame().scratch.pending_loans.len(), 0);
     assert_eq!(work.worker.frame().scratch.empty_fills_mask.0, 1);
+    let frame = work.worker.frame_mut();
+    frame
+        .store
+        .clear_temporary_subgraph(&mut frame.scratch, &[work.node]);
+    assert_eq!(
+        file_run::new(&mut work.worker, &mut observed, &mut work.context)
+            .stopped(&work.plan, work.node),
+        StopAnswer::Empty
+    );
+    assert_eq!(observed.fills, [0]);
     Ok(())
 }
