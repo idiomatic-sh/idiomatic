@@ -55,6 +55,12 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · Selected set sessions and production dispatch evidence** · 2026-12-16
+
+Code through `f0c595455` binds ordered-set sessions to the selected worker and frame, binds the observer to driver demand and exercises production Axis, Execute and driver behavior. Opus review exposed a selection-only test. The replacement counts real set bindings with a leaf-aware recorder on success and refusal. No caller crates changed.
+
+Local strict Clippy, formatting, rustdoc, 959 unit, 20 allocation, 35 contract, 6 positive and 41 negative doc tests passed. All 41 expected diagnostics matched. All 3,616 replay checks passed including 234 wrong-answer controls, plus 140 component and 22 workflow selectors. Focused TM stayed at 453 findings, with 17 removed and 17 added. All six Execute operations now have recognized proofs. The ordered-set migration exposed new construction and proof findings, including previously credited tests TM cannot trace through the selected worker session. These stay open. The preceding full scan recorded 6,088 workspace findings, 469 in Operators and 24 workspace suppressions. Remote Ryo CI was still running for the preceding push. Next up are checked column projections, cursor and traversal coverage and ordered match construction.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · independent graph reads and projection reuse** · 2026-12-16
 
 - [Implementation and tests](https://github.com/idiomatic-sh/idiomatic/commit/c6c52023e9c047870134e4d1912e9862c94dd8de) use the graph read and index binding scaffolds. The unary factory accepts the caller's graph policy. Ordinary scans and join-driven closure use its physical reader. The private indexing algorithm stays inside Operators. Closure, Follow and Cycles propagate a replacement reader's exact refusal once. Independent recorders verify ownership of the item, physical read and index timings.
