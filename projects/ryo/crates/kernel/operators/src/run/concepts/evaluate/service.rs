@@ -7,7 +7,7 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::recipe::types::RecipeScope;
 use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
+use crate::prepare::types::{BoundNode, StepScope};
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
@@ -18,7 +18,7 @@ use crate::run::types::Materialization::{Counted, Unseen};
 use crate::run::types::Publication;
 use crate::run::types::StopEpoch;
 use crate::run::types::WorkerStorage;
-use crate::run::types::{FileBuffers, FrameColoring, NodeTable, RunPhase, TableHandle, WriterSlot};
+use crate::run::types::{FileBuffers, FrameColoring, NodeTable, TableHandle, WriterSlot};
 use crate::run::types::{FrameSlot, OperatorsPoint, SlotDirty};
 use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
@@ -75,28 +75,6 @@ impl<I: Instruments> EvaluateServicePort for EvaluateService<I> {
         }
         kit.outcome(point, overwritten.into());
         kit.leave(start, &[]);
-    }
-}
-
-/// Look up the bound node metadata for `node`.
-pub(crate) fn bound_node(
-    program: &PreparedProgram,
-    node: PlanNodeId,
-) -> Result<&BoundNode, OperatorFault> {
-    let Ok(ordinal) = usize::try_from(u32::from(node)) else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let Some(bound) = program.as_ref().nodes.get(ordinal) else {
-        return Err(OperatorFault::MissingInput);
-    };
-    Ok(bound)
-}
-
-/// Determine the storage lifetime of a bound node in the current phase.
-pub(crate) fn node_lifetime(bound: &BoundNode, phase: &RunPhase<'_>) -> StepScope {
-    match phase {
-        RunPhase::File(_) => bound.lifetime,
-        RunPhase::AfterLastFile(_) => StepScope::CrossFile,
     }
 }
 

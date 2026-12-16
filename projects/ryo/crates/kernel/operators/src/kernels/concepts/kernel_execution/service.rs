@@ -83,7 +83,6 @@ use crate::operator_catalog::types::{AntijoinArguments, OperatorCall, SelectArgu
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, Producer, StepScope};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
-use crate::run::concepts::evaluate::service as evaluate;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::inputs::types::ResolvedInput;
@@ -534,7 +533,7 @@ where
         // Preparation and projection can both fail after gathering. Return the
         // private table to this worker on every result, including early errors.
         let result = (|| {
-            let bound = evaluate::bound_node(self.run.program, id)?;
+            let bound = <&BoundNode>::try_from((self.run.program, NodeAddress::from(id)))?;
             let step =
                 if let Some(found) = buffers.store.cached_recipe(&mut buffers.scratch, id, bound) {
                     found
@@ -616,7 +615,7 @@ where
     ) -> Result<KernelProgress, OperatorFault> {
         let phase = match self.run.inputs.phase() {
             RunPhase::File(_) => {
-                if evaluate::bound_node(self.run.program, self.run.node)
+                if <&BoundNode>::try_from((self.run.program, NodeAddress::from(self.run.node)))
                     .is_ok_and(|bound| bound.profile.file_domain == FileDomain::SingleFileClean)
                 {
                     PairPhase::SingleFileClean
@@ -1423,7 +1422,11 @@ where
                     let owned = match buffers.table(target_id) {
                         NodeTable::Materialized(tbl) => Some(tbl),
                         NodeTable::Empty => {
-                            let shape = &evaluate::bound_node(self.run.program, target_id)?.shape;
+                            let shape = &<&BoundNode>::try_from((
+                                self.run.program,
+                                NodeAddress::from(target_id),
+                            ))?
+                            .shape;
                             Some(
                                 restricted::new(self.kit, self.owner, buffers, &[])
                                     .empty_table_of(target_id, shape)?,

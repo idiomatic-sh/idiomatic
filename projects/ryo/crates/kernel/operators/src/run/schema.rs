@@ -1,5 +1,9 @@
 //! Data contracts and trait implementations for worker table handles and buffers.
+use crate::operator_catalog::errors::OperatorFault;
+use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
+use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, TableHandle, WorkerStorage};
+use crate::steps::types::NodeAddress;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
@@ -59,4 +63,31 @@ pub(super) enum SlotReplacement {
     FirstWrite,
     /// Slot already held a `Materialized` or `Empty` value for the same node (e.g. worklist re-seed).
     Overwritten,
+}
+
+/// A checked lookup keeps the plan borrow and never panics on an untrusted ordinal.
+impl<'a> TryFrom<(&'a PreparedProgram, NodeAddress)> for &'a BoundNode {
+    type Error = OperatorFault;
+
+    fn try_from(
+        (program, address): (&'a PreparedProgram, NodeAddress),
+    ) -> Result<Self, Self::Error> {
+        program
+            .as_ref()
+            .nodes
+            .get(address.0)
+            .ok_or(OperatorFault::MissingInput)
+    }
+}
+
+/// A step keeps its declared scope until execution reaches the cross-file phase.
+pub(crate) struct NodePhase<'a>(pub(crate) &'a BoundNode, pub(crate) &'a RunPhase<'a>);
+
+impl From<NodePhase<'_>> for StepScope {
+    fn from(NodePhase(node, phase): NodePhase<'_>) -> Self {
+        match phase {
+            RunPhase::File(_) => node.lifetime,
+            RunPhase::AfterLastFile(_) => Self::CrossFile,
+        }
+    }
 }

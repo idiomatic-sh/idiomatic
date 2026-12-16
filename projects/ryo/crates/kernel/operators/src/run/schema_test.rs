@@ -1,10 +1,16 @@
 //! File results shadow the request memo only while the file is open.
 use super::types::{NodeTable, TableHandle};
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorName;
+use crate::prepare::types::BoundNode;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::types::Publication;
+use crate::steps::types::NodeAddress;
+use crate::test_operations;
 use crate::test_tables::{Store, TestTable};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{prepare::types::StepScope, run::types::FileBuffers, test_dispatch};
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 
 #[test]
@@ -55,5 +61,18 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
     assert!(matches!(
         <&NodeTable<_>>::from((&worker.scratch, node)),
         NodeTable::Absent
+    ));
+}
+
+#[test]
+fn checked_node_access_borrows_the_plan_and_rejects_unknown_addresses() {
+    let work = test_operations::workload(OperatorName::Project, 3, Off).unwrap();
+    let address = NodeAddress::from(work.node);
+    let expected = &work.plan.as_ref().nodes[address.0];
+    let bound = <&BoundNode>::try_from((&work.plan, address)).unwrap();
+    assert!(std::ptr::eq(bound, expected));
+    assert!(matches!(
+        <&BoundNode>::try_from((&work.plan, NodeAddress(usize::MAX))),
+        Err(OperatorFault::MissingInput)
     ));
 }

@@ -17,11 +17,11 @@ use crate::prepare::types::Producer;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
-use crate::run::concepts::evaluate::service as evaluate;
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::RelationSource;
+use crate::run::schema::NodePhase;
 use crate::run::types::FrameSlot;
 use crate::run::types::OperatorsPoint;
 use std::cell::OnceCell;
@@ -148,7 +148,7 @@ where
         excluded_files: &[CellWord],
     ) -> Result<(), OperatorFault> {
         if !matches!(
-            evaluate::bound_node(program, node)
+            <&BoundNode>::try_from((program, NodeAddress::from(node)))
                 .map_err(|_err| OperatorFault::NotRun)?
                 .call,
             OperatorCall::AsOf(_)
@@ -245,8 +245,9 @@ where
         node: PlanNodeId,
         excluded: Option<&[CellWord]>,
     ) -> Result<(), OperatorFault> {
-        let bound = evaluate::bound_node(program, node).map_err(|_err| OperatorFault::NotRun)?;
-        let lifetime = evaluate::node_lifetime(bound, &self.inputs.phase());
+        let bound = <&BoundNode>::try_from((program, NodeAddress::from(node)))
+            .map_err(|_err| OperatorFault::NotRun)?;
+        let lifetime = StepScope::from(NodePhase(bound, &self.inputs.phase()));
         if let Some(fault) = &bound.fault {
             return Err(fault.clone());
         }
@@ -426,7 +427,7 @@ where
         if program.as_ref().emission != EmissionMode::Declared {
             return;
         }
-        let Ok(bound) = evaluate::bound_node(program, node) else {
+        let Ok(bound) = <&BoundNode>::try_from((program, NodeAddress::from(node))) else {
             return;
         };
         let cross_file = matches!(phase, RunPhase::AfterLastFile(_));

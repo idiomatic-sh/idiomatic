@@ -1,6 +1,5 @@
 //! Verify demanded node evaluation helpers and step counts.
 use super::interface::EvaluateServicePort;
-use super::service::node_lifetime;
 use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
@@ -15,6 +14,7 @@ use crate::prepare::types::StepScope;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
 use crate::run::interface::RunServicePort as _;
+use crate::run::schema::NodePhase;
 use crate::run::types::{FileBuffers, KnownStop, NativeExtent, Publication, StopEpoch};
 use crate::run::types::{
     FrameSlot, NodeRows, NodeTable, RunPhase, SlotDirty, TableHandle, WorkerStorage,
@@ -42,14 +42,14 @@ fn evaluates_demanded_node_and_records_step_counts() {
         test_operations::workload(OperatorName::Project, 3, Off).expect("project workload");
     let bound = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(
-        node_lifetime(bound, &RunPhase::File(0.into())),
+        StepScope::from(NodePhase(bound, &RunPhase::File(0.into()))),
         bound.lifetime
     );
     assert_eq!(
-        node_lifetime(
+        StepScope::from(NodePhase(
             bound,
             &RunPhase::AfterLastFile(crate::run::types::AdmittedSubjects(&[]))
-        ),
+        )),
         StepScope::CrossFile
     );
     let frame = work.worker.frame_mut();

@@ -172,10 +172,8 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         let node_id = frame.node;
         let program = frame.program;
         let buffers = &frame.buffers;
-        let index = NodeAddress::from(node_id).0;
-        let Some(node) = program.as_ref().nodes.get(index) else {
-            return Err(OperatorFault::NotRun);
-        };
+        let node = <&BoundNode>::try_from((program, NodeAddress::from(node_id)))
+            .map_err(|_err| OperatorFault::NotRun)?;
         if step.as_ref().name != OperatorName::from(&node.call) {
             return Err(OperatorFault::WrongOperation);
         }
@@ -380,8 +378,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 };
                 let phase = run.inputs.phase();
                 let file_domain = if matches!(phase, RunPhase::File(_))
-                    && crate::run::concepts::evaluate::service::bound_node(run.program, run.node)
-                        .is_ok_and(|bound| bound.profile.file_domain == FileDomain::SingleFileClean)
+                    && node.profile.file_domain == FileDomain::SingleFileClean
                 {
                     FileDomain::SingleFileClean
                 } else {
