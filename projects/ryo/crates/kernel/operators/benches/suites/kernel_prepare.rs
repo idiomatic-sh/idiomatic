@@ -3,7 +3,7 @@ use crate::builder;
 use divan::Bencher;
 use ops::compare::types::{Comparator, Scalar};
 use ops::operator_catalog::collections::operators::select::types::Candidates as CandidatePlan;
-use ops::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
+use ops::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use std::hint;
 
 use ryo_operators::operator_catalog::types::ExtendArguments;
@@ -734,10 +734,11 @@ pub(crate) fn plan_candidates(bencher: Bencher<'_, '_>, size: u32) {
         CandidatePlan::Pair {
             left: 1.into(),
             right: 2.into()
-        }
+        },
+        "two-source equality must bind the declared columns in input order"
     );
     bencher.bench_local(|| {
-        crate::fixtures::repeat(size, || {
+        fixtures::repeat(size, || {
             planner.plan_candidates(hint::black_box(&condition), 2.into())
         });
     });
