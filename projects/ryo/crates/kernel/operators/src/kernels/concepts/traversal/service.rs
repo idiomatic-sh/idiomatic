@@ -361,7 +361,9 @@ pub(crate) fn cached_reach(scratch: &GraphScratch) -> [RowCount; 2] {
 }
 
 /// One seeded lookup. The sink consumes discoveries as they are made.
-pub(crate) struct SeededWalk<'a, C, F> {
+pub(crate) struct SeededWalk<'a, I, C, F> {
+    /// Recorder selected by the seeded projection.
+    kit: &'a I,
     /// The index and its cached row positions.
     scratch: &'a mut GraphScratch,
     /// Cursors opened once for all origins.
@@ -369,14 +371,16 @@ pub(crate) struct SeededWalk<'a, C, F> {
     /// Projection for this driving row.
     emit: F,
 }
-impl<'a, C: ColumnReadServicePort, F: FnMut(CellWord)> SeededWalk<'a, C, F> {
+impl<'a, I: Instruments, C: ColumnReadServicePort, F: FnMut(CellWord)> SeededWalk<'a, I, C, F> {
     /// Borrow the opened cursors and the projection for one driving row.
     pub(crate) const fn new(
+        kit: &'a I,
         scratch: &'a mut GraphScratch,
         columns: &'a GraphColumns<C>,
         emit: F,
     ) -> Self {
         Self {
+            kit,
             scratch,
             columns,
             emit,
@@ -389,50 +393,56 @@ impl<'a, C: ColumnReadServicePort, F: FnMut(CellWord)> SeededWalk<'a, C, F> {
         origin: CellWord,
     ) -> Result<(), GraphFault> {
         let Self {
+            kit,
             scratch,
             columns,
             mut emit,
         } = self;
-        if partition.len() != columns.keys.as_ref().len() {
-            return Err(GraphFault::ShapeMismatch);
-        }
-        let Some(group) = Option::<RowNumber>::from(PartitionProbe(
-            &scratch.edges.groups,
-            columns.keys.as_ref(),
-            partition,
-        )) else {
-            return Ok(());
-        };
-        let Some(&slot) = scratch
-            .edges
-            .starts
-            .get(&PartitionedVertex(group, Vertex(origin)))
-        else {
-            return Ok(());
-        };
-        let to = &columns.destination;
-        if let Some(range) = scratch.runs.get(&slot) {
-            for &row in scratch
-                .reached_rows
-                .get(usize::from(range.start)..usize::from(range.end))
-                .ok_or(GraphFault::ShapeMismatch)?
-            {
-                emit(to.at(row));
-            }
-            return Ok(());
-        }
-        let start = scratch.reached_rows.len();
-        DepthFirst::new(&scratch.edges, &mut scratch.walk, to, |word, position| {
-            if let Some(row) = position {
-                scratch.reached_rows.push(row);
-            }
-            emit(word);
-        })
-        .walk(group, origin, Destinations::Reachable)?;
-        let _previous = scratch
-            .runs
-            .insert(slot, start.into()..scratch.reached_rows.len().into());
-        Ok(())
+        kit.measure_leaf(
+            concat!(module_path!(), stringify!(::reachable_from)).into(),
+            || {
+                if partition.len() != columns.keys.as_ref().len() {
+                    return Err(GraphFault::ShapeMismatch);
+                }
+                let Some(group) = Option::<RowNumber>::from(PartitionProbe(
+                    &scratch.edges.groups,
+                    columns.keys.as_ref(),
+                    partition,
+                )) else {
+                    return Ok(());
+                };
+                let Some(&slot) = scratch
+                    .edges
+                    .starts
+                    .get(&PartitionedVertex(group, Vertex(origin)))
+                else {
+                    return Ok(());
+                };
+                let to = &columns.destination;
+                if let Some(range) = scratch.runs.get(&slot) {
+                    for &row in scratch
+                        .reached_rows
+                        .get(usize::from(range.start)..usize::from(range.end))
+                        .ok_or(GraphFault::ShapeMismatch)?
+                    {
+                        emit(to.at(row));
+                    }
+                    return Ok(());
+                }
+                let start = scratch.reached_rows.len();
+                DepthFirst::new(&scratch.edges, &mut scratch.walk, to, |word, position| {
+                    if let Some(row) = position {
+                        scratch.reached_rows.push(row);
+                    }
+                    emit(word);
+                })
+                .walk(group, origin, Destinations::Reachable)?;
+                let _previous = scratch
+                    .runs
+                    .insert(slot, start.into()..scratch.reached_rows.len().into());
+                Ok(())
+            },
+        )
     }
 }
 
@@ -519,18 +529,20 @@ impl From<GraphFault> for OperatorFault {
     }
 }
 /// The active source and the worker's adjacency storage are borrowed independently.
-pub(crate) struct GraphIndexService<'a, 'r, I, T> {
+pub(crate) struct GraphReaderService<'a, 'r, I, T, State> {
     /// Observer installed on the selected scan.
     kit: &'a I,
     /// Live physical source.
     source: &'r T,
-    /// Reusable adjacency and walk state.
-    scratch: &'a mut GraphScratch,
+    /// Index loans hold the adjacency state. Direct edge streams need only the source.
+    scratch: State,
 }
 
-impl<'a, 'r, I: Instruments, T: TableColumnsServicePort> GraphIndexService<'a, 'r, I, T> {
+impl<'a, 'r, I: Instruments, T: TableColumnsServicePort, State>
+    GraphReaderService<'a, 'r, I, T, State>
+{
     /// Retain the source separately so its cursors survive the index loan.
-    pub(super) const fn new(kit: &'a I, source: &'r T, scratch: &'a mut GraphScratch) -> Self {
+    pub(super) const fn new(kit: &'a I, source: &'r T, scratch: State) -> Self {
         Self {
             kit,
             source,
@@ -540,7 +552,7 @@ impl<'a, 'r, I: Instruments, T: TableColumnsServicePort> GraphIndexService<'a, '
 }
 
 impl<'r, I: Instruments, T: TableColumnsServicePort> GraphIndexServicePort
-    for GraphIndexService<'_, 'r, I, T>
+    for GraphReaderService<'_, 'r, I, T, &mut GraphScratch>
 {
     type Cursor = T::Cursor<'r>;
     /// Open and index the declared partition and endpoint columns in encounter order.
@@ -624,23 +636,8 @@ impl<'r, I: Instruments, T: TableColumnsServicePort> GraphIndexServicePort
     }
 }
 
-/// Direct edge iteration has no adjacency storage requirement.
-pub(crate) struct ComponentEdgesService<'a, I, T> {
-    /// Observer installed on the selected scan.
-    kit: &'a I,
-    /// Source of the two endpoint cursors.
-    source: &'a T,
-}
-
-impl<'a, I: Instruments, T: TableColumnsServicePort> ComponentEdgesService<'a, I, T> {
-    /// Borrow the live source for one ordered edge scan.
-    pub(super) const fn new(kit: &'a I, source: &'a T) -> Self {
-        Self { kit, source }
-    }
-}
-
 impl<I: Instruments, T: TableColumnsServicePort> ComponentEdgesServicePort
-    for ComponentEdgesService<'_, I, T>
+    for GraphReaderService<'_, '_, I, T, ()>
 {
     /// Validate both endpoint kinds and row bounds before lending each edge once.
     fn component_edges(
@@ -675,17 +672,18 @@ impl<I: Instruments, T: TableColumnsServicePort> ComponentEdgesServicePort
 }
 impl<W: ObservationServicePort> GraphReadBindingServicePort for W {
     type Index<'a, 'r: 'a, T: TableColumnsServicePort + 'r>
-        = GraphIndexService<'a, 'r, W::Kit, T>
+        = GraphReaderService<'a, 'r, W::Kit, T, &'a mut GraphScratch>
     where
         W: 'a;
     type Edges<'a, T: TableColumnsServicePort + 'a>
-        = ComponentEdgesService<'a, W::Kit, T>
+        = GraphReaderService<'a, 'a, W::Kit, T, ()>
     where
         W: 'a;
 }
 
 impl<'a, 'r, W: ObservationServicePort, T: TableColumnsServicePort>
-    From<(&'a W, &'r T, &'a mut GraphScratch)> for GraphIndexService<'a, 'r, W::Kit, T>
+    From<(&'a W, &'r T, &'a mut GraphScratch)>
+    for GraphReaderService<'a, 'r, W::Kit, T, &'a mut GraphScratch>
 {
     fn from((worker, source, scratch): (&'a W, &'r T, &'a mut GraphScratch)) -> Self {
         Self::new(worker.operation_observer(), source, scratch)
@@ -693,10 +691,10 @@ impl<'a, 'r, W: ObservationServicePort, T: TableColumnsServicePort>
 }
 
 impl<'a, W: ObservationServicePort, T: TableColumnsServicePort> From<(&'a W, &'a T)>
-    for ComponentEdgesService<'a, W::Kit, T>
+    for GraphReaderService<'a, 'a, W::Kit, T, ()>
 {
     fn from((worker, source): (&'a W, &'a T)) -> Self {
-        Self::new(worker.operation_observer(), source)
+        Self::new(worker.operation_observer(), source, ())
     }
 }
 

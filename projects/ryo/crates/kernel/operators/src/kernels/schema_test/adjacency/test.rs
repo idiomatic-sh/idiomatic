@@ -6,6 +6,7 @@ use crate::kernels::concepts::graph_index::interface_test as graph_reads;
 use crate::kernels::concepts::partitions::schema::PartitionProbe;
 use crate::kernels::concepts::storage::schema::{GraphFault, PartitionedVertex, Vertex};
 use crate::kernels::concepts::traversal::service::SeededWalk;
+use instrumentation::Off;
 
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::test_tables::TestTable;
@@ -154,7 +155,7 @@ fn domain_membership_service_test_succeeds() {
         )
         .expect("original word column");
     let mut reached = Vec::new();
-    SeededWalk::new(&mut graph, &column, |word| {
+    SeededWalk::new(&Off, &mut graph, &column, |word| {
         reached.push(u64::from(word));
     })
     .reachable_from(&[], 0.into())
