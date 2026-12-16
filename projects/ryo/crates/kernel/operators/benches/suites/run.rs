@@ -678,9 +678,21 @@ fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), Repla
         },
     )?;
     worker_case!(suite, directory;
-        (ClosureReplay, Closure, "closure"),
+        (
+            ClosureReplay,
+            Closure,
+            "closure",
+            "item.closure",
+            "ryo_operators::operator_catalog::collections::operators::closure::item::run"
+        ),
         (CyclesReplay, Cycles, "cycles"),
-        (FollowReplay, Follow, "follow"),
+        (
+            FollowReplay,
+            Follow,
+            "follow",
+            "item.follow",
+            "ryo_operators::operator_catalog::collections::operators::follow::item::run"
+        ),
         (
             DfsServiceReplay,
             OrderedDfs,
