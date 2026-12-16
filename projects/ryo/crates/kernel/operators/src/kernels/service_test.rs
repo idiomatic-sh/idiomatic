@@ -627,7 +627,7 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
         let mut execution = super::concepts::kernel_execution::factory::new(&owner, &mut frame);
         let result = execution.finish_restricted_select(probe, &[reader], &[OnceCell::new()]);
         // The failed loan must still belong to the worker selected by the caller.
-        assert!(ptr::eq(execution.worker(), &owner));
+        assert!(ptr::eq(execution.worker(), &raw const owner));
         (result, PORTS.take().expect("traced gather"))
     };
     assert_eq!(result.unwrap_err(), OperatorFault::SourceNotText);
