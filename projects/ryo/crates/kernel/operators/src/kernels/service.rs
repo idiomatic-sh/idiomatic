@@ -653,7 +653,11 @@ where
                     WrittenStep::try_from((&args.written_inputs, args.from))?.ordinal,
                 ],
             ),
-            OperatorCall::Axis(args) if primary_nonempty => {
+            OperatorCall::Axis(_) if !primary_nonempty => {
+                *axis_plan = Some(AxisPlan::Empty);
+                Ok(None)
+            }
+            OperatorCall::Axis(args) => {
                 if axis_plan.is_none() {
                     let plan = <O::Hierarchy as AxisBindingServicePort>::Plan::<'_, Store, P>::from(
                         (self.owner.hierarchy(), &*self.run.inputs),
@@ -687,7 +691,6 @@ where
             | OperatorCall::Antijoin(_)
             | OperatorCall::Union(_)
             | OperatorCall::SubtreeClass(_)
-            | OperatorCall::Axis(_)
             | OperatorCall::Capture(_)
             | OperatorCall::Closure(_)
             | OperatorCall::Cycles(_)
@@ -2555,7 +2558,11 @@ where
                 if let Some(id) = self.missing_standard_node(node, &mut state.axis_plan)? {
                     return Ok(KernelProgress::NeedNode(id));
                 }
-                let axis_plan = state.axis_plan.unwrap_or(AxisPlan::Empty);
+                let axis_plan = if matches!(node.call, OperatorCall::Axis(_)) {
+                    state.axis_plan.ok_or(OperatorFault::WrongBinding)?
+                } else {
+                    AxisPlan::Empty
+                };
                 let primary = std::mem::take(&mut self.run.primary_reader);
                 let slots = [const { OnceCell::new() }; 3];
                 let mut extras: [Option<Store::Reader<'_>>; 3] = [None, None, None];

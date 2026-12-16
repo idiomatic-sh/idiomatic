@@ -166,24 +166,30 @@ impl TestTable {
 }
 /// An independently borrowable column cursor.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TestCursor<'a>(&'a [CellWord]);
-impl AsRef<[CellWord]> for TestCursor<'_> {
+pub(crate) struct TestCursor<'a, const DIRECT: bool = false>(&'a [CellWord]);
+impl<const DIRECT: bool> AsRef<[CellWord]> for TestCursor<'_, DIRECT> {
     fn as_ref(&self) -> &[CellWord] {
         self.0
     }
 }
-impl ColumnRead for TestCursor<'_> {
+impl<const DIRECT: bool> ColumnRead for TestCursor<'_, DIRECT> {
     fn at(&self, row: RowNumber) -> CellWord {
         *required(self.0.get(address(u32::from(row))), "requested fixture row")
     }
     fn direct_slice(&self) -> DirectSlice<'_> {
-        DirectSlice::Translated
+        if DIRECT {
+            DirectSlice::Contiguous(self.0)
+        } else {
+            DirectSlice::Translated
+        }
     }
 }
 /// Reader passed straight to real operators.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TestReader<'a, const COUNTED: bool = false>(&'a Contents);
-impl<'a, const COUNTED: bool> TestReader<'a, COUNTED> {
+pub(crate) struct TestReader<'a, const COUNTED: bool = false, const DIRECT: bool = false>(
+    &'a Contents,
+);
+impl<'a, const COUNTED: bool, const DIRECT: bool> TestReader<'a, COUNTED, DIRECT> {
     /// Each column has one lazy slot shared by all readers of this immutable table.
     pub(crate) fn postings(self) -> &'a [OnceLock<Postings>] {
         self.0.indices.get_or_init(|| {
@@ -193,7 +199,7 @@ impl<'a, const COUNTED: bool> TestReader<'a, COUNTED> {
         })
     }
 }
-impl<const COUNTED: bool> StoredRead for TestReader<'_, COUNTED> {
+impl<const COUNTED: bool, const DIRECT: bool> StoredRead for TestReader<'_, COUNTED, DIRECT> {
     fn width(&self) -> Count {
         self.0.columns.len().into()
     }
@@ -212,9 +218,9 @@ impl<const COUNTED: bool> StoredRead for TestReader<'_, COUNTED> {
         self.column(column).at(row)
     }
 }
-impl<const COUNTED: bool> TableColumns for TestReader<'_, COUNTED> {
+impl<const COUNTED: bool, const DIRECT: bool> TableColumns for TestReader<'_, COUNTED, DIRECT> {
     type Cursor<'c>
-        = TestCursor<'c>
+        = TestCursor<'c, DIRECT>
     where
         Self: 'c;
     fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
@@ -330,7 +336,7 @@ impl TableFill for TestWriter {
     }
 }
 
-impl<const COUNTED: bool> TableRead for TestReader<'_, COUNTED> {
+impl<const COUNTED: bool, const DIRECT: bool> TableRead for TestReader<'_, COUNTED, DIRECT> {
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
         into.clear();
         into.extend_from_slice(self.rows_of(column, key).0);
@@ -378,7 +384,7 @@ impl AnswerWrite for TestWriter {
 }
 /// Column-backed store for actual operator timing, allocation and semantic checks.
 #[derive(Default)]
-pub(crate) struct Store<const COUNTED: bool = false> {
+pub(crate) struct Store<const COUNTED: bool = false, const DIRECT: bool = false> {
     /// Uniquely owned table buffers available for the next writer.
     free: Vec<Arc<Contents>>,
     /// Number of requests for the distinct key list.
@@ -403,9 +409,9 @@ pub(crate) struct DistinctKeys {
     /// Next value yielded to the caller.
     offset: usize,
 }
-impl<const COUNTED: bool> TablesServicePort for Store<COUNTED> {
+impl<const COUNTED: bool, const DIRECT: bool> TablesServicePort for Store<COUNTED, DIRECT> {
     type Store = Self;
-    fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredRead + 'a + use<'a, COUNTED>
+    fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredRead + 'a + use<'a, COUNTED, DIRECT>
     where
         Self: 'a,
     {

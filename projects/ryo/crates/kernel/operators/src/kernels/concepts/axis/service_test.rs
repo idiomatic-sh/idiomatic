@@ -13,6 +13,7 @@ use crate::prepare::types::{PlanInput, TreeForm, TreeInput};
 use crate::test_streams;
 use crate::test_tables::TestTable;
 use crate::test_tables::{Store, TestReader, TestWriter};
+use crate::test_worker::Inputs;
 use crate::{
     operands::types::Direction, operands::types::ExistsMark,
     operator_catalog::types::AxisArguments, operator_catalog::types::OperatorCall,
@@ -22,26 +23,30 @@ use crate::{
 use instrumentation::{Off, recording::Recorder};
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_table::{table::schema::Shape, table_write::interface::TableWriteServicePort as _};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText};
 use std::ops::Index;
 use std::thread;
 
-fn open<'a, 'src, 'extra, B, P>(
+fn open<'a, 'src, 'extra, B, P, const COUNTED: bool, const DIRECT: bool>(
     binding: &'a B,
-    input: &'a TestReader<'src>,
-    domain: AxisRows<&'a TestReader<'extra>>,
-    edges: AxisRows<TestReader<'extra>>,
+    input: &'a TestReader<'src, COUNTED, DIRECT>,
+    domain: AxisRows<&'a TestReader<'extra, COUNTED, DIRECT>>,
+    edges: AxisRows<TestReader<'extra, COUNTED, DIRECT>>,
     inputs: &'a P,
     out: &'a mut TestWriter,
-) -> B::Walk<'a, 'src, 'extra, Store, P, TestWriter>
+) -> B::Walk<'a, 'src, 'extra, Store<COUNTED, DIRECT>, P, TestWriter>
 where
     'src: 'a,
     'extra: 'a,
     B: AxisBindingServicePort,
-    P: PlanInputsServicePort<Store>,
+    P: PlanInputsServicePort<Store<COUNTED, DIRECT>>,
 {
-    let axis =
-        B::Walk::<'_, '_, '_, Store, _, _>::from((binding, input, domain, edges, inputs, out));
+    let axis = B::Walk::<'_, '_, '_, Store<COUNTED, DIRECT>, _, _>::from((
+        binding, input, domain, edges, inputs, out,
+    ));
     assert!(std::ptr::eq(axis.observer(), binding.observer()));
     axis
 }
@@ -308,19 +313,19 @@ fn native_children_use_the_planned_domain_and_extent() {
         Off,
     )
     .unwrap();
-    let [root, token, branch, leaf] =
-        crate::test_probes::hierarchy(&mut work.input.tree).map(u64::from);
-    assert_eq!([root, branch], [0, 1]);
+    embedded_child(&mut work.input.tree);
     let node = Index::index(work.plan.as_ref(), work.node);
     let binding = super::factory::new(Off);
-    for (extent, plan) in [
+    for (extent, plan, expected) in [
         (
             NativeExtent::Own,
             AxisPlan::Own(TreeDomainCoverage::Universal),
+            vec![[0, 1]],
         ),
         (
             NativeExtent::Whole,
             AxisPlan::Whole(TreeDomainCoverage::Universal),
+            vec![[0, 1], [1, 2]],
         ),
     ] {
         work.input.extent = extent;
@@ -336,10 +341,7 @@ fn native_children_use_the_planned_domain_and_extent() {
         )
         .walk(plan, node, &args)
         .unwrap();
-        assert_eq!(
-            out.finish().rows_as_words(),
-            [[root, token], [root, branch], [branch, leaf]]
-        );
+        assert_eq!(out.finish().rows_as_words(), expected);
         let mut rejected = TestWriter::new(&node.shape);
         let failure = open(
             &binding,
@@ -376,4 +378,82 @@ fn check_native<B, P>(
         plan.coverage(program, node, args, extent),
         TreeDomainCoverage::Universal
     );
+}
+
+fn embedded_child(tree: &mut impl TreeReadServicePort) {
+    let writer = tree.writer(2.into());
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.token(0.into(), 0.into(), 1.into(), 3.into());
+    writer.leave_node(3.into());
+    let _attached = writer.embed(
+        1.into(),
+        EmbeddedText {
+            text: "x".into(),
+            mapping: EmbeddedMapping::WholeHost,
+        },
+    );
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.leave_node(1.into());
+    let result = writer.finished();
+    assert_eq!(u32::from(result.own_end()), 2);
+    assert_eq!(usize::from(result.element_count()), 3);
+}
+
+#[test]
+fn empty_primary_skips_domain_and_edge_demand() {
+    let mut work = test_operations::workload(OperatorName::Axis, 0, Off).unwrap();
+    let result = test_worker::execute(&mut work).unwrap();
+    assert!(matches!(result, NodeTable::Empty));
+}
+
+#[test]
+fn small_and_indexed_domains_admit_only_selected_targets() {
+    filtered_domains::<false>();
+    filtered_domains::<true>();
+}
+fn filtered_domains<const DIRECT: bool>() {
+    let store = Store::<true, DIRECT>::default();
+    let work = test_operations::workload(OperatorName::Axis, 4, Off).unwrap();
+    let node = Index::index(work.plan.as_ref(), work.node);
+    let args = materialized_arguments(node);
+    let inputs = Inputs::<_, true, DIRECT>::from(work.input);
+    let tables = &inputs.tables;
+    let binding = super::factory::new(Off);
+    let shape = &node.source_shapes[2];
+    let row = |id| {
+        let mut values = tables[2].rows_as_words()[0].clone();
+        let pos = shape
+            .as_ref()
+            .iter()
+            .position(|column| column.name.as_ref() == "id")
+            .unwrap();
+        values[pos] = id;
+        values
+    };
+    let tiny = || TestTable::from_rows(shape, &[&row(3)]);
+    let indexed = TestTable::from_rows(shape, &[&row(3), &row(4), &row(5), &row(6), &row(7)]);
+    let mut expected = tables[0].rows_as_words()[2].clone();
+    expected.push(3);
+    for (domain, uses_index) in [(tiny(), false), (indexed, true)] {
+        let mut out = TestWriter::new(&node.shape);
+        let reader = store.read(&domain);
+        open(
+            &binding,
+            &store.read(&tables[0]),
+            AxisRows::Materialized(&reader),
+            AxisRows::Materialized(store.read(&tables[1])),
+            &inputs,
+            &mut out,
+        )
+        .walk(AxisPlan::Filled, node, args)
+        .unwrap();
+        assert_eq!(
+            out.finish().rows_as_words(),
+            std::slice::from_ref(&expected)
+        );
+        assert_eq!(
+            reader.postings().iter().any(|slot| slot.get().is_some()),
+            uses_index
+        );
+    }
 }

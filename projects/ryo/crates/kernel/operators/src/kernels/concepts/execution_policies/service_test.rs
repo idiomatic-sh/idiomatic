@@ -108,6 +108,7 @@ fn injected_native_probe_can_short_circuit_a_nonempty_select() {
 
 #[derive(Clone)]
 struct RejectAxis {
+    expected: AxisPlan,
     kit: Off,
     calls: Arc<AtomicUsize>,
 }
@@ -149,7 +150,7 @@ impl<'a, R, E, P, W>
     )> for &'a RejectAxis
 {
     fn from(
-        (axis, ..): (
+        (axis, _, domain, edges, ..): (
             &'a RejectAxis,
             &'a R,
             AxisRows<&'a E>,
@@ -158,6 +159,23 @@ impl<'a, R, E, P, W>
             &'a mut W,
         ),
     ) -> Self {
+        match axis.expected {
+            AxisPlan::Filled => assert!(matches!(
+                (domain, edges),
+                (AxisRows::Materialized(_), AxisRows::Materialized(_))
+            )),
+            AxisPlan::Whole(TreeDomainCoverage::Filtered)
+            | AxisPlan::Own(TreeDomainCoverage::Filtered) => assert!(matches!(
+                (domain, edges),
+                (AxisRows::Materialized(_), AxisRows::Native)
+            )),
+            AxisPlan::Empty
+            | AxisPlan::Own(TreeDomainCoverage::Universal)
+            | AxisPlan::Whole(TreeDomainCoverage::Universal) => assert!(matches!(
+                (domain, edges),
+                (AxisRows::Native, AxisRows::Native)
+            )),
+        }
         axis
     }
 }
@@ -167,7 +185,12 @@ impl<S: Tables> AxisPlanServicePort<S> for &RejectAxis {
         _program: &PreparedProgram,
         _node: &BoundNode,
     ) -> Result<NativeExtent, OperatorFault> {
-        Ok(NativeExtent::Whole)
+        Ok(match self.expected {
+            AxisPlan::Empty => panic!("empty inputs must not request an extent"),
+            AxisPlan::Filled => NativeExtent::Filled,
+            AxisPlan::Whole(_) => NativeExtent::Whole,
+            AxisPlan::Own(_) => NativeExtent::Own,
+        })
     }
     fn coverage(
         &self,
@@ -176,7 +199,12 @@ impl<S: Tables> AxisPlanServicePort<S> for &RejectAxis {
         _args: &AxisArguments,
         _extent: NativeExtent,
     ) -> TreeDomainCoverage {
-        TreeDomainCoverage::Universal
+        match self.expected {
+            AxisPlan::Own(coverage) | AxisPlan::Whole(coverage) => coverage,
+            AxisPlan::Empty | AxisPlan::Filled => {
+                panic!("only native inputs require domain coverage")
+            }
+        }
     }
 }
 
@@ -191,7 +219,7 @@ impl<'scan> AxisServicePort<'scan> for &'scan RejectAxis {
         _node: &BoundNode,
         _args: &AxisArguments,
     ) -> Result<(), OperatorFault> {
-        assert_eq!(plan, AxisPlan::Whole(TreeDomainCoverage::Universal));
+        assert_eq!(plan, self.expected);
         assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
         Err(OperatorFault::WrongBinding)
     }
@@ -212,21 +240,28 @@ fn the_selected_hierarchy_controls_axis_dispatch() {
         crate::kernels::concepts::axis::factory::new(Off),
     );
     assert!(matches!(normal, Ok(NodeTable::Materialized(_))));
-    let calls = Arc::new(AtomicUsize::default());
-    let rejected = execute(
-        OperatorName::Axis,
-        4,
-        crate::run::concepts::native_keyed::factory::new(
-            Off,
-            crate::run::concepts::native_tables::factory::new(Off),
-        ),
-        RejectAxis {
-            kit: Off,
-            calls: Arc::clone(&calls),
-        },
-    );
-    assert!(matches!(rejected, Err(OperatorFault::WrongBinding)));
-    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    for expected in [
+        AxisPlan::Whole(TreeDomainCoverage::Universal),
+        AxisPlan::Own(TreeDomainCoverage::Filtered),
+        AxisPlan::Filled,
+    ] {
+        let calls = Arc::new(AtomicUsize::default());
+        let rejected = execute(
+            OperatorName::Axis,
+            4,
+            crate::run::concepts::native_keyed::factory::new(
+                Off,
+                crate::run::concepts::native_tables::factory::new(Off),
+            ),
+            RejectAxis {
+                expected,
+                kit: Off,
+                calls: Arc::clone(&calls),
+            },
+        );
+        assert!(matches!(rejected, Err(OperatorFault::WrongBinding)));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
 }
 
 fn select_using(native: impl NativeKeyedServicePort + Clone + Send + Sync) -> NodeTable<TestTable> {

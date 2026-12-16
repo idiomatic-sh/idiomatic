@@ -190,7 +190,7 @@ where
     )
 }
 /// File-local resources lent to the evaluation worker.
-pub(crate) struct Inputs<Tree, const COUNTED: bool = false> {
+pub(crate) struct Inputs<Tree, const COUNTED: bool = false, const DIRECT: bool = false> {
     /// Supplied tables indexed by relation or input ordinal.
     pub tables: Vec<TestTable>,
     /// Output tables published by earlier hosted nodes.
@@ -213,7 +213,7 @@ pub(crate) struct Inputs<Tree, const COUNTED: bool = false> {
     pub extent: NativeExtent,
 }
 /// Replay the same physical input against the counted store without changing any rows or resources.
-impl<Tree> From<Inputs<Tree>> for Inputs<Tree, true> {
+impl<Tree, const DIRECT: bool> From<Inputs<Tree>> for Inputs<Tree, true, DIRECT> {
     fn from(input: Inputs<Tree>) -> Self {
         let Inputs {
             tables,
@@ -250,8 +250,8 @@ impl<'a, T, W> From<(&'a mut T, W, &'a mut Dictionary)> for FixtureFill<'a, T> {
     }
 }
 
-impl<Tree: TreeReadServicePort, const COUNTED: bool> RelationFillServicePort
-    for FixtureFill<'_, Inputs<Tree, COUNTED>>
+impl<Tree: TreeReadServicePort, const COUNTED: bool, const DIRECT: bool> RelationFillServicePort
+    for FixtureFill<'_, Inputs<Tree, COUNTED, DIRECT>>
 {
     fn fill(self, relation: RelationInput, _: &Demand) -> Result<(), OperatorFault> {
         if std::mem::take(&mut self.0.fail_next_fill) {
@@ -266,14 +266,14 @@ impl<Tree: TreeReadServicePort, const COUNTED: bool> RelationFillServicePort
             .ok_or(OperatorFault::NotRun)
     }
 }
-impl<Tree: TreeReadServicePort, const COUNTED: bool> PlanInputsServicePort<Store<COUNTED>>
-    for Inputs<Tree, COUNTED>
+impl<Tree: TreeReadServicePort, const COUNTED: bool, const DIRECT: bool>
+    PlanInputsServicePort<Store<COUNTED, DIRECT>> for Inputs<Tree, COUNTED, DIRECT>
 {
     type Fill<'fill, W>
         = FixtureFill<'fill, Self>
     where
         Self: 'fill,
-        W: WorkerWriteServicePort<Store = Store<COUNTED>> + 'fill;
+        W: WorkerWriteServicePort<Store = Store<COUNTED, DIRECT>> + 'fill;
 
     type TreeReader = Tree::Lookup;
     fn facts(&self, relation: RelationInput) -> FactRows<TestTable> {

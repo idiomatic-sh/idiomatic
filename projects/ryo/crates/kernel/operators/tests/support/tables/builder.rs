@@ -21,17 +21,17 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
-impl<const COUNTED: bool> WorkerTablesServicePort for Store<COUNTED> {
-    type Reader<'t> = TestReader<'t, COUNTED>;
+impl<const COUNTED: bool, const DIRECT: bool> WorkerTablesServicePort for Store<COUNTED, DIRECT> {
+    type Reader<'t> = TestReader<'t, COUNTED, DIRECT>;
     type Prepared = Shape;
     type Writer = TestWriter;
     type Filler = TestWriter;
     type Answers = TestTable;
     type AnswerWriter = TestWriter;
     type Validated = (TestTable, Rc<OnceCell<TestTable>>);
-    type Pieces<'t> = Once<TestReader<'t, COUNTED>>;
+    type Pieces<'t> = Once<TestReader<'t, COUNTED, DIRECT>>;
     type DistinctKeys = DistinctKeys;
-    fn read<'t>(&self, table: &'t TestTable) -> TestReader<'t, COUNTED>
+    fn read<'t>(&self, table: &'t TestTable) -> TestReader<'t, COUNTED, DIRECT>
     where
         Self: 't,
     {
@@ -82,7 +82,10 @@ impl<const COUNTED: bool> WorkerTablesServicePort for Store<COUNTED> {
     fn write_filled(&mut self, shape: &Shape) -> TestWriter {
         TestWriter::new(shape)
     }
-    fn raw<'t>(&self, slot: &'t Self::Validated) -> impl TableColumns + Copy + 't + use<'t, COUNTED>
+    fn raw<'t>(
+        &self,
+        slot: &'t Self::Validated,
+    ) -> impl TableColumns + Copy + 't + use<'t, COUNTED, DIRECT>
     where
         Self: 't,
     {
@@ -268,7 +271,7 @@ impl<const COUNTED: bool> WorkerTablesServicePort for Store<COUNTED> {
     }
 }
 
-impl<const COUNTED: bool> Debug for Store<COUNTED> {
+impl<const COUNTED: bool, const DIRECT: bool> Debug for Store<COUNTED, DIRECT> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct("Store")
             .field("pooled_tables", &self.pooled_tables())
@@ -276,7 +279,7 @@ impl<const COUNTED: bool> Debug for Store<COUNTED> {
             .finish()
     }
 }
-impl<const COUNTED: bool> Store<COUNTED> {
+impl<const COUNTED: bool, const DIRECT: bool> Store<COUNTED, DIRECT> {
     /// Released, uniquely owned outputs available for reuse by the next writer.
     pub(crate) fn pooled_tables(&self) -> usize {
         self.pooled_addresses().len()
@@ -290,16 +293,19 @@ impl<const COUNTED: bool> Store<COUNTED> {
         &self.key_reads
     }
 }
-impl<const COUNTED: bool> PackTables for Store<COUNTED> {
+impl<const COUNTED: bool, const DIRECT: bool> PackTables for Store<COUNTED, DIRECT> {
     type Table = TestTable;
     type Packed = TestTable;
-    fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredRead + 'a + use<'a, COUNTED>
+    fn packed<'a>(&self, packed: &'a TestTable) -> impl StoredRead + 'a + use<'a, COUNTED, DIRECT>
     where
         Self: 'a,
     {
         packed.reader()
     }
-    fn columns<'t>(&self, table: &'t TestTable) -> impl TableColumns + Copy + 't + use<'t, COUNTED>
+    fn columns<'t>(
+        &self,
+        table: &'t TestTable,
+    ) -> impl TableColumns + Copy + 't + use<'t, COUNTED, DIRECT>
     where
         Self: 't,
     {
