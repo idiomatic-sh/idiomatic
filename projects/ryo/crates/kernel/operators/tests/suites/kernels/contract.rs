@@ -51,8 +51,7 @@ fn project(
             ),
             Off,
         ),
-        Store::default(),
-        Off,
+        ryo_operators::frame_owner::factory::new(Store::default(), Off),
     );
     let shape = operations::schema();
     let table = TestTable::from_rows(

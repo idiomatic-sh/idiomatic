@@ -1,4 +1,5 @@
 //! Data contracts and trait implementations for worker table handles and buffers.
+use super::types::FrameIdentity;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::run::types::{FileBuffers, NodeRows, TableHandle, WorkerStorage};
@@ -14,9 +15,12 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::borrow::BorrowMut;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
+use std::sync::Arc;
 
 /// The suspended frame belongs to this loan, including on an early return or unwind.
-pub(super) struct SuspendedFrame<'a, S: Tables, W: BorrowMut<FileBuffers<S>>> {
+pub struct SuspendedFrame<'a, S: Tables, W: BorrowMut<FileBuffers<S>>> {
+    /// Never restore tables against another worker's store after a swap.
+    pub(super) identity: Arc<FrameIdentity>,
     /// The worker executing the restricted request.
     pub(super) worker: &'a mut W,
     /// Caller-owned bindings restored on exit.
@@ -36,6 +40,13 @@ pub(super) struct SuspendedFrame<'a, S: Tables, W: BorrowMut<FileBuffers<S>>> {
     pub(super) known_epoch: StopEpoch,
     /// Initial epoch used to detect changes to shared request seeds.
     pub(super) entry_epoch: StopEpoch,
+}
+impl<S: Tables, W: BorrowMut<FileBuffers<S>>> Debug for SuspendedFrame<'_, S, W> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct("SuspendedFrame")
+            .field("slots", &self.original.len())
+            .finish_non_exhaustive()
+    }
 }
 impl<T> AsRef<T> for TableHandle<T> {
     fn as_ref(&self) -> &T {

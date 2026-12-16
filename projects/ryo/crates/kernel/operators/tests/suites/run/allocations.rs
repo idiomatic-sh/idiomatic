@@ -379,8 +379,7 @@ fn build_declared_work<'plan>(
                 ),
                 Off,
             ),
-            Store::<false>::default(),
-            Off,
+            ryo_operators::frame_owner::factory::new(Store::<false>::default(), Off),
         ),
         plan,
         input: Inputs {

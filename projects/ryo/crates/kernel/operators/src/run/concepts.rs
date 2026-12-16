@@ -27,7 +27,7 @@ pub mod prefix_pattern_walk;
 pub mod prefix_union;
 pub mod publication_session;
 pub mod recipe_session;
-pub(in crate::run) mod request_seed;
+pub(crate) mod request_seed;
 pub mod row_groups;
 /// Finalize a scoped output once for publication or disposal.
 pub mod worker_output;

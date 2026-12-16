@@ -34,7 +34,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// use ryo_operators::run_driver::interface::RunDriverServicePort;
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// fn replace<S: WorkerTablesServicePort>(store: S, driver: impl RunDriverServicePort<S>) {
-///     let mut worker = factory::new(driver, store, instrumentation::Off);
+///     let mut worker = factory::new(driver, ryo_operators::frame_owner::factory::new(store, instrumentation::Off));
 ///     let _ = AsMut::<FileBuffers<S>>::as_mut(&mut worker);
 /// }
 /// ```
@@ -46,7 +46,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// use ryo_operators::run_driver::interface::RunDriverServicePort;
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// fn replace<S: WorkerTablesServicePort>(store: S, driver: impl RunDriverServicePort<S>) {
-///     let mut worker = factory::new(driver, store, instrumentation::Off);
+///     let mut worker = factory::new(driver, ryo_operators::frame_owner::factory::new(store, instrumentation::Off));
 ///     let _ = std::borrow::BorrowMut::<FileBuffers<S>>::borrow_mut(&mut worker);
 /// }
 /// ```
@@ -112,7 +112,10 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
     /// Open an empty selection on this worker without allocating matcher storage.
-    fn selection(&mut self) -> impl PrefixSelectionServicePort + '_;
+    fn selection<'a>(&'a mut self) -> impl PrefixSelectionServicePort + 'a
+    where
+        S: 'a,
+        Self::Prefix: 'a;
     /// Inspect the active frame from unit tests within this crate.
     #[cfg(test)]
     fn frame(&self) -> &FileBuffers<S>;

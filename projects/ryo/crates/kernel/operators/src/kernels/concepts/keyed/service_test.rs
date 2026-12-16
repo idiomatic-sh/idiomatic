@@ -209,8 +209,7 @@ fn open_probed_work(
                 crate::builder::evaluator(Off),
                 Off,
             ),
-            Store::<false>::default(),
-            Off,
+            crate::frame_owner::factory::new(Store::<false>::default(), Off),
         ),
         plan,
         input: Inputs {

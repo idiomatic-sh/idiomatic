@@ -482,8 +482,7 @@ pub(crate) fn run_configured(
             ),
             Off,
         ),
-        Store::<false>::default(),
-        Off,
+        crate::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     let answer =
         file_run::new(&mut driver, &mut work.input, &mut work.context).run(&work.plan, work.node);

@@ -25,6 +25,8 @@ pub mod factory;
 pub mod file_resources;
 /// Per-file worker operations over the selected ports.
 pub mod file_run;
+/// Bind the worker frame and its recorder.
+pub mod frame_owner;
 /// Bind and execute operator kernels.
 pub mod kernel_prepare;
 /// Execute prepared steps against the worker store.

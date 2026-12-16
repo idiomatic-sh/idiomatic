@@ -847,8 +847,7 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
             builder::evaluator(Off),
             Off,
         ),
-        Store::<false>::default(),
-        Off,
+        ryo_operators::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     fixtures::checked(
         file_run::new(&mut wrapped, &mut work.input, &mut work.context).run(&work.plan, work.node),

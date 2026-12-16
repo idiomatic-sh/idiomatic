@@ -907,8 +907,7 @@ fn prefix_worker(
 ) -> impl RunServicePort<Store> {
     super::factory::new(
         prefix_driver(prefix, instruments.clone()),
-        Store::<false>::default(),
-        instruments,
+        crate::frame_owner::factory::new(Store::<false>::default(), instruments),
     )
 }
 
@@ -918,8 +917,7 @@ fn executes_only_the_requested_operation_in_the_requested_frame() {
     let driver = prefix_driver(builder::prefix(Off, &tree), Off);
     check(&mut super::factory::new(
         driver,
-        Store::<false>::default(),
-        Off,
+        crate::frame_owner::factory::new(Store::<false>::default(), Off),
     ));
 }
 

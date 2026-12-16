@@ -133,8 +133,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     let stops = stop_policy(&tree, kernels.selected_functions().clone());
     let mut buffers = crate::run::factory::new(
         crate::run_driver::factory::new(kernels, stops, crate::builder::evaluator(Off), Off),
-        Store::<false>::default(),
-        Off,
+        crate::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     let mut inputs = Inputs {
         tables: vec![table.clone()],
@@ -246,8 +245,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     let stops = stop_policy(&tree, kernels.selected_functions().clone());
     let mut buffers = crate::run::factory::new(
         crate::run_driver::factory::new(kernels, stops, crate::builder::evaluator(Off), Off),
-        Store::<false>::default(),
-        Off,
+        crate::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     let mut inputs = Inputs {
         tables: vec![small_table],

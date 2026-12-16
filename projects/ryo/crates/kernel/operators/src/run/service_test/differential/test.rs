@@ -1318,8 +1318,7 @@ fn run_real_plan(
             builder::evaluator(Off),
             Off,
         ),
-        Store::<false>::default(),
-        Off,
+        crate::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     let mut context = Context {
         dictionaries: ryo_symbols::factory::new(Off),

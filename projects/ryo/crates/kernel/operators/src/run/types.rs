@@ -308,8 +308,14 @@ pub(crate) enum FrameProtection {
     Saved(FxHashSet<PlanNodeId>),
 }
 
+/// Stable identity shared only by a restricted frame and the worker it suspended.
+#[derive(Debug)]
+pub(crate) struct FrameIdentity;
+
 /// Retained execution state. Table and schema values belong to the worker's store.
 pub struct WorkerStorage<T, P> {
+    /// Created on the first restriction and reused across nested scopes and files.
+    pub(crate) identity: Option<Arc<FrameIdentity>>,
     /// Published tables for the open file, indexed by physical [`FrameSlot`] when colored.
     pub(crate) frame: Vec<FrameSlotEntry<T>>,
     /// Physical frame slots written during the current file for sparse O(touched) reset.

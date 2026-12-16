@@ -283,8 +283,7 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
             );
             let mut alternate = crate::run::factory::new(
                 crate::run_driver::factory::new(kernels, stops, builder::evaluator(Off), Off),
-                Store::<true>::default(),
-                Off,
+                crate::frame_owner::factory::new(Store::<true>::default(), Off),
             );
             let (result, table, producer) = if probe_before_frame {
                 let result = file_run::new(&mut worker, &mut inputs, &mut work.context)

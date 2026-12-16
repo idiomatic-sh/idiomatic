@@ -159,8 +159,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
                 crate::builder::evaluator(Off),
                 Off,
             ),
-            Store::<true>::default(),
-            Off,
+            crate::frame_owner::factory::new(Store::<true>::default(), Off),
         );
         let mut inputs = Inputs::<_, true>::from(work.input);
         let TestFrame { driver, buffers } = paired.split_frame();

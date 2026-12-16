@@ -174,8 +174,7 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
             ),
             Off,
         ),
-        Store::<false>::default(),
-        Off,
+        ops::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     let mut inputs = Inputs::<_, false> {
         tables: Vec::new(),

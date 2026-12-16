@@ -22,6 +22,7 @@ use suites::compare::CompareReplay;
 use suites::file_run::{
     KindBucketReplay, KindReplay, NativeAxisReplay, ProjectReplay, RowGroupsReplay,
 };
+use suites::frame_owner::{WorkerFrameReplay, WorkerWordsReplay};
 use suites::kernel_prepare::{self, ReplacementReplay};
 use suites::kernels::{
     AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, FirstRows, Install,
@@ -37,7 +38,7 @@ use suites::prepare::{
 };
 use suites::run::{
     BoundItemReplay, HistoricalWorkerReplay, NestedAnti, OutputReplay, PlacesReplay, Probe,
-    Restrict, UnionReplay, WorkerFrameReplay, WorkerWordsReplay, WorkerWriteReplay,
+    Restrict, UnionReplay, WorkerWriteReplay,
 };
 use suites::run_driver::{
     AsOfPolicy, DifferencePolicy, DirectKernel, Lookup, OrderedMatchPolicy, PartitionReplay,

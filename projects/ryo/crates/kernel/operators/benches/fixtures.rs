@@ -401,8 +401,7 @@ where
             builder::evaluator(kit.clone()),
             kit.clone(),
         ),
-        Store::<false>::default(),
-        kit,
+        op::frame_owner::factory::new(Store::<false>::default(), kit),
     );
     Services {
         builder,

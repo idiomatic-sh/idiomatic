@@ -2,6 +2,7 @@
 pub(crate) mod active_kernel;
 pub(crate) mod compare;
 pub(crate) mod file_run;
+pub(crate) mod frame_owner;
 pub(crate) mod kernel_prepare;
 pub(crate) mod kernels;
 pub(crate) mod operator_catalog;

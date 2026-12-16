@@ -629,8 +629,7 @@ where
             evaluator(kit.clone()),
             kit.clone(),
         ),
-        Store::<false>::default(),
-        kit.clone(),
+        ops::frame_owner::factory::new(Store::<false>::default(), kit.clone()),
     );
     with_driver(
         (

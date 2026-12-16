@@ -5,7 +5,8 @@ pub(crate) mod constants;
 mod constants_test;
 pub mod factory;
 pub mod interface;
-pub(crate) mod schema;
+/// Kernel frame restrictions and table handle conversions.
+pub mod schema;
 #[cfg(test)]
 mod schema_test;
 mod service;

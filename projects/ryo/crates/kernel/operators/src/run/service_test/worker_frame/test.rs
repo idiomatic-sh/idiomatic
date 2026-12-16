@@ -1,26 +1,34 @@
 //! The worker and its borrowed frame must expose identical table lifetimes.
 use super::super::test_worker;
+use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::frame_owner::interface::FrameOwnerServicePort;
+use crate::frame_owner::types::{FrameLoan, FrameView};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::node_publication::factory;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::interface::RunServicePort;
+use crate::run::schema::SuspendedFrame;
 use crate::run::service_test as worker_tests;
 use crate::run::types::WordBindingSlot;
 use crate::run::types::{
     ColoringFingerprint, FileBuffers, FrameColoring, FrameSlot, NodeRows, NodeTable, Publication,
-    SlotColoring,
+    RunCounts, SlotColoring,
 };
-use crate::test_tables::Store;
+use crate::steps::types::PlanNodeId;
+use crate::test_tables::{Store, TestTable};
 use crate::worker_frame::interface::WorkerFrameServicePort;
-use crate::worker_write::interface::WorkerWriteServicePort as _;
+use crate::worker_write::interface::WorkerWriteServicePort;
 use instrumentation::Off;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::table::types::{CellKind, CellWord, WordRenumbering};
+use ryo_table::table::types::{CellKind, CellWord, WordMap, WordRenumbering};
 use ryo_table::table_fill::interface::TableFillServicePort;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::borrow::{Borrow, BorrowMut};
+use std::ops::DerefMut;
 use std::sync::Arc;
 
 #[test]
@@ -127,4 +135,172 @@ fn check_retention(service: &mut impl WorkerFrameServicePort<Store>) {
     })));
     assert!(matches!(service.table(projected), NodeTable::Absent));
     assert_eq!(retained.rows_as_words(), [[19], [15]]);
+}
+
+#[test]
+fn nested_projections_use_the_injected_owners_seed_policy() {
+    check_seed_policy(crate::frame_owner::factory::new(Store::default(), Off), 29);
+    check_seed_policy(FirstSeed(FileBuffers::from(Store::default())), 13);
+}
+
+fn check_seed_policy(frame: impl FrameOwnerServicePort<Store = Store>, expected: u64) {
+    let tree = test_worker::empty_tree();
+    let driver = worker_tests::prefix_driver(test_worker::prefix(Off, &tree), Off);
+    let mut worker = crate::run::factory::new(driver, frame);
+    let mut work = worker_tests::projections(&[&[41]]);
+    let source = 0.into();
+    let shape = worker_tests::worker_shape(&[("entity", CellKind::Node)]);
+    worker.seed(source, TestTable::from_rows(&shape, &[&[13]]));
+    {
+        let mut outer = worker.restricted_frame();
+        {
+            let mut nested = outer.restricted_frame();
+            nested.seed(source, TestTable::from_rows(&shape, &[&[29]]));
+            file_run::new(&mut *nested, &mut work.input, &mut work.context)
+                .run(&work.plan, work.node)
+                .unwrap();
+            let NodeTable::Materialized(output) = nested.table(work.node) else {
+                panic!("the projection must read the seeded producer")
+            };
+            assert_eq!(output.rows_as_words(), [[expected]]);
+            assert_eq!(nested.counts().step_runs, 1_u64.into());
+        }
+        assert!(matches!(outer.table(work.node), NodeTable::Absent));
+    }
+    let NodeTable::Materialized(seed) = worker.table(source) else {
+        panic!("the request seed must outlive both restrictions")
+    };
+    assert_eq!(seed.rows_as_words(), [[expected]]);
+    worker.request_ended();
+    assert!(matches!(worker.table(source), NodeTable::Absent));
+}
+
+/// Keep the first seed instead of overwriting an already populated node.
+struct FirstSeed<S: Tables>(FileBuffers<S>);
+
+impl<S: Tables> Borrow<FileBuffers<S>> for FirstSeed<S> {
+    fn borrow(&self) -> &FileBuffers<S> {
+        &self.0
+    }
+}
+
+impl<S: Tables> BorrowMut<FileBuffers<S>> for FirstSeed<S> {
+    fn borrow_mut(&mut self) -> &mut FileBuffers<S> {
+        &mut self.0
+    }
+}
+
+impl<S: Tables> ObservationServicePort for FirstSeed<S> {
+    type Kit = Off;
+    fn operation_observer(&self) -> &Off {
+        &Off
+    }
+}
+
+impl<S: Tables> FrameOwnerServicePort for FirstSeed<S> {
+    type Store = S;
+
+    fn view(&self) -> FrameView<'_, S> {
+        FrameView::from(&self.0)
+    }
+
+    fn lend(&mut self) -> FrameLoan<'_, S> {
+        FrameLoan::from(&mut self.0)
+    }
+}
+
+impl<S: Tables> WorkerFrameServicePort<S> for FirstSeed<S> {
+    fn seed(&mut self, node: PlanNodeId, value: S::Table) {
+        if matches!(self.0.rows(node), NodeRows::Absent) {
+            self.0.seed(node, value);
+        } else {
+            self.0.writes().release(value);
+        }
+    }
+
+    fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan
+    where
+        S: 'loan,
+    {
+        self.0.writes()
+    }
+
+    fn counts(&self) -> RunCounts {
+        self.0.counts()
+    }
+
+    fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S> {
+        self.0.rows(node)
+    }
+
+    fn table(&self, node: PlanNodeId) -> NodeTable<S::Table> {
+        self.0.table(node)
+    }
+
+    fn set_coloring(&mut self, coloring: FrameColoring) {
+        self.0.set_coloring(coloring);
+    }
+
+    fn ended(&mut self) {
+        self.0.ended();
+    }
+
+    fn clear_file_memo(&mut self) {
+        self.0.clear_file_memo();
+    }
+
+    fn request_ended(&mut self) {
+        self.0.request_ended();
+    }
+
+    fn protect(&mut self, nodes: &[PlanNodeId]) {
+        self.0.protect(nodes);
+    }
+
+    fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]) {
+        self.0.release_frame_nodes(nodes);
+    }
+
+    fn restricted_frame<'a>(&'a mut self) -> impl DerefMut<Target = Self> + 'a
+    where
+        S: 'a,
+    {
+        SuspendedFrame::from(self)
+    }
+
+    fn word_slot<'a>(
+        &'a mut self,
+        slot: &'a S::Validated,
+    ) -> WordBindingSlot<impl FnOnce(WordMap) + 'a>
+    where
+        S: 'a,
+    {
+        self.0.word_slot(slot)
+    }
+}
+
+#[test]
+fn a_swapped_worker_never_receives_another_owners_suspended_tables() {
+    let mut first = worker_tests::projections(&[&[11]]);
+    let mut second = worker_tests::projections(&[&[29]]);
+    let NodeTable::Materialized(original) = test_worker::execute(&mut first).unwrap() else {
+        panic!("missing first projection");
+    };
+    assert_eq!(original.rows_as_words(), [[11]]);
+    let NodeTable::Materialized(other) = test_worker::execute(&mut second).unwrap() else {
+        panic!("missing second projection");
+    };
+    assert_eq!(other.rows_as_words(), [[29]]);
+    {
+        let mut restricted = first.worker.restricted_frame();
+        std::mem::swap(&mut *restricted, &mut second.worker);
+    }
+    let NodeTable::Materialized(own) = first.worker.table(first.node) else {
+        panic!("the unrelated table was removed");
+    };
+    assert_eq!(own.rows_as_words(), [[29]]);
+    assert!(matches!(
+        second.worker.table(second.node),
+        NodeTable::Absent
+    ));
 }

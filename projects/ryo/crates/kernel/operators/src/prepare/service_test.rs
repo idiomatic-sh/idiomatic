@@ -153,8 +153,7 @@ fn graph_specific_shared_recipes() {
                     crate::builder::evaluator(recorder.clone()),
                     recorder.clone(),
                 ),
-                Store::<false>::default(),
-                recorder.clone(),
+                crate::frame_owner::factory::new(Store::<false>::default(), recorder.clone()),
             );
             for _file in 0_i32..2_i32 {
                 file_run::new(&mut worker, &mut work.input, &mut work.context)

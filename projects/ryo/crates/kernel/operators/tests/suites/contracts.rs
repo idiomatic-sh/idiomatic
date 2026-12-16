@@ -5,6 +5,8 @@ mod active_kernel;
 mod compare;
 #[path = "file_run/contracts_suite.rs"]
 mod file_run;
+#[path = "frame_owner/contracts_suite.rs"]
+mod frame_owner;
 #[path = "kernel_prepare/contracts_suite.rs"]
 mod kernel_prepare;
 #[path = "kernels/contracts_suite.rs"]

@@ -33,7 +33,10 @@ fn worker_and_driver_recorders_stay_separate() -> Result<(), OperatorFault> {
         test_worker::evaluator(Off),
         nested.clone(),
     );
-    let mut worker = crate::run::factory::new(driver, Store::<false>::default(), outer.clone());
+    let mut worker = crate::run::factory::new(
+        driver,
+        crate::frame_owner::factory::new(Store::<false>::default(), outer.clone()),
+    );
     super::factory::new(&mut worker, &mut work.input, &mut work.context)
         .run(&work.plan, work.node)?;
     assert_eq!(outer, Calls("operators.worker.run", 1));

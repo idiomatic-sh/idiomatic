@@ -83,6 +83,8 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     /// Hold the returned guard for the full duration of the restricted run.
     /// Restoration runs on drop, including during unwinding. Leaking the guard
     /// leaves the worker restricted and loses the suspended caller's state.
+    /// Moving another worker into this guard also forfeits restoration.
+    /// Its own tables remain intact and never receive the original worker's handles.
     #[must_use = "hold the guard until the restricted run finishes"]
     fn restricted_frame<'a>(&'a mut self) -> impl DerefMut<Target = Self> + 'a
     where

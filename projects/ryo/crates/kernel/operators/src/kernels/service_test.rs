@@ -340,8 +340,7 @@ fn swapped_kernel_answers_its_operator() {
             crate::builder::evaluator(Off),
             Off,
         ),
-        Store::<false>::default(),
-        Off,
+        crate::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     assert_eq!(
         file_run::new(&mut driver, &mut work.input, &mut work.context).run(&plan, independent[0]),
@@ -390,8 +389,7 @@ fn refused_kernel_returns_only_its_owned_output_to_the_pool() {
                 crate::builder::evaluator(Off),
                 Off,
             ),
-            Store::<false>::default(),
-            Off,
+            crate::frame_owner::factory::new(Store::<false>::default(), Off),
         );
         assert_eq!(
             file_run::new(&mut driver, &mut work.input, &mut work.context)
@@ -443,8 +441,7 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
             crate::builder::evaluator(Off),
             Off,
         ),
-        Store::<false>::default(),
-        Off,
+        crate::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     file_run::new(&mut driver, &mut work.input, &mut work.context)
         .run(&work.plan, work.node)

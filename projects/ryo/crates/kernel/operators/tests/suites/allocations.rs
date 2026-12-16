@@ -5,6 +5,8 @@ mod active_kernel;
 mod compare;
 #[path = "file_run/allocations_suite.rs"]
 mod file_run;
+#[path = "frame_owner/allocations_suite.rs"]
+mod frame_owner;
 #[path = "kernel_prepare/allocations_suite.rs"]
 mod kernel_prepare;
 #[path = "kernels/allocations_suite.rs"]

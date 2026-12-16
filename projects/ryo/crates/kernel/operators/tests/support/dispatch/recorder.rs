@@ -321,7 +321,6 @@ where
             ),
             kit.clone(),
         ),
-        Store::<true>::default(),
-        kit,
+        crate::frame_owner::factory::new(Store::<true>::default(), kit),
     )
 }
