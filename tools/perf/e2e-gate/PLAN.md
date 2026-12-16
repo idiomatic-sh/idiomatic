@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · shared scalar selection and unary dispatch** · 2026-12-16
+
+- Locally verified 1fabd121e above published 920467f1c, including the preceding checkpoint. The worker supplies scalar selection to both kernels and stops. Unary operations borrow the worker, source and exclusive buffers through the binding. A pointer identity test covers the binding round trip. Separate replacement tests exercise the selected implementation. No caller changes.
+- In a disposable checkout, forcing the selector to return StartsWith passed all nine checks of the original prefix case. The added suffix replay rejected it with “expected EndsWith, got StartsWith”. The unmodified code passed both cases. The shared TM-scaffolded fixture covers all 14 scalar identities in behavior, binding and isolated heap tests. The latter measured zero new blocks over 64 passes. Opus reviewed the integration and approved the test consolidation. No end-to-end speed claim.
+- Strict Clippy and rustdoc, Asymptote formatting, 1,021 unit tests, 21 allocation checks, 37 contracts, six positive examples and 42 intended compile failures passed with zero diagnostic mismatches. All 3,820 replay checks passed, including 255 wrong-answer controls. Independently ran 155 component and 22 workflow selections on 7f4174e67 before the last test-only changes.
+- Focused Operators TM moved from 406 to 378 with zero suppressions. Removed 38 and added ten contract findings. Of the 378, 280 concern shared behavioral proofs and 33 concern construction at the root. Inspect those next. The separate [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) assets measured 358 on 7f4174e67. That count does not apply to this branch.
+- Full TM at 920467f1c counted 6,047 workspace findings, 24 suppressions and 425 Operators findings. At 241be3c73 it counted 6,031, 24 and 409 respectively. Full scan of d61c9efa5 in progress. [Previous CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49800156845) failed, including the missing R::Row type in the language interface. Keep its fix on the consumer PR. New remote verdict pending.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · catalog bindings, file decisions and traversal** · 2026-12-16
 
 - Verified local 9376ee917 above published 920467f1c. Rendered TM subconcept, interface and cases templates in a disposable workspace. The caller chooses operator bindings for the catalog and kernel. A direct binding replay verified projected column order and rejected wrong answers on Django, Dagster, Ruff and VS Code. Each selection recorded one leaf call. The ordinary recorder opens no leaf window, so the outer catalog measurement still passes with its original expected points.
