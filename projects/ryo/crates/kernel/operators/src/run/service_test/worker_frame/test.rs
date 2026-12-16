@@ -37,10 +37,55 @@ fn projected_rows_and_word_bindings_obey_the_same_frame_contract() {
     check(inner.worker.frame_mut(), |frame| frame);
 }
 
-fn check<W: WorkerFrameServicePort<Store> + AsRef<Store>>(
-    service: &mut W,
-    frame: impl FnOnce(&mut W) -> &mut FileBuffers<Store>,
-) {
+fn check<W>(service: &mut W, frame: impl FnOnce(&mut W) -> &mut FileBuffers<Store>)
+where
+    W: WorkerFrameServicePort<Store> + AsRef<Store>,
+{
+    check_retention(service);
+    let source = 0.into();
+    let projected = 1.into();
+    let shape = super::super::worker_shape(&[("name", CellKind::Symbol)]);
+    let prepared = service.writes().prepare(&shape);
+    let mut fill = service.writes().write_filled(&prepared);
+    TableFillServicePort::column(&mut fill, vec![1.into(), 0.into()]);
+    let slot = FillWriterServicePort::filled(fill).unwrap();
+    let tables = ryo_table::factory::new(Off, IndexSpare::default());
+    service.bind_words(&slot, || {
+        tables.word_map(
+            WordRenumbering(&[23.into(), 41.into()]),
+            tables.reserved_words(CellWord::from(99)),
+        )
+    });
+    service.bind_words(&slot, || panic!("the existing word map must be reused"));
+    // Request seeds live outside the two per-file node ordinals.
+    let request = 2.into();
+    let bound = service.as_ref().bound(&slot);
+    service.seed(request, bound);
+    factory::new(Off).install(
+        frame(service),
+        source,
+        Publication(NodeTable::Empty),
+        StepScope::PerFile,
+    );
+    assert!(matches!(service.rows(source), NodeRows::Empty));
+    assert!(matches!(service.rows(projected), NodeRows::Absent));
+    service.clear_file_memo();
+    assert!(matches!(service.rows(source), NodeRows::Absent));
+    assert_eq!(service.counts().step_runs, 2_u64.into());
+    assert!(matches!(service.rows(request), NodeRows::Materialized(_)));
+    service.ended();
+    assert_eq!(service.counts().step_runs, 0_u64.into());
+    assert_eq!(service.counts().nodes_made, 0_u64.into());
+    let NodeTable::Materialized(mapped) = service.table(request) else {
+        panic!("file cleanup discarded a request seed")
+    };
+    assert_eq!(mapped.rows_as_words(), [[41], [23]]);
+    service.request_ended();
+    assert!(matches!(service.rows(request), NodeRows::Absent));
+    assert_eq!(mapped.rows_as_words(), [[41], [23]]);
+}
+
+fn check_retention(service: &mut impl WorkerFrameServicePort<Store>) {
     let source = 0.into();
     let projected = 1.into();
     assert_eq!(service.counts().step_runs, 2_u64.into());
@@ -75,42 +120,4 @@ fn check<W: WorkerFrameServicePort<Store> + AsRef<Store>>(
     })));
     assert!(matches!(service.table(projected), NodeTable::Absent));
     assert_eq!(retained.rows_as_words(), [[19], [15]]);
-
-    let shape = super::super::worker_shape(&[("name", CellKind::Symbol)]);
-    let prepared = service.writes().prepare(&shape);
-    let mut fill = service.writes().write_filled(&prepared);
-    TableFillServicePort::column(&mut fill, vec![1.into(), 0.into()]);
-    let slot = FillWriterServicePort::filled(fill).unwrap();
-    let tables = ryo_table::factory::new(Off, IndexSpare::default());
-    service.bind_words(&slot, || {
-        tables.word_map(
-            WordRenumbering(&[23.into(), 41.into()]),
-            tables.reserved_words(CellWord::from(99)),
-        )
-    });
-    service.bind_words(&slot, || panic!("the existing word map must be reused"));
-    let request = 2.into();
-    let bound = service.as_ref().bound(&slot);
-    service.seed(request, bound);
-    factory::new(Off).install(
-        frame(service),
-        source,
-        Publication(NodeTable::Empty),
-        StepScope::PerFile,
-    );
-    assert!(matches!(service.rows(source), NodeRows::Empty));
-    service.clear_file_memo();
-    assert!(matches!(service.rows(source), NodeRows::Absent));
-    assert_eq!(service.counts().step_runs, 2_u64.into());
-    assert!(matches!(service.rows(request), NodeRows::Materialized(_)));
-    service.ended();
-    assert_eq!(service.counts().step_runs, 0_u64.into());
-    assert_eq!(service.counts().nodes_made, 0_u64.into());
-    let NodeTable::Materialized(mapped) = service.table(request) else {
-        panic!("file cleanup discarded a request seed")
-    };
-    assert_eq!(mapped.rows_as_words(), [[41], [23]]);
-    service.request_ended();
-    assert!(matches!(service.rows(request), NodeRows::Absent));
-    assert_eq!(mapped.rows_as_words(), [[41], [23]]);
 }

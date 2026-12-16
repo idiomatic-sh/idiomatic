@@ -88,6 +88,7 @@ fn check<'scope, 'r>(
         Err(OperatorFault::MissingInput)
     );
     assert!(probe.phase.is_none());
+    assert_eq!(service.frame().rows_in, 0_u64.into());
     assert_eq!(
         service.descend_partition_subgraph(&mut probe, ready, entry),
         Ok(None)
@@ -104,13 +105,15 @@ fn check<'scope, 'r>(
         Err(OperatorFault::NotRun)
     );
     assert!(matches!(service.frame().output, NodeTable::Absent));
+    assert_eq!(service.frame().rows_in, 3_u64.into());
     service.frame().node = owner;
-    let frame = service.frame();
-    let _slot = frame.buffers.store.ensure_output_slot(
-        &mut frame.buffers.scratch,
+    let active = service.frame();
+    let slot = active.buffers.store.ensure_output_slot(
+        &mut active.buffers.scratch,
         WriterSlot::Output(owner),
         &node.shape,
     );
+    assert_eq!(active.buffers.scratch.prepared.get(&owner), Some(&slot));
     assert_eq!(
         service.finish_select_readers(select, args, &readers, [None; 2], [KeyReach::EveryPiece; 2]),
         Ok(KernelProgress::Done)

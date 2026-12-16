@@ -5,12 +5,13 @@ use crate::kernels::constants::ANTI_PROBE;
 use crate::kernels::service_test;
 use crate::test_tables::Store;
 use instrumentation::recording::{Recorder, RecordingError};
-use instrumentation::{Instruments, Off, PointName};
+use instrumentation::{Instruments as _, Off, PointName};
 use std::cell::OnceCell;
 
 struct Probes(Recorder);
 
 impl Probes {
+    // Dropping a span start leaves OpenSpans. Only its originating recorder can close it.
     fn completed(&self) -> Option<u64> {
         match self.0.snapshot() {
             Err(RecordingError::OpenSpans) => None,

@@ -852,7 +852,7 @@ fn check(service: &mut impl RunServicePort<Store>) {
     service.selection().begin_active_selection();
     let selected = service.frame().scratch.prefix.as_ref().unwrap();
     assert_eq!(selected.active_epoch, PrefixEpoch(4));
-    assert!(selected.active_list.is_empty());
+    assert_eq!(selected.active_list, []);
     assert_eq!(selected.active_marks, [PrefixEpoch(3)]);
     assert_eq!(selected.file_epoch, PrefixEpoch(12));
     assert_eq!(

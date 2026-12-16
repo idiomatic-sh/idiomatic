@@ -364,14 +364,14 @@ fn check_store_publication(
         .unwrap();
     let unused = temp.finish();
     let address = Arc::as_ptr(unused.as_ref()).addr();
-    let prior = PORTS.replace(Some(Vec::new()));
+    let before_publish = PORTS.replace(Some(Vec::new()));
     assert!(matches!(
         store.publish_output(Some(unused)),
         NodeTable::Empty
     ));
     assert!(matches!(store.publish_output(None), NodeTable::Empty));
     assert_eq!(
-        PORTS.replace(prior).unwrap(),
+        PORTS.replace(before_publish).unwrap(),
         [PortCall::Read(address), PortCall::Release(address)]
     );
     let empty = store.empty_source(scratch, node, shape).unwrap();

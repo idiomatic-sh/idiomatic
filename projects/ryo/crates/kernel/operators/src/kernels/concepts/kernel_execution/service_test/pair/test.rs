@@ -123,12 +123,12 @@ fn check<'scope, 'r>(
     assert_eq!(rows.rows_as_words(), [vec![8]]);
 
     // The small source cannot benefit from a keyed restriction.
-    let frame = service.frame();
+    let active = service.frame();
     let descent = |target_id| PairDescent {
         target_id,
         target_node: node,
         target_col: 0.into(),
-        keys: frame.buffers.store.each_key(partner, 0.into()),
+        keys: active.buffers.store.each_key(partner, 0.into()),
         policy: NullKeyPolicy::SkipNull,
     };
     let invalid = descent(u32::MAX.into());
@@ -149,6 +149,7 @@ fn check<'scope, 'r>(
         Err(OperatorFault::NotRun)
     );
     assert!(probe.phase.is_none());
+    assert_eq!(service.frame().rows_in, 4_u64.into());
     assert_eq!(
         service.descend_pair_select(&mut probe, valid, key),
         Ok(None)

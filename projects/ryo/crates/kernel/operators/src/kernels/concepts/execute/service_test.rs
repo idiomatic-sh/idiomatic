@@ -17,6 +17,7 @@ use crate::test_tables::Store;
 use crate::{run::types::FileBuffers, test_operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::cell::OnceCell;
 
 #[test]
@@ -94,6 +95,7 @@ fn standard_dispatch_uses_the_bound_recorder_and_preserves_a_missing_primary() {
     assert!(matches!(frame.output, NodeTable::Absent));
     let snapshot = observer.snapshot().unwrap();
     let calls = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::execute::service::run_unary"];
+    // Both the direct call and standard projection route through the measured unary path.
     assert_eq!(calls.calls, 2);
     assert_eq!(calls.outcomes["Failed"], 2);
 }
@@ -103,9 +105,9 @@ fn check<'scope, 'frame>(
     node: &BoundNode,
     step: &PreparedStep,
 ) {
-    let none = [None, None, None];
+    let extras = [None, None, None];
     assert_eq!(
-        service.next_pull(AxisPlan::Empty, node, None, &none),
+        service.next_pull(AxisPlan::Empty, node, None, &extras),
         Ok(Some(PullRequest {
             ordinal: 0.into(),
             kind: PullKind::Primary
@@ -116,7 +118,59 @@ fn check<'scope, 'frame>(
         Err(OperatorFault::MissingInput)
     );
     assert_eq!(
-        service.run_standard(AxisPlan::Empty, node, step, None, none),
+        service.run_standard(AxisPlan::Empty, node, step, None, extras),
         Err(OperatorFault::MissingInput)
+    );
+}
+
+#[test]
+fn intersection_advances_from_primary_to_secondary_then_stops_pulling() {
+    let mut work = test_operations::workload(OperatorName::Intersection, 2, Off).unwrap();
+    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let node = &work.plan.0.nodes[NodeAddress::from(work.node).0];
+    let readers = Store::<false>::default();
+    let left = work.input.tables[0].clone();
+    let right = work.input.tables[1].clone();
+    let primary = readers.read(&left);
+    let (driver, buffers) = work.worker.split_frame();
+    let mut frame = Evaluation {
+        driver,
+        program: &work.plan,
+        node: work.node,
+        buffers,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &[const { OnceCell::new() }; 2],
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let mut execution = kernels.execution(&mut frame);
+    let mut extras = [None, None, None];
+    assert_eq!(
+        execution
+            .standard()
+            .next_pull(AxisPlan::Empty, node, None, &extras),
+        Ok(Some(PullRequest {
+            ordinal: 0.into(),
+            kind: PullKind::Primary
+        }))
+    );
+    assert_eq!(
+        execution
+            .standard()
+            .next_pull(AxisPlan::Empty, node, Some(&primary), &extras),
+        Ok(Some(PullRequest {
+            ordinal: 1.into(),
+            kind: PullKind::Standard
+        }))
+    );
+    extras[0] = Some(readers.read(&right));
+    assert_eq!(
+        execution
+            .standard()
+            .next_pull(AxisPlan::Empty, node, Some(&primary), &extras),
+        Ok(None)
     );
 }

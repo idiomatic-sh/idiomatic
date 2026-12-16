@@ -62,6 +62,7 @@ fn check<'scope, 'r>(
         Err(OperatorFault::NotRun)
     );
     assert!(probe.phase.is_none());
+    assert_eq!(service.frame().rows_in, 0_u64.into());
     assert_eq!(service.descend_pair_anti(&mut probe, valid, args), Ok(None));
     assert!(matches!(
         probe.phase,
@@ -74,6 +75,7 @@ fn check<'scope, 'r>(
         Err(OperatorFault::MissingInput)
     );
     assert!(state.anti_phase.is_none());
+    assert!(state.probe_span.is_none());
     assert_eq!(
         service.probe_one_anti(owner, args, left, &mut state),
         Ok(None)

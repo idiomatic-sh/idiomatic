@@ -72,7 +72,7 @@ fn check(mut scratch: impl PrefixEpochServicePort + DerefMut<Target = PrefixScra
     scratch.hit_positions.push(Position::from(3_u32));
     scratch.end_file_and_shrink();
     assert_eq!(scratch.file_epoch, PrefixEpoch(9));
-    assert!(scratch.hit_positions.is_empty());
+    assert_eq!(scratch.hit_positions, []);
     assert!(scratch.desc_stack.capacity() < large);
     assert_eq!(scratch.root_cache_fp, PrefixFingerprint(31));
     assert_eq!(
@@ -83,7 +83,7 @@ fn check(mut scratch: impl PrefixEpochServicePort + DerefMut<Target = PrefixScra
     scratch.active_list.push(PrefixMatcherId(3));
     scratch.clear_request();
     assert_eq!(scratch.file_epoch, PrefixEpoch(10));
-    assert!(scratch.active_list.is_empty());
+    assert_eq!(scratch.active_list, []);
     assert_eq!(scratch.root_cache_fp, PrefixFingerprint(0));
     assert_eq!(scratch.root_matchers.len(), 0);
     assert_eq!(scratch.dispatch_cache.fingerprint, PrefixFingerprint(0));

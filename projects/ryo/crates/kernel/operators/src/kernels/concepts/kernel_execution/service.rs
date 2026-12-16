@@ -2126,18 +2126,15 @@ where
                         BaseTable::Lend(result) => {
                             self.run.output = NodeTable::Materialized(TableHandle::Lent(result));
                         }
-                        BaseTable::Empty => {
-                            self.run.output = NodeTable::Empty;
-                        }
+                        BaseTable::Empty => self.run.output = NodeTable::Empty,
                     })?;
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {
-                let first = self.order.choose_paired_first(
-                    self.run.program,
-                    node,
-                    &self.run.buffers.scratch.fills,
-                );
+                let fills = &self.run.buffers.scratch.fills;
+                let first = self
+                    .order
+                    .choose_paired_first(self.run.program, node, fills);
                 let second = self.order.kept_ordinal(first);
                 if let Some(done) = self.ensure_nonempty_primary(owner, first, state)? {
                     return Ok(done);
@@ -2180,12 +2177,8 @@ where
                 if let Some(id) = self.missing_standard_node(node, &mut state.axis_plan)? {
                     return Ok(KernelProgress::NeedNode(id));
                 }
-                let axis_plan = if matches!(node.call, OperatorCall::Axis(_)) {
-                    state.axis_plan.ok_or(OperatorFault::WrongBinding)?
-                } else {
-                    AxisPlan::Empty
-                };
-                let primary = std::mem::take(&mut self.run.primary_reader);
+                let axis_plan = standard_axis_plan(node, state.axis_plan)?;
+                let primary = self.run.primary_reader.take();
                 let slots = [const { OnceCell::new() }; 3];
                 let mut extras: [Option<Store::Reader<'_>>; 3] = [None, None, None];
                 loop {
@@ -2336,5 +2329,14 @@ where
                 }
             },
         )
+    }
+}
+
+/// An axis can resume only after its traversal has been planned.
+fn standard_axis_plan(node: &BoundNode, plan: Option<AxisPlan>) -> Result<AxisPlan, OperatorFault> {
+    if matches!(node.call, OperatorCall::Axis(_)) {
+        plan.ok_or(OperatorFault::WrongBinding)
+    } else {
+        Ok(AxisPlan::Empty)
     }
 }
