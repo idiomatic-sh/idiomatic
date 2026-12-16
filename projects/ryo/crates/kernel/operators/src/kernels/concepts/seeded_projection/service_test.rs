@@ -2,6 +2,7 @@
 use super::interface::SeededProjectionServicePort;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index::interface_test as graph_reads;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
@@ -27,18 +28,11 @@ fn only_reachable_residuals_preserve_the_driving_value() {
         start: &start,
         end: &end,
     };
-    let columns = edge
-        .index_graph(
-            &mut graph,
-            endpoints(),
-            &[],
-            &shape,
-            Destinations::Reachable,
-        )
+    let columns = graph_reads::index(&edge, &mut graph)
+        .index_graph(endpoints(), &[], &shape, Destinations::Reachable)
         .unwrap();
-    let keyed = edge
+    let keyed = graph_reads::index(&edge, &mut partitioned)
         .index_graph(
-            &mut partitioned,
             endpoints(),
             &["2".to_owned().into()],
             &shape,

@@ -1,7 +1,9 @@
 //! Observe each indexed endpoint read, the stored edges, and the actual emitted component rows.
 use super::schema::{Components, DirectedEdge, GraphFault, Vertex};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
+use crate::kernels::concepts::component_edges::interface::ComponentEdgesServicePort as _;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index::interface_test as graph_reads;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::partitions::schema::PartitionProbe;
 use crate::kernels::concepts::partitions::schema::Partitions;
@@ -122,8 +124,7 @@ fn domain_cycle_adjacency_service_test_refuses() {
     let mut writer = TestWriter::new(&shape);
     let source_name = "from".to_owned().into();
     let dest_name = "missing".to_owned().into();
-    let result = edges
-        .reader()
+    let result = graph_reads::edges(&edges.reader())
         .component_edges(
             Endpoints {
                 start: &source_name,
@@ -155,7 +156,7 @@ fn indexed(edges: &[&[u64]]) -> (Components, Vec<Vec<u64>>) {
     writer
         .emit_components(
             &mut graph,
-            reader
+            graph_reads::edges(&reader)
                 .component_edges(
                     Endpoints {
                         start: &"from".to_owned().into(),
@@ -305,8 +306,7 @@ fn domain_adjacency_service_test_refuses() {
     let start = ColumnName::from("from".to_owned());
     let missing = ColumnName::from("missing-endpoint".to_owned());
     let reader = table.reader();
-    let fault = reader.index_graph(
-        &mut GraphScratch::default(),
+    let fault = graph_reads::index(&reader, &mut GraphScratch::default()).index_graph(
         Endpoints {
             start: &start,
             end: &missing,

@@ -2,6 +2,7 @@
 #![cfg(test)]
 use crate::cases;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index::interface_test as graph_reads;
 use crate::kernels::concepts::partitions::schema::PartitionProbe;
 use crate::kernels::concepts::storage::schema::{GraphFault, PartitionedVertex, Vertex};
 use crate::kernels::concepts::traversal::service::SeededWalk;
@@ -33,9 +34,8 @@ fn domain_closure_adjacency_service_test_succeeds() {
         start: &from,
         end: &to,
     };
-    let _complete = edges
-        .reader()
-        .index_graph(&mut graph, ends, &[], &shape, Destinations::Reachable)
+    let _complete = graph_reads::index(&edges.reader(), &mut graph)
+        .index_graph(ends, &[], &shape, Destinations::Reachable)
         .expect("complete graph");
     cases::check(
         ORIGINAL,
@@ -45,9 +45,8 @@ fn domain_closure_adjacency_service_test_succeeds() {
     );
     let capacity = graph.edges.starts.capacity();
     let key_reader = edges.reader();
-    let bound = key_reader
+    let bound = graph_reads::index(&key_reader, &mut graph)
         .index_graph(
-            &mut graph,
             ends,
             std::slice::from_ref(&partition),
             &shape,
@@ -75,9 +74,8 @@ fn domain_closure_adjacency_service_test_succeeds() {
         &actual,
     );
     let short = TestTable::from_rows(&shape, &[&[1, 2, 0]]);
-    let _short = short
-        .reader()
-        .index_graph(&mut graph, ends, &[], &shape, Destinations::Reachable)
+    let _short = graph_reads::index(&short.reader(), &mut graph)
+        .index_graph(ends, &[], &shape, Destinations::Reachable)
         .expect("same worker rewritten");
     cases::check(
         ORIGINAL,
@@ -99,8 +97,7 @@ fn domain_closure_adjacency_service_test_refuses() {
     }]);
     let table = TestTable::from_rows(&shape, &[&[1]]);
     let reader = table.reader();
-    let fault = reader.index_graph(
-        &mut GraphScratch::default(),
+    let fault = graph_reads::index(&reader, &mut GraphScratch::default()).index_graph(
         Endpoints {
             start: &absent,
             end: &start,
@@ -145,9 +142,8 @@ fn domain_membership_service_test_succeeds() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 0], &[0, 3, 0], &[0, 7, 0]]);
     let source = rows.reader();
     let mut graph = GraphScratch::default();
-    let column = source
+    let column = graph_reads::index(&source, &mut graph)
         .index_graph(
-            &mut graph,
             Endpoints {
                 start: &start,
                 end: &end,
@@ -185,8 +181,7 @@ fn domain_membership_service_test_refuses() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 0]]);
     let missing = ColumnName::from("missing-word".to_owned());
     let reader = rows.reader();
-    let fault = reader.index_graph(
-        &mut GraphScratch::default(),
+    let fault = graph_reads::index(&reader, &mut GraphScratch::default()).index_graph(
         Endpoints {
             start: &start,
             end: &missing,
@@ -228,9 +223,8 @@ fn domain_partition_service_test_succeeds() {
         let input = TestTable::from_rows(&shape, &rows.each_ref().map(<[u64; 3]>::as_slice));
         let reader = input.reader();
         let mut adjacency = GraphScratch::default();
-        let bound = reader
+        let bound = graph_reads::index(&reader, &mut adjacency)
             .index_graph(
-                &mut adjacency,
                 Endpoints {
                     start: &start,
                     end: &end,
@@ -276,8 +270,7 @@ fn domain_partition_service_test_refuses() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 1]]);
     let missing = ColumnName::from("missing-partition".to_owned());
     let reader = rows.reader();
-    let fault = reader.index_graph(
-        &mut GraphScratch::default(),
+    let fault = graph_reads::index(&reader, &mut GraphScratch::default()).index_graph(
         Endpoints {
             start: &start,
             end: &end,

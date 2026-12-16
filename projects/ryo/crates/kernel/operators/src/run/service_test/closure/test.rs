@@ -2,6 +2,7 @@
 #![cfg(test)]
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index::interface_test as graph_reads;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::seeded_projection::interface::SeededProjectionServicePort as _;
 use crate::kernels::concepts::select::schema::{SeedCandidate, SeededTarget};
@@ -117,8 +118,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     let partition = ["ordinal".to_owned().into()];
     let mut reused = None;
     for keys in [partition.as_slice(), &[]] {
-        let columns = edge.index_graph(
-            &mut graph,
+        let columns = graph_reads::index(&edge, &mut graph).index_graph(
             Endpoints {
                 start: &source,
                 end: &destination,

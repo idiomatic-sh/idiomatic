@@ -2,10 +2,11 @@
 use super::interface::TraversalServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
+use crate::kernels::concepts::component_edges::interface::ComponentEdgesServicePort;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort;
-use crate::kernels::concepts::partitions::schema::GraphColumns;
-use crate::kernels::concepts::partitions::schema::{PartitionProbe, PartitionRow};
+use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
+use crate::kernels::concepts::partitions::schema::{GraphColumns, PartitionProbe, PartitionRow};
 use crate::kernels::concepts::storage::schema::{
     Components, DirectedEdge, EdgeOffset, GraphFault, NodeSlot, PartitionedVertex, Vertex, Visit,
     VisitMark,
@@ -18,6 +19,7 @@ use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, S
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
@@ -32,18 +34,17 @@ use crate::prepare::types::BoundNode;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use instrumentation::Instruments;
 use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowHit;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::{
     column_read::interface::ColumnReadServicePort,
     stored_read::interface::StoredReadServicePort as _,
-    table::{
-        schema::{ColumnNumber, Shape},
-        types::{CellWord, ColumnName, RowNumber},
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table::types::{CellWord, RowNumber},
     table_write::interface::TableWriteServicePort as _,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
@@ -517,102 +518,188 @@ impl From<GraphFault> for OperatorFault {
         }
     }
 }
-impl<T: TableColumns> GraphIndexServicePort for T {
+/// The active source and the worker's adjacency storage are borrowed independently.
+pub(crate) struct GraphIndexService<'a, 'r, I, T> {
+    /// Observer installed on the selected scan.
+    kit: &'a I,
+    /// Live physical source.
+    source: &'r T,
+    /// Reusable adjacency and walk state.
+    scratch: &'a mut GraphScratch,
+}
+
+impl<'a, 'r, I: Instruments, T: TableColumnsServicePort> GraphIndexService<'a, 'r, I, T> {
+    /// Retain the source separately so its cursors survive the index loan.
+    pub(super) const fn new(kit: &'a I, source: &'r T, scratch: &'a mut GraphScratch) -> Self {
+        Self {
+            kit,
+            source,
+            scratch,
+        }
+    }
+}
+
+impl<'r, I: Instruments, T: TableColumnsServicePort> GraphIndexServicePort
+    for GraphIndexService<'_, 'r, I, T>
+{
+    type Cursor = T::Cursor<'r>;
     /// Open and index the declared partition and endpoint columns in encounter order.
     fn index_graph(
-        &self,
-        scratch: &mut GraphScratch,
+        self,
         endpoints: Endpoints<'_>,
         partitions: &[ColumnName],
         shape: &Shape,
         destinations: Destinations,
-    ) -> Result<GraphColumns<Self::Cursor<'_>>, GraphFault> {
-        scratch.runs.clear();
-        scratch.reached_rows.clear();
-        let edges = &mut scratch.edges;
-        edges.partition_columns.clear();
-        for name in partitions {
-            let position = graph_ordinal(shape, name)?;
-            edges.partition_columns.push(position);
-        }
-        let mut opened = OpenedColumns::default();
-        let origin = graph_ordinal(shape, endpoints.start)?;
-        let from = self.open_column(&mut opened, origin);
-        let destination = graph_ordinal(shape, endpoints.end)?;
-        let to = self.open_column(&mut opened, destination);
-        scratch.partition_kinds.clear();
-        scratch.partition_kinds.extend(
-            edges
-                .partition_columns
-                .iter()
-                .map(|&column| self.kind(column)),
-        );
-        let columns = GraphColumns {
-            keys: self.bind_columns(&mut opened, &edges.partition_columns),
-            endpoints: [self.kind(origin), self.kind(destination)],
-            destination: to,
-        };
-        let last = last_row(self.rows())?;
-
-        edges.groups.groups.clear();
-
-        edges.starts.clear();
-        edges.start_order.clear();
-        edges.fixed.clear();
-        for outgoing in &mut edges.outgoing {
-            outgoing.clear();
-        }
-        if let Some(last) = last {
-            for row in (0..=u32::from(last)).map(RowNumber::from) {
-                let group = PartitionRow(&mut edges.groups, columns.keys.as_ref(), row).first();
-                let from = Vertex(from.at(row));
-                let key = PartitionedVertex(group, from);
-                if destinations == Destinations::Fixed && from.0 == to.at(row) {
-                    let _: bool = edges.fixed.insert(key);
+    ) -> Result<GraphColumns<Self::Cursor>, GraphFault> {
+        let Self {
+            kit,
+            source,
+            scratch,
+        } = self;
+        kit.measure_result(
+            concat!(module_path!(), stringify!(::index_graph)).into(),
+            || {
+                scratch.runs.clear();
+                scratch.reached_rows.clear();
+                let edges = &mut scratch.edges;
+                edges.partition_columns.clear();
+                for name in partitions {
+                    let position = graph_ordinal(shape, name)?;
+                    edges.partition_columns.push(position);
                 }
-                let slot = if let Some(&slot) = edges.starts.get(&key) {
-                    slot
-                } else {
-                    let slot = NodeSlot(edges.starts.len());
-                    let _: Option<NodeSlot> = edges.starts.insert(key, slot);
-                    edges.start_order.push(key);
-                    if slot.0 == edges.outgoing.len() {
-                        edges.outgoing.push(Vec::new());
-                    }
-                    slot
+                let mut opened = OpenedColumns::default();
+                let origin = graph_ordinal(shape, endpoints.start)?;
+                let from = source.open_column(&mut opened, origin);
+                let destination = graph_ordinal(shape, endpoints.end)?;
+                let to = source.open_column(&mut opened, destination);
+                scratch.partition_kinds.clear();
+                scratch.partition_kinds.extend(
+                    edges
+                        .partition_columns
+                        .iter()
+                        .map(|&column| source.kind(column)),
+                );
+                let columns = GraphColumns {
+                    keys: source.bind_columns(&mut opened, &edges.partition_columns),
+                    endpoints: [source.kind(origin), source.kind(destination)],
+                    destination: to,
                 };
-                write_slot(&mut edges.outgoing, slot)?.push(row);
-            }
-        }
+                let last = last_row(source.rows())?;
 
-        Ok(columns)
+                edges.groups.groups.clear();
+
+                edges.starts.clear();
+                edges.start_order.clear();
+                edges.fixed.clear();
+                for outgoing in &mut edges.outgoing {
+                    outgoing.clear();
+                }
+                if let Some(last) = last {
+                    for row in (0..=u32::from(last)).map(RowNumber::from) {
+                        let group =
+                            PartitionRow(&mut edges.groups, columns.keys.as_ref(), row).first();
+                        let from = Vertex(from.at(row));
+                        let key = PartitionedVertex(group, from);
+                        if destinations == Destinations::Fixed && from.0 == to.at(row) {
+                            let _: bool = edges.fixed.insert(key);
+                        }
+                        let slot = if let Some(&slot) = edges.starts.get(&key) {
+                            slot
+                        } else {
+                            let slot = NodeSlot(edges.starts.len());
+                            let _: Option<NodeSlot> = edges.starts.insert(key, slot);
+                            edges.start_order.push(key);
+                            if slot.0 == edges.outgoing.len() {
+                                edges.outgoing.push(Vec::new());
+                            }
+                            slot
+                        };
+                        write_slot(&mut edges.outgoing, slot)?.push(row);
+                    }
+                }
+
+                Ok(columns)
+            },
+        )
     }
+}
+
+/// Direct edge iteration has no adjacency storage requirement.
+pub(crate) struct ComponentEdgesService<'a, I, T> {
+    /// Observer installed on the selected scan.
+    kit: &'a I,
+    /// Source of the two endpoint cursors.
+    source: &'a T,
+}
+
+impl<'a, I: Instruments, T: TableColumnsServicePort> ComponentEdgesService<'a, I, T> {
+    /// Borrow the live source for one ordered edge scan.
+    pub(super) const fn new(kit: &'a I, source: &'a T) -> Self {
+        Self { kit, source }
+    }
+}
+
+impl<I: Instruments, T: TableColumnsServicePort> ComponentEdgesServicePort
+    for ComponentEdgesService<'_, I, T>
+{
     /// Validate both endpoint kinds and row bounds before lending each edge once.
     fn component_edges(
-        &self,
+        self,
         endpoints: Endpoints<'_>,
         shape: &Shape,
     ) -> Result<impl Iterator<Item = DirectedEdge>, GraphFault> {
-        let start = graph_ordinal(shape, endpoints.start)?;
-        let end = graph_ordinal(shape, endpoints.end)?;
-        if self.kind(start) != self.kind(end) {
-            return Err(GraphFault::ShapeMismatch);
-        }
-        let last = last_row(self.rows())?;
-        let from = self.column(start);
-        let to = self.column(end);
-        Ok(last
-            .into_iter()
-            .flat_map(|row| 0..=u32::from(row))
-            .map(move |ordinal| {
-                let row = RowNumber::from(ordinal);
-                DirectedEdge {
-                    origin: Vertex(from.at(row)),
-                    successor: Vertex(to.at(row)),
+        self.kit.measure_result(
+            concat!(module_path!(), stringify!(::component_edges)).into(),
+            || {
+                let start = graph_ordinal(shape, endpoints.start)?;
+                let end = graph_ordinal(shape, endpoints.end)?;
+                if self.source.kind(start) != self.source.kind(end) {
+                    return Err(GraphFault::ShapeMismatch);
                 }
-            }))
+                let last = last_row(self.source.rows())?;
+                let from = self.source.column(start);
+                let to = self.source.column(end);
+                Ok(last
+                    .into_iter()
+                    .flat_map(|row| 0..=u32::from(row))
+                    .map(move |ordinal| {
+                        let row = RowNumber::from(ordinal);
+                        DirectedEdge {
+                            origin: Vertex(from.at(row)),
+                            successor: Vertex(to.at(row)),
+                        }
+                    }))
+            },
+        )
     }
 }
+impl<W: ObservationServicePort> GraphReadBindingServicePort for W {
+    type Index<'a, 'r: 'a, T: TableColumnsServicePort + 'r>
+        = GraphIndexService<'a, 'r, W::Kit, T>
+    where
+        W: 'a;
+    type Edges<'a, T: TableColumnsServicePort + 'a>
+        = ComponentEdgesService<'a, W::Kit, T>
+    where
+        W: 'a;
+}
+
+impl<'a, 'r, W: ObservationServicePort, T: TableColumnsServicePort>
+    From<(&'a W, &'r T, &'a mut GraphScratch)> for GraphIndexService<'a, 'r, W::Kit, T>
+{
+    fn from((worker, source, scratch): (&'a W, &'r T, &'a mut GraphScratch)) -> Self {
+        Self::new(worker.operation_observer(), source, scratch)
+    }
+}
+
+impl<'a, W: ObservationServicePort, T: TableColumnsServicePort> From<(&'a W, &'a T)>
+    for ComponentEdgesService<'a, W::Kit, T>
+{
+    fn from((worker, source): (&'a W, &'a T)) -> Self {
+        Self::new(worker.operation_observer(), source)
+    }
+}
+
 impl<W: RowWriteServicePort> GraphOutputServicePort for W {
     /// Write a graph edge with its partition prefix from the representative row.
     fn emit_partitioned(

@@ -1,6 +1,7 @@
 //! Original graph behavior through borrowed table columns and a real table writer.
 use crate::cases::Recipe;
-use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::component_edges::interface::ComponentEdgesServicePort as _;
+use crate::kernels::concepts::graph_index::interface_test as graph_reads;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
@@ -55,8 +56,7 @@ fn a_ring_and_a_self_loop_are_cycles_and_a_node_only_reached_is_not() {
     let mut scratch = GraphScratch::default();
     let args = arguments();
     assert_eq!(
-        edges
-            .reader()
+        graph_reads::edges(&edges.reader())
             .component_edges(
                 crate::kernels::schema::Endpoints {
                     start: &args.source,
@@ -75,8 +75,7 @@ fn a_ring_and_a_self_loop_are_cycles_and_a_node_only_reached_is_not() {
     let empty = TestTable::from_rows(&input, &[]);
     let mut reused = TestWriter::new(&input);
     assert_eq!(
-        empty
-            .reader()
+        graph_reads::edges(&empty.reader())
             .component_edges(
                 crate::kernels::schema::Endpoints {
                     start: &args.source,
@@ -108,8 +107,7 @@ fn mismatched_endpoints_refuse_before_output() {
     let mut output = TestWriter::new(&input);
     let args = arguments();
     assert_eq!(
-        edges
-            .reader()
+        graph_reads::edges(&edges.reader())
             .component_edges(
                 crate::kernels::schema::Endpoints {
                     start: &args.source,

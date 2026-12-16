@@ -5,6 +5,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execution_policies::service_test;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName, RenderSyntaxArguments};
@@ -27,6 +28,13 @@ impl<G: RowGroupsServicePort> GroupWorkerServicePort for RefuseUnary<G> {
     type Groups = G;
     fn row_groups(&self) -> &Self::Groups {
         &self.1
+    }
+}
+
+impl<G> ObservationServicePort for RefuseUnary<G> {
+    type Kit = Off;
+    fn operation_observer(&self) -> &Off {
+        &Off
     }
 }
 
@@ -202,5 +210,34 @@ fn graph_items_use_the_selected_dispatch_once_and_propagate_its_refusal() {
             "{kind:?}"
         );
         assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+}
+
+#[test]
+fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
+    for (kind, operation) in [
+        (OperatorName::Closure, "index_graph"),
+        (OperatorName::Follow, "index_graph"),
+        (OperatorName::Cycles, "component_edges"),
+    ] {
+        let kit = Recorder::default();
+        let unary = super::factory::new(
+            kit.clone(),
+            ryo_symbols::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off),
+        );
+        let result = run(kind, unary).expect("graph scan succeeds");
+        if kind == OperatorName::Closure {
+            let NodeTable::Materialized(rows) = result else {
+                panic!("closure should publish the two distinct edges");
+            };
+            assert_eq!(rows.rows_as_words(), [[0, 1], [2, 3]]);
+        } else {
+            assert!(matches!(result, NodeTable::Empty), "{kind:?}");
+        }
+        let snapshot = kit.snapshot().expect("graph scan closed");
+        let points = &snapshot.threads[&std::thread::current().id()].points;
+        let point = format!("ryo_operators::kernels::concepts::traversal::service::{operation}");
+        assert_eq!(points[point.as_str()].calls, 1, "{kind:?}");
     }
 }

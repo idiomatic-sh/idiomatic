@@ -1,6 +1,8 @@
 //! Direct proof of worker graph reuse on disjoint tables.
 use super::schema::{Destinations, Endpoints, GraphScratch};
+use crate::kernels::concepts::component_edges::interface::ComponentEdgesServicePort as _;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index::interface_test as graph_reads;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::traversal::service::SeededWalk;
 
@@ -41,8 +43,7 @@ fn repeated_worker_discards_prior_memberships() {
     for (input, expected) in cases {
         let table = TestTable::from_rows(&shape, input);
         let mut writer = TestWriter::new(&shape);
-        table
-            .reader()
+        graph_reads::edges(&table.reader())
             .component_edges(
                 Endpoints {
                     start: &start,
@@ -89,9 +90,8 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
         (&end, &start, 5, vec![]),
     ] {
         let _old = PORTS.replace(Some(Vec::new()));
-        let column = reader
+        let column = graph_reads::index(&reader, &mut worker)
             .index_graph(
-                &mut worker,
                 Endpoints {
                     start: source,
                     end: destination,
@@ -146,9 +146,8 @@ fn reindexing_the_same_origin_discards_prior_destination_positions() {
     ] {
         let table = TestTable::from_rows(&shape, &rows);
         let reader = table.reader();
-        let destination = reader
+        let destination = graph_reads::index(&reader, &mut worker)
             .index_graph(
-                &mut worker,
                 Endpoints {
                     start: &names[0],
                     end: &names[1],
@@ -219,9 +218,8 @@ fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
     let rows = TestTable::from_rows(&shape, &[&first, &second, &first]);
     let reader = rows.reader();
     let mut scratch = GraphScratch::default();
-    let bound = reader
+    let bound = graph_reads::index(&reader, &mut scratch)
         .index_graph(
-            &mut scratch,
             Endpoints {
                 start: &start,
                 end: &end,
@@ -270,10 +268,8 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
 
     let _old = PORTS.replace(Some(Vec::new()));
     let mut writer = TestWriter::new(&output_shape);
-    store
-        .read(&empty)
+    graph_reads::index(&store.read(&empty), &mut scratch)
         .index_graph(
-            &mut scratch,
             Endpoints {
                 start: &start,
                 end: &end,
@@ -307,9 +303,8 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
 
     let _prior = PORTS.replace(Some(Vec::new()));
     let reader = store.read(&empty);
-    let bound = reader
+    let bound = graph_reads::index(&reader, &mut scratch)
         .index_graph(
-            &mut scratch,
             Endpoints {
                 start: &start,
                 end: &end,

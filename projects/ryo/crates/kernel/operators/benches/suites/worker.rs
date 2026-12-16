@@ -35,6 +35,7 @@ use ryo_operators::operator_catalog::collections::operators::ordered_match::type
     FileScope, Input, Pairing,
 };
 use ryo_operators::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
+use ryo_operators::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use ryo_operators::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use ryo_operators::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use ryo_operators::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -537,6 +538,13 @@ impl<B: GroupWorkerServicePort> GroupWorkerServicePort for Scan<B> {
         self.0.row_groups()
     }
 }
+impl<B: UnaryBindingServicePort> ObservationServicePort for Scan<B> {
+    type Kit = B::Kit;
+    fn operation_observer(&self) -> &Self::Kit {
+        self.0.operation_observer()
+    }
+}
+
 impl<B: UnaryBindingServicePort> UnaryBindingServicePort for Scan<B> {
     type Dispatch<'a, S, F, W>
         = Scan<B::Dispatch<'a, S, F, W>>

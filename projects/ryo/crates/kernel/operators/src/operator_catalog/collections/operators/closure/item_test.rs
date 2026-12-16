@@ -1,6 +1,7 @@
 //! Original graph behavior through borrowed table columns and a real table writer.
 use crate::cases::Recipe;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index::interface_test as graph_reads;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
@@ -36,10 +37,8 @@ fn evaluate_at(
         EdgeKeys::Written(names) => names.as_slice(),
         EdgeKeys::Unwritten => &[],
     };
-    source
-        .reader()
+    graph_reads::index(&source.reader(), &mut *scratch)
         .index_graph(
-            scratch,
             Endpoints {
                 start: &arguments.source,
                 end: &arguments.destination,

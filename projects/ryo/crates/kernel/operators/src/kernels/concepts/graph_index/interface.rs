@@ -1,26 +1,21 @@
-//! Borrowed graph reads over the chosen table.
+//! Build the adjacency index while keeping the cursors tied to the source.
 use crate::kernels::concepts::partitions::schema::GraphColumns;
-use crate::kernels::concepts::storage::schema::{DirectedEdge, GraphFault};
-use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use crate::kernels::concepts::storage::schema::GraphFault;
+use crate::kernels::schema::{Destinations, Endpoints};
+use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ColumnName;
-use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 /// Share opened columns between partition indexing and the walk.
-pub(crate) trait GraphIndexServicePort: TableColumnsServicePort {
+pub(crate) trait GraphIndexServicePort {
+    /// Column cursor borrowed from the selected reader.
+    type Cursor: ColumnReadServicePort;
     /// Open and index the declared partition and endpoint columns in encounter order.
     fn index_graph(
-        &self,
-        scratch: &mut GraphScratch,
+        self,
         endpoints: Endpoints<'_>,
         partitions: &[ColumnName],
         shape: &Shape,
         destinations: Destinations,
-    ) -> Result<GraphColumns<Self::Cursor<'_>>, GraphFault>;
-    /// Validate both endpoint kinds and row bounds before lending each edge once.
-    fn component_edges(
-        &self,
-        endpoints: Endpoints<'_>,
-        shape: &Shape,
-    ) -> Result<impl Iterator<Item = DirectedEdge>, GraphFault>;
+    ) -> Result<GraphColumns<Self::Cursor>, GraphFault>;
 }

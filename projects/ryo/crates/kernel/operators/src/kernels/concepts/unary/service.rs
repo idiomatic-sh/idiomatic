@@ -3,12 +3,14 @@ use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort as _;
 use crate::kernels::concepts::closure_kernel::interface::ClosureKernelServicePort as _;
+use crate::kernels::concepts::component_edges::interface::ComponentEdgesServicePort as _;
 use crate::kernels::concepts::cycles_kernel::interface::CyclesKernelServicePort as _;
 use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort as _;
 use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort as _;
 use crate::kernels::concepts::follow_kernel::interface::FollowKernelServicePort as _;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
 use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
 use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelServicePort as _;
 use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort as _;
@@ -104,7 +106,10 @@ impl<'a, I: Instruments, Worker, Source, File, Writer>
 impl<'scan, I: Instruments, Worker, Source, File, Writer> UnaryServicePort<'scan>
     for UnaryService<'scan, I, Worker, Source, File, Writer>
 where
-    Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort,
+    Worker: ObservationServicePort
+        + BindingWordsServicePort
+        + GroupWorkerServicePort
+        + GraphReadBindingServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
@@ -306,6 +311,7 @@ where
 impl<'scan, I: Instruments, Worker, Source, File, Writer> GraphTraversalServicePort<'scan>
     for UnaryService<'scan, I, Worker, Source, File, Writer>
 where
+    Worker: GraphReadBindingServicePort,
     Source: TableReadServicePort,
     Writer: RowWriteServicePort,
 {
@@ -321,9 +327,12 @@ where
         destinations: Destinations,
     ) -> Result<(), OperatorFault> {
         let scratch = &mut *self.scratch.graph;
-        let columns =
-            self.source
-                .index_graph(scratch, endpoints, partitions, shape, destinations)?;
+        let columns = Worker::Index::from((self.owner, self.source, &mut *scratch)).index_graph(
+            endpoints,
+            partitions,
+            shape,
+            destinations,
+        )?;
         self.writer
             .write_graph(scratch, &columns, destinations)
             .map_err(OperatorFault::from)
@@ -334,7 +343,8 @@ where
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
         let scratch = &mut *self.scratch.graph;
-        let edges = self.source.component_edges(endpoints, shape)?;
+        let edges =
+            Worker::Edges::from((self.owner, self.source)).component_edges(endpoints, shape)?;
         self.writer
             .emit_components(&mut scratch.components, edges)
             .map_err(OperatorFault::from)
@@ -344,7 +354,10 @@ where
 impl<I: Instruments, Worker, Source, File, Writer> UnaryDispatchServicePort
     for UnaryService<'_, I, Worker, Source, File, Writer>
 where
-    Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort,
+    Worker: ObservationServicePort
+        + BindingWordsServicePort
+        + GroupWorkerServicePort
+        + GraphReadBindingServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,

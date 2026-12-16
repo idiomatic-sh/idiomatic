@@ -11,6 +11,7 @@ use crate::kernels::concepts::execute::schema::{
 };
 use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort;
@@ -1736,16 +1737,21 @@ where
             let e_slot = OnceCell::new();
             let edges = self.pull_ready(target.closure_id, 0.into(), &e_slot)?;
             let start = self.kit.enter(crate::kernels::constants::ADJACENCY.into());
-            let indexed = edges.index_graph(
-                &mut self.run.buffers.scratch.graph,
-                Endpoints {
-                    start: &target.closure.source,
-                    end: &target.closure.destination,
-                },
-                &[],
-                target.edge_shape,
-                Destinations::Reachable,
-            );
+            let indexed =
+                <<O::Scans as ScanBindingsServicePort>::Unary as GraphReadBindingServicePort>::Index::from((
+                    self.owner.policies().scans().single_source(),
+                    &edges,
+                    &mut self.run.buffers.scratch.graph,
+                ))
+                .index_graph(
+                    Endpoints {
+                        start: &target.closure.source,
+                        end: &target.closure.destination,
+                    },
+                    &[],
+                    target.edge_shape,
+                    Destinations::Reachable,
+                );
             self.kit.leave(start, &[]);
             let destination = indexed?;
             let buffers = &mut *self.run.buffers;

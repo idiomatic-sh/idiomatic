@@ -2,8 +2,9 @@
 use super::interface::TraversalServicePort;
 use super::service as traversal;
 use crate::cases;
+use crate::kernels::concepts::component_edges::interface::ComponentEdgesServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
-use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index::interface_test as graph_reads;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::storage::schema::{Components, DirectedEdge, Vertex};
 use crate::kernels::schema::Endpoints;
@@ -76,7 +77,7 @@ fn borrowed_edges_preserve_direction_and_publish_only_cyclic_vertices() {
         start: &"0".to_owned().into(),
         end: &"1".to_owned().into(),
     };
-    let mut edges = reader
+    let mut edges = graph_reads::edges(&reader)
         .component_edges(endpoints, &shape)
         .unwrap()
         .peekable();
