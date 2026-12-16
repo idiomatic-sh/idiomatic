@@ -13,9 +13,16 @@ description: Run Asymptote checks and ratchet the project's checked-in baseline 
 2. **Once fast checks are clear**, run the slower checks, including Clippy, tests and replays. Clippy invokes the compiler even with `--no-deps`. Compile earlier only for a specific blocker. Explain why and run the smallest check that answers the question.
 3. **Before marking a change ready**, verify the complete CI selection on the same revision. After edits, start with fast checks again. Keep all required CI checks enabled on every PR.
 
-## Selecting inputs
+## Selecting tools by path
 
-Choose tools by cost first. Group names such as `local` and `commit` say nothing about compilation. These optional filters control which inputs are checked.
+Choose tools by cost first. Group names such as `local` and `commit` say nothing about compilation. To focus on a file or directory, preview the matching tools and run only the fast ones.
+
+```sh
+asymptote check --groups no-compile src/lib.rs --plan
+asymptote check --groups no-compile src/lib.rs
+```
+
+Read the matching tool’s `run` command. A file can select a whole-package check. If the plan skips every tool, nothing was checked.
 
 | Filter | Scope |
 | --- | --- |

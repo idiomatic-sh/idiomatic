@@ -47,7 +47,7 @@ Generalize by default. Write each asset for every instance of the design, even w
 
 **Keep the integration check.** A package build can resolve different Cargo features even when Nextest selects identical tests. Use the focused result for feedback. Run the configured Asymptote checks on the integrated snapshot before claiming coverage.
 
-**Avoid duplicate scans.** `tm check <path>` filters reports and can still scan the workspace. Asymptote’s `--tool tastemaker` runs a full check. At the [repository root](../../../asymptote.toml), it can select multiple products. For repository-only checks, run `asymptote check --root . --groups repository,repository-check` from the repository root.
+**Use the quickest valid check.** For unchanged inputs, filter a saved report by file or directory. After edits, run the smallest verified scope that includes the affected rules and their dependencies. `tm check <path>` filters the report and can still analyze the workspace. Check cache behavior before assuming a scoped run costs less. Asymptote’s `--tool tastemaker` runs a full check. At the [repository root](../../../asymptote.toml), it can select multiple products. For repository-only checks, run `asymptote check --root . --groups repository,repository-check` from the repository root.
 
 **Verify a reduced workspace before trusting it.** Preserve assignments, pins, parents and dependencies in a disposable copy. Match findings and suppressions to the full baseline by path, rule, message and count. Break required inputs and a cross-file link, verify rejection, restore and reproduce the baseline. Repeat against fresh scans per checker version. Use only fresh scans during a cache bug. If results differ, restore missing context or rely on focused tests until integration.
 
