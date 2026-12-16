@@ -247,8 +247,8 @@ fn check_store(
         source.rows_as_words(),
         [[11, 8], [12, 4], [13, 6], [14, 8], [15, u64::MAX]]
     );
-    check_store_publication(store, scratch, &shape);
     check_gathered_rows(store, scratch, &shape, &source);
+    check_store_publication(store, scratch, &shape);
 }
 
 fn check_gathered_rows(
@@ -258,7 +258,7 @@ fn check_gathered_rows(
     source: &TestTable,
 ) {
     let reader = store.read(source);
-    let probe = TestTable::from_rows(shape, &[&[0, 8], &[0, 4], &[0, 9], &[0, u64::MAX]]);
+    let probe = TestTable::from_rows(shape, &[&[0, 8], &[0, 4], &[0, 9], &[0, 8], &[0, u64::MAX]]);
     let column = 1.into();
     let grouped = store.each_key(&probe, column);
     assert_eq!(
@@ -300,12 +300,18 @@ fn check_gathered_rows(
     );
 
     // A stale source slot must refuse both gather paths, even after successful reads.
-    scratch.prepared_shapes.clear();
+    // Only the source lookup is stale. The node still points at its prepared shape.
+    let slot = scratch.shape_index.get_mut(shape.as_ref()).unwrap();
+    let valid = *slot;
+    *slot = PreparedShapeId(scratch.prepared_shapes.len());
+    let retained = scratch.temporaries.len();
+    let prior = PORTS.replace(Some(Vec::new()));
     let stale = store.each_key(&probe, column);
     assert!(matches!(
         store.gather_keys(scratch, shape, &reader, column, stale),
         Err(OperatorFault::NotRun)
     ));
+    assert_eq!(scratch.temporaries.len(), retained);
     let ordered = store.each_key(&probe, column);
     assert!(matches!(
         store.gather_keys_ordered(
@@ -318,6 +324,9 @@ fn check_gathered_rows(
         ),
         Err(OperatorFault::NotRun)
     ));
+    assert_eq!(scratch.temporaries.len(), retained);
+    assert_eq!(PORTS.replace(prior).unwrap(), Vec::<PortCall>::new());
+    *scratch.shape_index.get_mut(shape.as_ref()).unwrap() = valid;
 }
 
 fn check_store_publication(
@@ -326,19 +335,20 @@ fn check_store_publication(
     shape: &Shape,
 ) {
     let node = 2.into();
+    // Seed the only recyclable buffer so the failed writer's allocation is identifiable.
+    let seed = TestTable::from_rows(shape, &[]);
+    let recycled = Arc::as_ptr(seed.as_ref()).addr();
+    store.release(seed);
     let mut failed = store.writer(scratch, node, 1.into()).unwrap();
     TableWriteServicePort::row(&mut failed, &[93.into(), 8.into()]);
-    let _prior = PORTS.replace(Some(Vec::new()));
+    let prior = PORTS.replace(Some(Vec::new()));
     assert_eq!(
         store
             .finish_output(failed, Err(OperatorFault::DuplicateOrder))
             .map(|table| table.rows_as_words()),
         Err(OperatorFault::DuplicateOrder)
     );
-    assert!(matches!(
-        PORTS.take().unwrap().as_slice(),
-        [PortCall::Release(_)]
-    ));
+    assert_eq!(PORTS.replace(prior).unwrap(), [PortCall::Release(recycled)]);
     let mut retry = store.writer(scratch, node, 1.into()).unwrap();
     TableWriteServicePort::row(&mut retry, &[17.into(), 4.into()]);
     let completed = store.finish_output(retry, Ok(())).unwrap();
@@ -347,20 +357,21 @@ fn check_store_publication(
     else {
         panic!("the retry must publish an owned table");
     };
+    assert_eq!(Arc::as_ptr(published.as_ref()).addr(), recycled);
     assert_eq!(published.rows_as_words(), [[17, 4]]);
     let temp = store
         .temporary_writer(scratch, WriterSlot::Source, shape, 0.into())
         .unwrap();
     let unused = temp.finish();
     let address = Arc::as_ptr(unused.as_ref()).addr();
-    let _prior = PORTS.replace(Some(Vec::new()));
+    let prior = PORTS.replace(Some(Vec::new()));
     assert!(matches!(
         store.publish_output(Some(unused)),
         NodeTable::Empty
     ));
     assert!(matches!(store.publish_output(None), NodeTable::Empty));
     assert_eq!(
-        PORTS.take().unwrap(),
+        PORTS.replace(prior).unwrap(),
         [PortCall::Read(address), PortCall::Release(address)]
     );
     let empty = store.empty_source(scratch, node, shape).unwrap();
