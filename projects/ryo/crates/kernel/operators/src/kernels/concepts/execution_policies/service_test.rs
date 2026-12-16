@@ -221,7 +221,7 @@ impl<'scan> AxisServicePort<'scan> for &'scan RejectAxis {
     ) -> Result<(), OperatorFault> {
         assert_eq!(plan, self.expected);
         assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
-        Err(OperatorFault::WrongBinding)
+        Err(OperatorFault::InvalidSpan)
     }
     fn run_filled(self, _args: &AxisArguments, _shapes: &[Shape]) -> Result<(), OperatorFault> {
         panic!("axis dispatch skipped the selected walk")
@@ -241,6 +241,9 @@ fn the_selected_hierarchy_controls_axis_dispatch() {
     );
     assert!(matches!(normal, Ok(NodeTable::Materialized(_))));
     for expected in [
+        AxisPlan::Empty,
+        AxisPlan::Own(TreeDomainCoverage::Universal),
+        AxisPlan::Whole(TreeDomainCoverage::Filtered),
         AxisPlan::Whole(TreeDomainCoverage::Universal),
         AxisPlan::Own(TreeDomainCoverage::Filtered),
         AxisPlan::Filled,
@@ -248,7 +251,7 @@ fn the_selected_hierarchy_controls_axis_dispatch() {
         let calls = Arc::new(AtomicUsize::default());
         let rejected = execute(
             OperatorName::Axis,
-            4,
+            if expected == AxisPlan::Empty { 0 } else { 4 },
             crate::run::concepts::native_keyed::factory::new(
                 Off,
                 crate::run::concepts::native_tables::factory::new(Off),
@@ -259,7 +262,7 @@ fn the_selected_hierarchy_controls_axis_dispatch() {
                 calls: Arc::clone(&calls),
             },
         );
-        assert!(matches!(rejected, Err(OperatorFault::WrongBinding)));
+        assert!(matches!(rejected, Err(OperatorFault::InvalidSpan)));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
     }
 }
