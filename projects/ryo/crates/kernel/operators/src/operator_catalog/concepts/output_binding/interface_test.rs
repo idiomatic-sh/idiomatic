@@ -2,6 +2,8 @@
 use super::interface::OutputBindingServicePort;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
+use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
+use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::types::FileBuffers;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -19,7 +21,7 @@ use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::types::{NodeTable, TableHandle};
-use crate::test_tables::{Store, TestTable, TestWriter};
+use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};
 use crate::{test_kernels, test_operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -248,7 +250,11 @@ fn outputs_retain_the_selected_worker_and_destination() {
             .unwrap()
             .threads
             .values()
-            .flat_map(|thread| thread.points.values())
+            .filter_map(|thread| {
+                thread
+                    .points
+                    .get("ryo_operators::operator_catalog::collections::operators::rows::item::run")
+            })
             .map(|point| point.calls)
             .sum::<u64>()
     };
@@ -271,12 +277,16 @@ fn outputs_retain_the_selected_worker_and_destination() {
 fn selected_policy_can_decline_base_publication_and_leave_a_literal_output_empty() {
     let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let refusing = RejectOutputs(&worker, Cell::new(0));
-    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let mut buffers = FileBuffers::from(Store::<true>::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: "symbol".to_owned().into(),
         kind: CellKind::Symbol,
     }]);
     let table = TestTable::from_rows(&shape, &[&[17]]);
+    // Existing inputs remain borrowed. Rejecting a publication cannot recycle
+    // the table while its source still holds the original handle.
+    let source = table.clone();
+    let _prior = PORTS.replace(Some(Vec::new()));
     let result = base(&refusing, &mut buffers).finish_base(
         OnceCell::from(table),
         1_usize.into(),
@@ -284,8 +294,49 @@ fn selected_policy_can_decline_base_publication_and_leave_a_literal_output_empty
     );
     assert!(matches!(result, Err(OperatorFault::WrongBinding)));
     assert_eq!(refusing.1.get(), 1);
+    assert_eq!(buffers.store.pooled_tables(), 0);
+    let trace = PORTS.take().expect("borrowed base trace");
+    assert!(
+        !trace
+            .iter()
+            .any(|event| matches!(event, PortCall::Release(_)))
+    );
+    assert_eq!(source.rows_as_words(), [[17]]);
     let mut out = TestWriter::new(&shape);
     rows(&refusing, &mut out).write_rows(&[Box::new([17_u32.into()])]);
     assert_eq!(refusing.1.get(), 2);
     assert_eq!(out.finish().rows_as_words(), Vec::<Vec<u64>>::new());
+}
+
+#[test]
+fn refused_base_temporary_is_released_once_by_the_demand_session() {
+    check_refusal(&crate::run::concepts::worker_recipe::factory::new(Off));
+}
+
+fn check_refusal<W: WorkerRecipeServicePort>(policy: &W) {
+    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let refusing = RejectOutputs(&worker, Cell::new(0));
+    let mut buffers = FileBuffers::from(Store::<true>::default());
+    let table = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[23]]);
+    let mark = Count::from(buffers.scratch.temporaries.len());
+    buffers.scratch.temporaries.push(table.clone());
+    let result =
+        base(&refusing, &mut buffers).finish_base(OnceCell::from(table), 1_usize.into(), mark);
+    assert!(matches!(result, Err(OperatorFault::WrongBinding)));
+    assert_eq!(refusing.1.get(), 1);
+    assert_eq!(buffers.scratch.temporaries.len(), 1);
+    assert_eq!(buffers.store.pooled_tables(), 0);
+    W::Session::from((policy, &mut buffers)).release_temporaries(mark);
+    assert!(buffers.scratch.temporaries.is_empty());
+    assert_eq!(buffers.store.pooled_tables(), 1);
+    W::Session::from((policy, &mut buffers)).release_temporaries(mark);
+    let trace = PORTS.take().expect("temporary base trace");
+    assert_eq!(
+        trace
+            .iter()
+            .filter(|event| matches!(event, PortCall::Release(_)))
+            .count(),
+        1
+    );
+    assert_eq!(buffers.store.pooled_tables(), 1);
 }

@@ -9,6 +9,9 @@ pub(crate) trait BaseKernelServicePort {
     /// Table representation selected by the store.
     type Table;
     /// Promote newly produced temporaries and lend previously published tables.
+    /// On failure leave temporaries above `mark` with the demand session,
+    /// which releases them after both success and failure. Existing inputs
+    /// remain owned by their original source.
     fn finish_base(
         self,
         slot: OnceCell<Self::Table>,
