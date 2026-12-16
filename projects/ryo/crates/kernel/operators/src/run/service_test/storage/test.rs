@@ -417,8 +417,8 @@ fn file_end_bounds_graph_partition_buffers_and_keeps_small_allocations() {
             retained.partition_kinds.capacity(),
         );
         if size > SOFT_CAP_GRAPH {
-            assert!(retained.edges.partition_columns.is_empty());
-            assert!(retained.partition_kinds.is_empty());
+            assert_eq!(retained.edges.partition_columns, []);
+            assert_eq!(retained.partition_kinds, []);
             assert!(
                 after.0 <= SOFT_CAP_GRAPH && after.1 <= SOFT_CAP_GRAPH,
                 "retained {after:?} for {size} partition columns"
