@@ -6,7 +6,7 @@ use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{
-    DeclaredFieldIndex, ExtendedFields, FieldIndices,
+    DeclaredFieldIndex, DeclaredFieldIndices, ExtendedFields,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
@@ -57,7 +57,10 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let whole = source.all_columns()?;
-                let key = source.cursors(&Vec::try_from(FieldIndices(shape, &arguments.keys))?);
+                let key = source.cursors(&Vec::try_from(DeclaredFieldIndices(
+                    shape,
+                    &arguments.keys,
+                ))?);
                 let order = source.column(ColumnNumber::try_from(DeclaredFieldIndex(
                     shape,
                     &arguments.order,

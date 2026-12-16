@@ -11,7 +11,7 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort, RowWriteServicePort,
 };
-use crate::operator_catalog::concepts::columns::schema::FieldIndices;
+use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndices;
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
@@ -347,8 +347,10 @@ where
                 if arguments.left_on.len() != arguments.right_on.len() {
                     return Err(OperatorFault::ShapeMismatch);
                 }
-                let left_ords = Vec::try_from(FieldIndices(shapes.left, &arguments.left_on))?;
-                let right_ords = Vec::try_from(FieldIndices(shapes.right, &arguments.right_on))?;
+                let left_ords =
+                    Vec::try_from(DeclaredFieldIndices(shapes.left, &arguments.left_on))?;
+                let right_ords =
+                    Vec::try_from(DeclaredFieldIndices(shapes.right, &arguments.right_on))?;
                 if usize::from(left.rows()) == 0 {
                     return Ok(());
                 }

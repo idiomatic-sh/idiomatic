@@ -212,10 +212,12 @@ impl TryFrom<DeclaredFieldIndex<'_>> for ColumnNumber {
 }
 
 /// Input ordinals in the authored order.
-pub(crate) struct FieldIndices<'a>(pub &'a Shape, pub &'a [ColumnName]);
-impl TryFrom<FieldIndices<'_>> for Vec<ColumnNumber> {
+pub(crate) struct DeclaredFieldIndices<'a>(pub &'a Shape, pub &'a [ColumnName]);
+impl TryFrom<DeclaredFieldIndices<'_>> for Vec<ColumnNumber> {
     type Error = OperatorFault;
-    fn try_from(FieldIndices(shape, names): FieldIndices<'_>) -> Result<Self, Self::Error> {
+    fn try_from(
+        DeclaredFieldIndices(shape, names): DeclaredFieldIndices<'_>,
+    ) -> Result<Self, Self::Error> {
         names
             .iter()
             .map(|name| ColumnNumber::try_from(DeclaredFieldIndex(shape, name)))

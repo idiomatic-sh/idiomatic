@@ -11,7 +11,7 @@ use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort as Paired, RowWriteServicePort,
 };
 use crate::operator_catalog::concepts::columns::schema::{
-    DeclaredFieldIndex, FieldIndices, NamedField,
+    DeclaredFieldIndex, DeclaredFieldIndices, NamedField,
 };
 use crate::operator_catalog::concepts::columns::schema::{LowOrdinal, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -370,8 +370,8 @@ where
                     if kinds != key_kinds(right.shape, right.keys)? {
                         return Err(OperatorFault::ShapeMismatch);
                     }
-                    let left_ids = Vec::try_from(FieldIndices(left.shape, left.keys))?;
-                    let right_ids = Vec::try_from(FieldIndices(right.shape, right.keys))?;
+                    let left_ids = Vec::try_from(DeclaredFieldIndices(left.shape, left.keys))?;
+                    let right_ids = Vec::try_from(DeclaredFieldIndices(right.shape, right.keys))?;
                     match (left_ids.as_slice(), right_ids.as_slice(), kinds.as_slice()) {
                         ([left_key], [right_key], [CellKind::Symbol]) => {
                             let mut groups = FxHashMap::default();
@@ -413,10 +413,10 @@ where
                 },
             )?,
             Pairing::Nearest(bound) => {
-                let left_ids = Vec::try_from(FieldIndices(left.shape, left.keys))?;
+                let left_ids = Vec::try_from(DeclaredFieldIndices(left.shape, left.keys))?;
                 let left_keys = lhs.rows.bind_columns(&mut lhs.opened, &left_ids);
                 let left_groups = lhs.groups(&left_ids, left_keys.as_ref(), FileScope::All)?;
-                let right_ids = Vec::try_from(FieldIndices(right.shape, right.keys))?;
+                let right_ids = Vec::try_from(DeclaredFieldIndices(right.shape, right.keys))?;
                 let right_keys = rhs.rows.bind_columns(&mut rhs.opened, &right_ids);
                 let mut right_groups = rhs.groups(&right_ids, right_keys.as_ref(), excluded)?;
                 // As-of retains the original evaluator's group visit order and input row order within a group.

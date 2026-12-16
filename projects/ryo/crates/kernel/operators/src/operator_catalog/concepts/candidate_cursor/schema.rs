@@ -61,7 +61,7 @@ pub(super) enum Path<'a, 'q, S: TableRead> {
         phase: PairPhase,
     },
     /// A set of words on one reader.
-    Member(MembershipCandidates<'a, 'q, S>),
+    Membership(MembershipCandidates<'a, 'q, S>),
     /// Two inputs, with a representable driver and optional linear partner.
     Pair {
         /// Driver selected by size or probe direction.
@@ -112,7 +112,7 @@ impl<'a, 'q, S: TableRead> TryFrom<Request<'a, 'q, S>> for BoundScan<'a, 'q, S> 
                 let [source] = inputs else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
-                Path::Member(MembershipCandidates {
+                Path::Membership(MembershipCandidates {
                     source,
                     column: *column,
                     keys,

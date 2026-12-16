@@ -18,7 +18,7 @@ use crate::operator_catalog::collections::operators::antijoin::types::AntijoinCo
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
 use crate::operator_catalog::collections::operators::union::types::UnionColumns;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
-use crate::operator_catalog::concepts::columns::schema::FieldIndices;
+use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndices;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
@@ -305,7 +305,7 @@ where
         }
         let right_reaches: Vec<KeyReach> = if phase == PairPhase::CrossFile
             && let RightAccess::Table(tbl) = access
-            && let Ok(ords) = Vec::try_from(FieldIndices(right_shape, &arguments.right_on))
+            && let Ok(ords) = Vec::try_from(DeclaredFieldIndices(right_shape, &arguments.right_on))
         {
             let store = &run.buffers.store;
             ords.into_iter().map(|col| store.reach(tbl, col)).collect()

@@ -10,7 +10,8 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
 use crate::operator_catalog::concepts::columns::schema::{
-    BorrowedIndex, DeclaredFieldIndex, ExtendedFields, FieldIndices, NamedField, SelectedFields,
+    BorrowedIndex, DeclaredFieldIndex, DeclaredFieldIndices, ExtendedFields, NamedField,
+    SelectedFields,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, SidedOutput};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -419,7 +420,7 @@ fn check_resolution(first: &ShapeColumn, source: &Shape) {
     );
     let names = [first.name.clone(), first.name.clone()];
     assert_eq!(
-        Vec::try_from(FieldIndices(source, &names)),
+        Vec::try_from(DeclaredFieldIndices(source, &names)),
         Ok(vec![0.into(), 0.into()])
     );
     assert_eq!(
@@ -428,7 +429,7 @@ fn check_resolution(first: &ShapeColumn, source: &Shape) {
     );
     let bad = [first.name.clone(), missing];
     assert_eq!(
-        Vec::try_from(FieldIndices(source, &bad)),
+        Vec::try_from(DeclaredFieldIndices(source, &bad)),
         Err(fault.clone())
     );
     assert_eq!(Vec::try_from(SelectedFields(source, &bad)), Err(fault));

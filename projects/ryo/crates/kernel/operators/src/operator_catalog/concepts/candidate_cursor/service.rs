@@ -341,7 +341,7 @@ impl<'a, S: TableRead> CandidateCursorService<'a, S> {
                 }
             }
 
-            Path::Member(member) => Scan::Postings {
+            Path::Membership(member) => Scan::Postings {
                 rows: member.postings(),
                 index: 0_usize.into(),
             },

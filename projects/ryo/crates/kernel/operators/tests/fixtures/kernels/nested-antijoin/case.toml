@@ -3,7 +3,7 @@ engine_revision = "6b98339006bb50a6964696cec27444284fff5d0c"
 operator = "nested-antijoin"
 producer = "Hand-computed file-local relation difference on distinct group numbers."
 workload = "Probe a private antijoin with three driver keys and unwind its restricted left frame."
-schema = "Data groups 4, 8, 9 and 12 have values 4, 3, 4 and 1. Removing groups with value 4 leaves 8 and 12. Removing those from driver 4, 8, 9 leaves 4 and 9."
+schema = "Data groups 4, 8, 9 and 12 have values 4, 3, 4 and 1. The driver restricts the four data rows to groups 4, 8, 9. Removing matches with value 4 leaves 8. Removing 8 from the driver leaves 4 and 9."
 
 [[files]]
 path = "input.capture"
@@ -25,7 +25,7 @@ sha256 = "39df5ca4644e49143b967936a6c94988bee8113fb0e1162dab63a9c56731601e"
 operation = "kernel.restricted-anti"
 point = "ryo_operators::kernels::concepts::restricted::service::finish_restricted_anti"
 calls = 1
-counts = {}
+counts = { rows_in = 3 }
 outcomes = { Succeeded = 1 }
 
 [expected_outputs]

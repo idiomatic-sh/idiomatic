@@ -5,7 +5,9 @@ use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{FileDomain, SortDirection, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, FieldIndices};
+use crate::operator_catalog::concepts::columns::schema::{
+    DeclaredFieldIndex, DeclaredFieldIndices,
+};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -61,7 +63,7 @@ where
     ) -> Result<(), OperatorFault> {
         let grouping = self.worker().row_groups();
         let UnaryIo { source, writer, .. } = self.active_io();
-        let key_ords = Vec::try_from(FieldIndices(shape, &arguments.keys))?;
+        let key_ords = Vec::try_from(DeclaredFieldIndices(shape, &arguments.keys))?;
         let shape_cols = shape.as_ref();
         let non_file: Vec<ColumnNumber> =
             if file_domain == FileDomain::SingleFileClean && key_ords.len() >= 2 {

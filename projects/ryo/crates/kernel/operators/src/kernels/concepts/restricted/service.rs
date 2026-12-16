@@ -17,7 +17,7 @@ use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePor
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::{FileBuffers, WriterSlot};
 use crate::steps::types::PlanNodeId;
-use instrumentation::Instruments;
+use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
@@ -240,35 +240,54 @@ impl<
         left: &S::Table,
         domain: FileDomain,
     ) -> Result<S::Table, OperatorFault> {
-        self.kit.measure_result(
-            concat!(module_path!(), stringify!(::finish_restricted_anti)).into(),
-            || {
-                let [left_shape, right_shape] = node.source_shapes.as_slice() else {
-                    return Err(OperatorFault::MissingInput);
-                };
-                let [right] = self.inputs else {
-                    return Err(OperatorFault::MissingInput);
-                };
-                let left_read = self.buffers.store.read(left);
-                let mut writer = self.buffers.store.temporary_writer(
-                    &mut self.buffers.scratch,
-                    WriterSlot::Output(id),
-                    &node.shape,
-                    left_read.rows(),
-                )?;
-                let outcome = self
-                    .owner
-                    .paired(&left_read, right, [], &mut writer)
-                    .antijoin(
-                        args,
-                        AntijoinShapes {
-                            left: left_shape,
-                            right: right_shape,
-                        },
-                        domain.into(),
-                    );
-                self.buffers.store.finish_output(writer, outcome)
-            },
-        )
+        let point = concat!(module_path!(), stringify!(::finish_restricted_anti)).into();
+        let start = self.kit.enter(point);
+        let mut rows_in = 0;
+        let result = (|| {
+            let [left_shape, right_shape] = node.source_shapes.as_slice() else {
+                return Err(OperatorFault::MissingInput);
+            };
+            let [right] = self.inputs else {
+                return Err(OperatorFault::MissingInput);
+            };
+            let left_read = self.buffers.store.read(left);
+            let rows = left_read.rows();
+            rows_in = u64::try_from(usize::from(rows)).unwrap_or(u64::MAX);
+            let mut writer = self.buffers.store.temporary_writer(
+                &mut self.buffers.scratch,
+                WriterSlot::Output(id),
+                &node.shape,
+                rows,
+            )?;
+            let outcome = self
+                .owner
+                .paired(&left_read, right, [], &mut writer)
+                .antijoin(
+                    args,
+                    AntijoinShapes {
+                        left: left_shape,
+                        right: right_shape,
+                    },
+                    domain.into(),
+                );
+            self.buffers.store.finish_output(writer, outcome)
+        })();
+        self.kit.outcome(
+            point,
+            if result.is_ok() {
+                stringify!(Succeeded)
+            } else {
+                stringify!(Failed)
+            }
+            .into(),
+        );
+        self.kit.leave(
+            start,
+            &[MeasurementCount {
+                name: crate::run::constants::ROWS_IN.into(),
+                value: rows_in.into(),
+            }],
+        );
+        result
     }
 }

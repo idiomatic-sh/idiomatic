@@ -1,7 +1,7 @@
 //! Construct a worker driver with its installed kernel and stop services.
 use crate::builder::Work;
-use crate::fixtures::Services;
 use crate::fixtures::{CapturedTable, Invocation, Oracle};
+use crate::fixtures::{PartitionGraph, Services};
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
@@ -825,7 +825,7 @@ pub(crate) trait PartitionCase {
     /// Exact point recorded inside the production service.
     const POINT: &'static str;
     /// Reconstruct the plan matching the expected rows.
-    const GRAPH: fixtures::PartitionGraph;
+    const GRAPH: PartitionGraph;
 }
 /// Check the decision to push keys into a partner.
 pub(crate) struct Probe;
@@ -833,7 +833,7 @@ impl PartitionCase for Probe {
     const OPERATION: OperationId = OperationId::new("kernel.partition-probe");
     const POINT: &'static str =
         "ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility";
-    const GRAPH: fixtures::PartitionGraph = fixtures::PartitionGraph::Ordered;
+    const GRAPH: PartitionGraph = PartitionGraph::Ordered;
 }
 /// Materialize the qualifying partner keys.
 pub(crate) struct Restrict;
@@ -841,7 +841,7 @@ impl PartitionCase for Restrict {
     const OPERATION: OperationId = OperationId::new("kernel.restrict-partition");
     const POINT: &'static str =
         "ryo_operators::kernels::concepts::subgraph::service::restrict_source";
-    const GRAPH: fixtures::PartitionGraph = fixtures::PartitionGraph::Ordered;
+    const GRAPH: PartitionGraph = PartitionGraph::Ordered;
 }
 /// Unwind a restricted nested antijoin.
 pub(crate) struct NestedAnti;
@@ -849,7 +849,7 @@ impl PartitionCase for NestedAnti {
     const OPERATION: OperationId = OperationId::new("kernel.restricted-anti");
     const POINT: &'static str =
         "ryo_operators::kernels::concepts::restricted::service::finish_restricted_anti";
-    const GRAPH: fixtures::PartitionGraph = fixtures::PartitionGraph::Nested;
+    const GRAPH: PartitionGraph = PartitionGraph::Nested;
 }
 /// Rebuild the selected graph outside the measured call.
 pub(crate) struct PartitionReplay<P>(PhantomData<P>);

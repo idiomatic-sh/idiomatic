@@ -6,7 +6,7 @@ use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort, PairIo, RowWriteServicePort,
 };
 use crate::operator_catalog::concepts::columns::schema::{
-    DeclaredFieldIndex, ExtendedFields, FieldIndices,
+    DeclaredFieldIndex, DeclaredFieldIndices, ExtendedFields,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::errors::OperatorFault;
@@ -272,15 +272,19 @@ where
                     edges_shape,
                     &arguments.child,
                 ))?);
-                let steps =
-                    edges.cursors(&Vec::try_from(FieldIndices(edges_shape, &arguments.step))?);
+                let steps = edges.cursors(&Vec::try_from(DeclaredFieldIndices(
+                    edges_shape,
+                    &arguments.step,
+                ))?);
                 let node_id =
                     ColumnNumber::try_from(DeclaredFieldIndex(nodes_shape, &arguments.id))?;
-                let node_labels =
-                    nodes.cursors(&Vec::try_from(FieldIndices(nodes_shape, &arguments.label))?);
+                let node_labels = nodes.cursors(&Vec::try_from(DeclaredFieldIndices(
+                    nodes_shape,
+                    &arguments.label,
+                ))?);
                 let leaf_id =
                     ColumnNumber::try_from(DeclaredFieldIndex(leaves_shape, &arguments.id))?;
-                let leaf_labels = leaves.cursors(&Vec::try_from(FieldIndices(
+                let leaf_labels = leaves.cursors(&Vec::try_from(DeclaredFieldIndices(
                     leaves_shape,
                     &arguments.leaf_label,
                 ))?);
