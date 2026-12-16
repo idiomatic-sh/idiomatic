@@ -6,6 +6,7 @@ use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServiceP
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort as _;
 use crate::compare::schema::FileDecision;
 use crate::compare::schema::ScalarCell;
+use crate::compare::service_test::{Calls, Remap};
 use crate::compare::types::{
     AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundComparison, Comparator, Scalar,
 };
@@ -15,7 +16,7 @@ use crate::operator_catalog::errors::OperatorFault::WrongBinding;
 use crate::test_tables::TestCursor;
 use crate::test_worker::Context;
 use crate::{
-    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
+    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort as _,
     compare::interface::CompareServicePort as _, compare::types::Function,
     compare::types::FunctionItems, compare::types::PredicateOutcome,
     operator_catalog::errors::OperatorFault,
@@ -33,7 +34,8 @@ mod values;
 #[test]
 fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
     let dictionaries = ryo_symbols::factory::new(Off);
-    let dictionary = dictionaries.layer(&FrozenDictionary::default());
+    let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
+    let path = dictionaries.intern(&mut dictionary, b"django/input.py".as_slice().into());
     let mut words = Context {
         dictionaries,
         dictionary,
@@ -47,9 +49,15 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
         .expect("valid prefix");
     let kit = Recorder::default();
     check(
-        &mut super::factory::new(&kit, &Suffix, &service, &mut words),
+        &mut super::factory::new(
+            &kit,
+            &Remap(Function::StartsWith, Function::EndsWith),
+            &service,
+            &mut words,
+        ),
         &kit,
         &compiled,
+        ScalarCell(CellKind::Symbol, u64::from(u32::from(path)).into()),
     );
 }
 
@@ -67,12 +75,17 @@ impl PartialEq for FileDecision<'_> {
 fn check(
     service: &mut (
              impl ScalarEvaluationServicePort
-             + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>
+             + ScalarBindingsServicePort<Selection = Remap>
              + ObservationServicePort<Kit = Recorder>
          ),
     kit: &Recorder,
     predicate: &BoundComparison,
+    path: ScalarCell,
 ) {
+    assert_eq!(
+        service.selected_functions(),
+        &Remap(Function::StartsWith, Function::EndsWith)
+    );
     assert_eq!(
         service.selected_functions().select(Function::StartsWith),
         Function::EndsWith
@@ -84,6 +97,15 @@ fn check(
     assert_eq!(
         service.matched(file.0, file.1, predicate),
         PredicateOutcome::Holds
+    );
+    let lower = Scalar::Call(Function::Lower, vec![Scalar::Value(file.0, file.1)]);
+    assert_eq!(service.evaluate_file(&lower, file.1), Ok(path));
+    assert_eq!(
+        service.operation_observer(),
+        &Calls(
+            "ryo_operators::compare::collections::functions::lower::item::write",
+            1
+        )
     );
     let one = Scalar::Value(low.0, low.1);
     let seven = Scalar::Value(high.0, high.1);
@@ -126,18 +148,6 @@ fn check(
     );
 }
 
-#[derive(Clone)]
-struct Suffix;
-impl ScalarSelectionServicePort for Suffix {
-    fn select(&self, function: Function) -> Function {
-        if function == Function::StartsWith {
-            Function::EndsWith
-        } else {
-            function
-        }
-    }
-}
-
 #[test]
 fn file_gate_borrows_selection_and_recorder_from_the_active_worker() {
     let dictionaries = ryo_symbols::factory::new(Off);
@@ -157,8 +167,10 @@ fn file_gate_borrows_selection_and_recorder_from_the_active_worker() {
         ],
     );
     let kit = Recorder::default();
-    let worker =
-        crate::compare::factory::new(crate::builder::evaluation(Suffix, &kit), kit.clone());
+    let worker = crate::compare::factory::new(
+        crate::builder::evaluation(Remap(Function::StartsWith, Function::EndsWith), &kit),
+        kit.clone(),
+    );
     let ordinary =
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
     let domain = FileDomain::SingleFileClean;

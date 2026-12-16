@@ -4,6 +4,7 @@ use super::super::super::{
     schema::SelectBinder,
     schema::{BindFrame, BoundColumns, BoundSelect, SelectBindStep},
 };
+use super::fixtures::CompilerRequest;
 use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort;
 use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, Scalar, SourceAlias,
@@ -102,12 +103,15 @@ fn check_traversal(
     let call = literal_match(&expr);
     let request = tested(PlanExpression::Call(call));
     let mut binder = SelectBinder::from(&request);
-    let Ok(SelectBindStep::NeedLiteral(function, pattern)) =
-        service.bind_select_step(&mut binder, None.into(), &[], words)
-    else {
-        panic!("a constant regular expression requires compilation");
-    };
-    assert_eq!((function, pattern.as_ref()), (Function::Matches, "^s"));
+    assert_eq!(
+        service
+            .bind_select_step(&mut binder, None.into(), &[], words)
+            .map(|step| CompilerRequest::from(&step)),
+        Ok(CompilerRequest::Literal(
+            Function::Matches,
+            "^s".to_owned().into()
+        ))
+    );
     assert!(
         matches!(binder.frames.as_slice(), [BindFrame::AwaitLiteral { target, .. }] if **target == expr)
     );

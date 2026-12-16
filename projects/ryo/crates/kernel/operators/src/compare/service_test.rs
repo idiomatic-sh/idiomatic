@@ -26,6 +26,7 @@ use crate::compare::types::{
 use crate::kernels::service::KernelsService;
 use crate::match_binding::interface::MatchBindingServicePort;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
@@ -69,8 +70,34 @@ impl From<&BoundComparison> for Function {
     }
 }
 
+/// A completed operation count on the worker thread.
+#[derive(Debug)]
+pub(crate) struct Calls(pub(crate) &'static str, pub(crate) u64);
+
+impl PartialEq<Calls> for Recorder {
+    fn eq(&self, other: &Calls) -> bool {
+        let snapshot = self.snapshot().expect("all operation scopes closed");
+        snapshot
+            .threads
+            .get(&std::thread::current().id())
+            .and_then(|thread| thread.points.get(other.0))
+            .map(|point| point.calls)
+            == Some(other.1)
+    }
+}
+
+/// Replace a single predicate, leaving all other scalar calls unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Remap(pub(crate) Function, pub(crate) Function);
+
+impl ScalarSelectionServicePort for Remap {
+    fn select(&self, function: Function) -> Function {
+        if function == self.0 { self.1 } else { function }
+    }
+}
+
 /// Change only the implementation chosen for list predicates.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct GlobChoice<'a>(&'a Cell<Function>);
 
 impl ScalarSelectionServicePort for GlobChoice<'_> {
@@ -87,12 +114,15 @@ impl ScalarSelectionServicePort for GlobChoice<'_> {
 fn comparison_checks_the_selected_predicate_and_writer_contracts() {
     let choice = Cell::new(Function::GlobAny);
     check(
-        &super::factory::new(crate::builder::evaluation(GlobChoice(&choice), &Off), Off),
+        &super::factory::new(
+            crate::builder::evaluation(GlobChoice(&choice), &Off),
+            Recorder::default(),
+        ),
         &choice,
     );
 }
 
-fn check(
+fn check<'a>(
     service: &(
          impl CompareServicePort
          + ScalarDispatchServicePort
@@ -100,19 +130,16 @@ fn check(
          + ExpressionBindingServicePort
          + EvaluationBindingServicePort
          + MatchBindingServicePort
-         + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>
+         + ScalarBindingsServicePort<Selection = GlobChoice<'a>>
+         + ObservationServicePort<Kit = Recorder>
      ),
     choice: &Cell<Function>,
 ) {
+    assert_eq!(
+        service.selected_functions(),
+        &GlobChoice(&Cell::new(Function::GlobAny))
+    );
     let inputs = [b"alpha".as_slice().into(), b"a*".as_slice().into()];
-    assert_eq!(
-        service.write(Function::GlobAny, &inputs),
-        Err(OperatorFault::WrongBinding)
-    );
-    assert_eq!(
-        service.write(Function::Concat, &inputs),
-        Ok(MadeText(b"alphaa*".to_vec()))
-    );
     let bound = service
         .bind(Function::GlobAny, inputs[1])
         .expect("the same glob is valid as a predicate");
@@ -138,6 +165,10 @@ fn check(
         Ok(Function::GlobAny)
     );
     let list = service.bind_globs(&patterns).expect("two alternatives");
+    assert_eq!(
+        service.operation_observer(),
+        &Calls("operators.compare.bind.glob_any", 3)
+    );
     assert_eq!(service.holds(&list, b"beta".as_slice().into()), Holds);
     assert_eq!(service.holds(&list, b"delta".as_slice().into()), Fails);
     check_dispatch(service, inputs, &patterns, &list);
@@ -182,6 +213,10 @@ fn check(
 
     choice.set(Function::StartsWith);
     assert_eq!(
+        service.selected_functions(),
+        &GlobChoice(&Cell::new(Function::StartsWith))
+    );
+    assert_eq!(
         service.selected_functions().select(Function::GlobAny),
         Function::StartsWith
     );
@@ -195,6 +230,10 @@ fn check(
             .map(|value| Function::from(&value)),
         Err(OperatorFault::WrongBinding)
     );
+    assert_eq!(
+        service.operation_observer(),
+        &Calls("operators.compare.bind.glob_any", 3)
+    );
     // A new selection cannot change an already compiled program.
     assert_eq!(service.holds(&list, b"beta".as_slice().into()), Holds);
 }
@@ -205,6 +244,14 @@ fn check_dispatch(
     patterns: &[LiteralText],
     list: &BoundComparison,
 ) {
+    assert_eq!(
+        service.write(Function::GlobAny, &inputs),
+        Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(
+        service.write(Function::Concat, &inputs),
+        Ok(MadeText(b"alphaa*".to_vec()))
+    );
     let compiler = service.glob_compiler();
     let prepared = compiler.compile_globs([GlobText("a*")]);
     assert_eq!(PredicateOutcome::from((&prepared, inputs[0])), Holds);
@@ -301,7 +348,10 @@ fn rejected_calls_preserve_the_output_buffer_for_the_next_writer() {
 #[test]
 fn a_single_pattern_selection_cannot_bind_a_glob_list() {
     let choice = Cell::new(Function::StartsWith);
-    let service = super::factory::new(crate::builder::evaluation(GlobChoice(&choice), &Off), Off);
+    let service = super::factory::new(
+        crate::builder::evaluation(GlobChoice(&choice), &Off),
+        Recorder::default(),
+    );
     let patterns = ["a*".to_owned().into(), "b*".to_owned().into()];
     assert_eq!(
         service.scalar_function(Function::GlobAny),
@@ -873,24 +923,10 @@ mod matching;
 mod numbers;
 pub(crate) mod registration;
 
-/// Keep the same pattern spelling but give it two different matching semantics.
-#[derive(Clone)]
-struct DynamicSelection(FunctionItems);
-
-impl ScalarSelectionServicePort for DynamicSelection {
-    fn select(&self, function: Function) -> Function {
-        self.0.select(if function == Function::StartsWith {
-            Function::Matches
-        } else {
-            function
-        })
-    }
-}
-
 #[test]
 fn remapped_regex_and_glob_do_not_share_dynamic_pattern_answers() {
     let compare = PureComparison(crate::compare::factory::new(
-        crate::builder::evaluation(DynamicSelection(FunctionItems), &Off),
+        crate::builder::evaluation(Remap(Function::StartsWith, Function::Matches), &Off),
         Off,
     ));
     let mut words = DynamicTestWords {

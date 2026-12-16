@@ -1,6 +1,8 @@
 //! Verify scalar expression binding resolves columns, literals, and patterns.
+use self::literals::fixtures::CompilerRequest;
 use super::interface::BindingServicePort;
-use super::schema::{BoundColumns, BoundSelect, SelectBindStep, SelectBinder};
+use super::schema::{BoundColumns, BoundSelect, SelectBinder};
+use crate::compare::concepts::binding::schema::SelectBindStep;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort as _;
 
 use crate::compare::schema::ScalarCell;
@@ -245,6 +247,18 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     );
 }
 
+impl From<&SelectBindStep> for CompilerRequest {
+    fn from(step: &SelectBindStep) -> Self {
+        match step {
+            SelectBindStep::Done(_) => Self::Finished,
+            SelectBindStep::NeedGlobs(patterns) => Self::Globs(patterns.clone()),
+            SelectBindStep::NeedLiteral(function, literal) => {
+                Self::Literal(*function, literal.clone())
+            }
+        }
+    }
+}
+
 #[test]
 fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
     let kit = Recorder::default();
@@ -261,15 +275,24 @@ fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
 }
 
 fn check(service: &impl BindingServicePort) {
-    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let literal = || PlanExpression::Literal(PlanConstant::Text("a*".to_owned().into()));
+    let mut symbols = service.literals().layer(&FrozenDictionary::default());
+    let text = b"alpha".as_slice().into();
+    assert_eq!(service.literals().intern(&mut symbols, text), 0.into());
+    let other = b"beta".as_slice().into();
+    assert_eq!(service.literals().intern(&mut symbols, other), 1.into());
+    assert_eq!(service.literals().intern(&mut symbols, text), 0.into());
+    let literal =
+        |value: &str| PlanExpression::Literal(PlanConstant::Text(value.to_owned().into()));
     let args = SelectArguments {
         sources: vec![],
         columns: SelectedColumns::All,
         condition: RowCondition::Tested(
             PlanExpression::Call(FunctionCall {
                 function: Function::GlobAny,
-                arguments: vec![literal(), PlanExpression::List(vec![literal()])],
+                arguments: vec![
+                    literal("alpha"),
+                    PlanExpression::List(vec![literal("a*"), literal("*ha")]),
+                ],
             })
             .into(),
         ),
@@ -277,37 +300,62 @@ fn check(service: &impl BindingServicePort) {
         count: CountMark::Unmarked,
     };
     let mut binder = SelectBinder::from(&args);
-    assert!(matches!(
-        service.bind_select_step(
-            &mut binder,
-            Some(Err(OperatorFault::NotRun)).into(),
-            &[],
-            &mut symbols
-        ),
+    assert_eq!(
+        service
+            .bind_select_step(
+                &mut binder,
+                Some(Err(OperatorFault::NotRun)).into(),
+                &[],
+                &mut symbols
+            )
+            .map(|step| CompilerRequest::from(&step)),
         Err(OperatorFault::WrongBinding)
-    ));
-    for first in [None, Some(OperatorFault::SourceNotText)] {
-        let mut active = SelectBinder::from(&args);
-        active.admission = first.clone().map(Box::new);
-        let Ok(SelectBindStep::NeedGlobs(patterns)) =
-            service.bind_select_step(&mut active, None.into(), &[], &mut symbols)
-        else {
-            panic!("expected a request to compile the literal glob");
-        };
-        assert_eq!(patterns, vec!["a*".to_owned().into()]);
-        assert_eq!(
-            service
-                .bind_select_step(
-                    &mut active,
-                    Some(Err(OperatorFault::NotRun)).into(),
-                    &[],
-                    &mut symbols
-                )
-                .err(),
-            Some(first.unwrap_or(OperatorFault::NotRun))
-        );
-        assert!(active.admission.is_none());
-    }
+    );
+    let mut active = SelectBinder::from(&args);
+    assert_eq!(
+        service
+            .bind_select_step(&mut active, None.into(), &[], &mut symbols)
+            .map(|step| CompilerRequest::from(&step)),
+        Ok(CompilerRequest::Globs(vec![
+            "a*".to_owned().into(),
+            "*ha".to_owned().into()
+        ]))
+    );
+    assert_eq!(
+        service
+            .bind_select_step(
+                &mut active,
+                Some(Err(OperatorFault::NotRun)).into(),
+                &[],
+                &mut symbols
+            )
+            .map(|step| CompilerRequest::from(&step)),
+        Err(OperatorFault::NotRun)
+    );
+    assert!(active.admission.is_none());
+    let mut deferred = SelectBinder::from(&args);
+    deferred.admission = Some(Box::new(OperatorFault::SourceNotText));
+    assert_eq!(
+        service
+            .bind_select_step(&mut deferred, None.into(), &[], &mut symbols)
+            .map(|step| CompilerRequest::from(&step)),
+        Ok(CompilerRequest::Globs(vec![
+            "a*".to_owned().into(),
+            "*ha".to_owned().into()
+        ]))
+    );
+    assert_eq!(
+        service
+            .bind_select_step(
+                &mut deferred,
+                Some(Err(OperatorFault::NotRun)).into(),
+                &[],
+                &mut symbols
+            )
+            .map(|step| CompilerRequest::from(&step)),
+        Err(OperatorFault::SourceNotText)
+    );
+    assert!(deferred.admission.is_none());
 
     let every = SelectArguments {
         condition: RowCondition::Every,

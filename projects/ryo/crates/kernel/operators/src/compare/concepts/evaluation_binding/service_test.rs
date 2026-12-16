@@ -8,7 +8,8 @@ use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServiceP
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort as _;
 use crate::compare::schema::ScalarCell;
-use crate::compare::types::{Function, FunctionItems, PredicateOutcome, Scalar};
+use crate::compare::service_test::{Calls, Remap};
+use crate::compare::types::{Function, PredicateOutcome, Scalar};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_worker::Context;
@@ -22,7 +23,11 @@ use std::collections::BTreeMap;
 #[test]
 fn active_evaluation_binds_globs_and_uses_the_installed_recorder() {
     let kit = Recorder::default();
-    let worker = super::factory::new(FunctionItems, crate::builder::globs(&kit), kit);
+    let worker = super::factory::new(
+        Remap(Function::StartsWith, Function::EndsWith),
+        crate::builder::globs(&kit),
+        kit,
+    );
     check(&worker);
 }
 fn check(
@@ -30,10 +35,14 @@ fn check(
          impl EvaluationBindingServicePort
          + ExpressionBindingServicePort
          + GlobCompilerServicePort
-         + ScalarBindingsServicePort<Selection = FunctionItems>
+         + ScalarBindingsServicePort<Selection = Remap>
          + ObservationServicePort<Kit = Recorder>
      ),
 ) {
+    assert_eq!(
+        service.selected_functions(),
+        &Remap(Function::StartsWith, Function::EndsWith)
+    );
     assert_eq!(
         service.selected_functions().select(Function::GlobAny),
         Function::GlobAny
@@ -66,7 +75,7 @@ fn check(
         service
             .bind_expression(Function::StartsWith, matching)
             .map(|value| Function::from(&value)),
-        Ok(Function::StartsWith)
+        Ok(Function::EndsWith)
     );
     assert_eq!(
         service
@@ -97,10 +106,12 @@ fn check(
             .evaluate_file(&invalid, 1.into()),
         Err(OperatorFault::WrongBinding)
     );
-    let snapshot = service
-        .operation_observer()
-        .snapshot()
-        .expect("binding complete");
-    let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(points["operators.compare.bind.glob_any"].calls, 1);
+    assert_eq!(
+        service.operation_observer(),
+        &Calls("operators.compare.bind.glob_any", 1)
+    );
+    assert_eq!(
+        service.operation_observer(),
+        &Calls("operators.compare.bind.ends_with", 1)
+    );
 }
