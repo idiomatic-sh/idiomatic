@@ -2,10 +2,10 @@
 use super::super::ordered_match::types::{FileScope, Input, Pairing};
 use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
-use crate::operator_catalog::concepts::columns::schema::{OutputShape, SidedOutput};
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
+use crate::operator_catalog::concepts::paired_columns::schema::{OutputShape, SidedOutput};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AsOfArguments;
 use instrumentation::Instruments as _;
@@ -30,7 +30,11 @@ item!(AsOfItem, AsOf, AsOfArguments);
 
 impl<'scan, Session> AsOfKernelServicePort for Session
 where
-    Session: ColumnsServicePort<'scan, 0, Right = <Session as ColumnsServicePort<'scan, 0>>::Left>,
+    Session: PairedColumnsServicePort<
+            'scan,
+            0,
+            Right = <Session as PairedColumnsServicePort<'scan, 0>>::Left,
+        >,
     Session::Matcher: OrderedMatchGroupsServicePort,
 {
     type Arguments = AsOfArguments;

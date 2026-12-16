@@ -7,7 +7,7 @@ use crate::steps::types::PlanNodeId;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Store a worker result in its request or file frame.
-pub trait EvaluateServicePort {
+pub trait NodePublicationServicePort {
     /// The recipe policy selected for this worker.
     type Recipes: WorkerRecipeServicePort;
     /// Lend the policy without cloning it or rebuilding worker state.

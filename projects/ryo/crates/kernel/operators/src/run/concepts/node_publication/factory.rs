@@ -1,6 +1,6 @@
 //! Select the worker's frame installation policy.
-use super::interface::EvaluateServicePort;
-use super::service::EvaluateService;
+use super::interface::NodePublicationServicePort;
+use super::service::NodePublicationService;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use instrumentation::Instruments;
 
@@ -8,10 +8,10 @@ use instrumentation::Instruments;
 pub fn new<I, W>(
     instruments: I,
     recipes: W,
-) -> impl EvaluateServicePort<Recipes = W> + Clone + Send + Sync
+) -> impl NodePublicationServicePort<Recipes = W> + Clone + Send + Sync
 where
     I: Instruments,
     W: WorkerRecipeServicePort + Clone + Send + Sync,
 {
-    EvaluateService::new(instruments, recipes)
+    NodePublicationService::new(instruments, recipes)
 }

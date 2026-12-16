@@ -2,8 +2,8 @@
 use super::interface::OrderedDfsKernelServicePort;
 use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
-use crate::operator_catalog::concepts::columns::service_test as pairs;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::run::service_test::ScanRecorder;
@@ -49,7 +49,7 @@ fn reuses_the_open_pair_after_a_missing_root() {
     let edges = crate::test_dispatch::numeric_shape(4);
     let mut writer = TestWriter::new(&crate::test_dispatch::numeric_shape(5));
     let kit = Recorder::default();
-    let worker = crate::operator_catalog::concepts::columns::factory::new(
+    let worker = crate::operator_catalog::concepts::paired_columns::factory::new(
         ScanRecorder {
             scope: "walk",
             events: kit.clone(),

@@ -1,8 +1,8 @@
 //! Historical queue answers and exclusive source/reader boundaries for the ordered kernels.
 use super::types::{FileScope, Input, Pairing};
 use crate::cases::Recipe;
-use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{
     operands::types::OutputColumn, operands::types::Side, operator_catalog::errors::OperatorFault,

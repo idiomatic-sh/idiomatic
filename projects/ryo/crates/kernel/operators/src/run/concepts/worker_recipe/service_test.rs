@@ -239,7 +239,7 @@ fn selected_recipe_policy_can_refuse_a_projection_without_poisoning_the_frame()
             work.worker.prefix().clone(),
             &Off,
         ),
-        crate::run::concepts::evaluate::factory::new(Off, recipes),
+        crate::run::concepts::node_publication::factory::new(Off, recipes),
         Off,
     );
     assert_eq!(demand(&driver, &mut work), Err(OperatorFault::Interrupted));

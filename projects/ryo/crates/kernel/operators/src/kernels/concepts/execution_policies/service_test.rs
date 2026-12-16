@@ -50,11 +50,11 @@ use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::{Producer, StepScope};
-use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
+use crate::run::concepts::node_publication::interface::NodePublicationServicePort as _;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
 use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writers::interface::WritersServicePort;
@@ -436,7 +436,7 @@ fn run_configured(
     }
     let policies = super::factory::new(
         Off,
-        crate::run::concepts::evaluate::factory::new(
+        crate::run::concepts::node_publication::factory::new(
             Off,
             crate::run::concepts::worker_recipe::factory::new(Off),
         ),
@@ -456,7 +456,7 @@ fn run_configured(
         Off,
         SelectionPolicies {
             planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: crate::kernels::concepts::select::factory::new(Off),
+            access: crate::kernels::concepts::selection_access::factory::new(Off),
         },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
         policies,
@@ -474,7 +474,7 @@ fn run_configured(
                 builder::prefix(Off, &work.input.tree),
                 &Off,
             ),
-            crate::run::concepts::evaluate::factory::new(
+            crate::run::concepts::node_publication::factory::new(
                 Off,
                 crate::run::concepts::worker_recipe::factory::new(Off),
             ),
@@ -508,7 +508,7 @@ fn policies(
     let paired = builder::paired_columns(Off);
     super::factory::new(
         Off,
-        crate::run::concepts::evaluate::factory::new(
+        crate::run::concepts::node_publication::factory::new(
             Off,
             crate::run::concepts::worker_recipe::factory::new(Off),
         ),
@@ -746,7 +746,7 @@ fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
     );
     check(&super::factory::new(
         Off,
-        crate::run::concepts::evaluate::factory::new(
+        crate::run::concepts::node_publication::factory::new(
             evaluation.clone(),
             crate::run::concepts::worker_recipe::factory::new(evaluation.clone()),
         ),

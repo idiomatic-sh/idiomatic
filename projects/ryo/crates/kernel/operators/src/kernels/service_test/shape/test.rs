@@ -59,7 +59,7 @@ fn projection_binds_and_reads_the_named_source_column() {
         Off,
         SelectionPolicies {
             planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: crate::kernels::concepts::select::factory::new(Off),
+            access: crate::kernels::concepts::selection_access::factory::new(Off),
         },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
         crate::builder::execution(Off, kernel_words),

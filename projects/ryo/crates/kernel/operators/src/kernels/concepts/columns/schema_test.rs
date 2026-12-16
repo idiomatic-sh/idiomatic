@@ -1,8 +1,8 @@
 //! Verify deduplicated column opening, span validation, and row projection helpers.
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
-use crate::operator_catalog::concepts::columns::schema::RowNumbers;
+use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
+use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;

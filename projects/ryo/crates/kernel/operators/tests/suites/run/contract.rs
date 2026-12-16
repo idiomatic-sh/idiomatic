@@ -469,7 +469,7 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
             Off,
             SelectionPolicies {
                 planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
-                access: ops::kernels::concepts::select::factory::new(Off),
+                access: ops::kernels::concepts::selection_access::factory::new(Off),
             },
             ops::kernels::concepts::select_uniqueness::factory::new(Off),
             builder::execution(Off, kernel_words),
@@ -535,7 +535,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         Off,
         SelectionPolicies {
             planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: ops::kernels::concepts::select::factory::new(Off),
+            access: ops::kernels::concepts::selection_access::factory::new(Off),
         },
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
         builder::execution(Off, kernel_words),
@@ -864,7 +864,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
         Off,
         SelectionPolicies {
             planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: ops::kernels::concepts::select::factory::new(Off),
+            access: ops::kernels::concepts::selection_access::factory::new(Off),
         },
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
         builder::execution(Off, kernel_words),

@@ -1,7 +1,7 @@
 //! The worker and its borrowed frame must expose identical table lifetimes.
 use super::super::test_worker;
 use crate::prepare::types::StepScope;
-use crate::run::concepts::evaluate::{factory, interface::EvaluateServicePort as _};
+use crate::run::concepts::node_publication::{factory, interface::NodePublicationServicePort as _};
 use crate::run::interface::RunServicePort;
 use crate::run::types::WordBindingSlot;
 use crate::run::types::{

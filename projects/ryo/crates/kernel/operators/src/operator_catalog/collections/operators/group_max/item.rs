@@ -3,8 +3,8 @@ use crate::kernels::concepts::group_max_kernel::interface::GroupMaxKernelService
 use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelServicePort as _;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::{FileDomain, SortDirection, StepInputs};
-use crate::operator_catalog::concepts::columns::schema::InputShapes;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::InputShapes;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupOrderArguments;
 use instrumentation::Instruments as _;

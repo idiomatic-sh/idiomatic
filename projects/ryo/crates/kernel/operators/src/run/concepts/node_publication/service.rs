@@ -1,5 +1,5 @@
 //! Worker recipe caching and installation of completed results.
-use super::interface::EvaluateServicePort;
+use super::interface::NodePublicationServicePort;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort;
@@ -19,13 +19,13 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Own the recorder that observes frame and constant replacement.
 #[derive(Clone)]
-pub(super) struct EvaluateService<I, W> {
+pub(super) struct NodePublicationService<I, W> {
     /// Observer shared with the execution that opened this service.
     instruments: I,
     /// Cache and temporary ownership selected by the caller.
     recipes: W,
 }
-impl<I: Instruments, W: WorkerRecipeServicePort> EvaluateService<I, W> {
+impl<I: Instruments, W: WorkerRecipeServicePort> NodePublicationService<I, W> {
     /// Keep the same observer for constant and file-frame writes.
     pub(super) fn new(instruments: I, recipes: W) -> Self {
         Self {
@@ -34,7 +34,9 @@ impl<I: Instruments, W: WorkerRecipeServicePort> EvaluateService<I, W> {
         }
     }
 }
-impl<I: Instruments, W: WorkerRecipeServicePort> EvaluateServicePort for EvaluateService<I, W> {
+impl<I: Instruments, W: WorkerRecipeServicePort> NodePublicationServicePort
+    for NodePublicationService<I, W>
+{
     type Recipes = W;
     fn recipes(&self) -> &W {
         &self.recipes

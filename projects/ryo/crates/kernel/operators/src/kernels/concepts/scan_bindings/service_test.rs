@@ -24,12 +24,12 @@ use crate::kernels::types::Evaluation;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
-use crate::operator_catalog::concepts::columns::service_test as pairs;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::prepare::types::StepScope;
-use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
+use crate::run::concepts::node_publication::interface::NodePublicationServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
@@ -137,7 +137,7 @@ fn scans_reach_the_independently_selected_policies() {
     assert_eq!(
         recorded_calls(
             &paired,
-            "ryo_operators::operator_catalog::concepts::columns::service::copy_matching"
+            "ryo_operators::operator_catalog::concepts::paired_columns::service::copy_matching"
         ),
         1
     );
@@ -168,7 +168,7 @@ fn paired_membership_uses_the_selected_policy_for_build_probe_and_deduplication(
         Off,
         crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
     );
-    let paired = crate::operator_catalog::concepts::columns::factory::new(
+    let paired = crate::operator_catalog::concepts::paired_columns::factory::new(
         Off,
         matcher,
         groups,

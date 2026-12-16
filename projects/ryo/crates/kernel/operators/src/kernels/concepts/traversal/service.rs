@@ -9,7 +9,7 @@ use crate::kernels::concepts::traversal_binding::types::QueueLoan;
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::kernels::types::Evaluation;
 
-use crate::operator_catalog::concepts::columns::schema::WrittenStep;
+use crate::operator_catalog::concepts::paired_columns::schema::WrittenStep;
 
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort as _;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;

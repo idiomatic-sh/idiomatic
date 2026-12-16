@@ -171,7 +171,7 @@ fn original_function_file_points() {
                 "ryo_operators::compare::concepts::binding::service::bind_select_step",
                 "ryo_operators::kernels::concepts::flat_eval::service::compile_projections",
                 "ryo_operators::kernels::concepts::kernel_execution::service::execute",
-                "ryo_operators::kernels::concepts::select::service::build_selection",
+                "ryo_operators::kernels::concepts::selection_access::service::build_selection",
                 "ryo_operators::kernels::concepts::select_uniqueness::service::select_multiplicity",
                 "ryo_operators::kernels::concepts::selection_paths::service::run_select_pair",
                 "ryo_operators::kernels::concepts::selection_scan::service::scan",

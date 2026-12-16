@@ -7,8 +7,6 @@ use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::OptionalColumn::{Unwritten, Written};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::occurrence_sink::interface::{
     OccurrenceSinkService, OccurrenceSinkServicePort,
@@ -19,6 +17,8 @@ use crate::operator_catalog::concepts::occurrence_sink::schema::{
 use crate::operator_catalog::concepts::occurrence_sink::types::{
     FollowingByte, OccurrenceRow, SourceInterval,
 };
+use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;

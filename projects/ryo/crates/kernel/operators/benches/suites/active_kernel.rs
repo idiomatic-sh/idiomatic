@@ -26,11 +26,13 @@ use op::kernels::concepts::partition_binding::schema::{
 use op::kernels::concepts::partition_filter::interface::PartitionFilterServicePort;
 use op::kernels::concepts::partition_probe::interface::PartitionProbeServicePort;
 use op::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
-use op::kernels::concepts::select::interface::SelectServicePort;
-use op::kernels::concepts::select::types::{AccessPath, CandidateSource, PredicateAdmission};
 use op::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use op::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use op::kernels::concepts::select_uniqueness::types::{ProjectionFacts, RowDelivery};
+use op::kernels::concepts::selection_access::interface::SelectionAccessServicePort;
+use op::kernels::concepts::selection_access::types::{
+    AccessPath, CandidateSource, PredicateAdmission,
+};
 use op::kernels::interface::KernelsServicePort;
 use op::kernels::types::PreparedStep;
 use op::kernels::types::{BoundCondition, Evaluation};
@@ -134,7 +136,7 @@ fn kernels(
         },
         services.clone(),
         Trace {
-            inner: op::kernels::concepts::select::factory::new(services.clone()),
+            inner: op::kernels::concepts::selection_access::factory::new(services.clone()),
             kit: kit.clone(),
         },
         Trace {
@@ -486,7 +488,7 @@ impl<P: ExecutionPoliciesServicePort> SelectOrderServicePort for Trace<P> {
             })
     }
 }
-impl<T: SelectServicePort> SelectServicePort for Trace<T> {
+impl<T: SelectionAccessServicePort> SelectionAccessServicePort for Trace<T> {
     fn build_selection(
         &self,
         source: CandidateSource,

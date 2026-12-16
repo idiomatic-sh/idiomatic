@@ -20,10 +20,10 @@ use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServ
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
-use crate::kernels::concepts::select::types::{AccessPath, PredicateAdmission};
 use crate::kernels::concepts::select_uniqueness::{
     schema::BoundProjectionFacts, types::RowDelivery,
 };
+use crate::kernels::concepts::selection_access::types::{AccessPath, PredicateAdmission};
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use crate::kernels::concepts::traversal_binding::interface::TraversalBindingServicePort;
 use crate::kernels::concepts::traversal_binding::types::OrderedLoanService;
@@ -43,8 +43,8 @@ use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindin
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
+use crate::kernels::concepts::selection_access::interface::SelectionAccessServicePort;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::types::Evaluation;
 use crate::kernels::types::{PreparedStep, SelectionPolicies};
@@ -204,7 +204,7 @@ impl<
     Policies: ExecutionPoliciesServicePort,
     Store: Tables,
     Planner: SelectExecutionServicePort,
-    Select: SelectServicePort,
+    Select: SelectionAccessServicePort,
     Uniqueness: SelectUniquenessServicePort,
     C: CompareServicePort + EvaluationBindingServicePort + Clone + Send + Sync,
     I: Instruments,
@@ -292,7 +292,7 @@ impl<
     I: Instruments,
     Binder,
     Planner: SelectExecutionServicePort,
-    Select: SelectServicePort,
+    Select: SelectionAccessServicePort,
     Uniqueness: SelectUniquenessServicePort,
     Ops,
     Fns: ScalarSelectionServicePort,

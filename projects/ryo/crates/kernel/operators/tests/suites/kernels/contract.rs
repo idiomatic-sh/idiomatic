@@ -45,7 +45,7 @@ fn project(
                 builder::prefix(Off, &tree),
                 &Off,
             ),
-            ryo_operators::run::concepts::evaluate::factory::new(
+            ryo_operators::run::concepts::node_publication::factory::new(
                 Off,
                 ryo_operators::run::concepts::worker_recipe::factory::new(Off),
             ),

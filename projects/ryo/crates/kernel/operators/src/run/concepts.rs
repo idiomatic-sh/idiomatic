@@ -1,5 +1,3 @@
-/// Publication of completed node tables.
-pub mod evaluate;
 pub(crate) mod fact_reader;
 pub(crate) mod frame_accounting;
 pub(in crate::run) mod frame_storage;
@@ -11,6 +9,8 @@ pub mod native_keyed;
 pub mod native_probe;
 pub mod native_rows;
 pub mod native_tables;
+/// Publication of completed node tables.
+pub mod node_publication;
 pub(in crate::run) mod prefix_epoch;
 /// Run an active prefix scan.
 pub mod prefix_eval;

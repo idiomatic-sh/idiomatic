@@ -4,7 +4,7 @@ use crate::cases::Recipe;
 use crate::kernels::concepts::traversal_binding::interface::TraversalBindingServicePort as _;
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
-use crate::operator_catalog::concepts::columns::service_test as pairs;
+use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
 use crate::operator_catalog::types::WorklistArguments;
 use crate::test_tables::{TestTable, TestWriter};

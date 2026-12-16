@@ -18,11 +18,11 @@ use crate::prepare::types::BoundNode;
 use crate::prepare::types::Producer;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
-use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::ProducerLoan;
+use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::recipe_session::schema::RecipeLookup;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
@@ -59,7 +59,7 @@ pub(super) struct RunDriverService<K, T, E, I> {
     instruments: I,
 }
 
-impl<K, T, E: EvaluateServicePort, I: Instruments> RunDriverService<K, T, E, I> {
+impl<K, T, E: NodePublicationServicePort, I: Instruments> RunDriverService<K, T, E, I> {
     /// Retain the selected collaborators for recursive producer calls.
     pub(super) fn new(kernels: K, stops: T, evaluator: E, instruments: I) -> Self {
         Self {
@@ -94,7 +94,7 @@ where
     Store: Tables,
     K: KernelsServicePort<Store>,
     T: StopsServicePort<Store>,
-    E: EvaluateServicePort + Sync,
+    E: NodePublicationServicePort + Sync,
     I: Instruments,
 {
     type Prefix = T::Prefix;
@@ -179,7 +179,7 @@ where
     Store: Tables,
     K: KernelsServicePort<Store>,
     T: StopsServicePort<Store>,
-    E: EvaluateServicePort + Sync,
+    E: NodePublicationServicePort + Sync,
     I: Instruments,
     P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
@@ -245,7 +245,7 @@ where
     Store: Tables,
     K: KernelsServicePort<Store>,
     T: StopsServicePort<Store>,
-    E: EvaluateServicePort + Sync,
+    E: NodePublicationServicePort + Sync,
     I: Instruments,
     P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,

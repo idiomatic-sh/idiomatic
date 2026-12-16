@@ -1,4 +1,4 @@
-//! The `columns` contract.
+//! The `paired_columns` contract.
 
 use crate::kernels::concepts::composite_probe_binding::interface::CompositeProbeBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -29,7 +29,7 @@ pub struct PairIo<
 }
 
 /// Inspect the bound columns, match ordered groups or emit distinct membership results.
-pub trait ColumnsServicePort<'scan, const N: usize> {
+pub trait PairedColumnsServicePort<'scan, const N: usize> {
     /// Selected instruments.
     type Kit: Instruments + 'scan;
     /// Selected ordered pairing strategy.

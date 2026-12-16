@@ -4,9 +4,9 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{OutputShape, SidedOutput};
-use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::{OutputShape, SidedOutput};
+use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::test_kernels::PriorTrace;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};

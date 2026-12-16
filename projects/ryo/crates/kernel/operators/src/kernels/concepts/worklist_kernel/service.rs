@@ -3,9 +3,11 @@ use super::interface::WorklistKernelServicePort;
 use super::interface::WorklistKernelSessionServicePort;
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
 use crate::operator_catalog::collections::operators::worklist::types::WorklistRows;
-use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
-use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
-use crate::operator_catalog::concepts::columns::schema::RowNumbers;
+use crate::operator_catalog::concepts::paired_columns::interface::{
+    PairIo, PairedColumnsServicePort,
+};
+use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
+use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::concepts::worklist_columns::interface::WorklistColumnsServicePort;
@@ -193,7 +195,7 @@ impl<
     >
     where
         Self: 'a,
-        C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+        C: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
         K: TableColumns + 'a;
 }
 impl<'a, I: Instruments, B, L, F, C, K>
@@ -212,7 +214,7 @@ where
     B: WorklistColumnsServicePort,
     L: WorklistLatticeServicePort,
     F: WorklistTraversalServicePort,
-    C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+    C: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
     K: TableColumns + 'a,
 {
     fn from(
@@ -249,7 +251,7 @@ impl<'a, I, C, L, F> WorklistKernelSessionServicePort<'a>
 where
     I: Instruments,
     C: WorklistColumnsSessionServicePort<'a>,
-    C::Pair: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort>,
+    C::Pair: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort>,
     L: WorklistLatticeSessionServicePort,
     F: WorklistTraversalSessionServicePort,
 {

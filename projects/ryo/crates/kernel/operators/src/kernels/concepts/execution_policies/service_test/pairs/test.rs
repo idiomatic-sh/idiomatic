@@ -9,10 +9,10 @@ use crate::operands::types::OutputColumn;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
@@ -188,7 +188,11 @@ impl OrderedMatchGroupsServicePort for RefuseGroups {
     where
         Self: 'a,
         'scan: 'a,
-        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left> + 'a;
+        S: PairedColumnsServicePort<
+                'scan,
+                0,
+                Right = <S as PairedColumnsServicePort<'scan, 0>>::Left,
+            > + 'a;
 }
 impl<S> From<(&RefuseGroups, &mut S)> for RefuseGroups {
     fn from((owner, _session): (&RefuseGroups, &mut S)) -> Self {
@@ -223,7 +227,7 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
         panic!("expected paired output")
     };
     assert_eq!(rows.rows_as_words(), [[0, 0], [2, 2], [1, 1], [3, 3]]);
-    let rejected = crate::operator_catalog::concepts::columns::factory::new(
+    let rejected = crate::operator_catalog::concepts::paired_columns::factory::new(
         Off,
         RefuseGroups(Off),
         crate::run::concepts::row_groups::factory::new(Off),

@@ -3,7 +3,7 @@ use super::interface::PrefixExpandServicePort;
 use crate::compare::types::{Comparator, LiteralWord, PlanConstant, PlanNumber};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountedRows, OptionalColumn};
-use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
+use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::types::{ExtendArguments, OperatorCall};
 use crate::prepare::concepts::prefix::schema::BuiltPattern;
 use crate::prepare::concepts::prefix::schema::FilterInput;

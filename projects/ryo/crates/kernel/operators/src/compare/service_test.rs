@@ -545,7 +545,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
             Off,
             SelectionPolicies {
                 planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-                access: crate::kernels::concepts::select::factory::new(Off),
+                access: crate::kernels::concepts::selection_access::factory::new(Off),
             },
             crate::kernels::concepts::select_uniqueness::factory::new(Off),
             crate::builder::execution(Off, kernel_words),

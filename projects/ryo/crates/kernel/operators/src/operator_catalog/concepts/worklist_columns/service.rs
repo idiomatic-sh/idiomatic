@@ -5,8 +5,8 @@ use super::schema::WorklistColumns;
 use crate::kernels::concepts::columns::schema::BoundCursors;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
-use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
+use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::WorklistArguments;
 use instrumentation::Instruments;
@@ -16,10 +16,10 @@ use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns
 
 /// Native projections retain narrow keys inline on each side.
 type BoundFields<'a, C> = WorklistColumns<
-    <<C as ColumnsServicePort<'a, 0>>::Left as TableColumns>::Cursor<'a>,
-    <<C as ColumnsServicePort<'a, 0>>::Right as TableColumns>::Cursor<'a>,
-    BoundCursors<<<C as ColumnsServicePort<'a, 0>>::Left as TableColumns>::Cursor<'a>>,
-    BoundCursors<<<C as ColumnsServicePort<'a, 0>>::Right as TableColumns>::Cursor<'a>>,
+    <<C as PairedColumnsServicePort<'a, 0>>::Left as TableColumns>::Cursor<'a>,
+    <<C as PairedColumnsServicePort<'a, 0>>::Right as TableColumns>::Cursor<'a>,
+    BoundCursors<<<C as PairedColumnsServicePort<'a, 0>>::Left as TableColumns>::Cursor<'a>>,
+    BoundCursors<<<C as PairedColumnsServicePort<'a, 0>>::Right as TableColumns>::Cursor<'a>>,
 >;
 /// A configured worker lends its observer to each active columns session.
 #[derive(Clone)]
@@ -40,12 +40,12 @@ impl<I: Instruments> WorklistColumnsServicePort for WorklistColumnsService<I, ()
     fn columns_policy(&self) -> &I {
         &self.kit
     }
-    type Session<'a, C: ColumnsServicePort<'a, 0> + 'a>
+    type Session<'a, C: PairedColumnsServicePort<'a, 0> + 'a>
         = WorklistColumnsService<&'a I, C>
     where
         Self: 'a;
 }
-impl<'a, I: Instruments, C: ColumnsServicePort<'a, 0> + 'a> From<(&'a I, C)>
+impl<'a, I: Instruments, C: PairedColumnsServicePort<'a, 0> + 'a> From<(&'a I, C)>
     for WorklistColumnsService<&'a I, C>
 {
     fn from((kit, columns): (&'a I, C)) -> Self {
@@ -55,8 +55,8 @@ impl<'a, I: Instruments, C: ColumnsServicePort<'a, 0> + 'a> From<(&'a I, C)>
         }
     }
 }
-impl<'a, I: Instruments, C: ColumnsServicePort<'a, 0> + 'a> WorklistColumnsSessionServicePort<'a>
-    for WorklistColumnsService<&'a I, C>
+impl<'a, I: Instruments, C: PairedColumnsServicePort<'a, 0> + 'a>
+    WorklistColumnsSessionServicePort<'a> for WorklistColumnsService<&'a I, C>
 {
     type Pair = C;
     type RootKeys = BoundCursors<<C::Left as TableColumns>::Cursor<'a>>;

@@ -3,9 +3,9 @@ use super::interface::ExecutionPoliciesServicePort;
 use super::service::ExecutionPoliciesService;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
-use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
+use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
 use crate::run::concepts::writers::interface::WritersServicePort;
 use instrumentation::Instruments;
 
@@ -33,7 +33,7 @@ pub fn new<I, Evaluator, Resolver, Native, Order, Scans, Writers>(
 >
 where
     I: Instruments,
-    Evaluator: EvaluateServicePort + Clone + Send + Sync,
+    Evaluator: NodePublicationServicePort + Clone + Send + Sync,
     Resolver: InputsServicePort + Clone + Send + Sync,
     Native: NativeKeyedServicePort + Clone + Send + Sync,
     Order: SelectOrderServicePort + Clone + Send + Sync,

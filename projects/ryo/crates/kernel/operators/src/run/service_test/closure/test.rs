@@ -5,7 +5,7 @@ use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServiceP
 use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::seeded_projection::interface::SeededProjectionServicePort as _;
-use crate::kernels::concepts::select::schema::{SeedCandidate, SeededTarget};
+use crate::kernels::concepts::selection_access::schema::{SeedCandidate, SeededTarget};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::kernels::types::SelectionPolicies;
 use crate::operator_catalog::concepts::operator_bindings;
@@ -82,7 +82,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         Off,
         SelectionPolicies {
             planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: crate::kernels::concepts::select::factory::new(Off),
+            access: crate::kernels::concepts::selection_access::factory::new(Off),
         },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
         crate::builder::execution(Off, kernel_words),

@@ -1,6 +1,6 @@
-//! The `columns` service's behavior through its contract.
+//! The `paired_columns` service's behavior through its contract.
 
-use super::interface::ColumnsServicePort;
+use super::interface::PairedColumnsServicePort;
 use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as _;
 use crate::kernels::concepts::composite_probe::interface::CompositeProbeServicePort as _;
 use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
@@ -10,14 +10,16 @@ use crate::operands::types::{AsOfBound, OutputColumn, Side, StepInputs};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
-use crate::operator_catalog::concepts::columns::schema::{
-    BorrowedIndex, DeclaredFieldIndex, DeclaredFieldIndices, ExtendedFields, NamedField,
-    SelectedFields,
-};
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, OutputShape, SidedOutput};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    BorrowedIndex, DeclaredFieldIndex, DeclaredFieldIndices, ExtendedFields, NamedField,
+    SelectedFields,
+};
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    InputShapes, OutputShape, SidedOutput,
+};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::AsOfArguments;
@@ -58,7 +60,7 @@ where
 pub(crate) fn ordered_pair<'a, 'scan, S>(session: &'a mut S) -> impl OrderedPairServicePort + 'a
 where
     'scan: 'a,
-    S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>,
+    S: PairedColumnsServicePort<'scan, 0, Right = <S as PairedColumnsServicePort<'scan, 0>>::Left>,
     S::Matcher: OrderedMatchGroupsServicePort,
 {
     <S::Matcher as OrderedMatchGroupsServicePort>::Pair::from((
@@ -146,7 +148,7 @@ fn copy_matching_accepts_hits_in_input_order() {
         .unwrap();
     assert_eq!(writer.finish().rows_as_words(), [vec![7], vec![3]]);
     let snapshot = kit.snapshot().unwrap();
-    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::columns::service::copy_matching"];
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::paired_columns::service::copy_matching"];
     assert_eq!(point.calls, 1);
     assert_eq!(point.outcomes["Succeeded"], 1);
 }
@@ -204,7 +206,7 @@ fn copy_matching_rejects_unaddressable_rows_before_filtering() {
     );
     assert_eq!(usize::from(writer.finish().rows()), 0);
     let snapshot = kit.snapshot().unwrap();
-    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::columns::service::copy_matching"];
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::paired_columns::service::copy_matching"];
     assert_eq!(point.calls, 1);
     assert_eq!(point.outcomes["Failed"], 1);
 }
@@ -230,13 +232,18 @@ impl<M: OrderedMatchGroupsServicePort + ObservationServicePort> OrderedMatchGrou
     where
         Self: 'a,
         'scan: 'a,
-        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left> + 'a;
+        S: PairedColumnsServicePort<
+                'scan,
+                0,
+                Right = <S as PairedColumnsServicePort<'scan, 0>>::Left,
+            > + 'a;
 }
 impl<'a, 'scan, M: OrderedMatchGroupsServicePort + ObservationServicePort + 'a, S>
     From<(&'a Earlier<M>, &'a mut S)> for Earlier<M::Pair<'a, 'scan, S>>
 where
     'scan: 'a,
-    S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left> + 'a,
+    S: PairedColumnsServicePort<'scan, 0, Right = <S as PairedColumnsServicePort<'scan, 0>>::Left>
+        + 'a,
 {
     fn from((policy, session): (&'a Earlier<M>, &'a mut S)) -> Self {
         let _binding = policy.operation_observer().span("earlier.bind".into());
@@ -293,7 +300,7 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
     let mut earlier = TestWriter::new(&output);
     assert_eq!(
         open(
-            &crate::operator_catalog::concepts::columns::factory::new(
+            &crate::operator_catalog::concepts::paired_columns::factory::new(
                 kit.clone(),
                 Earlier(
                     crate::operator_catalog::concepts::ordered_match_groups::factory::new(
@@ -451,7 +458,7 @@ fn check_columns<'a, 'm, M, S, const N: usize>(
     recorder: &ScanRecorder,
 ) where
     'm: 'a,
-    S: ColumnsServicePort<'a, N, Matcher = &'m M, Kit = ScanRecorder>,
+    S: PairedColumnsServicePort<'a, N, Matcher = &'m M, Kit = ScanRecorder>,
     M: ObservationServicePort<Kit = Recorder>,
 {
     assert!(std::ptr::eq(*columns.matcher(), matcher));

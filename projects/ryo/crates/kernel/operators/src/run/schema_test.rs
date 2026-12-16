@@ -3,7 +3,7 @@ use super::types::{NodeTable, TableHandle};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::BoundNode;
-use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
+use crate::run::concepts::node_publication::interface::NodePublicationServicePort as _;
 use crate::run::types::Publication;
 use crate::steps::schema::NodeAddress;
 use crate::test_operations;

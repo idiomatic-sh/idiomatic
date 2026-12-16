@@ -9,8 +9,8 @@ use ops::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use ops::kernels::concepts::scan_bindings::interface::TraversalPolicies;
-use ops::kernels::concepts::select::interface::SelectServicePort;
 use ops::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
+use ops::kernels::concepts::selection_access::interface::SelectionAccessServicePort;
 use ops::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use ops::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use ops::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
@@ -24,7 +24,7 @@ use ops::prepare::concepts::{
     prefix_patterns, prefix_predicates, prefix_probes, prefix_semijoins,
 };
 use ops::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, step_snapshot};
-use ops::run::concepts::evaluate::interface::EvaluateServicePort;
+use ops::run::concepts::node_publication::interface::NodePublicationServicePort;
 use ops::run::concepts::writers::interface::WritersServicePort;
 use ops::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
@@ -111,7 +111,7 @@ pub(crate) fn paired_columns(
         kit.clone(),
         ops::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone()),
     );
-    ops::operator_catalog::concepts::columns::factory::new(
+    ops::operator_catalog::concepts::paired_columns::factory::new(
         kit.clone(),
         matcher,
         ops::run::concepts::row_groups::factory::new(kit),
@@ -235,7 +235,7 @@ where
         operator_bindings::factory::new(kit.clone()),
         ops::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
-        ops::kernels::concepts::select::factory::new(kit.clone()),
+        ops::kernels::concepts::selection_access::factory::new(kit.clone()),
         ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
         execution(kit, dictionaries),
     )
@@ -246,7 +246,7 @@ pub(crate) fn configured_kernels<Ops>(
     items: Ops,
     binder: impl BindingServicePort,
     kit: impl Instruments,
-    select: impl SelectServicePort,
+    select: impl SelectionAccessServicePort,
     uniqueness: impl SelectUniquenessServicePort,
     policies: impl ExecutionPoliciesServicePort,
 ) -> impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync>
@@ -611,7 +611,7 @@ where
         kit.clone(),
         SelectionPolicies {
             planner: ops::operator_catalog::concepts::select_execution::factory::new(kit.clone()),
-            access: ops::kernels::concepts::select::factory::new(kit.clone()),
+            access: ops::kernels::concepts::selection_access::factory::new(kit.clone()),
         },
         ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
         execution(kit.clone(), dictionaries.clone()),
@@ -896,8 +896,10 @@ pub(crate) fn planner(
 }
 
 /// Keep recipe lookups and frame publications on the observer selected by this fixture.
-pub(crate) fn evaluator(kit: impl Instruments) -> impl EvaluateServicePort + Clone + Send + Sync {
-    ops::run::concepts::evaluate::factory::new(
+pub(crate) fn evaluator(
+    kit: impl Instruments,
+) -> impl NodePublicationServicePort + Clone + Send + Sync {
+    ops::run::concepts::node_publication::factory::new(
         kit.clone(),
         ops::run::concepts::worker_recipe::factory::new(kit),
     )

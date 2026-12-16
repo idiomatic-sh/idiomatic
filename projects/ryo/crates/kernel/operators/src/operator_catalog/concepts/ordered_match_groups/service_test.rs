@@ -9,11 +9,11 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, OrderedMatchRows,
 };
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
-use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::run::service_test::ScanRecorder;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operands::types::AsOfBound, operator_catalog::errors::OperatorFault};
@@ -136,7 +136,7 @@ fn check(
         column: "id".to_owned().into(),
     });
     let groups = crate::run::concepts::row_groups::factory::new(Off);
-    let binding = crate::operator_catalog::concepts::columns::factory::new(
+    let binding = crate::operator_catalog::concepts::paired_columns::factory::new(
         Off,
         owner,
         groups,
@@ -217,7 +217,7 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         let left = TestTable::from_rows(&shape, rows);
         let right = TestTable::from_rows(&right_shape, &[&[1, 3]]);
         let groups = crate::run::concepts::row_groups::factory::new(Off);
-        let binding = crate::operator_catalog::concepts::columns::factory::new(
+        let binding = crate::operator_catalog::concepts::paired_columns::factory::new(
             pair_kit.clone(),
             &owner,
             groups,
@@ -370,7 +370,7 @@ fn selected_merger_controls_the_rows_written_from_the_bound_pair() {
     let keys = crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone());
     let owner = super::factory::new(Off, FirstMatch(keys));
     let groups = crate::run::concepts::row_groups::factory::new(Off);
-    let binding = crate::operator_catalog::concepts::columns::factory::new(
+    let binding = crate::operator_catalog::concepts::paired_columns::factory::new(
         Off,
         &owner,
         groups,

@@ -18,7 +18,7 @@ use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServiceP
 use crate::kernels::types::PreparedStep;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::WrittenStep;
+use crate::operator_catalog::concepts::paired_columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{

@@ -1,7 +1,7 @@
 //! A borrowed matcher must select the original policy for every column loan.
 use super::interface::OrderedMatchGroupsServicePort as _;
 use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -13,7 +13,7 @@ fn borrowing_the_policy_preserves_the_workers_selection() {
         Recorder::default(),
         crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
     );
-    let binding = crate::operator_catalog::concepts::columns::factory::new(
+    let binding = crate::operator_catalog::concepts::paired_columns::factory::new(
         Off,
         &owner,
         crate::run::concepts::row_groups::factory::new(Off),
@@ -23,7 +23,7 @@ fn borrowing_the_policy_preserves_the_workers_selection() {
     let table = TestTable::from_rows(&shape, &[&[1]]);
     let reader = table.reader();
     let mut sink = TestWriter::new(&shape);
-    let pair = crate::operator_catalog::concepts::columns::service_test::open(
+    let pair = crate::operator_catalog::concepts::paired_columns::service_test::open(
         &binding,
         &reader,
         &reader,

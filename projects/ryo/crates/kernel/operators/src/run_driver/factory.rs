@@ -2,7 +2,7 @@
 use super::interface::RunDriverServicePort;
 use super::service::RunDriverService;
 use crate::kernels::interface::KernelsServicePort;
-use crate::run::concepts::evaluate::interface::EvaluateServicePort;
+use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
 use crate::stops::interface::StopsServicePort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -28,7 +28,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 ///     let decision = ryo_operators::stops::concepts::decision::factory::new(evaluation, sets, Off);
 ///     let stops = ryo_operators::stops::factory::new::<_, Store, _, _>(decision, prefix, &Off);
 ///     let _ = ryo_operators::run_driver::factory::new::<Store,_,_,_,_>(
-///         kernels, stops, ryo_operators::run::concepts::evaluate::factory::new(Off, ryo_operators::run::concepts::worker_recipe::factory::new(Off)), Off,
+///         kernels, stops, ryo_operators::run::concepts::node_publication::factory::new(Off, ryo_operators::run::concepts::worker_recipe::factory::new(Off)), Off,
 ///     );
 /// }
 /// ```
@@ -42,7 +42,7 @@ where
     S: Tables,
     K: KernelsServicePort<S>,
     T: StopsServicePort<S, Selection = K::Selection>,
-    E: EvaluateServicePort + Sync,
+    E: NodePublicationServicePort + Sync,
     I: Instruments,
 {
     RunDriverService::new(kernels, stops, evaluator, instruments)

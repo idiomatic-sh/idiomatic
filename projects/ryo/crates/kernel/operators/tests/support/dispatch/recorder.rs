@@ -315,7 +315,7 @@ where
         crate::run_driver::factory::new(
             kernels,
             stops,
-            crate::run::concepts::evaluate::factory::new(
+            crate::run::concepts::node_publication::factory::new(
                 kit.clone(),
                 crate::run::concepts::worker_recipe::factory::new(kit.clone()),
             ),

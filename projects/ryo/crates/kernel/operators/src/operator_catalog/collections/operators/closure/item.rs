@@ -3,8 +3,8 @@ use crate::kernels::concepts::closure_kernel::interface::ClosureKernelServicePor
 use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
 use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operands::types::{EdgeKeys, StepInputs};
-use crate::operator_catalog::concepts::columns::schema::InputShapes;
-use crate::operator_catalog::concepts::columns::schema::{NamedField, SelectedFields};
+use crate::operator_catalog::concepts::paired_columns::schema::InputShapes;
+use crate::operator_catalog::concepts::paired_columns::schema::{NamedField, SelectedFields};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::EdgeArguments;
 use instrumentation::Instruments as _;

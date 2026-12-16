@@ -2,10 +2,10 @@
 use super::types::{FileScope, Input, Pairing};
 use crate::kernels::concepts::ordered_match_kernel::interface::OrderedMatchKernelServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
-use crate::operator_catalog::concepts::columns::schema::{OutputShape, SidedOutput};
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
+use crate::operator_catalog::concepts::paired_columns::schema::{OutputShape, SidedOutput};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedMatchArguments;
 use instrumentation::Instruments as _;
@@ -30,7 +30,11 @@ item!(OrderedMatchItem, OrderedMatch, OrderedMatchArguments);
 
 impl<'scan, Session> OrderedMatchKernelServicePort for Session
 where
-    Session: ColumnsServicePort<'scan, 0, Right = <Session as ColumnsServicePort<'scan, 0>>::Left>,
+    Session: PairedColumnsServicePort<
+            'scan,
+            0,
+            Right = <Session as PairedColumnsServicePort<'scan, 0>>::Left,
+        >,
     Session::Matcher: OrderedMatchGroupsServicePort,
 {
     type Arguments = OrderedMatchArguments;

@@ -1,6 +1,6 @@
 //! Propagate state transitions from roots over the supplied lattice.
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::WorklistArguments;
 use instrumentation::Instruments;
@@ -40,6 +40,6 @@ pub trait WorklistKernelServicePort: Clone + Send + Sync {
         + 'a
     where
         Self: 'a,
-        C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+        C: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
         K: TableColumnsServicePort + 'a;
 }

@@ -68,12 +68,12 @@ pub mod rows_kernel;
 /// Caller-selected physical scan services.
 pub mod scan_bindings;
 pub(crate) mod seeded_projection;
-/// Select the select policy.
-pub mod select;
 pub(crate) mod select_kernel;
 pub mod select_order;
 /// Select the select uniqueness policy.
 pub mod select_uniqueness;
+/// Choose a candidate access path for a compiled selection.
+pub mod selection_access;
 /// Bind a selection to its available execution paths.
 pub mod selection_binding;
 pub(crate) mod selection_compiler;

@@ -7,7 +7,9 @@ use super::schema::{
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{ProbeMark, RowCondition};
-use crate::operator_catalog::concepts::columns::schema::{BorrowedIndex, DeclaredFieldIndex};
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    BorrowedIndex, DeclaredFieldIndex,
+};
 use crate::operator_catalog::constants::AXIS_ID;
 use crate::operator_catalog::types::{AntijoinArguments, AxisArguments, OperatorCall};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;

@@ -101,7 +101,7 @@ counts = { columns = 1 }
 
 [[points]]
 operation = "function-file"
-point = "ryo_operators::kernels::concepts::select::service::build_selection"
+point = "ryo_operators::kernels::concepts::selection_access::service::build_selection"
 calls = 1
 counts = {}
 outcomes = { Admitted = 1 }

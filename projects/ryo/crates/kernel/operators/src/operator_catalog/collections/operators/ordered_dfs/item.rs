@@ -1,8 +1,8 @@
 //! Catalog and execution behavior for the ordered-dfs operator.
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::schema::{NamedField, SelectedFields};
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort;
 use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
+use crate::operator_catalog::concepts::paired_columns::schema::{NamedField, SelectedFields};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use instrumentation::Instruments as _;

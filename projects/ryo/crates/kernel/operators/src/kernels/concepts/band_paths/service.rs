@@ -22,7 +22,7 @@ use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
-use crate::operator_catalog::concepts::columns::schema::RowNumbers;
+use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::{
     ColumnPredicate, Conjuncts, ScoredCandidate, SourcePredicate,
 };

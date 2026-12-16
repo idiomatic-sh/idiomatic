@@ -24,8 +24,8 @@ use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServiceP
 use crate::kernels::schema::{
     PairDescent, PairPartner, PairProbeOutcome, RestrictedSelectFrame, SubgraphDescent,
 };
-use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
@@ -65,9 +65,9 @@ use crate::kernels::concepts::restricted::factory as restricted;
 use crate::kernels::concepts::restricted::interface::RestrictedServicePort as _;
 use crate::kernels::concepts::seeded_projection::factory as seeded_projection;
 use crate::kernels::concepts::seeded_projection::interface::SeededProjectionServicePort as _;
-use crate::kernels::concepts::select::schema::{SeedCandidate, SeededTarget};
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
+use crate::kernels::concepts::selection_access::schema::{SeedCandidate, SeededTarget};
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::factory as selection_paths;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
@@ -80,14 +80,13 @@ use crate::operands::types::NullKeyPolicy;
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
-use crate::operator_catalog::concepts::columns::schema::WrittenStep;
+use crate::operator_catalog::concepts::paired_columns::schema::WrittenStep;
 
 use crate::operator_catalog::concepts::select_execution::schema::SeedJoin;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall, SelectArguments};
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, Producer, StepScope};
-use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::inputs::types::ResolvedInput;
@@ -95,6 +94,7 @@ use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::native_keyed::schema::NativePartner;
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
+use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort;
 use crate::run::types::NativeExtent;
@@ -370,7 +370,7 @@ where
 impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> KernelInputsServicePort<'r, Store, I>
     for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
-    Eval: EvaluateServicePort,
+    Eval: NodePublicationServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
     Order: SelectOrderServicePort,
@@ -490,7 +490,7 @@ where
 impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> KernelProjectionServicePort<Store>
     for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
-    Eval: EvaluateServicePort,
+    Eval: NodePublicationServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
     Order: SelectOrderServicePort,
@@ -686,7 +686,7 @@ where
 impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> PartnerDescentServicePort<'r, Store>
     for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
-    Eval: EvaluateServicePort,
+    Eval: NodePublicationServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
     Order: SelectOrderServicePort,
@@ -1147,7 +1147,7 @@ where
 impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> PartnerProbeServicePort<'r, Store, I>
     for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
-    Eval: EvaluateServicePort,
+    Eval: NodePublicationServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
     Order: SelectOrderServicePort,
@@ -1629,7 +1629,7 @@ impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
     KernelDispatchServicePort<'r, Store, I>
     for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
-    Eval: EvaluateServicePort,
+    Eval: NodePublicationServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
     Order: SelectOrderServicePort,
@@ -2252,7 +2252,7 @@ impl<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
     KernelExecutionServicePort<'scope, 'r>
     for KernelExecutionService<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
-    Eval: EvaluateServicePort,
+    Eval: NodePublicationServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
     Order: SelectOrderServicePort,

@@ -3,7 +3,7 @@ use super::interface::WorklistLatticeServicePort;
 use super::interface::WorklistLatticeSessionServicePort;
 use super::schema::LatticeOrder;
 use super::schema::{BoundRow, Lattice, Reach, StateId};
-use crate::operator_catalog::concepts::columns::schema::RowNumbers;
+use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;

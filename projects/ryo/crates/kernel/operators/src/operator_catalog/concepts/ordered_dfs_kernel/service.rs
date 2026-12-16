@@ -7,9 +7,11 @@ use crate::operator_catalog::collections::operators::ordered_dfs::types::{
     EdgeRange, EdgeRun, VertexHash, Walk,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
-use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
-use crate::operator_catalog::concepts::columns::schema::RowNumbers;
+use crate::operator_catalog::concepts::paired_columns::interface::{
+    PairIo, PairedColumnsServicePort,
+};
+use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
+use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
@@ -203,7 +205,7 @@ impl<'a, I: Instruments, S> OrderedDfsKernelService<'a, I, S> {
 }
 impl<'a, I: Instruments, S> OrderedDfsKernelServicePort<'a> for OrderedDfsKernelService<'a, I, S>
 where
-    S: ColumnsServicePort<'a, 0, Kit = I>,
+    S: PairedColumnsServicePort<'a, 0, Kit = I>,
     S::Writer: TableWrite,
 {
     type Kit = I;

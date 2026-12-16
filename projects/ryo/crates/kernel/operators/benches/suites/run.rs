@@ -99,7 +99,7 @@ pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
                     ryo_operators::run_driver::factory::new(
                         items,
                         stop_policy,
-                        ryo_operators::run::concepts::evaluate::factory::new(
+                        ryo_operators::run::concepts::node_publication::factory::new(
                             Off,
                             ryo_operators::run::concepts::worker_recipe::factory::new(Off),
                         ),
@@ -646,7 +646,7 @@ pub(crate) fn historical_worker_replays(
             Difference,
             "difference",
             "kernel.copy-matching",
-            "ryo_operators::operator_catalog::concepts::columns::service::copy_matching"
+            "ryo_operators::operator_catalog::concepts::paired_columns::service::copy_matching"
         ),
         (DifferenceReplay, Difference, "difference"),
         (IntersectionReplay, Intersection, "intersection"),

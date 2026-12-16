@@ -68,7 +68,7 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
         Off,
     );
     let planner = ops::operator_catalog::concepts::select_execution::factory::new(Off);
-    let select = ops::kernels::concepts::select::factory::new(Off);
+    let select = ops::kernels::concepts::selection_access::factory::new(Off);
     let uniqueness = ops::kernels::concepts::select_uniqueness::factory::new(Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
@@ -537,7 +537,7 @@ target!(
 target!(
     Selection,
     "kernel.plan-select",
-    "ryo_operators::kernels::concepts::select::service::build_selection",
+    "ryo_operators::kernels::concepts::selection_access::service::build_selection",
     super::kernels::band_invocation
 );
 target!(

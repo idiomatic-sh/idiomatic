@@ -11,9 +11,9 @@ use crate::kernels::concepts::composite_probe_binding::interface::CompositeProbe
 use crate::operands::types::{FileDomain, StepInputs};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
-use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndices;
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
+use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndices;
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
@@ -289,7 +289,7 @@ item!(AntijoinItem, Antijoin, AntijoinArguments);
 
 impl<'scan, Session> AntijoinKernelServicePort for Session
 where
-    Session: ColumnsServicePort<'scan, 0>,
+    Session: PairedColumnsServicePort<'scan, 0>,
     Session::Right: TableRead,
 {
     type Arguments = AntijoinArguments;

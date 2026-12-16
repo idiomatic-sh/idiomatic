@@ -3,11 +3,13 @@ use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKerne
 use crate::kernels::concepts::subtree_signatures::interface::SubtreeSignaturesServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
-use crate::operator_catalog::concepts::columns::schema::{
+use crate::operator_catalog::concepts::paired_columns::interface::{
+    PairIo, PairedColumnsServicePort,
+};
+use crate::operator_catalog::concepts::paired_columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices, ExtendedFields,
 };
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
@@ -227,7 +229,7 @@ item!(SubtreeClassItem, SubtreeClass, SubtreeClassArguments);
 
 impl<'scan, Session> SubtreeClassKernelServicePort for Session
 where
-    Session: ColumnsServicePort<'scan, 2>,
+    Session: PairedColumnsServicePort<'scan, 2>,
     Session::Writer: TableWrite,
     Session::Left: TableRead,
     Session::Right: TableRead,

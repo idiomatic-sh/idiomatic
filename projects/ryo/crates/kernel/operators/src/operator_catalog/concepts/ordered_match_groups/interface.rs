@@ -1,6 +1,6 @@
 //! Bind a selected grouping implementation to an active reader pair.
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 
 /// Select ordered matching once for a worker and lend it the active pair for a scan.
 pub trait OrderedMatchGroupsServicePort {
@@ -13,7 +13,11 @@ pub trait OrderedMatchGroupsServicePort {
     where
         Self: 'a,
         'scan: 'a,
-        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left> + 'a;
+        S: PairedColumnsServicePort<
+                'scan,
+                0,
+                Right = <S as PairedColumnsServicePort<'scan, 0>>::Left,
+            > + 'a;
 }
 
 impl<M: OrderedMatchGroupsServicePort> OrderedMatchGroupsServicePort for &M {
@@ -26,5 +30,9 @@ impl<M: OrderedMatchGroupsServicePort> OrderedMatchGroupsServicePort for &M {
     where
         Self: 'a,
         'scan: 'a,
-        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left> + 'a;
+        S: PairedColumnsServicePort<
+                'scan,
+                0,
+                Right = <S as PairedColumnsServicePort<'scan, 0>>::Left,
+            > + 'a;
 }

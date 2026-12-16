@@ -12,7 +12,7 @@ use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateRowsServicePort as _;
 use crate::operator_catalog::concepts::candidate_cursor::schema::{CandidatePlan, CandidateStep};
 use crate::operator_catalog::concepts::candidate_cursor::service_test as cursor_tests;
-use crate::operator_catalog::concepts::columns::service_test as pairs;
+use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::test_tables::{Store, TestTable};
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
@@ -897,13 +897,13 @@ fn selected_reader_controls_composite_matches_and_skew_fallback() -> Result<(), 
         crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
     );
     let groups = crate::run::concepts::row_groups::factory::new(Off);
-    let exact = crate::operator_catalog::concepts::columns::factory::new(
+    let exact = crate::operator_catalog::concepts::paired_columns::factory::new(
         Off,
         &matcher,
         groups.clone(),
         CompositeProbeReader::default(),
     );
-    let distinct = crate::operator_catalog::concepts::columns::factory::new(
+    let distinct = crate::operator_catalog::concepts::paired_columns::factory::new(
         Off,
         &matcher,
         groups,
@@ -959,7 +959,7 @@ fn single_key_filters_nulls_on_tiny_postings_and_reversed_scans() -> Result<(), 
         left_on: vec!["0".to_owned().into()],
         right_on: vec!["0".to_owned().into()],
     };
-    let worker = crate::operator_catalog::concepts::columns::factory::new(
+    let worker = crate::operator_catalog::concepts::paired_columns::factory::new(
         Off,
         crate::operator_catalog::concepts::ordered_match_groups::factory::new(
             Off,
@@ -1029,7 +1029,7 @@ fn a_clean_file_key_can_be_elided_only_when_it_matches_itself() -> Result<(), Op
         (7, 3, vec![vec![7, 9], vec![7, 7], vec![7, 8]]),
         (6, 3, vec![vec![6, 7], vec![6, 8]]),
     ] {
-        let worker = crate::operator_catalog::concepts::columns::factory::new(
+        let worker = crate::operator_catalog::concepts::paired_columns::factory::new(
             Off,
             crate::operator_catalog::concepts::ordered_match_groups::factory::new(
                 Off,

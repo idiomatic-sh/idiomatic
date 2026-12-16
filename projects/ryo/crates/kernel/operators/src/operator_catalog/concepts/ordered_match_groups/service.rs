@@ -7,17 +7,17 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
     SignedWord,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as Paired;
-use crate::operator_catalog::concepts::columns::schema::{
-    DeclaredFieldIndex, DeclaredFieldIndices, NamedField,
-};
-use crate::operator_catalog::concepts::columns::schema::{LowOrdinal, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::schema::{
     Key, KeyCell, KeyFields, OrderedKeyPart, SemanticKey,
 };
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as Paired;
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    DeclaredFieldIndex, DeclaredFieldIndices, NamedField,
+};
+use crate::operator_catalog::concepts::paired_columns::schema::{LowOrdinal, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;

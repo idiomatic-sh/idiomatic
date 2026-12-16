@@ -1,6 +1,6 @@
-//! The `columns` service.
+//! The `paired_columns` service.
 
-use super::interface::{ColumnsServicePort, PairIo};
+use super::interface::{PairIo, PairedColumnsServicePort};
 use super::schema::RowNumbers;
 use crate::kernels::concepts::composite_probe_binding::interface::CompositeProbeBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
@@ -21,7 +21,7 @@ use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 /// Retain the selected policies across scans and borrow the active streams for a single step.
 #[derive(Clone)]
-pub(super) struct ColumnsService<I, M, G, P, IO> {
+pub(super) struct PairedColumnsService<I, M, G, P, IO> {
     /// Observer selected for paired operations by the caller.
     kit: I,
     /// Ordered pairing strategy.
@@ -38,7 +38,7 @@ impl<
     M: OrderedMatchGroupsServicePort,
     G: RowGroupsServicePort,
     P: CompositeProbeBindingServicePort,
-> ColumnsService<I, M, G, P, ()>
+> PairedColumnsService<I, M, G, P, ()>
 {
     /// Install the selected policies before opening either input.
     pub(super) const fn new(kit: I, matcher: M, groups: G, probes: P) -> Self {
@@ -51,7 +51,7 @@ impl<
         }
     }
 }
-impl<I: Instruments, M, G, P> ObservationServicePort for ColumnsService<I, M, G, P, ()> {
+impl<I: Instruments, M, G, P> ObservationServicePort for PairedColumnsService<I, M, G, P, ()> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.kit
@@ -62,7 +62,7 @@ impl<
     M: OrderedMatchGroupsServicePort,
     G: RowGroupsServicePort,
     P: CompositeProbeBindingServicePort,
-> PairedBindingServicePort for ColumnsService<I, M, G, P, ()>
+> PairedBindingServicePort for PairedColumnsService<I, M, G, P, ()>
 {
     type Matcher = M;
     type PairKit = I;
@@ -71,7 +71,7 @@ impl<
         self
     }
     type Pair<'a, L, R, W, const N: usize>
-        = ColumnsService<&'a I, &'a M, &'a G, &'a P, PairIo<'a, 'a, L, R, W, N>>
+        = PairedColumnsService<&'a I, &'a M, &'a G, &'a P, PairIo<'a, 'a, L, R, W, N>>
     where
         Self: 'a,
         L: TableColumnsServicePort + 'a,
@@ -90,16 +90,16 @@ impl<
     const N: usize,
 >
     From<(
-        &'a ColumnsService<I, M, G, P, ()>,
+        &'a PairedColumnsService<I, M, G, P, ()>,
         &'a L,
         &'a R,
         [&'a R; N],
         &'a mut W,
-    )> for ColumnsService<&'a I, &'a M, &'a G, &'a P, PairIo<'a, 'a, L, R, W, N>>
+    )> for PairedColumnsService<&'a I, &'a M, &'a G, &'a P, PairIo<'a, 'a, L, R, W, N>>
 {
     fn from(
         (policy, left, right, related, writer): (
-            &'a ColumnsService<I, M, G, P, ()>,
+            &'a PairedColumnsService<I, M, G, P, ()>,
             &'a L,
             &'a R,
             [&'a R; N],
@@ -120,8 +120,8 @@ impl<
         }
     }
 }
-impl<'a, I, M, G, P, L, R, W, const N: usize> ColumnsServicePort<'a, N>
-    for ColumnsService<&'a I, &'a M, &'a G, &'a P, PairIo<'a, 'a, L, R, W, N>>
+impl<'a, I, M, G, P, L, R, W, const N: usize> PairedColumnsServicePort<'a, N>
+    for PairedColumnsService<&'a I, &'a M, &'a G, &'a P, PairIo<'a, 'a, L, R, W, N>>
 where
     I: Instruments,
     M: OrderedMatchGroupsServicePort,

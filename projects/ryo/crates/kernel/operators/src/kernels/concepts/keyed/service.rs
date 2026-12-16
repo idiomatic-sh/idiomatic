@@ -15,7 +15,7 @@ use crate::prepare::constants::{
 };
 use crate::prepare::schema::EquijoinKey;
 
-use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
+use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::select_execution::schema::ProjectionKey;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall};

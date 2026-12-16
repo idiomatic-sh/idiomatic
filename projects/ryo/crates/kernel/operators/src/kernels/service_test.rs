@@ -30,8 +30,8 @@ use crate::kernels::types::PreparedStep;
 use crate::kernels::types::SelectionPolicies;
 use crate::kernels::types::{Evaluation, KernelOutcome};
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::operator_bindings;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorName;
@@ -114,7 +114,7 @@ where
         kit.clone(),
         SelectionPolicies {
             planner: crate::operator_catalog::concepts::select_execution::factory::new(kit.clone()),
-            access: crate::kernels::concepts::select::factory::new(kit.clone()),
+            access: crate::kernels::concepts::selection_access::factory::new(kit.clone()),
         },
         crate::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
         crate::builder::execution(kit, dictionaries),
@@ -663,7 +663,7 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
         Off,
         SelectionPolicies {
             planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: crate::kernels::concepts::select::factory::new(Off),
+            access: crate::kernels::concepts::selection_access::factory::new(Off),
         },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
         policies,
@@ -796,7 +796,7 @@ fn bind(
         Off,
         SelectionPolicies {
             planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: crate::kernels::concepts::select::factory::new(Off),
+            access: crate::kernels::concepts::selection_access::factory::new(Off),
         },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
         crate::builder::execution(Off, words.clone()),
@@ -843,7 +843,7 @@ pub(crate) fn open_worklist<'a, B, C, K>(
 ) -> B::Session<'a, C, K>
 where
     B: WorklistKernelServicePort,
-    C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+    C: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
     K: TableColumnsServicePort,
 {
     B::Session::from((worker.propagation_policy(), loan))

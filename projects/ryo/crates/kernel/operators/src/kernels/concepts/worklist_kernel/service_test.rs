@@ -5,8 +5,8 @@ use crate::kernels::concepts::execution_policies::service_test as execution;
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
 use crate::operator_catalog::collections::operators::worklist::item_test;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
-use crate::operator_catalog::concepts::columns::service_test as pairs;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
+use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
 use crate::operator_catalog::concepts::worklist_lattice::interface::WorklistLatticeServicePort;
 use crate::operator_catalog::concepts::worklist_lattice::interface::WorklistLatticeSessionServicePort;
@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex};
 fn check<'a, B, C, K>(worker: &'a B, loan: QueueLoan<'a, C, K>, shapes: [&Shape; 3])
 where
     B: WorklistKernelServicePort,
-    C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+    C: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
     K: TableColumnsServicePort,
 {
     let mut kernel = B::Session::from((worker.propagation_policy(), loan));

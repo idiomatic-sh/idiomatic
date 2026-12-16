@@ -7,7 +7,7 @@ use crate::prefix::interface::{PrefixSelectionServicePort as _, PrefixServicePor
 use crate::prefix::types::PrefixEpoch;
 use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::types::{PreparedProgram, StepScope};
-use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
+use crate::run::concepts::node_publication::interface::NodePublicationServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::Publication;
 use crate::run::types::WordBindingSlot;

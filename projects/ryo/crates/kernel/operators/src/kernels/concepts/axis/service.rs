@@ -12,8 +12,10 @@ use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{Direction, ExistsMark, ProbeMark, RowCondition};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::RowNumbers;
-use crate::operator_catalog::concepts::columns::schema::{BorrowedIndex, DeclaredFieldIndex};
+use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    BorrowedIndex, DeclaredFieldIndex,
+};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};

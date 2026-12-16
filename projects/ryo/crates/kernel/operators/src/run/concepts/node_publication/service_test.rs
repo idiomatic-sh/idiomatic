@@ -1,5 +1,5 @@
 //! Verify demanded node evaluation helpers and step counts.
-use super::interface::EvaluateServicePort;
+use super::interface::NodePublicationServicePort;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
@@ -366,7 +366,7 @@ fn only_overwriting_a_live_slot_invalidates_cached_stop_answers() {
 }
 
 fn check(
-    evaluator: &impl EvaluateServicePort<Recipes: WorkerRecipeServicePort<Kit = ScanRecorder>>,
+    evaluator: &impl NodePublicationServicePort<Recipes: WorkerRecipeServicePort<Kit = ScanRecorder>>,
 ) {
     assert_eq!(evaluator.recipes().observer().scope, "recipe-only");
     assert_eq!(evaluator.recipes().observer().events, Calls(OUTPUT_ROWS, 0));
@@ -446,7 +446,7 @@ fn check_recipe_rows<W>(
     );
 }
 
-fn check_rollover(evaluator: &impl EvaluateServicePort) {
+fn check_rollover(evaluator: &impl NodePublicationServicePort) {
     for scope in [StepScope::PerFile, StepScope::CrossFile] {
         let mut frame = FileBuffers::from(Store::<false>::default());
         let last = StopEpoch(u32::MAX);

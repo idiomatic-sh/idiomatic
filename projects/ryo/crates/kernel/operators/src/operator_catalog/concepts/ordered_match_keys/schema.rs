@@ -1,6 +1,6 @@
 //! Data contracts for ordered-match and as-of join keys.
 use crate::operator_catalog::collections::operators::ordered_match::types::{KeyHash, SignedWord};
-use crate::operator_catalog::concepts::columns::schema::LowOrdinal;
+use crate::operator_catalog::concepts::paired_columns::schema::LowOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::{self as timing, OutcomeName};
 use ryo_symbols::intern::types::Dictionary;

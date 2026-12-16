@@ -155,7 +155,7 @@ pub(crate) fn observed_plan(
         Stage(operator_bindings::factory::new(kit.clone()), kit.clone()),
         ops::compare::concepts::binding::factory::new(Off, words.clone()),
         Off,
-        ops::kernels::concepts::select::factory::new(Off),
+        ops::kernels::concepts::selection_access::factory::new(Off),
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
         builder::execution(Off, words.clone()),
     );

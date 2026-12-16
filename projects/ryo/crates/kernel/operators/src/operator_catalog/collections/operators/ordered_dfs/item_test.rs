@@ -2,8 +2,8 @@
 use super::types::Walk;
 use crate::cases::Recipe;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
-use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};
 use crate::{

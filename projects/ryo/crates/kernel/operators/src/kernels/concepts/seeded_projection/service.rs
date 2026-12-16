@@ -5,7 +5,7 @@ use crate::kernels::concepts::graph_index_binding::interface::SeededWalkServiceP
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
-use crate::operator_catalog::concepts::columns::schema::RowNumbers;
+use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;

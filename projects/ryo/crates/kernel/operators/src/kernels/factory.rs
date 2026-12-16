@@ -9,14 +9,14 @@ use crate::compare::interface::CompareServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::scalar_selection::interface::ScalarSelectionServicePort;
 
-use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
+use crate::kernels::concepts::selection_access::interface::SelectionAccessServicePort;
 use crate::kernels::concepts::traversal_binding::interface::OrderedLoanServicePort;
 use crate::kernels::concepts::traversal_binding::types::OrderedLoanService;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
 use crate::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
 use instrumentation::Instruments;
 use ryo_table::table_write::interface::TableWriteServicePort;
@@ -39,7 +39,7 @@ where
     Policies: ExecutionPoliciesServicePort,
     Catalog: OperatorSelectionServicePort<Items = Ops>,
     Planner: SelectExecutionServicePort,
-    Select: SelectServicePort,
+    Select: SelectionAccessServicePort,
     Uniqueness: SelectUniquenessServicePort,
     C: CompareServicePort
         + EvaluationBindingServicePort
@@ -65,7 +65,7 @@ where
 
 impl<'a, C> OrderedLoanServicePort for OrderedLoanService<'a, C>
 where
-    C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+    C: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
 {
     fn ordered(self) -> impl OrderedDfsExecutionServicePort {
         crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(self.columns, self.walk)

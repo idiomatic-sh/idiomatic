@@ -17,7 +17,7 @@ use crate::kernels::concepts::selection_paths::interface::SelectionPathsServiceP
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
-use crate::kernels::concepts::{axis, band, select, select_uniqueness, selection_scan};
+use crate::kernels::concepts::{axis, band, select_uniqueness, selection_access, selection_scan};
 use crate::kernels::schema::SelectScratch;
 use crate::kernels::service::KernelsService;
 use crate::kernels::types::SelectionPolicies;
@@ -250,7 +250,7 @@ fn scan_rows(
         Off,
         SelectionPolicies {
             planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: select::factory::new(Off),
+            access: selection_access::factory::new(Off),
         },
         select_uniqueness::factory::new(Off),
         policies,

@@ -35,10 +35,12 @@ use ryo_operators::operands::types::OutputColumn;
 use ryo_operators::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
-use ryo_operators::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
 use ryo_operators::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use ryo_operators::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use ryo_operators::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
+use ryo_operators::operator_catalog::concepts::paired_columns::interface::{
+    PairIo, PairedColumnsServicePort,
+};
 use ryo_operators::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use ryo_operators::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use ryo_operators::operator_catalog::types::AxisArguments;
@@ -410,7 +412,7 @@ pub(super) fn paired(
         ),
     );
     Scan(
-        ryo_operators::operator_catalog::concepts::columns::factory::new(
+        ryo_operators::operator_catalog::concepts::paired_columns::factory::new(
             services.clone(),
             Scan(matcher, kit.clone()),
             ryo_operators::run::concepts::row_groups::factory::new(services),
@@ -452,7 +454,9 @@ impl<
         )
     }
 }
-impl<'a, T: ColumnsServicePort<'a, N>, const N: usize> ColumnsServicePort<'a, N> for Scan<T> {
+impl<'a, T: PairedColumnsServicePort<'a, N>, const N: usize> PairedColumnsServicePort<'a, N>
+    for Scan<T>
+{
     type Kit = T::Kit;
     type Probes = T::Probes;
     fn probes(&self) -> &'a T::Probes {
@@ -495,13 +499,18 @@ impl<T: OrderedMatchGroupsServicePort> OrderedMatchGroupsServicePort for Scan<T>
     where
         Self: 'a,
         'scan: 'a,
-        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left> + 'a;
+        S: PairedColumnsServicePort<
+                'scan,
+                0,
+                Right = <S as PairedColumnsServicePort<'scan, 0>>::Left,
+            > + 'a;
 }
 impl<'a, 'scan, T: OrderedMatchGroupsServicePort + 'a, S> From<(&'a Scan<T>, &'a mut S)>
     for Scan<T::Pair<'a, 'scan, S>>
 where
     'scan: 'a,
-    S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left> + 'a,
+    S: PairedColumnsServicePort<'scan, 0, Right = <S as PairedColumnsServicePort<'scan, 0>>::Left>
+        + 'a,
 {
     fn from((policy, session): (&'a Scan<T>, &'a mut S)) -> Self {
         Self(

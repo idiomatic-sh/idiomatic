@@ -2,7 +2,6 @@ pub mod candidate_cursor;
 pub(crate) mod capture_dictionary;
 pub(crate) mod capture_walk;
 pub(crate) mod column_access;
-pub mod columns;
 pub(crate) mod line_fit;
 /// Recorder ownership for measured operations.
 pub mod observation;
@@ -18,6 +17,7 @@ pub mod ordered_match_groups;
 pub mod ordered_match_keys;
 pub mod ordered_pair;
 pub mod output_binding;
+pub mod paired_columns;
 /// Choose how an ordered set of fields is projected into a destination.
 pub mod projection_binding;
 /// Row and column streams supplied to the selected output.

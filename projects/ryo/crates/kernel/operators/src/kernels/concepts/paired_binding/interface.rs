@@ -1,6 +1,6 @@
 //! Lend paired columns to the current kernel.
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use instrumentation::Instruments;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
@@ -16,7 +16,7 @@ pub trait PairedBindingServicePort {
     /// Borrow the policy selected for this execution.
     fn pair_policy(&self) -> &Self::Policy;
     /// Bind these policies to independent readers and the exclusive sink for one operation.
-    type Pair<'a, L, R, W, const N: usize>: ColumnsServicePort<
+    type Pair<'a, L, R, W, const N: usize>: PairedColumnsServicePort<
             'a,
             N,
             Left = L,

@@ -3,8 +3,8 @@ use super::interface::WorklistColumnsServicePort;
 use super::interface::WorklistColumnsSessionServicePort as _;
 use super::schema::WorklistColumns;
 use crate::operator_catalog::collections::operators::worklist::item_test;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
-use crate::operator_catalog::concepts::columns::service_test as pairs;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
+use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::run::service_test::{Calls, ScanRecorder};
 use crate::test_dispatch;
@@ -49,7 +49,7 @@ impl<R: ColumnRead, E: ColumnRead, RK: AsRef<[R]>, EK: AsRef<[E]>>
 fn check<'scan, B, C>(worker: &'scan B, pair: C, roots: &Shape, edges: &Shape)
 where
     B: WorklistColumnsServicePort<Policy = ScanRecorder>,
-    C: ColumnsServicePort<'scan, 0> + 'scan,
+    C: PairedColumnsServicePort<'scan, 0> + 'scan,
 {
     assert_eq!(worker.columns_policy().scope, "columns");
     let mut service = B::Session::from((worker.columns_policy(), pair));

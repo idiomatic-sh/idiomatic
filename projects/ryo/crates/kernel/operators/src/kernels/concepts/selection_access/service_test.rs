@@ -1,5 +1,5 @@
 //! Verify select kernel execution on worker buffers.
-use super::interface::SelectServicePort;
+use super::interface::SelectionAccessServicePort;
 use super::types::{AccessPath, CandidateSource, PredicateAdmission};
 use crate::compare::types::Comparator;
 use crate::compare::types::Scalar;
@@ -143,7 +143,8 @@ fn build_selection_preserves_deferred_fault_and_records_both_decisions() {
     let snapshot = kit.snapshot().expect("planner spans closed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points.len(), 3);
-    let build = &points["ryo_operators::kernels::concepts::select::service::build_selection"];
+    let build =
+        &points["ryo_operators::kernels::concepts::selection_access::service::build_selection"];
     assert_eq!(build.calls, 2);
     assert_eq!(build.outcomes["Admitted"], 1);
     assert_eq!(build.outcomes["Deferred"], 1);
@@ -160,7 +161,7 @@ fn selection_only_probes_an_available_index() {
     check(&super::factory::new(Off));
 }
 
-fn check(service: &impl SelectServicePort) {
+fn check(service: &impl SelectionAccessServicePort) {
     assert_eq!(
         service.build_selection(CandidateSource::Scan, PredicateAdmission::Admitted),
         AccessPath::Scan
@@ -180,7 +181,7 @@ fn check(service: &impl SelectServicePort) {
 /// A custom planner can decline an available probe without changing deduplication.
 #[derive(Clone)]
 struct ScanOnly;
-impl SelectServicePort for ScanOnly {
+impl SelectionAccessServicePort for ScanOnly {
     fn build_selection(
         &self,
         source: CandidateSource,

@@ -1,7 +1,9 @@
 //! Schema and execution point for the catalog worklist operator.
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelSessionServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::schema::{NamedField, SelectedFields, StepShape};
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    NamedField, SelectedFields, StepShape,
+};
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::WorklistArguments;

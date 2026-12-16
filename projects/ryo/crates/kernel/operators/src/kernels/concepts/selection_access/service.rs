@@ -1,5 +1,5 @@
 //! Choose a safe access path for the compiled selection.
-use super::interface::SelectServicePort;
+use super::interface::SelectionAccessServicePort;
 use super::types::{AccessPath, CandidateSource, PredicateAdmission};
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use instrumentation::Instruments;
@@ -25,19 +25,19 @@ impl From<&Candidates> for CandidateSource {
 
 /// Policy measured by the worker's recorder.
 #[derive(Clone)]
-pub(super) struct SelectService<I> {
+pub(super) struct SelectionAccessService<I> {
     /// Records decisions made during binding.
     kit: I,
 }
 
-impl<I: Instruments> SelectService<I> {
+impl<I: Instruments> SelectionAccessService<I> {
     /// Use the supplied recorder for all planning decisions.
     pub(super) const fn new(kit: I) -> Self {
         Self { kit }
     }
 }
 
-impl<I: Instruments> SelectServicePort for SelectService<I> {
+impl<I: Instruments> SelectionAccessServicePort for SelectionAccessService<I> {
     fn build_selection(
         &self,
         source: CandidateSource,
