@@ -1,9 +1,9 @@
 //! Construct a kernel execution with the selected worker and its recorder.
+use super::interface::KernelExecutionServicePort;
 use super::service::KernelExecutionService;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
-use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
@@ -20,7 +20,7 @@ use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Borrow one frame for a complete invocation, including recursive producer requests.
-pub(in crate::kernels) fn new<'scope, 'r, I, O, D, Store, P, R>(
+pub(crate) fn new<'scope, 'r, I, O, D, Store, P, R>(
     owner: &'scope O,
     evaluator: &'scope impl EvaluateServicePort,
     resolver: &'scope impl InputsServicePort,

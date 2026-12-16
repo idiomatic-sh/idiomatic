@@ -22,6 +22,7 @@ use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServic
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort as _;
 use crate::kernels::concepts::keyed::schema::{SelectProbe, SelectedKey};
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
@@ -76,6 +77,7 @@ pub(crate) fn worker<I, Words>(
 + OperatorRecipeServicePort<OperatorCall>
 + SelectionCompilerServicePort
 + PairedBindingServicePort
++ OrderedSetsBindingServicePort
 + GroupWorkerServicePort
 + ExecutionBindingServicePort
 + KernelBindingServicePort
@@ -621,7 +623,7 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
         output: NodeTable::Absent,
     };
     let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
-    let result = {
+    let (result, calls) = {
         let mut execution = super::concepts::kernel_execution::factory::new(
             &owner,
             policies.evaluator(),
@@ -630,9 +632,9 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
             policies.order(),
             &mut frame,
         );
-        execution.finish_restricted_select(probe, &[reader], &[OnceCell::new()])
+        let result = execution.finish_restricted_select(probe, &[reader], &[OnceCell::new()]);
+        (result, PORTS.take().expect("traced gather"))
     };
-    let calls = PORTS.take().expect("traced gather");
     assert_eq!(result.unwrap_err(), OperatorFault::SourceNotText);
     assert!(matches!(frame.output, NodeTable::Absent));
     assert!(

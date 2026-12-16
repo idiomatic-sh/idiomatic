@@ -10,7 +10,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
 /// Complete a projection with the current worker.
-pub(in crate::kernels) trait KernelProjectionServicePort<Store: Tables> {
+pub(crate) trait KernelProjectionServicePort<Store: Tables> {
     /// Run a restricted select for keyed antijoin probing over already-opened source readers.
     fn finish_restricted_select(
         &mut self,

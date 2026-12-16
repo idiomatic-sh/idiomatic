@@ -37,7 +37,7 @@ pub(crate) mod intersection_kernel;
 pub(in crate::kernels) mod kernel_dispatch;
 pub(crate) mod kernel_execution;
 pub(in crate::kernels) mod kernel_inputs;
-pub(in crate::kernels) mod kernel_projection;
+pub(crate) mod kernel_projection;
 pub(crate) mod keyed;
 pub(crate) mod order_kernel;
 pub(crate) mod ordered_match_kernel;
