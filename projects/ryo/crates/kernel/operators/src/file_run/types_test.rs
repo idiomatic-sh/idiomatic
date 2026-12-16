@@ -13,7 +13,7 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 
 #[test]
-fn loan_retains_the_worker_recorder_and_driver_session() -> Result<(), OperatorFault> {
+fn worker_and_driver_recorders_stay_separate() -> Result<(), OperatorFault> {
     let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
     let outer = Recorder::default();
     let nested = Recorder::default();
@@ -36,6 +36,7 @@ fn loan_retains_the_worker_recorder_and_driver_session() -> Result<(), OperatorF
         .run(&work.plan, work.node)?;
     assert_eq!(outer, Calls("operators.worker.run", 1));
     assert_eq!(outer, Calls("operators.run", 0));
+    assert_eq!(outer, Calls("operators.kernel.project", 0));
     assert_eq!(nested, Calls("operators.worker.run", 0));
     assert_eq!(nested, Calls("operators.run", 1));
     assert_eq!(nested, Calls("operators.kernel.project", 1));

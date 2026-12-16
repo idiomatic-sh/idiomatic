@@ -133,6 +133,8 @@ fn excluded_files_leave_only_the_requested_keys() -> Result<(), OperatorFault> {
 fn a_fresh_as_of_removes_only_keys_from_excluded_files() -> Result<(), OperatorFault> {
     for (excluded, expected) in [
         (vec![], vec![[0, 0], [1, 1], [2, 2]]),
+        // File 0 owns nodes 0 and 2. Key 0 belongs to nodes 0 and 1.
+        (vec![0.into()], vec![[1, 1]]),
         (vec![1.into()], vec![[0, 0], [2, 2]]),
     ] {
         let mut work = matcher()?;
