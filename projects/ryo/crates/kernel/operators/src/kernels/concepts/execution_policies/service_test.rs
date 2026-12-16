@@ -320,6 +320,7 @@ fn execute(
             Off,
             ryo_symbols::factory::new(Off),
             crate::run::concepts::row_groups::factory::new(Off),
+            crate::kernels::concepts::graph_read_binding::factory::new(Off),
         ),
     )
 }
@@ -366,6 +367,7 @@ fn execute_with_bindings(
         Off,
         ryo_symbols::factory::new(Off),
         crate::run::concepts::row_groups::factory::new(Off),
+        crate::kernels::concepts::graph_read_binding::factory::new(Off),
     );
     run_configured(
         kind,
@@ -478,6 +480,7 @@ fn policies(
                 Off,
                 ryo_symbols::factory::new(Off),
                 grouping,
+                crate::kernels::concepts::graph_read_binding::factory::new(Off),
             ),
             paired.clone(),
             crate::kernels::concepts::ordered_sets_binding::factory::new(

@@ -2,6 +2,7 @@
 use super::interface::UnaryBindingServicePort;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary::service::UnaryService;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -13,28 +14,33 @@ use ryo_table::table_read::interface::TableReadServicePort;
 
 /// Immutable inputs reused by all unary calls.
 #[derive(Clone)]
-pub(super) struct UnaryBindingService<I, W, G> {
+pub(super) struct UnaryBindingService<I, W, G, Graph> {
     /// Record operations on the caller's observer.
     instruments: I,
     /// Resolve and intern literals through the selected vocabulary.
     words: W,
     /// Worker grouping strategy.
     groups: G,
+    /// Graph reads selected by the caller.
+    graph: Graph,
 }
 
-impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort> UnaryBindingService<I, W, G> {
+impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph>
+    UnaryBindingService<I, W, G, Graph>
+{
     /// Keep the observer and dictionary selected by this worker.
-    pub(super) const fn new(instruments: I, words: W, groups: G) -> Self {
+    pub(super) const fn new(instruments: I, words: W, groups: G, graph: Graph) -> Self {
         Self {
             instruments,
             words,
             groups,
+            graph,
         }
     }
 }
 
-impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort> ObservationServicePort
-    for UnaryBindingService<I, W, G>
+impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph> ObservationServicePort
+    for UnaryBindingService<I, W, G, Graph>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
@@ -42,8 +48,8 @@ impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort> ObservationS
     }
 }
 
-impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort> BindingWordsServicePort
-    for UnaryBindingService<I, W, G>
+impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph> BindingWordsServicePort
+    for UnaryBindingService<I, W, G, Graph>
 {
     type Words = W;
     fn literals(&self) -> &W {
@@ -51,9 +57,18 @@ impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort> BindingWords
     }
 }
 
-impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort> UnaryBindingServicePort
-    for UnaryBindingService<I, W, G>
+impl<
+    I: Instruments,
+    W: InternServicePort,
+    G: RowGroupsServicePort,
+    Graph: GraphReadBindingServicePort,
+> UnaryBindingServicePort for UnaryBindingService<I, W, G, Graph>
 {
+    type Graph = Graph;
+    fn graph_reads(&self) -> &Self::Graph {
+        &self.graph
+    }
+
     type Dispatch<'scan, Source, File, Writer>
         = UnaryService<'scan, I, Self, Source, File, Writer>
     where
@@ -63,8 +78,8 @@ impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort> UnaryBinding
         Writer: RowWriteServicePort + 'scan;
 }
 
-impl<I: Instruments, W, G: RowGroupsServicePort> GroupWorkerServicePort
-    for UnaryBindingService<I, W, G>
+impl<I: Instruments, W, G: RowGroupsServicePort, Graph> GroupWorkerServicePort
+    for UnaryBindingService<I, W, G, Graph>
 {
     type Groups = G;
     fn row_groups(&self) -> &Self::Groups {

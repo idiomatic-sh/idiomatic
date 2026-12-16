@@ -546,6 +546,11 @@ impl<B: UnaryBindingServicePort> ObservationServicePort for Scan<B> {
 }
 
 impl<B: UnaryBindingServicePort> UnaryBindingServicePort for Scan<B> {
+    type Graph = B::Graph;
+    fn graph_reads(&self) -> &Self::Graph {
+        self.0.graph_reads()
+    }
+
     type Dispatch<'a, S, F, W>
         = Scan<B::Dispatch<'a, S, F, W>>
     where

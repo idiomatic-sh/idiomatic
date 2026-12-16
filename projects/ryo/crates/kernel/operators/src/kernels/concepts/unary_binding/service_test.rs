@@ -3,6 +3,7 @@ use super::interface::UnaryBindingServicePort;
 use super::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execution_policies::service_test;
+use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -23,15 +24,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone)]
-struct RefuseUnary<G>(Arc<AtomicUsize>, G, OperatorName);
-impl<G: RowGroupsServicePort> GroupWorkerServicePort for RefuseUnary<G> {
+struct RefuseUnary<G, Graph>(Arc<AtomicUsize>, G, OperatorName, Graph);
+impl<G: RowGroupsServicePort, Graph> GroupWorkerServicePort for RefuseUnary<G, Graph> {
     type Groups = G;
     fn row_groups(&self) -> &Self::Groups {
         &self.1
     }
 }
 
-impl<G> ObservationServicePort for RefuseUnary<G> {
+impl<G, Graph> ObservationServicePort for RefuseUnary<G, Graph> {
     type Kit = Off;
     fn operation_observer(&self) -> &Off {
         &Off
@@ -39,7 +40,14 @@ impl<G> ObservationServicePort for RefuseUnary<G> {
 }
 
 struct Refusal<W>(OperatorName, PhantomData<W>);
-impl<G: RowGroupsServicePort> UnaryBindingServicePort for RefuseUnary<G> {
+impl<G: RowGroupsServicePort, Graph: GraphReadBindingServicePort> UnaryBindingServicePort
+    for RefuseUnary<G, Graph>
+{
+    type Graph = Graph;
+    fn graph_reads(&self) -> &Self::Graph {
+        &self.3
+    }
+
     type Dispatch<'scan, Source, File, Writer>
         = Refusal<Writer>
     where
@@ -49,9 +57,9 @@ impl<G: RowGroupsServicePort> UnaryBindingServicePort for RefuseUnary<G> {
         Writer: RowWriteServicePort + 'scan;
 }
 
-impl<'scan, Source, File, W, G>
+impl<'scan, Source, File, W, G, Graph>
     From<(
-        &'scan RefuseUnary<G>,
+        &'scan RefuseUnary<G, Graph>,
         &'scan Source,
         &'scan mut File,
         &'scan mut W,
@@ -60,7 +68,7 @@ impl<'scan, Source, File, W, G>
 {
     fn from(
         (selection, _, _, _, _): (
-            &'scan RefuseUnary<G>,
+            &'scan RefuseUnary<G, Graph>,
             &'scan Source,
             &'scan mut File,
             &'scan mut W,
@@ -130,6 +138,7 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
             Off,
             ryo_symbols::factory::new(Off),
             crate::run::concepts::row_groups::factory::new(Off),
+            crate::kernels::concepts::graph_read_binding::factory::new(Off),
         );
         let NodeTable::Materialized(table) = run(kind, native).unwrap() else {
             panic!("{kind:?} must emit all four source rows");
@@ -152,7 +161,8 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
                     RefuseUnary(
                         Arc::clone(&calls),
                         crate::run::concepts::row_groups::factory::new(Off),
-                        kind
+                        kind,
+                        crate::kernels::concepts::graph_read_binding::factory::new(Off),
                     )
                 ),
                 Err(OperatorFault::WrongBinding)
@@ -167,7 +177,12 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
 fn projection_gathers_only_rows_returned_by_the_installed_grouping_policy() {
     let (grouping, calls) = grouping::traced(Projection::FirstTwo);
     let kit = Recorder::default();
-    let selected = super::factory::new(kit.clone(), ryo_symbols::factory::new(Off), grouping);
+    let selected = super::factory::new(
+        kit.clone(),
+        ryo_symbols::factory::new(Off),
+        grouping,
+        crate::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
+    );
     let NodeTable::Materialized(table) = run(OperatorName::Project, selected).unwrap() else {
         panic!("project should publish the selected rows");
     };
@@ -182,7 +197,12 @@ fn projection_gathers_only_rows_returned_by_the_installed_grouping_policy() {
 #[test]
 fn aggregate_partitions_use_the_installed_grouping_policy() {
     let (grouping, calls) = grouping::traced(Projection::All);
-    let selected = super::factory::new(Off, ryo_symbols::factory::new(Off), grouping);
+    let selected = super::factory::new(
+        Off,
+        ryo_symbols::factory::new(Off),
+        grouping,
+        crate::kernels::concepts::graph_read_binding::factory::new(Off),
+    );
     let NodeTable::Materialized(table) = run(OperatorName::GroupCount, selected).unwrap() else {
         panic!("group count should publish two keys")
     };
@@ -204,6 +224,7 @@ fn graph_items_use_the_selected_dispatch_once_and_propagate_its_refusal() {
             Arc::clone(&calls),
             crate::run::concepts::row_groups::factory::new(Off),
             kind,
+            crate::kernels::concepts::graph_read_binding::factory::new(Off),
         );
         assert!(
             matches!(run(kind, selection), Err(OperatorFault::WrongBinding)),
@@ -228,6 +249,7 @@ fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
             kit.clone(),
             ryo_symbols::factory::new(Off),
             crate::run::concepts::row_groups::factory::new(Off),
+            crate::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
         );
         let result = run(kind, unary).expect("graph scan succeeds");
         if kind == OperatorName::Closure {
