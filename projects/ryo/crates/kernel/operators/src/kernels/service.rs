@@ -969,28 +969,29 @@ where
             buffers
                 .store
                 .gather_keys(&mut buffers.scratch, shape, selected, term.column, keys)?;
-        let bound = evaluate::bound_node(self.run.program, id)?;
-        let step = if let Some(found) = buffers.store.cached_recipe(&mut buffers.scratch, id, bound)
-        {
-            found
-        } else {
-            let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
-            let built = self.owner.prepare(
-                self.run.program,
-                id,
-                &shapes,
-                self.run.inputs.kind_words(),
-                self.run.resources.symbols(),
-            )?;
-            buffers
-                .store
-                .store_recipe(&mut buffers.scratch, id, bound, built)?
-        };
-        let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
-            buffers.store.release(filtered);
-            return Err(OperatorFault::WrongOperation);
-        };
-        let result = {
+        // Preparation and projection can both fail after gathering. Return the
+        // private table to this worker on every result, including early errors.
+        let result = (|| {
+            let bound = evaluate::bound_node(self.run.program, id)?;
+            let step =
+                if let Some(found) = buffers.store.cached_recipe(&mut buffers.scratch, id, bound) {
+                    found
+                } else {
+                    let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
+                    let built = self.owner.prepare(
+                        self.run.program,
+                        id,
+                        &shapes,
+                        self.run.inputs.kind_words(),
+                        self.run.resources.symbols(),
+                    )?;
+                    buffers
+                        .store
+                        .store_recipe(&mut buffers.scratch, id, bound, built)?
+                };
+            let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
+                return Err(OperatorFault::WrongOperation);
+            };
             let state = &mut buffers.scratch;
             let slot_res = state
                 .prepared
@@ -1037,7 +1038,7 @@ where
                 }
                 Err(fault) => Err(fault),
             }
-        };
+        })();
         buffers.store.release(filtered);
         result.map(Some)
     }
