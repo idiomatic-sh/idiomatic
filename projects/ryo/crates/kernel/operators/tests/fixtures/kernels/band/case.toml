@@ -50,6 +50,12 @@ counts = { rows_out = 58 }
 
 [[points]]
 operation = "band"
+point = "operators.stop.bind"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "band"
 point = "operators.stop"
 calls = 1
 counts = {}

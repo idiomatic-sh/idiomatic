@@ -38,6 +38,12 @@ counts = { rows_out = 100 }
 
 [[points]]
 operation = "axis"
+point = "operators.stop.bind"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "axis"
 point = "operators.stop"
 calls = 1
 counts = {}

@@ -36,6 +36,12 @@ counts = { rows_out = 80 }
 
 [[points]]
 operation = "antijoin"
+point = "operators.stop.bind"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "antijoin"
 point = "operators.stop"
 calls = 1
 counts = {}

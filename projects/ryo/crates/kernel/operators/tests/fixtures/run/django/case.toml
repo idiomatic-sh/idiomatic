@@ -89,6 +89,12 @@ counts = { rows_out = 15 }
 
 [[points]]
 operation = "project"
+point = "operators.stop.bind"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project"
 point = "operators.stop"
 calls = 1
 counts = {}
@@ -111,6 +117,12 @@ operation = "union"
 point = "operators.run"
 calls = 1
 counts = { rows_out = 22 }
+
+[[points]]
+operation = "union"
+point = "operators.stop.bind"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "union"

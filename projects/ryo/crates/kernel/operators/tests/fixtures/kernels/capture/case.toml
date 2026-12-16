@@ -36,6 +36,12 @@ counts = { rows_out = 60 }
 
 [[points]]
 operation = "capture"
+point = "operators.stop.bind"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "capture"
 point = "operators.stop"
 calls = 1
 counts = {}
