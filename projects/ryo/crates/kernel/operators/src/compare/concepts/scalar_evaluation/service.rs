@@ -9,6 +9,7 @@ use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::constants::DYNAMIC_PATTERN_CACHE_CAP;
 use crate::compare::constants::{FALSE, TRUE};
+use crate::compare::interface::AnswerBankServicePort as _;
 use crate::compare::schema::FileDecision;
 use crate::compare::schema::MembershipHit;
 use crate::compare::schema::{CachedVerdict, SymbolAddress};
@@ -455,7 +456,7 @@ impl<
         if let (AnswerScope::Worker(slot), Some(bank)) = (scope, answers) {
             if let Some(id) = Option::<TextId>::from(value) {
                 let dictionary = self.words.symbols();
-                crate::compare::service::sync_base(bank, dictionary);
+                bank.sync_base(dictionary);
                 let raw_id = u32::from(id);
                 let base_count = bank.base_count.0;
                 let Some(pages) = bank.matchers.get_mut(slot.0) else {
@@ -515,7 +516,7 @@ impl<
         answers: &mut AnswerBank,
     ) -> Option<DynamicPatternSlot> {
         let symbol = Option::<TextId>::from(right)?;
-        crate::compare::service::sync_base(answers, self.words.symbols());
+        answers.sync_base(self.words.symbols());
         let scope = if u32::from(symbol) < answers.base_count.0 {
             DynamicPatternScope::Base
         } else {

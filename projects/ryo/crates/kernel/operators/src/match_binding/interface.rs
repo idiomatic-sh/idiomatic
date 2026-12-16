@@ -4,9 +4,22 @@ use crate::scalar_match::interface::ScalarMatchServicePort;
 
 /// Borrow the selected comparison worker and its file for one scan.
 pub trait MatchBindingServicePort {
-    /// Keep the file borrowed so its dictionary cannot be replaced during a scan.
-    fn matcher<'a>(
-        &'a self,
-        file: &'a mut impl FileResourcesServicePort,
-    ) -> impl ScalarMatchServicePort + 'a;
+    /// Select a constructor before borrowing the active file.
+    fn matcher<'a, W>(&'a self) -> impl MatcherConstructor<'a, W>
+    where
+        W: FileResourcesServicePort + 'a;
+}
+
+/// A one-shot constructor that binds a worker to the active file.
+pub trait MatcherConstructor<'a, W: 'a>: FnOnce(&'a mut W) -> Self::Worker {
+    /// The worker retains the file borrow for this scan.
+    type Worker: ScalarMatchServicePort + 'a;
+}
+
+impl<'a, W: 'a, F, T> MatcherConstructor<'a, W> for F
+where
+    F: FnOnce(&'a mut W) -> T,
+    T: ScalarMatchServicePort + 'a,
+{
+    type Worker = T;
 }

@@ -505,8 +505,7 @@ impl<C: CompareServicePort + EvaluationBindingServicePort + 'static, W: InternSe
             let (_, table) =
                 crate::fixtures::source(&[vec![word]], &["text".into()], &["Symbol".into()], 1)?;
             let reader = table.reader();
-            let value = service
-                .evaluation(&mut context)
+            let value = service.evaluation()(&mut context)
                 .evaluate_row(
                     &row,
                     &[vec![reader.column(0.into())]],
@@ -529,7 +528,7 @@ impl<C: CompareServicePort + EvaluationBindingServicePort + 'static, W: InternSe
         })
     }
     fn run((service, context, cases, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let mut evaluator = service.evaluation(context);
+        let mut evaluator = service.evaluation()(context);
         let point = "operators.compare.file_rejection".into();
         let mut decide = |term: &Scalar| {
             kit.measure(point, || {

@@ -610,7 +610,7 @@ impl<W: InternServicePort, C: CompareServicePort + MatchBindingServicePort + 'st
         })
     }
     fn run((service, context, cells): &mut Self::Prepared) -> Self::Output<'_> {
-        let matcher = service.matcher(context);
+        let matcher = service.matcher()(context);
         cells
             .iter()
             .map(|(name, word, bound)| {
@@ -677,7 +677,7 @@ impl<W: InternServicePort, C: CompareServicePort + EvaluationBindingServicePort 
         cells
             .iter()
             .map(|(name, term)| {
-                let mut evaluator = service.evaluation(context);
+                let mut evaluator = service.evaluation()(context);
                 let file = 1_u64.into();
                 let value = evaluator.evaluate_row(term, columns, &[], &mut answers)?;
                 let holds = PredicateOutcome::from(value) == PredicateOutcome::Holds;

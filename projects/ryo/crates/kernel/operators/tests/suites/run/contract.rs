@@ -942,11 +942,13 @@ impl<E: GlobCompilerServicePort> GlobCompilerServicePort for AcceptPredicates<E>
     }
 }
 impl<E: EvaluationBindingServicePort> EvaluationBindingServicePort for AcceptPredicates<E> {
-    fn evaluation<'a>(
+    fn evaluation<'a, W>(
         &'a self,
-        words: &'a mut impl ScalarWordsServicePort,
-    ) -> impl ScalarEvaluationServicePort + 'a {
-        AcceptPredicates(self.0.evaluation(words))
+    ) -> impl ryo_operators::compare::concepts::evaluation_binding::interface::EvaluatorConstructor<'a, W>
+    where
+        W: ScalarWordsServicePort + 'a,
+    {
+        move |words| AcceptPredicates(self.0.evaluation()(words))
     }
 }
 impl<E> ScalarMatchServicePort for AcceptPredicates<E> {
@@ -1008,15 +1010,11 @@ fn selected_evaluator_reaches_file_matching_stops_and_row_scans() {
         .expect("prefix");
     let original = ops::compare::factory::new(native.clone(), Off);
     assert_eq!(
-        original
-            .matcher(&mut ordinary.context)
-            .matched(CellKind::File, 1.into(), &test),
+        original.matcher()(&mut ordinary.context).matched(CellKind::File, 1.into(), &test),
         PredicateOutcome::Fails
     );
     assert_eq!(
-        comparison
-            .matcher(&mut overridden.context)
-            .matched(CellKind::File, 1.into(), &test),
+        comparison.matcher()(&mut overridden.context).matched(CellKind::File, 1.into(), &test),
         PredicateOutcome::Holds
     );
     assert!(matches!(

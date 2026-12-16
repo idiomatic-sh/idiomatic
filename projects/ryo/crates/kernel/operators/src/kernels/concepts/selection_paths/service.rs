@@ -297,7 +297,7 @@ where
         let mut empty_emit = EmptyEmit::NoneYet;
         let seen = &mut *scratch.seen;
         let answers = &mut *scratch.answers;
-        let mut evaluator = self.owner.evaluation(resources);
+        let mut evaluator = self.owner.evaluation()(resources);
         let groups = self.owner.row_groups();
         let eval = |term: &Scalar, rows: &[RowNumber]| {
             evaluator.evaluate_row(term, &columns, rows, answers)
@@ -410,7 +410,7 @@ where
                 let mut projections = None;
                 let mut fields = Vec::new();
                 let answers = &mut *scratch.answers;
-                let mut evaluator = self.owner.evaluation(resources);
+                let mut evaluator = self.owner.evaluation()(resources);
                 let eval = |term: &Scalar, rows: &[RowNumber]| {
                     evaluator.evaluate_row(term, &columns, rows, answers)
                 };
@@ -495,7 +495,7 @@ where
         )?;
         let mut scan =
             crate::operator_catalog::concepts::candidate_cursor::factory::new(self.kit, bound);
-        let mut evaluator = self.owner.evaluation(resources);
+        let mut evaluator = self.owner.evaluation()(resources);
         let groups = self.owner.row_groups();
         let projected = unique
             .as_deref()

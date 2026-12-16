@@ -5,7 +5,6 @@ use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::types::{BoundComparison, Function, PredicateOutcome};
@@ -77,20 +76,24 @@ impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
 impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
     EvaluationBindingServicePort for EvaluationBindingService<I, F, G>
 {
-    fn evaluation<'a>(
+    fn evaluation<'a, W>(
         &'a self,
-        words: &'a mut impl ScalarWordsServicePort,
-    ) -> impl ScalarEvaluationServicePort + 'a {
-        self.instruments.measure_leaf(
-            concat!(module_path!(), "::", stringify!(evaluation)).into(),
-            || {
-                crate::compare::concepts::scalar_evaluation::factory::new(
-                    &self.instruments,
-                    &self.items,
-                    self,
-                    words,
-                )
-            },
-        )
+    ) -> impl crate::compare::concepts::evaluation_binding::interface::EvaluatorConstructor<'a, W>
+    where
+        W: ScalarWordsServicePort + 'a,
+    {
+        move |words| {
+            self.instruments.measure_leaf(
+                concat!(module_path!(), stringify!(::evaluation)).into(),
+                || {
+                    crate::compare::concepts::scalar_evaluation::factory::new(
+                        &self.instruments,
+                        &self.items,
+                        self,
+                        words,
+                    )
+                },
+            )
+        }
     }
 }

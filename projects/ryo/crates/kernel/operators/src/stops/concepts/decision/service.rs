@@ -249,10 +249,11 @@ impl<
             || (Presence::from(StopMask(flags, STOP_FLAG_FILE)) == Presence::Present
                 && select.is_some_and(|test| {
                     matches!(
-                        self.owner
-                            .evaluation
-                            .evaluation(self.resources)
-                            .file_rejection(test, file, bound.profile.file_domain),
+                        self.owner.evaluation.evaluation()(self.resources).file_rejection(
+                            test,
+                            file,
+                            bound.profile.file_domain
+                        ),
                         FileDecision::Rejected(_)
                     )
                 }))

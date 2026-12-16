@@ -4,6 +4,7 @@ use super::interface::RunServicePort;
 use super::schema::FrameLoan;
 use super::types::OperatorsPoint;
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
+use crate::compare::interface::AnswerBankServicePort as _;
 use crate::compare::types::AnswerBank;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::service::FileRunService;
@@ -269,7 +270,7 @@ where
         if let Some(prefix) = state.prefix.as_deref_mut() {
             end_file_and_shrink(prefix);
         }
-        crate::compare::service::clear_local(&mut state.answers);
+        state.answers.clear_local();
         state.counts = RunCounts {
             nodes_made: 0.into(),
             step_runs: 0.into(),
@@ -306,7 +307,7 @@ where
         if let Some(prefix) = state.prefix.as_deref_mut() {
             clear_request(prefix);
         }
-        crate::compare::service::clear_local(&mut state.answers);
+        state.answers.clear_local();
     }
     fn protect(&mut self, nodes: &[PlanNodeId]) {
         let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();

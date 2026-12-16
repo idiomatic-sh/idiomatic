@@ -124,12 +124,10 @@ fn check(
     };
     let value = Scalar::Value(CellKind::Number, 7.into());
     assert_eq!(
-        service
-            .evaluation(&mut words)
-            .evaluate_file(&value, 1.into()),
+        service.evaluation()(&mut words).evaluate_file(&value, 1.into()),
         Ok(ScalarCell(CellKind::Number, 7.into()))
     );
-    let mut evaluator = service.evaluation(&mut words);
+    let mut evaluator = service.evaluation()(&mut words);
     assert_eq!(
         evaluator.file_rejection(&pass, 1.into(), FileDomain::SingleFileClean),
         FileDecision::Proceed
@@ -141,9 +139,7 @@ fn check(
     drop(evaluator);
     let invalid = Scalar::Call(Function::StartsWith, vec![]);
     assert_eq!(
-        service
-            .evaluation(&mut words)
-            .evaluate_file(&invalid, 1.into()),
+        service.evaluation()(&mut words).evaluate_file(&invalid, 1.into()),
         Err(OperatorFault::WrongBinding)
     );
     assert_eq!(

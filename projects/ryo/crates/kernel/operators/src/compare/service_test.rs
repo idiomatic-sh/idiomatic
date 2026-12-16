@@ -6,13 +6,13 @@ use super::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use super::concepts::glob_matching::interface::GlobMatchingServicePort as _;
 use super::concepts::glob_pattern::types::GlobText;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
+use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 
 use super::constants::DYNAMIC_PATTERN_CACHE_CAP;
+use super::interface::AnswerBankServicePort as _;
 use super::schema::MembershipHit;
 use super::schema::ScalarCell;
-use super::service;
 use super::types::{BoundPredicate, MadeText};
 use crate::compare::concepts::binding::interface::BindingServicePort as _;
 use crate::compare::concepts::binding::schema::{SelectBindStep, SelectBinder};
@@ -186,29 +186,21 @@ fn check<'a>(
         .unwrap();
     let file_id = 1_u64.into();
     assert_eq!(
-        service
-            .matcher(&mut words)
-            .matched(CellKind::File, file_id, &prefix),
+        service.matcher()(&mut words).matched(CellKind::File, file_id, &prefix),
         Holds
     );
     assert_eq!(
-        service
-            .matcher(&mut words)
-            .matched(CellKind::Number, file_id, &prefix),
+        service.matcher()(&mut words).matched(CellKind::Number, file_id, &prefix),
         Fails
     );
     let number = Scalar::Value(CellKind::Number, 42.into());
     assert_eq!(
-        service
-            .evaluation(&mut words)
-            .evaluate_file(&number, file_id),
+        service.evaluation()(&mut words).evaluate_file(&number, file_id),
         Ok(ScalarCell(CellKind::Number, 42.into()))
     );
     let invalid = Scalar::Call(Function::StartsWith, vec![]);
     assert_eq!(
-        service
-            .evaluation(&mut words)
-            .evaluate_file(&invalid, file_id),
+        service.evaluation()(&mut words).evaluate_file(&invalid, file_id),
         Err(OperatorFault::WrongBinding)
     );
 
@@ -528,11 +520,13 @@ impl<C: ScalarBindingsServicePort<Selection = FunctionItems>> ScalarBindingsServ
     }
 }
 impl<C: EvaluationBindingServicePort> EvaluationBindingServicePort for CountingCompare<C> {
-    fn evaluation<'a>(
+    fn evaluation<'a, W>(
         &'a self,
-        words: &'a mut impl ScalarWordsServicePort,
-    ) -> impl ScalarEvaluationServicePort + 'a {
-        self.inner.evaluation(words)
+    ) -> impl crate::compare::concepts::evaluation_binding::interface::EvaluatorConstructor<'a, W>
+    where
+        W: ScalarWordsServicePort + 'a,
+    {
+        self.inner.evaluation()
     }
 }
 impl<C: CompareServicePort> CompareServicePort for CountingCompare<C> {
@@ -831,7 +825,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
     assert_eq!(bank.dynamic_compilations.0, 2_usize);
 
     words.dictionaries.clear(&mut words.dict);
-    service::clear_local(&mut bank);
+    bank.clear_local();
     words.path = b"docs/readme.md".to_vec();
     let local_pat_b = words
         .dictionaries

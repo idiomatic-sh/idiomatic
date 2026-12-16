@@ -181,15 +181,11 @@ fn file_gate_borrows_selection_and_recorder_from_the_active_worker() {
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
     let domain = FileDomain::SingleFileClean;
     assert!(matches!(
-        ordinary
-            .evaluation(&mut words)
-            .file_rejection(&predicate, 1_u64.into(), domain),
+        ordinary.evaluation()(&mut words).file_rejection(&predicate, 1_u64.into(), domain),
         FileDecision::Proceed
     ));
     let FileDecision::Rejected(failed) =
-        worker
-            .evaluation(&mut words)
-            .file_rejection(&predicate, 1_u64.into(), domain)
+        worker.evaluation()(&mut words).file_rejection(&predicate, 1_u64.into(), domain)
     else {
         panic!("suffix rejects file")
     };

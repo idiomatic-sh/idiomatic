@@ -815,9 +815,7 @@ fn check<B>(
     assert_eq!(service.prefix().has_matchers(&work.plan), Presence::Absent);
     let value = Scalar::Value(CellKind::Number, 7.into());
     assert_eq!(
-        evaluation
-            .evaluation(&mut work.context)
-            .evaluate_file(&value, 1.into()),
+        evaluation.evaluation()(&mut work.context).evaluate_file(&value, 1.into()),
         Ok(ScalarCell(CellKind::Number, 7.into()))
     );
     work.input.fail_next_fill = true;

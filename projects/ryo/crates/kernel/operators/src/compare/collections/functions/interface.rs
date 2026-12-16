@@ -47,6 +47,10 @@ pub(crate) enum PredicateMode {
 pub trait FunctionsItem {
     /// Identify the query function before dispatch to this item.
     const NAME: Function;
+    /// Read the dispatch key from the selected item.
+    fn name(&self) -> Function {
+        Self::NAME
+    }
     /// Evaluate with the observer chosen at construction.
     ///
     /// # Errors

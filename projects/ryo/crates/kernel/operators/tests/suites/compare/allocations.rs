@@ -93,7 +93,7 @@ fn borrowing_a_worker_and_matching_symbol_cells_allocates_nothing() {
     };
     let before = HeapStats::get();
     {
-        let matcher = compare.matcher(&mut file);
+        let matcher = compare.matcher()(&mut file);
         for _ in 0_usize..128 {
             assert_eq!(
                 cells.map(|word| matcher.matched(

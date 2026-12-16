@@ -1,11 +1,10 @@
 //! Bind scalar predicates and evaluate prepared programs against worker cells.
 use super::collections::functions;
 use super::collections::functions::interface::{
-    FunctionInput, FunctionKind, FunctionResult, FunctionsItem, PredicateInput, PredicateMode,
+    FunctionInput, FunctionKind, FunctionResult, FunctionsItem as _, PredicateInput, PredicateMode,
 };
 use super::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use super::concepts::glob_pattern::types::TextGlobProgram;
-use super::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use super::concepts::scalar_words::interface::ScalarWordsServicePort;
 use super::types::FunctionItems;
 use crate::compare::schema::WorkerFork;
@@ -35,7 +34,6 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::types::OperatorsPoint;
-use crate::scalar_match::interface::ScalarMatchServicePort;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{BodyMatch, TextBytes, TextCount};
@@ -69,14 +67,6 @@ impl ScalarSelectionServicePort for FunctionItems {
     }
 }
 
-/// Verify that the selected implementation agrees with the dispatch key.
-fn item_name<T>(_: &T) -> Function
-where
-    T: FunctionsItem,
-{
-    T::NAME
-}
-
 /// Row writers have no predicate compiler. Reject glob writes before borrowing one.
 macro_rules! apply_item {
     (write, $owner:expr, $selected:expr, $input:expr, $module:ident, glob_compiler) => {
@@ -85,7 +75,7 @@ macro_rules! apply_item {
     ($mode:ident, $owner:expr, $selected:expr, $input:expr, $module:ident $(, $dependency:ident)?) => {{
         let owner = $owner;
         let item = functions::$module::factory::new(owner $(, owner.$dependency())?);
-        if item_name(&item) != $selected {
+        if item.name() != $selected {
             return Err(OperatorFault::WrongBinding);
         }
         item.apply($input)
@@ -251,19 +241,21 @@ impl<I: Instruments, E: EvaluationBindingServicePort> CompareService<I, E> {
     }
 }
 impl<I, E: EvaluationBindingServicePort> EvaluationBindingServicePort for CompareService<I, E> {
-    fn evaluation<'a>(
+    fn evaluation<'a, W>(
         &'a self,
-        words: &'a mut impl ScalarWordsServicePort,
-    ) -> impl ScalarEvaluationServicePort + 'a {
-        self.evaluation.evaluation(words)
+    ) -> impl crate::compare::concepts::evaluation_binding::interface::EvaluatorConstructor<'a, W>
+    where
+        W: ScalarWordsServicePort + 'a,
+    {
+        self.evaluation.evaluation()
     }
 }
 impl<I, E: EvaluationBindingServicePort> MatchBindingServicePort for CompareService<I, E> {
-    fn matcher<'a>(
-        &'a self,
-        file: &'a mut impl FileResourcesServicePort,
-    ) -> impl ScalarMatchServicePort + 'a {
-        self.evaluation.evaluation(file)
+    fn matcher<'a, W>(&'a self) -> impl crate::match_binding::interface::MatcherConstructor<'a, W>
+    where
+        W: FileResourcesServicePort + 'a,
+    {
+        self.evaluation.evaluation()
     }
 }
 impl<I: Instruments, E> CompareServicePort for CompareService<I, E>
@@ -337,51 +329,52 @@ fn clear_slab(slab: &mut PageSlab) {
     }
 }
 
-/// Truncate file-local IDs (`>= base_count`) and per-file path answers at file end.
-pub(crate) fn clear_local(bank: &mut AnswerBank) {
-    for slot in bank.dirty_local.drain(..) {
-        if let Some(pages) = bank.matchers.get_mut(slot.0) {
+impl super::interface::AnswerBankServicePort for AnswerBank {
+    /// Truncate file-local IDs (`>= base_count`) and per-file path answers at file end.
+    fn clear_local(&mut self) {
+        for slot in self.dirty_local.drain(..) {
+            if let Some(pages) = self.matchers.get_mut(slot.0) {
+                clear_slab(&mut pages.local);
+                pages.last_file = None;
+            }
+        }
+        for key in self.dirty_dynamic_base.drain(..) {
+            if let Some(entry) = self.dynamic_base.get_mut(&key) {
+                entry.last_file = None;
+            }
+        }
+        if !self.dynamic_local.is_empty() {
+            self.dynamic_local.clear();
+            if self.dynamic_local.capacity() > 64 {
+                self.dynamic_local.shrink_to(64);
+            }
+        }
+    }
+
+    /// Ensure the worker's cached base verdicts belong to `dictionary`'s immutable frozen base.
+    fn sync_base(&mut self, dictionary: &Dictionary) {
+        let current = dictionary.as_ref();
+        if self
+            .base
+            .as_ref()
+            .is_some_and(|prev| BodyMatch::from((prev, current)) == BodyMatch::Shared)
+        {
+            return;
+        }
+        for pages in &mut self.matchers {
+            clear_slab(&mut pages.base);
             clear_slab(&mut pages.local);
             pages.last_file = None;
         }
-    }
-    for key in bank.dirty_dynamic_base.drain(..) {
-        if let Some(entry) = bank.dynamic_base.get_mut(&key) {
-            entry.last_file = None;
-        }
-    }
-    if !bank.dynamic_local.is_empty() {
-        bank.dynamic_local.clear();
-        if bank.dynamic_local.capacity() > 64 {
-            bank.dynamic_local.shrink_to(64);
-        }
+        self.dirty_local.clear();
+        self.dynamic_base.clear();
+        self.dynamic_local.clear();
+        self.dirty_dynamic_base.clear();
+        self.base_count =
+            BaseSymbolCount(u32::try_from(u64::from(TextCount::from(current))).unwrap_or(u32::MAX));
+        self.base = Some(current.clone());
     }
 }
-
-/// Ensure `bank`'s cached base verdicts belong to `dictionary`'s immutable frozen base.
-pub(crate) fn sync_base(bank: &mut AnswerBank, dictionary: &Dictionary) {
-    let current = dictionary.as_ref();
-    if bank
-        .base
-        .as_ref()
-        .is_some_and(|prev| BodyMatch::from((prev, current)) == BodyMatch::Shared)
-    {
-        return;
-    }
-    for pages in &mut bank.matchers {
-        clear_slab(&mut pages.base);
-        clear_slab(&mut pages.local);
-        pages.last_file = None;
-    }
-    bank.dirty_local.clear();
-    bank.dynamic_base.clear();
-    bank.dynamic_local.clear();
-    bank.dirty_dynamic_base.clear();
-    bank.base_count =
-        BaseSymbolCount(u32::try_from(u64::from(TextCount::from(current))).unwrap_or(u32::MAX));
-    bank.base = Some(current.clone());
-}
-
 /// Column identity key for folding repeated equality or inequality tests into one `MemberSet`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FoldColumn {
