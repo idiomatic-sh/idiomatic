@@ -30,25 +30,25 @@ impl<I: Instruments> ObservationServicePort for OutputBindingService<I> {
 }
 
 impl<I: Instruments> OutputBindingServicePort for OutputBindingService<I> {
-    type OutputPolicy = Self;
-    fn output_policy(&self) -> &Self {
+    type OutputPolicy = I;
+    fn output_policy(&self) -> &I {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::output_policy)).into(),
-            || self,
+            || &self.instruments,
         )
     }
     type Base<'a, S>
-        = BaseWriter<'a, Self, S>
+        = BaseWriter<'a, I, S>
     where
         Self: 'a,
         S: Tables + 'a;
     type Rows<'a, Writer>
-        = RowsWriter<'a, Self, Writer>
+        = RowsWriter<'a, I, Writer>
     where
         Self: 'a,
         Writer: RowWriteServicePort + 'a;
     type Union<'a, 'table, S>
-        = UnionWriter<'a, 'table, Self, S>
+        = UnionWriter<'a, 'table, I, S>
     where
         Self: 'a,
         'table: 'a,

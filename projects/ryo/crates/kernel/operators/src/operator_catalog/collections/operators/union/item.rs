@@ -4,14 +4,13 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::UnionArguments;
 use crate::steps::types::SourceOrdinal;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::RowNumber;
@@ -63,9 +62,9 @@ fn bind_recipe(
     Ok(BoundOperation::Columns(mappings.into()))
 }
 
-impl<'table, Owner, S> UnionKernelServicePort for UnionWriter<'_, 'table, Owner, S>
+impl<'table, I, S> UnionKernelServicePort for UnionWriter<'_, 'table, I, S>
 where
-    Owner: ObservationServicePort,
+    I: Instruments,
     S: WorkerTablesServicePort + 'table,
 {
     type Prepared = S::Prepared;
@@ -77,7 +76,7 @@ where
         layout: UnionColumns<'_>,
         numbers: &mut Vec<RowNumber>,
     ) -> Result<S::Table, OperatorFault> {
-        let Self(owner, store, sources) = self;
+        let Self(instruments, store, sources) = self;
         let (point, width_usize, column_mappings) = match layout {
             UnionColumns::Restricted(columns) => (
                 concat!(module_path!(), stringify!(::union)),
@@ -90,7 +89,7 @@ where
                 columns,
             ),
         };
-        owner.operation_observer().measure(point.into(), || {
+        instruments.measure(point.into(), || {
             if let UnionColumns::Restricted(_) = layout {
                 match sources {
                     [] | [_] => return Err(OperatorFault::MissingInput),
@@ -162,13 +161,13 @@ where
     }
 }
 
-impl<'a, 'table, Owner, S: WorkerTablesServicePort + 'table>
-    From<(&'a Owner, &'a mut S, &'a [UnionSource<S::Reader<'table>>])>
-    for UnionWriter<'a, 'table, Owner, S>
+impl<'a, 'table, I, S: WorkerTablesServicePort + 'table>
+    From<(&'a I, &'a mut S, &'a [UnionSource<S::Reader<'table>>])>
+    for UnionWriter<'a, 'table, I, S>
 {
     fn from(
-        (owner, store, sources): (&'a Owner, &'a mut S, &'a [UnionSource<S::Reader<'table>>]),
+        (instruments, store, sources): (&'a I, &'a mut S, &'a [UnionSource<S::Reader<'table>>]),
     ) -> Self {
-        Self(owner, store, sources)
+        Self(instruments, store, sources)
     }
 }

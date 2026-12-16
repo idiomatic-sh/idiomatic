@@ -4,7 +4,6 @@ use super::types::BaseWriter;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
 use crate::operator_catalog::concepts::paired_columns::schema::InputShapes;
 use crate::operator_catalog::errors::OperatorFault;
@@ -12,7 +11,7 @@ use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::{FileBuffers, NodeTable, Publication, TableHandle};
 use crate::steps::types::RelationInput;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{Count, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -49,7 +48,7 @@ impl OperatorsItem for BaseItem<'_> {
     }
 }
 
-impl<Owner: ObservationServicePort, S: Tables> BaseKernelServicePort for BaseWriter<'_, Owner, S> {
+impl<I: Instruments, S: Tables> BaseKernelServicePort for BaseWriter<'_, I, S> {
     type Table = S::Table;
     fn finish_base(
         self,
@@ -57,28 +56,25 @@ impl<Owner: ObservationServicePort, S: Tables> BaseKernelServicePort for BaseWri
         rows: RowCount,
         mark: Count,
     ) -> Result<Publication<S::Table>, OperatorFault> {
-        let Self(owner, buffers) = self;
-        owner.operation_observer().measure(
-            concat!(module_path!(), stringify!(::run)).into(),
-            || {
-                let result = slot.into_inner().ok_or(OperatorFault::NotRun)?;
-                Ok(Publication(
-                    if buffers.scratch.temporaries.len() > usize::from(mark) {
-                        drop(buffers.scratch.temporaries.pop());
-                        buffers.store.publish_output(Some(result))
-                    } else if usize::from(rows) == 0 {
-                        NodeTable::Empty
-                    } else {
-                        NodeTable::Materialized(TableHandle::Lent(result))
-                    },
-                ))
-            },
-        )
+        let Self(instruments, buffers) = self;
+        instruments.measure(concat!(module_path!(), stringify!(::run)).into(), || {
+            let result = slot.into_inner().ok_or(OperatorFault::NotRun)?;
+            Ok(Publication(
+                if buffers.scratch.temporaries.len() > usize::from(mark) {
+                    drop(buffers.scratch.temporaries.pop());
+                    buffers.store.publish_output(Some(result))
+                } else if usize::from(rows) == 0 {
+                    NodeTable::Empty
+                } else {
+                    NodeTable::Materialized(TableHandle::Lent(result))
+                },
+            ))
+        })
     }
 }
 
-impl<'a, Owner, S: Tables> From<(&'a Owner, &'a mut FileBuffers<S>)> for BaseWriter<'a, Owner, S> {
-    fn from((owner, buffers): (&'a Owner, &'a mut FileBuffers<S>)) -> Self {
-        Self(owner, buffers)
+impl<'a, I, S: Tables> From<(&'a I, &'a mut FileBuffers<S>)> for BaseWriter<'a, I, S> {
+    fn from((instruments, buffers): (&'a I, &'a mut FileBuffers<S>)) -> Self {
+        Self(instruments, buffers)
     }
 }

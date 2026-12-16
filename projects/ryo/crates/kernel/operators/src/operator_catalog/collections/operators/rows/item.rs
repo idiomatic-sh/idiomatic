@@ -3,13 +3,12 @@ use super::super::interface::OperatorsItem;
 use super::types::RowsWriter;
 use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SharedRows};
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
@@ -48,30 +47,27 @@ impl OperatorsItem for RowsItem<'_> {
     }
 }
 
-impl<Owner, Writer> RowsKernelServicePort for RowsWriter<'_, Owner, Writer>
+impl<I, Writer> RowsKernelServicePort for RowsWriter<'_, I, Writer>
 where
-    Owner: ObservationServicePort,
+    I: Instruments,
     Writer: RowWriteServicePort,
 {
     /// Write a bound table of symbol literals.
     fn write_rows(self, rows: &[Box<[TextId]>]) {
-        let Self(owner, out) = self;
-        owner.operation_observer().measure(
-            concat!(module_path!(), stringify!(::run)).into(),
-            || {
-                for row in rows {
-                    out.project_row(ProjectedRow {
-                        kinds: row.iter().map(|_| CellKind::Symbol),
-                        values: row.iter().map(|id| u64::from(u32::from(*id)).into()),
-                    });
-                }
-            },
-        );
+        let Self(instruments, out) = self;
+        instruments.measure(concat!(module_path!(), stringify!(::run)).into(), || {
+            for row in rows {
+                out.project_row(ProjectedRow {
+                    kinds: row.iter().map(|_| CellKind::Symbol),
+                    values: row.iter().map(|id| u64::from(u32::from(*id)).into()),
+                });
+            }
+        });
     }
 }
 
-impl<'a, Owner, Writer> From<(&'a Owner, &'a mut Writer)> for RowsWriter<'a, Owner, Writer> {
-    fn from((owner, writer): (&'a Owner, &'a mut Writer)) -> Self {
-        Self(owner, writer)
+impl<'a, I, Writer> From<(&'a I, &'a mut Writer)> for RowsWriter<'a, I, Writer> {
+    fn from((instruments, writer): (&'a I, &'a mut Writer)) -> Self {
+        Self(instruments, writer)
     }
 }

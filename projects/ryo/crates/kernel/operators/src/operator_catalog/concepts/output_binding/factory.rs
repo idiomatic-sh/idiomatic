@@ -7,7 +7,11 @@ use instrumentation::Instruments;
 /// Reuse the caller's recorder for each borrowed output.
 pub fn new<I>(
     instruments: I,
-) -> impl OutputBindingServicePort + ObservationServicePort<Kit = I> + Clone + Send + Sync
+) -> impl OutputBindingServicePort<OutputPolicy = I>
++ ObservationServicePort<Kit = I>
++ Clone
++ Send
++ Sync
 where
     I: Instruments,
 {
