@@ -462,6 +462,7 @@ pub(super) fn compiler(
             kit.clone(),
             words.clone(),
             prefix_predicates::factory::new(kit.clone()),
+            prefix_fields::factory::new(kit.clone()),
         ),
         counts,
     };

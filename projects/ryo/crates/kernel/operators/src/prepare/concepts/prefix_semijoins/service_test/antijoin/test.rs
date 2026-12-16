@@ -8,6 +8,7 @@ use crate::prepare::concepts::prefix::types::{
     CheckPolarity, ExistentialCheck, Lowering, NodeCheck, PrefixAtom, PrefixMaterializeMode,
     PrefixReg,
 };
+use crate::prepare::concepts::prefix_fields;
 use crate::prepare::concepts::prefix_patterns;
 use crate::prepare::concepts::prefix_predicates;
 use crate::prepare::concepts::prefix_probes;
@@ -26,7 +27,12 @@ fn antijoin_with_a_union_excludes_each_right_branch() {
     let words = ryo_symbols::factory::new(Off);
     check(&super::super::super::factory::new(
         Off,
-        prefix_patterns::factory::new(Off, words, prefix_predicates::factory::new(Off)),
+        prefix_patterns::factory::new(
+            Off,
+            words,
+            prefix_predicates::factory::new(Off),
+            prefix_fields::factory::new(Off),
+        ),
         prefix_probes::factory::new(Off),
     ));
 }
@@ -62,12 +68,12 @@ fn check(service: &impl PrefixSemijoinsServicePort) {
     let bound = Index::index(work.plan.as_ref(), work.node);
     let mut branches = [10_u64, 21].map(|kind| {
         let mut branch =
-            ChainState::try_from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
+            Option::<ChainState>::from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
         branch.regs[0].expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(kind)));
         branch
     });
     let mut excluded =
-        ChainState::try_from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
+        Option::<ChainState>::from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
     excluded.checks.push(ExistentialCheck {
         host: PrefixReg(0),
         polarity: CheckPolarity::NotExists,

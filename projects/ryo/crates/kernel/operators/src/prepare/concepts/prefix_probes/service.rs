@@ -11,6 +11,8 @@ use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::constants::AXIS_ID;
 use crate::operator_catalog::types::{AntijoinArguments, AxisArguments, OperatorCall};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
+use crate::prepare::concepts::prefix::schema::ProjectedColumn;
+use crate::prepare::concepts::prefix::schema::TextBucketSink;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, Chains, CompiledExpr, RegState,
 };
@@ -20,9 +22,8 @@ use crate::prepare::concepts::prefix::types::{
     PrefixReg, ProbeStep,
 };
 use crate::prepare::concepts::prefix::types::{FieldCondition, FieldConstraint, NodeCheck};
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
-use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
 use crate::prepare::concepts::prefix_patterns::schema::MergedRel;
+use crate::prepare::concepts::prefix_patterns::schema::RelationPair;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
@@ -49,7 +50,7 @@ fn next_linear_probe_step(
             ChainLink::ParentChild { parent, child } if *child == cur => {
                 let p_idx = usize::from(parent.0);
                 if visited.get(p_idx).copied() == Some(Presence::Absent) {
-                    let target = NodeCheck::try_from(rhs.regs.get(p_idx)?).ok()?;
+                    let target = Option::<NodeCheck>::from(rhs.regs.get(p_idx)?)?;
                     return Some(LinearProbeStep {
                         link_idx: ProbeLinkIdx(link_idx),
                         next_reg: *parent,
@@ -63,7 +64,7 @@ fn next_linear_probe_step(
             ChainLink::ParentChild { parent, child } if *parent == cur => {
                 let c_idx = usize::from(child.0);
                 if visited.get(c_idx).copied() == Some(Presence::Absent) {
-                    let target = NodeCheck::try_from(rhs.regs.get(c_idx)?).ok()?;
+                    let target = Option::<NodeCheck>::from(rhs.regs.get(c_idx)?)?;
                     return Some(LinearProbeStep {
                         link_idx: ProbeLinkIdx(link_idx),
                         next_reg: *child,
@@ -80,7 +81,7 @@ fn next_linear_probe_step(
             } if *from == cur => {
                 let r_idx = usize::from(related.0);
                 if visited.get(r_idx).copied() == Some(Presence::Absent) {
-                    let target = NodeCheck::try_from(rhs.regs.get(r_idx)?).ok()?;
+                    let target = Option::<NodeCheck>::from(rhs.regs.get(r_idx)?)?;
                     return Some(LinearProbeStep {
                         link_idx: ProbeLinkIdx(link_idx),
                         next_reg: *related,
@@ -127,7 +128,7 @@ fn try_build_sibling_probe(rhs: &ChainState, anchor: PrefixReg) -> Option<ProbeS
     } else {
         return None;
     };
-    let parent_check = NodeCheck::try_from(rhs.regs.get(usize::from(p1.0))?).ok()?;
+    let parent_check = Option::<NodeCheck>::from(rhs.regs.get(usize::from(p1.0))?)?;
     if !parent_check.required_kinds.is_empty()
         || parent_check.condition != PrefixCondition::Always
         || FieldConstraint::from(&parent_check.field) != FieldConstraint::Always
@@ -173,7 +174,7 @@ fn try_build_sibling_probe(rhs: &ChainState, anchor: PrefixReg) -> Option<ProbeS
     if !excludes_self {
         return None;
     }
-    let target = NodeCheck::try_from(rhs.regs.get(usize::from(sib.0))?).ok()?;
+    let target = Option::<NodeCheck>::from(rhs.regs.get(usize::from(sib.0))?)?;
     Some(ProbeStep::ToSibling {
         self_field: FieldCondition::default(),
         ordinal_cmp,
@@ -335,7 +336,10 @@ fn resolve_universal_axis_domain(
             })
         }
         (TreeForm::Elements, 0) => {
-            let merged_elem = Option::from(MergedRel::try_from((elements_rel, Some(rel))).ok()?);
+            let merged_elem = Option::from(Option::<MergedRel>::from(RelationPair(
+                elements_rel,
+                Some(rel),
+            ))?);
             Some(UniversalAxisDomain {
                 elements_rel: merged_elem,
                 check: NodeCheck::default(),
@@ -383,20 +387,21 @@ fn resolve_axis_domain(
     ) {
         return None;
     }
-    *elements_rel = Option::from(MergedRel::try_from((*elements_rel, dom.elements_rel)).ok()?);
-    let check = NodeCheck::try_from(dom.regs.first()?).ok()?;
+    *elements_rel = Option::from(Option::<MergedRel>::from(RelationPair(
+        *elements_rel,
+        dom.elements_rel,
+    ))?);
+    let check = Option::<NodeCheck>::from(dom.regs.first()?)?;
     let mut text_kinds = Vec::new();
     let mut text_fields = Vec::new();
     let mut all_spans = Presence::Absent;
     if dom_res.is_direct == Presence::Absent {
-        prefix_fields::collect_chain_text_buckets(
-            &dom,
-            &mut TextBucketSink {
-                kinds: &mut text_kinds,
-                fields: &mut text_fields,
-                all_spans: &mut all_spans,
-            },
-        );
+        TextBucketSink {
+            kinds: &mut text_kinds,
+            fields: &mut text_fields,
+            all_spans: &mut all_spans,
+        }
+        .extend([&dom]);
     }
     Some(ResolvedAxisDomain {
         check,
@@ -436,7 +441,7 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
                 return None;
             }
             let anchor_idx = usize::from(anchor.0);
-            let host_cond = NodeCheck::try_from(rhs.regs.get(anchor_idx)?).ok()?;
+            let host_cond = Option::<NodeCheck>::from(rhs.regs.get(anchor_idx)?)?;
             if rhs.regs.len() == 1 {
                 if !rhs.links.is_empty() || !rhs.guards.is_empty() {
                     return None;
@@ -565,10 +570,14 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
             {
                 return None;
             }
-            left.elements_rel =
-                Option::from(MergedRel::try_from((left.elements_rel, right.elements_rel)).ok()?);
-            left.edges_rel =
-                Option::from(MergedRel::try_from((left.edges_rel, right.edges_rel)).ok()?);
+            left.elements_rel = Option::from(Option::<MergedRel>::from(RelationPair(
+                left.elements_rel,
+                right.elements_rel,
+            ))?);
+            left.edges_rel = Option::from(Option::<MergedRel>::from(RelationPair(
+                left.edges_rel,
+                right.edges_rel,
+            ))?);
             let pair: AntijoinRegPair = Option::from(self.resolve_antijoin_pair(
                 &left,
                 &right,
@@ -583,14 +592,12 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
                 CheckPolarity::NotExists,
             ))?;
             if right_res.is_direct == Presence::Absent {
-                prefix_fields::collect_chain_text_buckets(
-                    &right,
-                    &mut TextBucketSink {
-                        kinds: &mut left.rhs_text_kinds,
-                        fields: &mut left.rhs_text_fields,
-                        all_spans: &mut left.rhs_all_spans,
-                    },
-                );
+                TextBucketSink {
+                    kinds: &mut left.rhs_text_kinds,
+                    fields: &mut left.rhs_text_fields,
+                    all_spans: &mut left.rhs_all_spans,
+                }
+                .extend([&right]);
             }
             left.checks.push(check);
             Some(left)
@@ -615,8 +622,10 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
                 return None;
             }
             let edges_rel = resolve_axis_edges_rel(graph, bound)?;
-            from.edges_rel =
-                Option::from(MergedRel::try_from((from.edges_rel, Some(edges_rel))).ok()?);
+            from.edges_rel = Option::from(Option::<MergedRel>::from(RelationPair(
+                from.edges_rel,
+                Some(edges_rel),
+            ))?);
 
             let from_shape = bound.source_shapes.first()?;
             let Some(&PrefixOutCol::Tree(origin_reg, PrefixPhysicalCol::Id)) =
@@ -711,7 +720,7 @@ fn try_probed_sibling_check(
     if pp != probed.parent {
         return None;
     }
-    let parent_check = NodeCheck::try_from(probed.chain.regs.get(usize::from(pp.0))?).ok()?;
+    let parent_check = Option::<NodeCheck>::from(probed.chain.regs.get(usize::from(pp.0))?)?;
     if !parent_check.required_kinds.is_empty()
         || parent_check.condition != PrefixCondition::Always
         || FieldConstraint::from(&parent_check.field) != FieldConstraint::Always
@@ -728,13 +737,13 @@ fn try_probed_sibling_check(
             return None;
         };
         let (k_col, p_col, norm_op) = if let (Some(kc), Some(pr)) = (
-            PrefixOutCol::try_from((l_expr.as_ref(), kept.columns)).ok(),
-            PrefixOutCol::try_from((r_expr.as_ref(), probed.columns)).ok(),
+            Option::<PrefixOutCol>::from(ProjectedColumn(l_expr.as_ref(), kept.columns)),
+            Option::<PrefixOutCol>::from(ProjectedColumn(r_expr.as_ref(), probed.columns)),
         ) {
             (kc, pr, prefix_patterns::flip_cmp(*op))
         } else if let (Some(pr), Some(kc)) = (
-            PrefixOutCol::try_from((l_expr.as_ref(), probed.columns)).ok(),
-            PrefixOutCol::try_from((r_expr.as_ref(), kept.columns)).ok(),
+            Option::<PrefixOutCol>::from(ProjectedColumn(l_expr.as_ref(), probed.columns)),
+            Option::<PrefixOutCol>::from(ProjectedColumn(r_expr.as_ref(), kept.columns)),
         ) {
             (kc, pr, *op)
         } else {
@@ -776,7 +785,7 @@ fn try_probed_sibling_check(
     if !excludes_self || has_parent_child(kept.chain, kept.parent, kc) == Presence::Absent {
         return None;
     }
-    let target = NodeCheck::try_from(probed.chain.regs.get(usize::from(pc.0))?).ok()?;
+    let target = Option::<NodeCheck>::from(probed.chain.regs.get(usize::from(pc.0))?)?;
     Some(ExistentialCheck {
         host: kc,
         polarity: CheckPolarity::Exists,

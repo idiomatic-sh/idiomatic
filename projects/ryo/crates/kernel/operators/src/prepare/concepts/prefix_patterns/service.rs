@@ -2,11 +2,15 @@
 use super::interface::PrefixPatternsServicePort;
 use super::schema::ResolvedInputChain;
 use super::schema::{Conjunct, PatternSelection};
-use crate::compare::types::{Comparator, LiteralWord, Scalar};
+use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::prefix::schema::Chains;
+use crate::prepare::concepts::prefix::schema::FieldBinding;
+use crate::prepare::concepts::prefix::schema::FilterInput;
+use crate::prepare::concepts::prefix::schema::ProjectedColumn;
+use crate::prepare::concepts::prefix::schema::SingleNode;
 use crate::prepare::concepts::prefix::schema::TreeProjection;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, KindConstraint, PrefixColMap, PrefixCompiler, RegState,
@@ -16,8 +20,8 @@ use crate::prepare::concepts::prefix::types::{
     CheckPolarity, ExistentialCheck, PatternChildOrdinal, PatternCountLit, PatternGuard,
     PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg, ProbeStep,
 };
-use crate::prepare::concepts::prefix::types::{FieldCondition, FieldConstraint, NodeCheck};
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
+use crate::prepare::concepts::prefix::types::{FieldCondition, NodeCheck};
+use crate::prepare::concepts::prefix_fields::interface::PrefixFieldsServicePort;
 use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServicePort;
 use crate::prepare::types::{BoundGraph, BoundNode, BoundSource, Producer, StepScope, TreeForm};
 use crate::steps::types::NodeAddress;
@@ -25,7 +29,6 @@ use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort;
-use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
 
@@ -53,7 +56,7 @@ fn single_referenced_reg(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<Sing
     fn visit(scalar: &Scalar, cols: PrefixColMap<'_>, found: &mut Option<PrefixReg>) -> Presence {
         match scalar {
             Scalar::Column(_, _, CellKind::Symbol) => {
-                match PrefixOutCol::try_from((scalar, cols)).ok() {
+                match Option::<PrefixOutCol>::from(ProjectedColumn(scalar, cols)) {
                     Some(PrefixOutCol::Tree(
                         reg,
                         PrefixPhysicalCol::Kind | PrefixPhysicalCol::Text,
@@ -110,8 +113,8 @@ fn apply_structural_compare(
     right: &Scalar,
     cols: PrefixColMap<'_>,
 ) -> Option<()> {
-    let l_col = PrefixOutCol::try_from((left, cols)).ok();
-    let r_col = PrefixOutCol::try_from((right, cols)).ok();
+    let l_col = Option::<PrefixOutCol>::from(ProjectedColumn(left, cols));
+    let r_col = Option::<PrefixOutCol>::from(ProjectedColumn(right, cols));
     if let (Some(lc), Some(rc)) = (l_col, r_col) {
         match (lc, rc, op) {
             (
@@ -203,28 +206,39 @@ fn apply_structural_compare(
 
 /// Selected syntax patterns for prefix compilation.
 #[derive(Clone)]
-pub(super) struct PrefixPatternsService<I, W, C> {
+pub(super) struct PrefixPatternsService<I, W, C, F> {
     /// Record prefix decisions.
     instruments: I,
     /// Resolve literal words.
     words: W,
     /// Worker-selected scalar lowering and interning.
     predicates: C,
+    /// Field constraints selected for this worker.
+    fields: F,
 }
-impl<I: Instruments, W: LookupServicePort, C: PrefixPredicatesServicePort>
-    PrefixPatternsService<I, W, C>
+impl<
+    I: Instruments,
+    W: LookupServicePort,
+    C: PrefixPredicatesServicePort,
+    F: PrefixFieldsServicePort,
+> PrefixPatternsService<I, W, C, F>
 {
     /// Install the caller's selection.
-    pub(super) const fn new(instruments: I, words: W, predicates: C) -> Self {
+    pub(super) const fn new(instruments: I, words: W, predicates: C, fields: F) -> Self {
         Self {
             instruments,
             words,
             predicates,
+            fields,
         }
     }
 }
-impl<I: Instruments, W: LookupServicePort, C: PrefixPredicatesServicePort> PrefixPatternsServicePort
-    for PrefixPatternsService<I, W, C>
+impl<
+    I: Instruments,
+    W: LookupServicePort,
+    C: PrefixPredicatesServicePort,
+    F: PrefixFieldsServicePort,
+> PrefixPatternsServicePort for PrefixPatternsService<I, W, C, F>
 {
     /// Compile one single-source `Select` step on top of a pure single-node `Elements` chain.
     fn compile_single_reg_select(
@@ -250,31 +264,11 @@ impl<I: Instruments, W: LookupServicePort, C: PrefixPredicatesServicePort> Prefi
             if prev.dedup == PrefixDedup::Distinct && selection.multiplicity == Multiplicity::All {
                 return None;
             }
-            let reg = prev.regs.first()?;
-            let mut output_cols = Vec::with_capacity(selection.values.len());
-            for value in &selection.values {
-                match value {
-                    Scalar::Column(source, col, _) if usize::from(*source) == 0 => {
-                        let Ok(idx) = usize::try_from(u32::from(*col)) else {
-                            return None;
-                        };
-                        output_cols.push(*prev.output_cols.get(idx)?);
-                    }
-                    Scalar::Value(kind, word) => {
-                        output_cols.push(PrefixOutCol::Const(*kind, *word));
-                    }
-                    Scalar::Column(..)
-                    | Scalar::Compare(..)
-                    | Scalar::And(..)
-                    | Scalar::Or(..)
-                    | Scalar::Not(_)
-                    | Scalar::Member(..)
-                    | Scalar::MemberSet(..)
-                    | Scalar::Test(..)
-                    | Scalar::RejectedPattern(..)
-                    | Scalar::Call(..) => return None,
-                }
-            }
+            let Ok(SingleNode { relation, reg }) = SingleNode::try_from(prev) else {
+                return None;
+            };
+            let output_cols =
+                project_values(&selection.values, PrefixColMap::Single(&prev.output_cols))?;
             let step_expr = Option::from(self.predicates.compile_register(
                 &selection.condition,
                 PrefixReg(0),
@@ -305,7 +299,7 @@ impl<I: Instruments, W: LookupServicePort, C: PrefixPredicatesServicePort> Prefi
                 PrefixDedup::None
             };
             Some(ChainState {
-                elements_rel: prev.elements_rel,
+                elements_rel: Some(relation),
                 edges_rel: None,
                 regs: vec![RegState {
                     expr,
@@ -367,19 +361,16 @@ impl<I: Instruments, W: LookupServicePort, C: PrefixPredicatesServicePort> Prefi
                 | Scalar::Call(..) => {}
             }
 
-            let empty_word = match self.words.find(symbols, [].as_slice().into()) {
-                TextLookup::Found(id) => Some(LiteralWord(u64::from(u32::from(id)))),
-                TextLookup::Missing => None,
-            };
-            if let Some(rf) = prefix_fields::compile_field_scalar(conjunct, cols, empty_word) {
-                let slot = chain.regs.get_mut(usize::from(rf.reg.0))?;
-                slot.field = slot.field.clone() & rf.cond;
-                if FieldConstraint::from(&slot.field) == FieldConstraint::Never {
-                    return None;
-                }
-                return Some(());
+            match self.fields.bind_field(
+                &mut chain.regs,
+                conjunct,
+                cols,
+                self.words.find(symbols, [].as_slice().into()),
+            ) {
+                FieldBinding::NotField => {}
+                FieldBinding::Impossible => return None,
+                FieldBinding::Applied => return Some(()),
             }
-
             if let Some(SingleRegRef::One(reg)) = single_referenced_reg(conjunct, cols) {
                 let slot = chain.regs.get_mut(usize::from(reg.0))?;
                 let step_expr = Option::from(self.predicates.compile_register(
@@ -429,15 +420,16 @@ impl<I: Instruments, W: LookupServicePort, C: PrefixPredicatesServicePort> Prefi
             if prev.dedup == PrefixDedup::Distinct && selection.multiplicity == Multiplicity::All {
                 return None;
             }
-            let mut next = prev.clone();
-            next.mode = PrefixMaterializeMode::Direct;
             let Conjuncts(conjuncts) = Conjuncts::from(&selection.condition);
             let has_filter = conjuncts
                 .iter()
                 .any(|conjunct| !matches!(conjunct, Scalar::Value(..)));
-            if has_filter {
-                prefix_fields::promote_rhs_to_upstream(&mut next);
-            }
+            let mut next = if has_filter {
+                ChainState::from(FilterInput(prev))
+            } else {
+                prev.clone()
+            };
+            next.mode = PrefixMaterializeMode::Direct;
             let col_map = PrefixColMap::Single(&prev.output_cols);
             for conjunct in conjuncts {
                 let () = Option::from(self.apply_one_conjunct(
@@ -459,30 +451,8 @@ impl<I: Instruments, W: LookupServicePort, C: PrefixPredicatesServicePort> Prefi
                     next_reg.unfiltered_text_source = Presence::Absent;
                 }
             }
-            let mut output_cols = Vec::with_capacity(selection.values.len());
-            for value in &selection.values {
-                match value {
-                    Scalar::Column(source, col, _) if usize::from(*source) == 0 => {
-                        let Ok(idx) = usize::try_from(u32::from(*col)) else {
-                            return None;
-                        };
-                        output_cols.push(*prev.output_cols.get(idx)?);
-                    }
-                    Scalar::Value(kind, word) => {
-                        output_cols.push(PrefixOutCol::Const(*kind, *word));
-                    }
-                    Scalar::Column(..)
-                    | Scalar::Compare(..)
-                    | Scalar::And(..)
-                    | Scalar::Or(..)
-                    | Scalar::Not(_)
-                    | Scalar::Member(..)
-                    | Scalar::MemberSet(..)
-                    | Scalar::Test(..)
-                    | Scalar::RejectedPattern(..)
-                    | Scalar::Call(..) => return None,
-                }
-            }
+            let output_cols =
+                project_values(&selection.values, PrefixColMap::Single(&prev.output_cols))?;
             next.output_cols = output_cols.into_boxed_slice();
             finalize_multiplicity(&mut next, selection.multiplicity, prev.dedup);
             Some(next)
@@ -617,7 +587,7 @@ fn try_fold_one_leaf(chain: &mut ChainState, leaf: PrefixReg) -> Presence {
     if !other_has_kind {
         return Presence::Absent;
     }
-    let Some(target) = NodeCheck::try_from(leaf_reg).ok() else {
+    let Some(target) = Option::<NodeCheck>::from(leaf_reg) else {
         return Presence::Absent;
     };
     let leaf_req_kinds =
@@ -718,10 +688,10 @@ pub(crate) fn resolve_input_chain(
             let shape = bound.source_shapes.get(idx)?;
             let chain = match form {
                 TreeForm::Elements => {
-                    ChainState::try_from(TreeProjection::Elements(*rel, columns, shape)).ok()?
+                    Option::<ChainState>::from(TreeProjection::Elements(*rel, columns, shape))?
                 }
                 TreeForm::Edges => {
-                    ChainState::try_from(TreeProjection::Edges(*rel, columns, shape)).ok()?
+                    Option::<ChainState>::from(TreeProjection::Edges(*rel, columns, shape))?
                 }
                 TreeForm::Places | TreeForm::TokenLinks => return None,
             };
@@ -752,4 +722,29 @@ pub(crate) fn resolve_input_chain(
         resolved.is_direct = Presence::Absent;
     }
     Some(resolved)
+}
+
+/// Keep column order and literal values for either single-source selection strategy.
+fn project_values(values: &[Scalar], cols: PrefixColMap<'_>) -> Option<Vec<PrefixOutCol>> {
+    let mut output_cols = Vec::with_capacity(values.len());
+    for value in values {
+        match value {
+            Scalar::Column(..) => {
+                output_cols.push(Option::<PrefixOutCol>::from(ProjectedColumn(value, cols))?);
+            }
+            Scalar::Value(kind, word) => {
+                output_cols.push(PrefixOutCol::Const(*kind, *word));
+            }
+            Scalar::Compare(..)
+            | Scalar::And(..)
+            | Scalar::Or(..)
+            | Scalar::Not(_)
+            | Scalar::Member(..)
+            | Scalar::MemberSet(..)
+            | Scalar::Test(..)
+            | Scalar::RejectedPattern(..)
+            | Scalar::Call(..) => return None,
+        }
+    }
+    Some(output_cols)
 }

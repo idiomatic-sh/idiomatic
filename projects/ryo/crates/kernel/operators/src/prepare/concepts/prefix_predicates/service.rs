@@ -3,7 +3,8 @@ use super::interface::PrefixPredicatesServicePort;
 use crate::compare::types::{
     BoundComparison, BoundPredicate, Comparator, LiteralWord, Membership, Scalar,
 };
-use crate::prepare::concepts::prefix::schema::Unsatisfiable;
+use crate::prepare::concepts::prefix::schema::ProjectedColumn;
+use crate::prepare::concepts::prefix::schema::ResidualFilter;
 use crate::prepare::concepts::prefix::schema::{
     CompiledExpr, KindConstraint, PredKey, PrefixColMap, PrefixCompiler,
 };
@@ -184,7 +185,7 @@ fn resolve_any_symbol_col(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<Reg
     let Scalar::Column(_, _, CellKind::Symbol) = scalar else {
         return None;
     };
-    match PrefixOutCol::try_from((scalar, cols)).ok()? {
+    match Option::<PrefixOutCol>::from(ProjectedColumn(scalar, cols))? {
         PrefixOutCol::Tree(
             reg,
             col @ (PrefixPhysicalCol::Kind | PrefixPhysicalCol::Text | PrefixPhysicalCol::Field),
@@ -684,13 +685,11 @@ fn simplify_for_kinds(
     }
 }
 
-impl TryFrom<(CompiledExpr, &[LiteralWord])> for PrefixCondition {
-    type Error = Unsatisfiable;
-    fn try_from((expr, required): (CompiledExpr, &[LiteralWord])) -> Result<Self, Self::Error> {
-        simplify_for_kinds(expr, required).ok_or(Unsatisfiable)
+impl From<ResidualFilter<'_>> for Option<PrefixCondition> {
+    fn from(ResidualFilter(expr, required): ResidualFilter<'_>) -> Self {
+        simplify_for_kinds(expr, required)
     }
 }
-
 /// Selected syntax predicates for prefix compilation.
 #[derive(Clone)]
 pub(super) struct PrefixPredicatesService<I> {

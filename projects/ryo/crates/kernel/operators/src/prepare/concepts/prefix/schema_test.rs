@@ -18,7 +18,8 @@ fn projected_edge_borrows_the_requested_child_without_any_witnesses() {
         name: ColumnName::from(String::from("child")),
         kind: CellKind::Node,
     }]);
-    let chain = ChainState::try_from(TreeProjection::Edges(1.into(), &[1.into()], &shape)).unwrap();
+    let chain =
+        Option::<ChainState>::from(TreeProjection::Edges(1.into(), &[1.into()], &shape)).unwrap();
     let columns: &[PrefixOutCol] = chain.as_ref();
     let checks: &[ExistentialCheck] = chain.as_ref();
     assert_eq!(

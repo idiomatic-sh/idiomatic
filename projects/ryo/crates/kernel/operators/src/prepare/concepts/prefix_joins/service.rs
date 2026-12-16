@@ -8,6 +8,8 @@ use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::Connectivity;
+use crate::prepare::concepts::prefix::schema::ProjectedColumn;
+use crate::prepare::concepts::prefix::schema::TextBucketSink;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, PrefixColMap, PrefixCompiler, RegState,
 };
@@ -17,11 +19,10 @@ use crate::prepare::concepts::prefix::types::{
     PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::prepare::concepts::prefix::types::{FieldCondition, FieldConstraint};
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
-use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
 use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
 use crate::prepare::concepts::prefix_patterns::schema::Conjunct;
 use crate::prepare::concepts::prefix_patterns::schema::MergedRel;
+use crate::prepare::concepts::prefix_patterns::schema::RelationPair;
 use crate::prepare::concepts::prefix_patterns::schema::ResolvedInputChain;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::concepts::prefix_semijoins::interface::PrefixSemijoinsServicePort;
@@ -106,8 +107,8 @@ fn extract_cross_id_eq(
         cols: right_cols,
     };
     match (
-        PrefixOutCol::try_from((l_expr, left_map)).ok(),
-        PrefixOutCol::try_from((r_expr, right_map)).ok(),
+        Option::<PrefixOutCol>::from(ProjectedColumn(l_expr, left_map)),
+        Option::<PrefixOutCol>::from(ProjectedColumn(r_expr, right_map)),
     ) {
         (
             Some(PrefixOutCol::Tree(lr, PrefixPhysicalCol::Id)),
@@ -117,8 +118,8 @@ fn extract_cross_id_eq(
             right: RawRegIdx(base + usize::from(rr.0)),
         }),
         _ => match (
-            PrefixOutCol::try_from((r_expr, left_map)).ok(),
-            PrefixOutCol::try_from((l_expr, right_map)).ok(),
+            Option::<PrefixOutCol>::from(ProjectedColumn(r_expr, left_map)),
+            Option::<PrefixOutCol>::from(ProjectedColumn(l_expr, right_map)),
         ) {
             (
                 Some(PrefixOutCol::Tree(lr, PrefixPhysicalCol::Id)),
@@ -435,7 +436,9 @@ fn project_pair_outputs(
     for value in &selection.values {
         match value {
             Scalar::Column(..) => {
-                output_cols.push(PrefixOutCol::try_from((value, pair_map)).ok()?);
+                output_cols.push(Option::<PrefixOutCol>::from(ProjectedColumn(
+                    value, pair_map,
+                ))?);
             }
             Scalar::Value(kind, word) => output_cols.push(PrefixOutCol::Const(*kind, *word)),
             Scalar::Compare(..)
@@ -455,26 +458,19 @@ fn project_pair_outputs(
 /// Collect upstream text-validation buckets for both non-direct inputs of an inner join.
 /// (`resolve_input_chain` already marks any unfiltered base-text source as non-direct.)
 fn collect_inner_upstream_buckets(inputs: &InnerJoinInputs<'_>, merged: &mut ChainState) {
-    if inputs.left_direct == Presence::Absent {
-        prefix_fields::collect_chain_text_buckets(
-            inputs.left,
-            &mut TextBucketSink {
-                kinds: &mut merged.upstream_text_kinds,
-                fields: &mut merged.upstream_text_fields,
-                all_spans: &mut merged.upstream_all_spans,
-            },
-        );
+    TextBucketSink {
+        kinds: &mut merged.upstream_text_kinds,
+        fields: &mut merged.upstream_text_fields,
+        all_spans: &mut merged.upstream_all_spans,
     }
-    if inputs.right_direct == Presence::Absent {
-        prefix_fields::collect_chain_text_buckets(
-            inputs.right,
-            &mut TextBucketSink {
-                kinds: &mut merged.upstream_text_kinds,
-                fields: &mut merged.upstream_text_fields,
-                all_spans: &mut merged.upstream_all_spans,
-            },
-        );
-    }
+    .extend(
+        [
+            (inputs.left_direct, inputs.left),
+            (inputs.right_direct, inputs.right),
+        ]
+        .into_iter()
+        .filter_map(|(direct, chain)| (direct == Presence::Absent).then_some(chain)),
+    );
 }
 
 /// Resolve and merge a pair of syntax chains.
@@ -619,9 +615,14 @@ impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort
         {
             return None;
         }
-        let elements_rel =
-            Option::from(MergedRel::try_from((left.elements_rel, right.elements_rel)).ok()?);
-        let edges_rel = Option::from(MergedRel::try_from((left.edges_rel, right.edges_rel)).ok()?);
+        let elements_rel = Option::from(Option::<MergedRel>::from(RelationPair(
+            left.elements_rel,
+            right.elements_rel,
+        ))?);
+        let edges_rel = Option::from(Option::<MergedRel>::from(RelationPair(
+            left.edges_rel,
+            right.edges_rel,
+        ))?);
 
         let probed_side = match ctx.args.probe {
             ProbeMark::Probed(ord) if usize::from(ord) < 2 => Some(ord),

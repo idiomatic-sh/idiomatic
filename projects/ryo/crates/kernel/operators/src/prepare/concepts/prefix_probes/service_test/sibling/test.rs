@@ -30,7 +30,8 @@ fn check(owner: &impl PrefixProbesServicePort) {
         name: "ordinal".to_owned().into(),
         kind: CellKind::Number,
     }]);
-    let chain = ChainState::try_from(TreeProjection::Edges(0.into(), &[2.into()], &shape)).unwrap();
+    let chain =
+        Option::<ChainState>::from(TreeProjection::Edges(0.into(), &[2.into()], &shape)).unwrap();
     let side = |slot: usize| SiblingSide {
         chain: &chain,
         parent: PrefixReg(0),

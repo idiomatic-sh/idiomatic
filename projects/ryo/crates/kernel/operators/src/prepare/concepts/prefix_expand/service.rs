@@ -5,6 +5,7 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountedRows, OptionalColumn};
 use crate::operator_catalog::types::{ExtendArguments, OperatorCall};
 use crate::prepare::concepts::prefix::schema::BuiltPattern;
+use crate::prepare::concepts::prefix::schema::FilterInput;
 use crate::prepare::concepts::prefix::schema::SingleNode;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, KindConstraint, MatcherKey, PrefixCompiler, StepResult,
@@ -20,7 +21,6 @@ use crate::prepare::concepts::prefix::types::{
     PrefixReg, PrefixTextId, UnionBranch,
 };
 use crate::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort;
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServicePort;
 use crate::prepare::types::{BoundNode, FaultRisk};
 use crate::steps::types::NodeAddress;
@@ -171,9 +171,8 @@ fn compile_group_count(prev: &ChainState, bound: &BoundNode) -> Option<ChainStat
     let output_cols = collect_group_count_keys(prev, source_shape, &args.keys, parent_reg)?;
     let parent_state = prev.regs.get(usize::from(parent_reg.0))?.clone();
     let child_state = prev.regs.get(usize::from(child_reg.0))?;
-    let child_check = NodeCheck::try_from(child_state).ok()?;
-    let mut upstream = prev.clone();
-    prefix_fields::promote_rhs_to_upstream(&mut upstream);
+    let child_check = Option::<NodeCheck>::from(child_state)?;
+    let upstream = ChainState::from(FilterInput(prev));
     let mut upstream_text_kinds = upstream.upstream_text_kinds;
     let upstream_text_fields = upstream.upstream_text_fields;
     let mut upstream_all_spans = upstream.upstream_all_spans;
@@ -337,8 +336,7 @@ impl<
             };
         }
         let pred_id = Option::from(self.predicates.intern_span_regex(compiler, regex))?;
-        let mut next = prev.clone();
-        prefix_fields::promote_rhs_to_upstream(&mut next);
+        let mut next = ChainState::from(FilterInput(prev));
         let reg = next.regs.get_mut(usize::from(span_reg.0))?;
         reg.expr = reg.expr.clone() & CompiledExpr::Atom(PrefixAtom::SpanRegex(pred_id));
         next.mode = PrefixMaterializeMode::Fallback;

@@ -13,6 +13,7 @@ use crate::prepare::concepts::prefix::schema::{PrefixColMap, PrefixCompiler};
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::PrefixDedup;
 use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixPhysicalCol, PrefixReg};
+use crate::prepare::concepts::prefix_fields;
 use crate::prepare::concepts::prefix_predicates;
 use crate::{
     operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,
@@ -56,8 +57,9 @@ fn edges_shape() -> Shape {
 #[test]
 fn edges_chain_maps_physical_columns_and_child_determines_parent() {
     let cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
-    let mut chain = ChainState::try_from(TreeProjection::Edges(1.into(), &cols, &edges_shape()))
-        .expect("edges chain");
+    let mut chain =
+        Option::<ChainState>::from(TreeProjection::Edges(1.into(), &cols, &edges_shape()))
+            .expect("edges chain");
     assert_eq!(chain.regs.len(), 2_usize);
     assert_eq!(chain.output_cols.len(), 5_usize);
     assert_eq!(chain.regs[1].must_have_parent, Presence::Present);
@@ -96,6 +98,7 @@ fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
         kit.clone(),
         ryo_symbols::factory::new(kit.clone()),
         prefix_predicates::factory::new(kit.clone()),
+        prefix_fields::factory::new(kit.clone()),
     );
     check(&owner);
     let snapshot = kit.snapshot().unwrap();
@@ -127,7 +130,7 @@ fn check_pair_inputs(owner: &impl PrefixPatternsServicePort) {
     let missing_left = restore([PlanInput::Relation(0.into()), tree(1)]);
     let pair = restore([tree(0), tree(1)]);
     let expected = [0_u32, 1].map(|slot| ResolvedInputChain {
-        chain: ChainState::try_from(TreeProjection::Edges(slot.into(), &[], &edges_shape()))
+        chain: Option::<ChainState>::from(TreeProjection::Edges(slot.into(), &[], &edges_shape()))
             .unwrap(),
         is_direct: Presence::Present,
     });
@@ -158,12 +161,23 @@ fn check_pair_inputs(owner: &impl PrefixPatternsServicePort) {
 }
 fn check(owner: &impl PrefixPatternsServicePort) {
     check_pair_inputs(owner);
-    let chain = ChainState::try_from(TreeProjection::Edges(0.into(), &[], &edges_shape())).unwrap();
+    let chain =
+        Option::<ChainState>::from(TreeProjection::Edges(0.into(), &[], &edges_shape())).unwrap();
     let columns = PrefixColMap::Single(&chain.output_cols);
     let mut compiler = PrefixCompiler::default();
     let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    assert_eq!(
+        owner.compile_single_reg_select(
+            &chain,
+            PatternSelection(&select(0)),
+            &dictionary,
+            &mut compiler
+        ),
+        Lowering::Declined
+    );
     let elements =
-        ChainState::try_from(TreeProjection::Elements(0.into(), &[], &edges_shape())).unwrap();
+        Option::<ChainState>::from(TreeProjection::Elements(0.into(), &[], &edges_shape()))
+            .unwrap();
     let mut element = elements.clone();
     element.output_cols = Box::new([PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Kind)]);
     assert_eq!(

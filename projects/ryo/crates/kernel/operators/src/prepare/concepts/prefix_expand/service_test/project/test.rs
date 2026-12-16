@@ -27,7 +27,8 @@ fn check(service: &impl PrefixExpandServicePort) {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
     }]);
-    let chain = ChainState::try_from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
+    let chain =
+        Option::<ChainState>::from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
     let work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),

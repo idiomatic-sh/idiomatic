@@ -39,16 +39,15 @@ impl From<MergedRel> for Option<RelationInput> {
         }
     }
 }
-impl TryFrom<(Option<RelationInput>, Option<RelationInput>)> for MergedRel {
-    type Error = RelationInput;
-    fn try_from(
-        (left, right): (Option<RelationInput>, Option<RelationInput>),
-    ) -> Result<Self, Self::Error> {
+/// Source identities contributed by the left and right sides of a join.
+pub(crate) struct RelationPair(pub Option<RelationInput>, pub Option<RelationInput>);
+impl From<RelationPair> for Option<MergedRel> {
+    fn from(RelationPair(left, right): RelationPair) -> Self {
         match (left, right) {
-            (None, None) => Ok(Self::Absent),
-            (None, Some(rel)) | (Some(rel), None) => Ok(Self::Same(rel)),
-            (Some(lhs), Some(rhs)) if lhs == rhs => Ok(Self::Same(lhs)),
-            (Some(_), Some(conflict)) => Err(conflict),
+            (None, None) => Some(MergedRel::Absent),
+            (None, Some(rel)) | (Some(rel), None) => Some(MergedRel::Same(rel)),
+            (Some(lhs), Some(rhs)) if lhs == rhs => Some(MergedRel::Same(lhs)),
+            (Some(_), Some(_)) => None,
         }
     }
 }

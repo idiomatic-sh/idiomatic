@@ -17,6 +17,7 @@ use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
+use crate::prepare::concepts::prefix_fields;
 use crate::prepare::concepts::prefix_predicates;
 use crate::prepare::concepts::{prefix_patterns, prefix_probes, prefix_semijoins};
 use crate::prepare::types::LogicalProgram;
@@ -154,6 +155,7 @@ fn pair_join_preserves_the_kept_identifier_only_for_matching_probes() {
         Off,
         ryo_symbols::factory::new(Off),
         prefix_predicates::factory::new(Off),
+        prefix_fields::factory::new(Off),
     );
     let semijoins =
         prefix_semijoins::factory::new(Off, patterns.clone(), prefix_probes::factory::new(Off));
@@ -165,7 +167,8 @@ fn check(service: &impl PrefixJoinsServicePort) {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
     }]);
-    let chain = ChainState::try_from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
+    let chain =
+        Option::<ChainState>::from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
     let source = PlanInput::Tree(TreeInput {
         relation: 0.into(),
         catalog: Relation::SyntaxTree,

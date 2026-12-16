@@ -99,8 +99,12 @@ fn csr_dispatch_indexes_each_matching_kind() {
 fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
     let kit = Off;
     let words = ryo_symbols::factory::new(kit);
-    let patterns =
-        prefix_patterns::factory::new(kit, words.clone(), prefix_predicates::factory::new(kit));
+    let patterns = prefix_patterns::factory::new(
+        kit,
+        words.clone(),
+        prefix_predicates::factory::new(kit),
+        prefix_fields::factory::new(kit),
+    );
     let anchors = prefix_anchors::factory::new(kit, prefix_fields::factory::new(kit));
     let probes = prefix_probes::factory::new(kit);
     let semijoins = prefix_semijoins::factory::new(kit, patterns.clone(), probes.clone());
@@ -150,7 +154,7 @@ fn check(compiler: &impl PrefixCompilationServicePort) {
     assert_eq!(bound.profile.subgraph_may_fault, FaultRisk::Clean);
     let branches = [17_u64, 19].map(|kind| {
         let mut branch =
-            ChainState::try_from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
+            Option::<ChainState>::from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
         branch.regs[0].expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(kind)));
         branch
     });

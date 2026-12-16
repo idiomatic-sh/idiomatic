@@ -25,7 +25,8 @@ fn check(service: &impl PrefixProbesServicePort) {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
     }]);
-    let chain = ChainState::try_from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
+    let chain =
+        Option::<ChainState>::from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
     let args = AntijoinArguments {
         left: 0.into(),
         right: 1.into(),

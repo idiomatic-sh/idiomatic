@@ -6,6 +6,9 @@ use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::concepts::prefix::schema::Chains;
+use crate::prepare::concepts::prefix::schema::FilterInput;
+use crate::prepare::concepts::prefix::schema::ProjectedColumn;
+use crate::prepare::concepts::prefix::schema::TextBucketSink;
 use crate::prepare::concepts::prefix::schema::{
     ChainState, KindConstraint, PrefixColMap, PrefixCompiler, RegState,
 };
@@ -15,11 +18,10 @@ use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     CheckPolarity, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
-use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
 use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
 use crate::prepare::concepts::prefix_patterns::schema::Conjunct;
 use crate::prepare::concepts::prefix_patterns::schema::MergedRel;
+use crate::prepare::concepts::prefix_patterns::schema::RelationPair;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort;
 use crate::prepare::concepts::prefix_probes::schema::SiblingPredicates;
@@ -87,10 +89,12 @@ fn split_probed_conjuncts<'a>(
 
     for conjunct in conjuncts {
         if let Scalar::Compare(Comparator::Equal, l_expr, r_expr) = conjunct {
-            let l_kept = PrefixOutCol::try_from((l_expr.as_ref(), kept_map)).ok();
-            let r_probed = PrefixOutCol::try_from((r_expr.as_ref(), probed_map)).ok();
-            let r_kept = PrefixOutCol::try_from((r_expr.as_ref(), kept_map)).ok();
-            let l_probed = PrefixOutCol::try_from((l_expr.as_ref(), probed_map)).ok();
+            let l_kept = Option::<PrefixOutCol>::from(ProjectedColumn(l_expr.as_ref(), kept_map));
+            let r_probed =
+                Option::<PrefixOutCol>::from(ProjectedColumn(r_expr.as_ref(), probed_map));
+            let r_kept = Option::<PrefixOutCol>::from(ProjectedColumn(r_expr.as_ref(), kept_map));
+            let l_probed =
+                Option::<PrefixOutCol>::from(ProjectedColumn(l_expr.as_ref(), probed_map));
             match (l_kept, r_probed, r_kept, l_probed) {
                 (
                     Some(PrefixOutCol::Tree(_, PrefixPhysicalCol::File)),
@@ -184,14 +188,12 @@ fn record_probed_upstream_buckets(
     probed_direct: Presence,
 ) {
     if probed_direct == Presence::Absent {
-        prefix_fields::collect_chain_text_buckets(
-            probed_copy,
-            &mut TextBucketSink {
-                kinds: &mut next.upstream_text_kinds,
-                fields: &mut next.upstream_text_fields,
-                all_spans: &mut next.upstream_all_spans,
-            },
-        );
+        TextBucketSink {
+            kinds: &mut next.upstream_text_kinds,
+            fields: &mut next.upstream_text_fields,
+            all_spans: &mut next.upstream_all_spans,
+        }
+        .extend([probed_copy]);
     }
 }
 
@@ -256,14 +258,12 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
             // Host register did not carry a finite pre-merge text bucket.
         }
         if probed_direct == Presence::Absent {
-            prefix_fields::collect_chain_text_buckets(
-                probed_copy,
-                &mut TextBucketSink {
-                    kinds: &mut next.upstream_text_kinds,
-                    fields: &mut next.upstream_text_fields,
-                    all_spans: &mut next.upstream_all_spans,
-                },
-            );
+            TextBucketSink {
+                kinds: &mut next.upstream_text_kinds,
+                fields: &mut next.upstream_text_fields,
+                all_spans: &mut next.upstream_all_spans,
+            }
+            .extend([probed_copy]);
         }
         Some(())
     }
@@ -318,11 +318,14 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
                 if branch.mode != PrefixMaterializeMode::Direct {
                     return None;
                 }
-                left.elements_rel = Option::from(
-                    MergedRel::try_from((left.elements_rel, branch.elements_rel)).ok()?,
-                );
-                left.edges_rel =
-                    Option::from(MergedRel::try_from((left.edges_rel, branch.edges_rel)).ok()?);
+                left.elements_rel = Option::from(Option::<MergedRel>::from(RelationPair(
+                    left.elements_rel,
+                    branch.elements_rel,
+                ))?);
+                left.edges_rel = Option::from(Option::<MergedRel>::from(RelationPair(
+                    left.edges_rel,
+                    branch.edges_rel,
+                ))?);
                 let pair: AntijoinRegPair = Option::from(self.probes.resolve_antijoin_pair(
                     &left,
                     branch,
@@ -336,14 +339,12 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
                     pair.host,
                     CheckPolarity::NotExists,
                 ))?;
-                prefix_fields::collect_chain_text_buckets(
-                    branch,
-                    &mut TextBucketSink {
-                        kinds: &mut left.rhs_text_kinds,
-                        fields: &mut left.rhs_text_fields,
-                        all_spans: &mut left.rhs_all_spans,
-                    },
-                );
+                TextBucketSink {
+                    kinds: &mut left.rhs_text_kinds,
+                    fields: &mut left.rhs_text_fields,
+                    all_spans: &mut left.rhs_all_spans,
+                }
+                .extend([branch]);
                 left.checks.push(check);
             }
             Some(left)
@@ -405,8 +406,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
                 kept_map,
                 probed_map,
             )?;
-            let mut next = kept.clone();
-            prefix_fields::promote_rhs_to_upstream(&mut next);
+            let mut next = ChainState::from(FilterInput(kept));
             next.elements_rel = spec.elements_rel;
             next.edges_rel = spec.edges_rel;
             for conjunct in split.kept {

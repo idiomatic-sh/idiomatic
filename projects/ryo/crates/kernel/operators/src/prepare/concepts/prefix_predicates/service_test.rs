@@ -3,6 +3,7 @@
 use super::interface::PrefixPredicatesServicePort;
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome, Scalar};
 use crate::prepare::concepts::prefix::schema::PrefixColMap;
+use crate::prepare::concepts::prefix::schema::ResidualFilter;
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, KindConstraint, PrefixCompiler};
 use crate::prepare::concepts::prefix::types::ConditionNeeds;
 use crate::prepare::concepts::prefix::types::Lowering;
@@ -58,7 +59,8 @@ fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
         panic!("expected finite kind constraint");
     };
     assert_eq!(kinds, vec![LiteralWord(u64::from(kind_word))]);
-    let simplified = PrefixCondition::try_from((expr, kinds.as_slice())).expect("simplified");
+    let simplified = Option::<PrefixCondition>::from(ResidualFilter(expr, kinds.as_slice()))
+        .expect("simplified");
     let needs = ConditionNeeds::from(&simplified);
     assert_eq!(needs.text, Presence::Present);
     assert_eq!(needs.span, Presence::Absent);
@@ -88,12 +90,11 @@ fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
         )),
         PredicateOutcome::Holds
     );
-    let trivial = PrefixCondition::try_from((
+    let trivial = Option::<PrefixCondition>::from(ResidualFilter(
         CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(u64::from(kind_word))))
             & CompiledExpr::True,
         kinds.as_slice(),
-    ))
-    .ok();
+    ));
     assert_eq!(trivial, Some(PrefixCondition::Always));
 }
 

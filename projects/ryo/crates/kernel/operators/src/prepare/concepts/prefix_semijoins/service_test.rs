@@ -3,6 +3,7 @@ use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::PrefixAtom;
+use crate::prepare::concepts::prefix_fields;
 use crate::prepare::concepts::prefix_patterns;
 use crate::prepare::concepts::prefix_predicates;
 use crate::prepare::concepts::prefix_probes;
@@ -18,7 +19,12 @@ fn refresh_unfiltered_text_tracks_finite_kind_constraint() {
     let words = ryo_symbols::factory::new(Off);
     check(&super::factory::new(
         Off,
-        prefix_patterns::factory::new(Off, words, prefix_predicates::factory::new(Off)),
+        prefix_patterns::factory::new(
+            Off,
+            words,
+            prefix_predicates::factory::new(Off),
+            prefix_fields::factory::new(Off),
+        ),
         prefix_probes::factory::new(Off),
     ));
 }

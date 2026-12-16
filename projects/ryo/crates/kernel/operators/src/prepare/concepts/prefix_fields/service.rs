@@ -1,17 +1,19 @@
 //! Closed boolean algebra over [`FieldCondition`] and per-register [`NodeCheck`] lowering.
 use super::interface::PrefixFieldsServicePort;
 use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar};
-use crate::prepare::concepts::prefix::schema::Unsatisfiable;
-use crate::prepare::concepts::prefix::schema::{
-    ChainState, KindConstraint, PrefixColMap, RegState,
-};
+use crate::prepare::concepts::prefix::schema::FieldBinding;
+use crate::prepare::concepts::prefix::schema::ProjectedColumn;
+use crate::prepare::concepts::prefix::schema::ResidualFilter;
+use crate::prepare::concepts::prefix::schema::{KindConstraint, PrefixColMap, RegState};
 use crate::prepare::concepts::prefix::types::ConditionNeeds;
 use crate::prepare::concepts::prefix::types::FieldConstraint;
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     FieldCondition, NodeCheck, PrefixCondition, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
+use crate::prepare::concepts::prefix::types::{PrefixAtom, PrefixExpr};
 use instrumentation::Instruments;
+use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
 
@@ -20,7 +22,7 @@ fn resolve_field_col(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<PrefixRe
     let Scalar::Column(_, _, CellKind::Symbol) = scalar else {
         return None;
     };
-    match PrefixOutCol::try_from((scalar, cols)).ok()? {
+    match Option::<PrefixOutCol>::from(ProjectedColumn(scalar, cols))? {
         PrefixOutCol::Tree(reg, PrefixPhysicalCol::Field) => Some(reg),
         PrefixOutCol::Tree(
             _,
@@ -73,24 +75,15 @@ fn build_field_membership(
     })
 }
 
-/// Compiled register + field predicate pair returned by [`compile_field_scalar`].
-pub(crate) struct RegFieldCond {
+/// Compiled register + field predicate pair for one register.
+struct RegFieldCond {
     /// Target register whose `field_of(pos)` is tested.
     pub reg: PrefixReg,
     /// Canonical field predicate.
     pub cond: FieldCondition,
 }
 
-/// Compile a scalar predicate over one register's `Field` column into [`RegFieldCond`].
-pub(crate) fn compile_field_scalar(
-    scalar: &Scalar,
-    cols: PrefixColMap<'_>,
-    empty_word: Option<LiteralWord>,
-) -> Option<RegFieldCond> {
-    compile_field_inner(scalar, cols, empty_word)
-}
-
-/// Recursive helper for [`compile_field_scalar`].
+/// Compile a field predicate, declining mixed-register comparisons.
 fn compile_field_inner(
     scalar: &Scalar,
     cols: PrefixColMap<'_>,
@@ -177,6 +170,30 @@ impl<I: Instruments> PrefixFieldsService<I> {
     }
 }
 impl<I: Instruments> PrefixFieldsServicePort for PrefixFieldsService<I> {
+    fn bind_field(
+        &self,
+        registers: &mut [RegState],
+        scalar: &Scalar,
+        cols: PrefixColMap<'_>,
+        empty: TextLookup,
+    ) -> FieldBinding {
+        let empty_word = match empty {
+            TextLookup::Found(id) => Some(LiteralWord(u64::from(u32::from(id)))),
+            TextLookup::Missing => None,
+        };
+        let Some(rf) = compile_field_inner(scalar, cols, empty_word) else {
+            return FieldBinding::NotField;
+        };
+        let Some(slot) = registers.get_mut(usize::from(rf.reg.0)) else {
+            return FieldBinding::Impossible;
+        };
+        slot.field = slot.field.clone() & rf.cond;
+        if FieldConstraint::from(&slot.field) == FieldConstraint::Never {
+            FieldBinding::Impossible
+        } else {
+            FieldBinding::Applied
+        }
+    }
     fn bind_nodes(&self, registers: &[RegState]) -> Lowering<Vec<NodeCheck>> {
         let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::bind_nodes)).into();
@@ -184,7 +201,7 @@ impl<I: Instruments> PrefixFieldsServicePort for PrefixFieldsService<I> {
         let result = (|| {
             let mut nodes = Vec::with_capacity(registers.len());
             for register in registers {
-                nodes.push(NodeCheck::try_from(register).ok()?);
+                nodes.push(Option::<NodeCheck>::from(register)?);
             }
             Some(nodes)
         })();
@@ -200,25 +217,27 @@ impl<I: Instruments> PrefixFieldsServicePort for PrefixFieldsService<I> {
 }
 
 /// Lower one compile-time [`RegState`] into a self-contained runtime [`NodeCheck`].
-impl TryFrom<&RegState> for NodeCheck {
-    type Error = Unsatisfiable;
-    fn try_from(reg: &RegState) -> Result<Self, Self::Error> {
+impl From<&RegState> for Option<NodeCheck> {
+    fn from(reg: &RegState) -> Self {
         if FieldConstraint::from(&reg.field) == FieldConstraint::Never {
-            return Err(Unsatisfiable);
+            return None;
         }
         let required_kinds: Box<[LiteralWord]> =
             match KindConstraint::from((&reg.expr, reg.reads_base_text)) {
                 KindConstraint::Only(words) => {
                     if words.is_empty() {
-                        return Err(Unsatisfiable);
+                        return None;
                     }
                     words.into_boxed_slice()
                 }
                 KindConstraint::Any => Box::new([]),
             };
-        let condition = PrefixCondition::try_from((reg.expr.clone(), required_kinds.as_ref()))?;
+        let condition = Option::<PrefixCondition>::from(ResidualFilter(
+            reg.expr.clone(),
+            required_kinds.as_ref(),
+        ))?;
         let needs = ConditionNeeds::from(&condition);
-        Ok(Self {
+        Some(NodeCheck {
             required_kinds,
             condition,
             field: reg.field.clone(),
@@ -230,55 +249,44 @@ impl TryFrom<&RegState> for NodeCheck {
         })
     }
 }
-/// Sink accumulating kind/field/full-span validation requirements from an upstream or RHS chain.
-pub(crate) struct TextBucketSink<'a> {
-    /// Kind words whose `TextCarriage::Carries` spans require validation.
-    pub kinds: &'a mut Vec<LiteralWord>,
-    /// Positive non-empty field words whose `TextCarriage::Carries` spans require validation.
-    pub fields: &'a mut Vec<LiteralWord>,
-    /// Raised to `Present` when any text-reading source lacked a finite kind/field bucket.
-    pub all_spans: &'a mut Presence,
-}
 
-/// Promote all right-hand-side (`Axis` / `Antijoin` / `Probed`) text-validation buckets to upstream
-/// so a subsequent filter cannot short-circuit to `Empty` before validating a non-empty RHS pull.
-pub(crate) fn promote_rhs_to_upstream(chain: &mut ChainState) {
-    if !chain.rhs_text_kinds.is_empty() {
-        chain.upstream_text_kinds.append(&mut chain.rhs_text_kinds);
-    }
-    if !chain.rhs_text_fields.is_empty() {
-        chain
-            .upstream_text_fields
-            .append(&mut chain.rhs_text_fields);
-    }
-    if chain.rhs_all_spans == Presence::Present {
-        chain.upstream_all_spans = Presence::Present;
-        chain.rhs_all_spans = Presence::Absent;
-    }
-}
-
-/// Collect all upstream text-reading kind, field, and full-span validation requirements from `chain`.
-pub(crate) fn collect_chain_text_buckets(chain: &ChainState, sink: &mut TextBucketSink<'_>) {
-    sink.kinds.extend_from_slice(&chain.upstream_text_kinds);
-    sink.kinds.extend_from_slice(&chain.rhs_text_kinds);
-    sink.fields.extend_from_slice(&chain.upstream_text_fields);
-    sink.fields.extend_from_slice(&chain.rhs_text_fields);
-    if chain.upstream_all_spans == Presence::Present || chain.rhs_all_spans == Presence::Present {
-        *sink.all_spans = Presence::Present;
-    }
-    for reg in &chain.regs {
-        if reg.reads_base_text != Presence::Present {
-            continue;
+/// Inspect whether a [`PrefixCondition`] needs element `text` bytes and/or raw `span` bytes.
+impl From<&PrefixCondition> for ConditionNeeds {
+    fn from(cond: &PrefixCondition) -> Self {
+        fn visit_atom(atom: &PrefixAtom, needs: &mut ConditionNeeds) {
+            match atom {
+                PrefixAtom::Text(_) | PrefixAtom::NotText(_) => needs.text = Presence::Present,
+                PrefixAtom::SpanRegex(_) => needs.span = Presence::Present,
+                PrefixAtom::KindEq(_)
+                | PrefixAtom::KindNe(_)
+                | PrefixAtom::KindIn(_)
+                | PrefixAtom::KindNotIn(_) => {}
+            }
         }
-        if reg.unfiltered_text_source == Presence::Present {
-            *sink.all_spans = Presence::Present;
-        } else if let KindConstraint::Only(words) =
-            KindConstraint::from((&reg.expr, Presence::Present))
-            && !words.is_empty()
-        {
-            sink.kinds.extend(words);
-        } else {
-            *sink.all_spans = Presence::Present;
+        fn visit_expr(expr: &PrefixExpr, needs: &mut ConditionNeeds) {
+            match expr {
+                PrefixExpr::Atom(atom) => visit_atom(atom, needs),
+                PrefixExpr::Not(inner) => visit_expr(inner, needs),
+                PrefixExpr::And(items) | PrefixExpr::Or(items) => {
+                    for item in items {
+                        visit_expr(item, needs);
+                    }
+                }
+            }
         }
+        let mut needs = ConditionNeeds {
+            text: Presence::Absent,
+            span: Presence::Absent,
+        };
+        match cond {
+            PrefixCondition::Always => {}
+            PrefixCondition::All(atoms) => {
+                for atom in atoms {
+                    visit_atom(atom, &mut needs);
+                }
+            }
+            PrefixCondition::Tree(expr) => visit_expr(expr, &mut needs),
+        }
+        needs
     }
 }

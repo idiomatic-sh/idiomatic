@@ -66,14 +66,16 @@ fn check(service: &impl PrefixExpandServicePort) {
     }]);
     let mut compiler = PrefixCompiler::default();
     let unconstrained =
-        ChainState::try_from(TreeProjection::Elements(0.into(), &[0.into()], &shape)).unwrap();
+        Option::<ChainState>::from(TreeProjection::Elements(0.into(), &[0.into()], &shape))
+            .unwrap();
     assert_eq!(
         service.register_chain_matcher(&unconstrained, &mut compiler),
         Lowering::Declined
     );
     let branches = [10_u64, 20].map(|kind| {
         let mut chain =
-            ChainState::try_from(TreeProjection::Elements(0.into(), &[0.into()], &shape)).unwrap();
+            Option::<ChainState>::from(TreeProjection::Elements(0.into(), &[0.into()], &shape))
+                .unwrap();
         chain.regs[0].expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(kind)));
         chain
     });

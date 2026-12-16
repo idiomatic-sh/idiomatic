@@ -69,7 +69,7 @@ fn check(service: &impl PrefixProbesServicePort) {
     .unwrap();
     let bound = Index::index(work.plan.as_ref(), work.node);
     let mut expected =
-        ChainState::try_from(TreeProjection::Elements(0.into(), &[], &nodes)).unwrap();
+        Option::<ChainState>::from(TreeProjection::Elements(0.into(), &[], &nodes)).unwrap();
     expected.edges_rel = Some(1.into());
     expected.regs.push(expected.regs[0].clone());
     expected.links.push(ChainLink::Axis {

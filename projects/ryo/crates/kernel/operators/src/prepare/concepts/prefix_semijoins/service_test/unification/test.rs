@@ -2,6 +2,7 @@ use super::super::super::interface::PrefixSemijoinsServicePort;
 use crate::prepare::concepts::prefix::schema::ChainState;
 use crate::prepare::concepts::prefix::schema::TreeProjection;
 use crate::prepare::concepts::prefix::types::{FieldCondition, Lowering, PrefixReg};
+use crate::prepare::concepts::prefix_fields;
 use crate::prepare::concepts::prefix_patterns;
 use crate::prepare::concepts::prefix_predicates;
 use crate::prepare::concepts::prefix_probes;
@@ -19,6 +20,7 @@ fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() 
             kit.clone(),
             ryo_symbols::factory::new(kit.clone()),
             prefix_predicates::factory::new(kit.clone()),
+            prefix_fields::factory::new(kit.clone()),
         ),
         prefix_probes::factory::new(kit.clone()),
     ));
@@ -34,8 +36,8 @@ fn check(owner: &impl PrefixSemijoinsServicePort) {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
     }]);
-    let chain =
-        ChainState::try_from(TreeProjection::Elements(0.into(), &[0.into()], &shape)).unwrap();
+    let chain = Option::<ChainState>::from(TreeProjection::Elements(0.into(), &[0.into()], &shape))
+        .unwrap();
     let mut missing = chain.clone();
     missing.regs.clear();
     let mut impossible = chain.clone();

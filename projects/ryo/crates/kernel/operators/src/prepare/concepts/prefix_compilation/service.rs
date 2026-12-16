@@ -6,7 +6,6 @@ use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::prefix::constants::MAX_UNION_BRANCHES;
-use crate::prepare::concepts::prefix::schema::SingleNode;
 use crate::prepare::concepts::prefix::schema::TreeProjection;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler, StepResult};
 use crate::prepare::concepts::prefix::schema::{Chains, NodeBindings, Unions};
@@ -44,14 +43,14 @@ fn compile_base_step(bound: &BoundNode) -> Option<ChainState> {
                 columns,
                 ..
             },
-        ] => ChainState::try_from(TreeProjection::Elements(*rel, columns, &bound.shape)).ok(),
+        ] => Option::<ChainState>::from(TreeProjection::Elements(*rel, columns, &bound.shape)),
         [
             BoundSource::Tree {
                 form: TreeForm::Edges,
                 columns,
                 ..
             },
-        ] => ChainState::try_from(TreeProjection::Edges(*rel, columns, &bound.shape)).ok(),
+        ] => Option::<ChainState>::from(TreeProjection::Edges(*rel, columns, &bound.shape)),
         _ => None,
     }
 }
@@ -220,7 +219,7 @@ impl<
                 }),
             ) => {
                 let base = bound.source_shapes.first().and_then(|shape| {
-                    ChainState::try_from(TreeProjection::Elements(*rel, columns, shape)).ok()
+                    Option::<ChainState>::from(TreeProjection::Elements(*rel, columns, shape))
                 })?;
                 Option::from(self.patterns.compile_single_reg_select(
                     &base,
@@ -238,7 +237,7 @@ impl<
                 }),
             ) => {
                 let base = bound.source_shapes.first().and_then(|shape| {
-                    ChainState::try_from(TreeProjection::Edges(*rel, columns, shape)).ok()
+                    Option::<ChainState>::from(TreeProjection::Edges(*rel, columns, shape))
                 })?;
                 Option::from(self.patterns.compile_multi_reg_select(
                     &base,
@@ -265,14 +264,12 @@ impl<
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState> {
-        if SingleNode::try_from(prev).is_ok()
-            && let Some(single) = Option::from(self.patterns.compile_single_reg_select(
-                prev,
-                PatternSelection(selection),
-                symbols,
-                compiler,
-            ))
-        {
+        if let Some(single) = Option::from(self.patterns.compile_single_reg_select(
+            prev,
+            PatternSelection(selection),
+            symbols,
+            compiler,
+        )) {
             return Some(single);
         }
         Option::from(self.patterns.compile_multi_reg_select(

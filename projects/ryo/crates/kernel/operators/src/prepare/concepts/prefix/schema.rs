@@ -284,27 +284,26 @@ pub(crate) enum TreeProjection<'a> {
     Edges(RelationInput, &'a [ColumnNumber], &'a Shape),
 }
 
-/// The projected width or column ordinal has no native tree representation.
-#[derive(Debug)]
-pub(crate) struct InvalidProjection;
-
-impl TryFrom<TreeProjection<'_>> for ChainState {
-    type Error = InvalidProjection;
-    fn try_from(projection: TreeProjection<'_>) -> Result<Self, Self::Error> {
+impl From<TreeProjection<'_>> for Option<ChainState> {
+    fn from(projection: TreeProjection<'_>) -> Self {
         let (elements_rel, edges_rel, columns, shape) = match projection {
             TreeProjection::Elements(rel, cols, shape) => (Some(rel), None, cols, shape),
             TreeProjection::Edges(rel, cols, shape) => (None, Some(rel), cols, shape),
         };
         let width = shape.as_ref().len();
         if !columns.is_empty() && columns.len() != width {
-            return Err(InvalidProjection);
+            return None;
         }
         let mut output_cols = Vec::with_capacity(width);
         let mut reads_base_text = Presence::Absent;
         for index in 0..width {
-            let ordinal = match columns.get(index) {
-                Some(column) => u32::from(*column),
-                None => u32::try_from(index).map_err(|_overflow| InvalidProjection)?,
+            let ordinal = if let Some(column) = columns.get(index) {
+                u32::from(*column)
+            } else {
+                let Ok(raw) = u32::try_from(index) else {
+                    return None;
+                };
+                raw
             };
             let (reg, col) = match (edges_rel, ordinal) {
                 (_, 0) => (PrefixReg(0), PrefixPhysicalCol::Id),
@@ -319,7 +318,7 @@ impl TryFrom<TreeProjection<'_>> for ChainState {
                 (Some(_), 2) => (PrefixReg(1), PrefixPhysicalCol::Ordinal),
                 (Some(_), 3) => (PrefixReg(1), PrefixPhysicalCol::Field),
                 (Some(_), 4) => (PrefixReg(1), PrefixPhysicalCol::File),
-                _ => return Err(InvalidProjection),
+                _ => return None,
             };
             output_cols.push(PrefixOutCol::Tree(reg, col));
         }
@@ -341,7 +340,7 @@ impl TryFrom<TreeProjection<'_>> for ChainState {
         } else {
             (vec![register(Presence::Absent)], Vec::new())
         };
-        Ok(Self {
+        Some(ChainState {
             elements_rel,
             edges_rel,
             regs,
@@ -361,37 +360,35 @@ impl TryFrom<TreeProjection<'_>> for ChainState {
         })
     }
 }
-/// A non-column expression or an ordinal outside this side of the projection.
-#[derive(Debug, Clone, Copy)]
-pub struct UnmappedColumn;
-impl TryFrom<(&Scalar, PrefixColMap<'_>)> for PrefixOutCol {
-    type Error = UnmappedColumn;
-    fn try_from((scalar, cols): (&Scalar, PrefixColMap<'_>)) -> Result<Self, Self::Error> {
+/// Scalar reference in the coordinate system of one projection.
+pub(crate) struct ProjectedColumn<'a>(pub &'a Scalar, pub PrefixColMap<'a>);
+impl From<ProjectedColumn<'_>> for Option<PrefixOutCol> {
+    fn from(ProjectedColumn(scalar, cols): ProjectedColumn<'_>) -> Self {
         let Scalar::Column(source, column, _) = scalar else {
-            return Err(UnmappedColumn);
+            return None;
         };
         let slice = match cols {
             PrefixColMap::Single(slice) if usize::from(*source) == 0 => slice,
             PrefixColMap::Pair { left, right } => match usize::from(*source) {
                 0 => left,
                 1 => right,
-                _ => return Err(UnmappedColumn),
+                _ => return None,
             },
             PrefixColMap::Side {
                 source: expected,
                 cols: slice,
             } if *source == expected => slice,
-            PrefixColMap::Single(_) | PrefixColMap::Side { .. } => return Err(UnmappedColumn),
+            PrefixColMap::Single(_) | PrefixColMap::Side { .. } => return None,
         };
-        let index = usize::try_from(u32::from(*column)).map_err(|_overflow| UnmappedColumn)?;
-        slice.get(index).copied().ok_or(UnmappedColumn)
+        let Ok(index) = usize::try_from(u32::from(*column)) else {
+            return None;
+        };
+        slice.get(index).copied()
     }
 }
 
-/// No row can satisfy the compiled constraints.
-#[derive(Debug, Clone, Copy)]
-pub struct Unsatisfiable;
-
+/// Expression paired with kind facts already established by dispatch.
+pub(crate) struct ResidualFilter<'a>(pub CompiledExpr, pub &'a [LiteralWord]);
 /// A projected distinct result can skip deduplication only when the prior plan
 /// retained unique rows and the new output still determines every register.
 impl From<(&ChainState, PrefixDedup)> for PrefixDedup {
@@ -549,4 +546,81 @@ pub(crate) struct RestoredPrefix<'a> {
     pub matchers: Box<[PrefixMatcher]>,
     /// Checked node mappings.
     pub bindings: NodeBindings,
+}
+
+/// Sink accumulating kind/field/full-span validation requirements from an upstream or RHS chain.
+pub(crate) struct TextBucketSink<'a> {
+    /// Kind words whose `TextCarriage::Carries` spans require validation.
+    pub kinds: &'a mut Vec<LiteralWord>,
+    /// Positive non-empty field words whose `TextCarriage::Carries` spans require validation.
+    pub fields: &'a mut Vec<LiteralWord>,
+    /// Raised to `Present` when any text-reading source lacked a finite kind/field bucket.
+    pub all_spans: &'a mut Presence,
+}
+
+/// Promote all right-hand-side (`Axis` / `Antijoin` / `Probed`) text-validation buckets to upstream
+/// so a subsequent filter cannot short-circuit to `Empty` before validating a non-empty RHS pull.
+pub(crate) struct FilterInput<'a>(pub &'a ChainState);
+impl From<FilterInput<'_>> for ChainState {
+    fn from(FilterInput(source): FilterInput<'_>) -> Self {
+        let mut chain = source.clone();
+        if !chain.rhs_text_kinds.is_empty() {
+            chain.upstream_text_kinds.append(&mut chain.rhs_text_kinds);
+        }
+        if !chain.rhs_text_fields.is_empty() {
+            chain
+                .upstream_text_fields
+                .append(&mut chain.rhs_text_fields);
+        }
+        if chain.rhs_all_spans == Presence::Present {
+            chain.upstream_all_spans = Presence::Present;
+            chain.rhs_all_spans = Presence::Absent;
+        }
+        chain
+    }
+}
+/// Collect all upstream text-reading kind, field, and full-span validation requirements from `chain`.
+impl<'a> Extend<&'a ChainState> for TextBucketSink<'_> {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = &'a ChainState>,
+    {
+        for chain in iter {
+            self.kinds.extend_from_slice(&chain.upstream_text_kinds);
+            self.kinds.extend_from_slice(&chain.rhs_text_kinds);
+            self.fields.extend_from_slice(&chain.upstream_text_fields);
+            self.fields.extend_from_slice(&chain.rhs_text_fields);
+            if chain.upstream_all_spans == Presence::Present
+                || chain.rhs_all_spans == Presence::Present
+            {
+                *self.all_spans = Presence::Present;
+            }
+            for reg in &chain.regs {
+                if reg.reads_base_text != Presence::Present {
+                    continue;
+                }
+                if reg.unfiltered_text_source == Presence::Present {
+                    *self.all_spans = Presence::Present;
+                } else if let KindConstraint::Only(words) =
+                    KindConstraint::from((&reg.expr, Presence::Present))
+                    && !words.is_empty()
+                {
+                    self.kinds.extend(words);
+                } else {
+                    *self.all_spans = Presence::Present;
+                }
+            }
+        }
+    }
+}
+
+/// Effect of lowering one scalar onto the selected field register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldBinding {
+    /// Another scalar category may handle this expression.
+    NotField,
+    /// Register constraints were refined successfully.
+    Applied,
+    /// Missing register or contradictory field restrictions.
+    Impossible,
 }

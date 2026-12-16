@@ -1,8 +1,8 @@
 //! Unit proofs for `prefix_fields::service` field algebra and `NO_FIELD` semantics.
 #![cfg(test)]
 use super::interface::PrefixFieldsServicePort;
-use super::service;
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
+use crate::prepare::concepts::prefix::schema::FieldBinding;
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, PrefixColMap, RegState};
 use crate::prepare::concepts::prefix::types::FieldConstraint;
 use crate::prepare::concepts::prefix::types::{
@@ -13,6 +13,7 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::table::types::{CellKind, CellWord};
 use ryo_tree::tree_read::types::Presence;
 
@@ -40,14 +41,22 @@ fn field_algebra_preserves_empty_and_disjunction_semantics() {
             Box::new(Scalar::Value(CellKind::Symbol, right_w)),
         )),
     );
-    let res = service::compile_field_scalar(
-        &or_scalar,
-        PrefixColMap::Single(&cols),
-        Some(LiteralWord(u64::from(empty_w))),
-    )
-    .expect("or field");
-    assert_eq!(res.reg, PrefixReg(1));
-    let cond = res.cond;
+    let owner = super::factory::new(Off);
+    let empty = TextLookup::Found(empty_id);
+    let reg = || RegState {
+        expr: CompiledExpr::True,
+        field: FieldCondition::default(),
+        must_have_parent: Presence::Absent,
+        reads_base_text: Presence::Absent,
+        unfiltered_text_source: Presence::Absent,
+    };
+    let mut regs = [reg(), reg()];
+    assert_eq!(
+        owner.bind_field(&mut regs, &or_scalar, PrefixColMap::Single(&cols), empty),
+        FieldBinding::Applied
+    );
+    assert_eq!(regs[0].field, FieldCondition::default());
+    let cond = regs[1].field.clone();
     assert_eq!(
         cond,
         FieldCondition::Positive {
@@ -77,13 +86,16 @@ fn field_algebra_preserves_empty_and_disjunction_semantics() {
         Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
         Box::new(Scalar::Value(CellKind::Symbol, empty_w)),
     );
-    let emp_cond = service::compile_field_scalar(
-        &eq_empty,
-        PrefixColMap::Single(&cols),
-        Some(LiteralWord(u64::from(empty_w))),
-    )
-    .expect("empty field")
-    .cond;
+    assert_eq!(
+        owner.bind_field(&mut regs, &eq_empty, PrefixColMap::Single(&cols), empty),
+        FieldBinding::Impossible
+    );
+    regs[1] = reg();
+    assert_eq!(
+        owner.bind_field(&mut regs, &eq_empty, PrefixColMap::Single(&cols), empty),
+        FieldBinding::Applied
+    );
+    let emp_cond = regs[1].field.clone();
     assert_eq!(
         emp_cond,
         FieldCondition::Positive {
@@ -126,6 +138,16 @@ fn check(owner: &impl PrefixFieldsServicePort) {
         reads_base_text: Presence::Absent,
         unfiltered_text_source: Presence::Absent,
     };
+    let value = Scalar::Value(CellKind::Flag, 1.into());
+    assert_eq!(
+        owner.bind_field(
+            &mut [reg(2)],
+            &value,
+            PrefixColMap::Single(&[]),
+            TextLookup::Missing
+        ),
+        FieldBinding::NotField
+    );
     for impossible in [
         RegState {
             field: FieldCondition::Positive {

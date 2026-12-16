@@ -8,6 +8,7 @@ use crate::prepare::concepts::prefix::schema::ChainState;
 use crate::prepare::concepts::prefix::schema::PrefixCompiler;
 use crate::prepare::concepts::prefix::schema::TreeProjection;
 use crate::prepare::concepts::prefix::types::Lowering;
+use crate::prepare::concepts::prefix_fields;
 use crate::prepare::concepts::prefix_patterns;
 use crate::prepare::concepts::prefix_predicates;
 use crate::prepare::concepts::prefix_probes;
@@ -26,6 +27,7 @@ fn probed_semijoin_requires_a_shared_key() {
             Off,
             ryo_symbols::factory::new(Off),
             prefix_predicates::factory::new(Off),
+            prefix_fields::factory::new(Off),
         ),
         prefix_probes::factory::new(Off),
     ));
@@ -36,7 +38,8 @@ fn check(service: &impl PrefixSemijoinsServicePort) {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
     }]);
-    let chain = ChainState::try_from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
+    let chain =
+        Option::<ChainState>::from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
     let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let id = |side: usize| Scalar::Column(side.into(), 0.into(), CellKind::Node);
     let select = |condition| Selection {
