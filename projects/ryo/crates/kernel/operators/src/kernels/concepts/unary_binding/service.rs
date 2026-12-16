@@ -1,19 +1,13 @@
 //! Retain the caller's symbols and instruments across active table loans.
-use super::interface::{UnaryBindingServicePort, UnaryDispatchServicePort};
-use super::types::{UnaryContext, UnaryScratch, UnaryStep};
+use super::interface::UnaryBindingServicePort;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKernelServicePort as _;
-use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::kernels::concepts::unary::service::UnaryDispatchService;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::RenderSyntaxArguments;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
-use ryo_table::table::schema::Shape;
 use ryo_table::table_read::interface::TableReadServicePort;
-use ryo_table::table_write::interface::TableWriteServicePort;
 
 /// Immutable inputs reused by all unary calls.
 #[derive(Clone)]
@@ -46,48 +40,11 @@ impl<I: Instruments, W: InternServicePort> BindingWordsServicePort for UnaryBind
 }
 
 impl<I: Instruments, W: InternServicePort> UnaryBindingServicePort for UnaryBindingService<I, W> {
-    fn unary<'scan, Source, File, Writer>(
-        &'scan self,
-        source: &'scan Source,
-        file: &'scan mut File,
-        writer: &'scan mut Writer,
-        scratch: UnaryScratch<'scan>,
-    ) -> impl UnaryDispatchServicePort<Writer = Writer> + 'scan
+    type Dispatch<'scan, Source, File, Writer>
+        = UnaryDispatchService<'scan, Self, Source, File, Writer>
     where
-        Source: TableReadServicePort,
-        File: FileResourcesServicePort,
-        Writer: RowWriteServicePort,
-    {
-        (
-            crate::kernels::concepts::unary::factory::new(self, source, file, writer),
-            scratch,
-        )
-    }
-}
-
-impl<'scan, Writer: RowWriteServicePort, T: UnaryServicePort<'scan, Writer = Writer>>
-    UnaryDispatchServicePort for (T, UnaryScratch<'scan>)
-{
-    type Writer = Writer;
-    fn render(mut self, args: &RenderSyntaxArguments, shape: &Shape) -> Result<(), OperatorFault>
-    where
-        Writer: TableWriteServicePort,
-    {
-        self.0.render_syntax(args, shape)
-    }
-    fn columns(mut self, step: UnaryStep<'_>, shape: &Shape) -> Result<(), OperatorFault>
-    where
-        Writer: TableWriteServicePort,
-    {
-        self.0
-            .execute_eager_unary(step.operation, step.recipe, shape)
-    }
-    fn rows(
-        mut self,
-        step: UnaryStep<'_>,
-        context: &UnaryContext<'_>,
-    ) -> Result<(), OperatorFault> {
-        self.0
-            .execute_unary(context, &mut self.1, step.operation, step.recipe)
-    }
+        Self: 'scan,
+        Source: TableReadServicePort + 'scan,
+        File: FileResourcesServicePort + 'scan,
+        Writer: RowWriteServicePort + 'scan;
 }

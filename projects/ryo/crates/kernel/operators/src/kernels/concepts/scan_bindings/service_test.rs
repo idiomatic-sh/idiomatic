@@ -18,4 +18,5 @@ fn selected_bindings_are_retained_across_operations() {
         policies.scans().paired_columns()
     ));
     assert!(ptr::eq(selected.sets(), policies.scans().sets()));
+    assert!(ptr::eq(selected.selection(), policies.scans().selection()));
 }

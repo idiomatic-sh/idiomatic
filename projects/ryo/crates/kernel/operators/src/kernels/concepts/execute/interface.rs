@@ -1,6 +1,5 @@
 //! Methods that dispatch a prepared step to its physical kernels.
 use super::schema::PullRequest;
-use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;
@@ -31,7 +30,7 @@ pub(crate) trait ExecuteServicePort<'scope, 'frame, S: Tables> {
     fn run_unary(
         &mut self,
         node: &BoundNode,
-        step: &StepRecipe,
+        step: &PreparedStep,
         primary: Option<&S::Reader<'_>>,
     ) -> Result<(), OperatorFault>;
     /// Execute a standard operator over its already-opened `primary` and stack-held `extras` readers.

@@ -1,6 +1,6 @@
 //! Borrowed input context and reusable scratch for unary kernels.
-use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::schema::GraphScratch;
+use crate::kernels::types::PreparedStep;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::types::OperatorCall;
 use crate::run::concepts::row_groups::schema::DistinctRows;
@@ -42,13 +42,7 @@ pub struct UnaryContext<'a> {
 #[derive(Debug)]
 pub struct UnaryStep<'a> {
     /// The requested operation and its operands.
-    pub(crate) operation: &'a OperatorCall,
-    /// Internal compilation details are only interpreted by the native worker.
-    pub(crate) recipe: &'a StepRecipe,
-}
-
-impl AsRef<OperatorCall> for UnaryStep<'_> {
-    fn as_ref(&self) -> &OperatorCall {
-        self.operation
-    }
+    pub operation: &'a OperatorCall,
+    /// Opaque prepared recipe validated by the planner.
+    pub recipe: &'a PreparedStep,
 }

@@ -2,12 +2,12 @@
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
+use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionWorkerServicePort;
-use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::service::KernelExecutionService;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -33,7 +33,7 @@ where
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
         + AxisBindingServicePort
-        + UnaryBindingServicePort
+        + ExecutionBindingServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort
         + SelectionWorkerServicePort,

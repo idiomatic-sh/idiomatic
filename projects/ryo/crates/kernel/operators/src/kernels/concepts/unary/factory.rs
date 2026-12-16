@@ -1,8 +1,8 @@
 //! Select a unary worker before its operation starts.
-use super::interface::UnaryServicePort;
-use super::service::UnaryService;
+use super::service::{UnaryDispatchService, UnaryService};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::unary_binding::types::UnaryScratch;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use instrumentation::Instruments;
@@ -14,7 +14,7 @@ pub(crate) fn new<'a, I, Worker, Source, File, Writer>(
     source: &'a Source,
     file: &'a mut File,
     writer: &'a mut Writer,
-) -> impl UnaryServicePort<'a, Writer = Writer> + 'a
+) -> UnaryService<'a, I, Worker, Source, File, Writer>
 where
     I: Instruments,
     Worker: ObservationServicePort<Kit = I> + BindingWordsServicePort,
@@ -23,4 +23,35 @@ where
     Writer: RowWriteServicePort,
 {
     UnaryService::new(owner.operation_observer(), owner, source, file, writer)
+}
+
+impl<
+    'a,
+    Worker: ObservationServicePort + BindingWordsServicePort,
+    Source: TableReadServicePort,
+    File: FileResourcesServicePort,
+    Writer: RowWriteServicePort,
+>
+    From<(
+        &'a Worker,
+        &'a Source,
+        &'a mut File,
+        &'a mut Writer,
+        UnaryScratch<'a>,
+    )> for UnaryDispatchService<'a, Worker, Source, File, Writer>
+{
+    fn from(
+        (worker, source, file, writer, scratch): (
+            &'a Worker,
+            &'a Source,
+            &'a mut File,
+            &'a mut Writer,
+            UnaryScratch<'a>,
+        ),
+    ) -> Self {
+        Self {
+            kernel: new(worker, source, file, writer),
+            scratch,
+        }
+    }
 }

@@ -42,7 +42,7 @@ use crate::kernels::concepts::execute::schema::{
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
-use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::select::types::{AccessPath, Admission};
 use crate::kernels::concepts::select_uniqueness::{
     schema::BoundProjectionFacts, types::RowDelivery,
@@ -89,10 +89,6 @@ use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::concepts::subgraph::interface::SubgraphServicePort as _;
 use crate::kernels::concepts::subgraph::schema::{PartitionEntry, SlotAvailability};
 use crate::kernels::concepts::subgraph::service as subgraph;
-use crate::kernels::concepts::unary_binding::interface::{
-    UnaryBindingServicePort, UnaryDispatchServicePort,
-};
-use crate::kernels::concepts::unary_binding::types::UnaryScratch;
 use crate::kernels::schema::SelectScratch;
 use crate::kernels::schema::{Destinations, Endpoints};
 use crate::kernels::types::Evaluation;
@@ -407,29 +403,6 @@ impl<
 }
 
 impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
-    UnaryBindingServicePort
-    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
-{
-    fn unary<'scan, Source, File, Writer>(
-        &'scan self,
-        source: &'scan Source,
-        file: &'scan mut File,
-        writer: &'scan mut Writer,
-        scratch: UnaryScratch<'scan>,
-    ) -> impl UnaryDispatchServicePort<Writer = Writer> + 'scan
-    where
-        Source: TableRead,
-        File: FileResourcesServicePort,
-        Writer: RowWriteServicePort,
-    {
-        self.policies
-            .scans()
-            .single_source()
-            .unary(source, file, writer, scratch)
-    }
-}
-
-impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
     AxisBindingServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
@@ -553,11 +526,15 @@ where
     Self: ObservationServicePort
         + KernelPrepareServicePort
         + AxisBindingServicePort
-        + UnaryBindingServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort
         + SelectionWorkerServicePort,
 {
+    type Unary = <Policies::Scans as ScanBindingsServicePort>::Unary;
+    fn unary(&self) -> &Self::Unary {
+        self.policies.scans().single_source()
+    }
+
     fn execution<'scope, 'r, D, Store, P, R>(
         &'scope self,
         run: &'scope mut Evaluation<'r, D, Store, P, R>,
@@ -2022,7 +1999,7 @@ where
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
         + AxisBindingServicePort
-        + UnaryBindingServicePort
+        + ExecutionBindingServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort
         + SelectionWorkerServicePort,
@@ -2632,7 +2609,7 @@ where
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
         + AxisBindingServicePort
-        + UnaryBindingServicePort
+        + ExecutionBindingServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort
         + SelectionWorkerServicePort,

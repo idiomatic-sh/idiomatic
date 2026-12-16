@@ -2,6 +2,6 @@
 pub(crate) mod factory;
 /// Typed inputs and scratch borrowed by the physical operation.
 pub(crate) mod interface;
-mod service;
+pub(crate) mod service;
 #[cfg(test)]
 mod service_test;

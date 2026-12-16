@@ -1,5 +1,6 @@
 //! Enter the worker with one exclusive evaluation frame.
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::{
     concepts::kernel_execution::interface::KernelExecutionServicePort, types::Evaluation,
 };
@@ -9,6 +10,10 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Bind the selected operations and the current frame until the step completes.
 pub(crate) trait ExecutionBindingServicePort {
+    /// The caller-selected single-input worker.
+    type Unary: UnaryBindingServicePort;
+    /// Borrow the unary worker for this invocation.
+    fn unary(&self) -> &Self::Unary;
     /// Open a resumable invocation of this worker.
     fn execution<'scope, 'r, D, Store, P, R>(
         &'scope self,

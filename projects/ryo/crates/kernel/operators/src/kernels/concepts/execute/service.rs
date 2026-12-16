@@ -5,15 +5,14 @@ use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort as _;
 use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort;
+use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::concepts::traversal::schema::SubtreeTables;
-use crate::kernels::concepts::unary_binding::interface::{
-    UnaryBindingServicePort as _, UnaryDispatchServicePort as _,
-};
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch, UnaryStep};
+use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort as _;
 use crate::kernels::types::PreparedStep;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
@@ -39,6 +38,15 @@ use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowHit;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+
+/// The worker selects the dispatch type before a table is opened.
+type UnaryDispatch<'a, Worker, Source, File, Writer> =
+    <<Worker as ExecutionBindingServicePort>::Unary as UnaryBindingServicePort>::Dispatch<
+        'a,
+        Source,
+        File,
+        Writer,
+    >;
 
 /// Writer allocation mode for a single-input unary operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -291,14 +299,14 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 run.buffers
                     .store
                     .writer(&mut run.buffers.scratch, run.node, source.rows())?;
-            worker
-                .unary(
-                    source,
-                    run.resources,
-                    &mut out,
-                    UnaryScratch::from(&mut run.buffers.scratch),
-                )
-                .render(args, shape)?;
+            UnaryDispatch::<T::Worker, _, _, _>::from((
+                worker.unary(),
+                source,
+                run.resources,
+                &mut out,
+                UnaryScratch::from(&mut run.buffers.scratch),
+            ))
+            .render(args, shape)?;
             out.finish()
         };
         execution::publish(run, result);
@@ -343,7 +351,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
     fn run_unary(
         &mut self,
         node: &BoundNode,
-        step: &StepRecipe,
+        step: &PreparedStep,
         primary: Option<&S::Reader<'_>>,
     ) -> Result<(), OperatorFault> {
         let worker = self.worker();
@@ -384,15 +392,20 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                     } else {
                         run.buffers.store.writer(state, run.node, source.rows())?
                     };
-                    worker
-                        .unary(source, run.resources, &mut out, UnaryScratch::from(state))
-                        .columns(
-                            UnaryStep {
-                                operation: &node.call,
-                                recipe: step,
-                            },
-                            shape,
-                        )?;
+                    UnaryDispatch::<T::Worker, _, _, _>::from((
+                        worker.unary(),
+                        source,
+                        run.resources,
+                        &mut out,
+                        UnaryScratch::from(state),
+                    ))
+                    .columns(
+                        UnaryStep {
+                            operation: &node.call,
+                            recipe: step,
+                        },
+                        shape,
+                    )?;
                     let result = TableWriteServicePort::finish(out);
                     execution::publish(run, result);
                     return Ok(());
@@ -416,7 +429,14 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                         projected: &mut state.projected,
                         numbers: &mut state.numbers,
                     };
-                    let outcome = worker.unary(source, run.resources, &mut out, scratch).rows(
+                    let outcome = UnaryDispatch::<T::Worker, _, _, _>::from((
+                        worker.unary(),
+                        source,
+                        run.resources,
+                        &mut out,
+                        scratch,
+                    ))
+                    .rows(
                         UnaryStep {
                             operation: &node.call,
                             recipe: step,
@@ -527,7 +547,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
             | Call::SourceMatches(_)
             | Call::SpanBetween(_)
             | Call::SpanBounds(_)
-            | Call::Words(_) => self.run_unary(node, step.as_ref(), primary),
+            | Call::Words(_) => self.run_unary(node, step, primary),
         }
     }
 }

@@ -77,6 +77,8 @@ pub(crate) mod traversal;
 pub(crate) mod unary;
 /// Configure the implementation of single-source operations.
 pub mod unary_binding;
+/// Operations on a constructed single-source scan.
+pub mod unary_dispatch;
 pub(crate) mod union_kernel;
 pub(crate) mod words_kernel;
 pub(crate) mod worklist_kernel;

@@ -17,17 +17,20 @@ use crate::kernels::concepts::prefixes_kernel::interface::PrefixesKernelServiceP
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
 use crate::kernels::concepts::rank_kernel::interface::RankKernelServicePort as _;
 use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
+use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKernelServicePort as _;
 use crate::kernels::concepts::replace_kernel::interface::ReplaceKernelServicePort as _;
 use crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKernelServicePort as _;
 use crate::kernels::concepts::span_between_kernel::interface::SpanBetweenKernelServicePort as _;
 use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
-use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch};
+use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch, UnaryStep};
+use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
+use crate::operator_catalog::types::RenderSyntaxArguments;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments;
 use regex::bytes::Regex;
@@ -53,7 +56,7 @@ fn pattern(data: &BoundOperation) -> Result<&Result<Regex, OperatorFault>, Opera
 }
 
 /// A single execution over an already-opened source and output.
-pub(super) struct UnaryService<'a, I, Worker, Source, File, Writer> {
+pub(crate) struct UnaryService<'a, I, Worker, Source, File, Writer> {
     /// Observer selected for unary dispatch.
     kit: &'a I,
     /// Configured graph, projection and word operations.
@@ -283,5 +286,48 @@ where
             | Call::Union(_)
             | Call::Worklist(_) => Err(OperatorFault::WrongOperation),
         }
+    }
+}
+
+/// An active unary kernel and its disjoint worker scratch.
+pub(crate) struct UnaryDispatchService<'a, Worker: ObservationServicePort, Source, File, Writer> {
+    /// Reader, file and output bound to the configured worker.
+    pub(super) kernel: UnaryService<'a, Worker::Kit, Worker, Source, File, Writer>,
+    /// Reusable buffers for row-oriented output.
+    pub(super) scratch: UnaryScratch<'a>,
+}
+impl<Worker, Source, File, Writer> UnaryDispatchServicePort
+    for UnaryDispatchService<'_, Worker, Source, File, Writer>
+where
+    Worker: ObservationServicePort + BindingWordsServicePort,
+    Source: TableReadServicePort,
+    File: FileResourcesServicePort,
+    Writer: RowWriteServicePort,
+{
+    type Writer = Writer;
+    fn render(mut self, args: &RenderSyntaxArguments, shape: &Shape) -> Result<(), OperatorFault>
+    where
+        Writer: TableWriteServicePort,
+    {
+        self.kernel.render_syntax(args, shape)
+    }
+    fn columns(mut self, step: UnaryStep<'_>, shape: &Shape) -> Result<(), OperatorFault>
+    where
+        Writer: TableWriteServicePort,
+    {
+        self.kernel
+            .execute_eager_unary(step.operation, step.recipe.as_ref(), shape)
+    }
+    fn rows(
+        mut self,
+        step: UnaryStep<'_>,
+        context: &UnaryContext<'_>,
+    ) -> Result<(), OperatorFault> {
+        self.kernel.execute_unary(
+            context,
+            &mut self.scratch,
+            step.operation,
+            step.recipe.as_ref(),
+        )
     }
 }
