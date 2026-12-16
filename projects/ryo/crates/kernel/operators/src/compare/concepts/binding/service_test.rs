@@ -1,7 +1,7 @@
 //! Verify scalar expression binding resolves columns, literals, and patterns.
 use self::literals::fixtures::CompilerRequest;
 use super::interface::BindingServicePort;
-use super::types::{FoldedPredicate, MembershipList};
+use super::types::FoldedPredicate;
 use crate::compare::collections::functions::interface::FunctionKind;
 use crate::compare::concepts::binding::schema::{
     BoundColumns, LiteralPatterns, SelectBindStep, SelectBinder,
@@ -17,8 +17,9 @@ use crate::compare::schema::ScalarCell;
 use crate::compare::service_test::Calls;
 use crate::compare::types::{AnswerScope, BoundComparison, BoundPredicate, PlanNumber};
 use crate::compare::types::{
-    Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, Membership, PlanConstant,
-    PlanExpression, PredicateOutcome, RowComparison, Scalar, SourceAlias,
+    Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, Membership,
+    MembershipList, PlanConstant, PlanExpression, PredicateOutcome, RowComparison, Scalar,
+    SourceAlias,
 };
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;

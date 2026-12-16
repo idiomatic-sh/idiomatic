@@ -1,6 +1,6 @@
 //! Bind source-column references and scalar calls once before scanning rows.
 use super::interface::BindingServicePort;
-use super::types::{FoldChain, FoldedPredicate, MembershipList, PredicateChain};
+use super::types::FoldedPredicate;
 use crate::compare::collections::functions::interface::FunctionKind;
 use crate::compare::concepts::binding::schema::{
     BindFrame, BindingReply, BoundColumns, BoundSelect, LiteralPatterns, SelectBindStep,
@@ -9,8 +9,8 @@ use crate::compare::concepts::binding::schema::{
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort;
 use crate::compare::types::{
-    AnswerScope, BoundComparison, ExpressionColumn, Function, FunctionCall, Membership,
-    PlanConstant, PlanExpression, PlanNumber, Scalar, SourceAlias,
+    AnswerScope, BoundComparison, ExpressionColumn, FoldChain, Function, FunctionCall, Membership,
+    MembershipList, PlanConstant, PlanExpression, PlanNumber, PredicateChain, Scalar, SourceAlias,
 };
 use crate::operands::types::{ProbeMark, RowCondition, SelectedColumns};
 use crate::operator_catalog::errors::{InvalidPatternFault, NoColumnNamedFault, OperatorFault};

@@ -7,6 +7,6 @@ mod schema_test;
 mod service;
 #[cfg(test)]
 pub(crate) mod service_test;
-pub(in crate::compare) mod types;
+mod types;
 #[cfg(test)]
 mod types_test;

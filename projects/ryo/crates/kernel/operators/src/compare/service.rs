@@ -8,9 +8,8 @@ use super::concepts::glob_pattern::types::TextGlobProgram;
 use super::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use super::concepts::scalar_words::interface::ScalarWordsServicePort;
 use super::types::FunctionItems;
-use crate::compare::concepts::binding::types::{FoldChain, MembershipList, PredicateChain};
 use crate::compare::schema::WorkerFork;
-use crate::compare::types::{Comparator, Membership};
+use crate::compare::types::{Comparator, FoldChain, Membership, MembershipList, PredicateChain};
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::steps::types::SourceOrdinal;
 use ryo_table::table::schema::ColumnNumber;
@@ -422,7 +421,8 @@ enum FoldEmitState {
     /// Replacement was emitted at the first matching leaf's position.
     Emitted,
 }
-/// Compile a membership predicate into a `SymbolSet` bitset when all items are homogeneous literals.
+
+/// Index homogeneous symbol or number literals in a membership set.
 impl From<MembershipList> for Scalar {
     fn from(
         MembershipList {
@@ -614,7 +614,10 @@ impl From<PredicateChain> for Scalar {
                 push_term(leaf);
             }
         }
-        combined.unwrap_or_else(|| Scalar::Value(CellKind::Flag, 1.into()))
+        combined.unwrap_or_else(|| match chain {
+            FoldChain::Disjunction => Scalar::Value(CellKind::Flag, 0.into()),
+            FoldChain::Conjunction => Scalar::Value(CellKind::Flag, 1.into()),
+        })
     }
 }
 
