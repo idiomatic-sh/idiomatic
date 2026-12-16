@@ -1,5 +1,7 @@
 //! Data contracts for two-source filter pushdown and sorted-band joins.
 use crate::compare::types::{Comparator, Scalar};
+use crate::operands::types::ProbeMark;
+use crate::operator_catalog::collections::operators::select::types::Selection;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, KeyReach};
 
@@ -14,7 +16,7 @@ pub(crate) enum BandSide {
 
 /// Whether a specialized pair/band path executed the select or fell back to standard select.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BandHandled {
+pub enum BandHandled {
     /// Specialized path executed the two-source select completely.
     Handled,
     /// Not eligible; caller should run the standard select path.
@@ -110,4 +112,13 @@ pub(crate) struct SplitPair<'a> {
     pub right: Vec<&'a Scalar>,
     /// Cross-source conjuncts referencing both sources.
     pub cross: Vec<&'a Scalar>,
+}
+
+/// The same predicate and probe constraint must be used for every pair attempt.
+#[derive(Debug, Clone, Copy)]
+pub struct BandRequest<'a> {
+    /// Compiled candidate recipe supplied by the kernel.
+    pub(crate) select: &'a Selection,
+    /// Probe semantics for this request.
+    pub(crate) probe: &'a ProbeMark,
 }

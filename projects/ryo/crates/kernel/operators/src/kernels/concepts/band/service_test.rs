@@ -1,14 +1,16 @@
 //! Verify sorted-band join/semi-join and pushdown exact parity against brute-force evaluation.
 #![cfg(test)]
 use super::interface::BandServicePort;
-use super::schema::{BandHandled, BandSide, PairContext, PairPhase};
+use super::schema::{BandHandled, BandRequest, BandSide, PairContext, PairPhase};
 use super::service;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanExpression, PlanNumber, RowComparison,
     Scalar, SourceAlias, WholeNumber,
 };
-use crate::kernels::concepts::band_binding::interface::BandBindingServicePort as _;
+use crate::kernels::concepts::band_binding::interface::{
+    BandBindingServicePort as _, BandWorkerServicePort as _,
+};
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
@@ -570,7 +572,10 @@ fn run_no_rows_of_join(
                 pairs.push((u32::from(pair[0]), u32::from(pair[1])));
                 Ok(())
             })
-            .run_pair(&select, probe),
+            .run_pair(BandRequest {
+                select: &select,
+                probe
+            }),
         Ok(BandHandled::Handled)
     );
     pairs
@@ -698,7 +703,10 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
                 },
                 |_, _| Err(OperatorFault::NotRun),
             )
-            .run_pair(&select, &ProbeMark::Unmarked)
+            .run_pair(BandRequest {
+                select: &select,
+                probe: &ProbeMark::Unmarked,
+            })
     };
     let constant = Scalar::Value(CellKind::Flag, 1_u64.into());
     assert_eq!(
@@ -731,11 +739,17 @@ fn check(worker: &mut impl BandServicePort) {
         values: Vec::new(),
     };
     assert_eq!(
-        worker.run_pair(&select, &ProbeMark::Unmarked),
+        worker.run_pair(BandRequest {
+            select: &select,
+            probe: &ProbeMark::Unmarked
+        }),
         Err(OperatorFault::NotRun)
     );
     assert_eq!(
-        worker.run_pair(&select, &ProbeMark::Unmarked),
+        worker.run_pair(BandRequest {
+            select: &select,
+            probe: &ProbeMark::Unmarked
+        }),
         Ok(BandHandled::Handled)
     );
 }
@@ -803,8 +817,7 @@ fn factory_retries_the_failed_row_before_advancing() {
         reaches: [KeyReach::EveryPiece; 2],
     };
     let mut observed = Vec::new();
-    check(&mut super::factory::new(
-        &Off,
+    check(&mut super::factory::new(Off).bind(super::factory::paths(
         Some(readers.each_ref()),
         ctx,
         |_, _| Ok(ScalarCell(CellKind::Flag, 1_u64.into())),
@@ -816,6 +829,6 @@ fn factory_retries_the_failed_row_before_advancing() {
                 Ok(())
             }
         },
-    ));
+    )));
     assert_eq!(observed, [[0, 0], [0, 0], [1, 0]]);
 }

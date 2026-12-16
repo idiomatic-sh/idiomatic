@@ -12,11 +12,13 @@ use super::schema::{
 };
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
+use crate::compare::schema::ScalarCell;
 use crate::compare::types::FunctionItems;
 use crate::compare::types::PredicateOutcome;
 use crate::compare::types::Scalar;
@@ -25,7 +27,11 @@ use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::axis::interface::AxisServicePort;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_binding::schema::AxisRows;
-use crate::kernels::concepts::band::schema::PairPhase;
+use crate::kernels::concepts::band::interface::BandServicePort;
+use crate::kernels::concepts::band::schema::{PairContext, PairPhase};
+use crate::kernels::concepts::band_binding::interface::{
+    BandBindingServicePort as _, BandWorkerServicePort,
+};
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
 use crate::kernels::concepts::execute::schema::{
@@ -33,12 +39,14 @@ use crate::kernels::concepts::execute::schema::{
 };
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
+use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
 use crate::kernels::concepts::select::types::{AccessPath, Admission};
 use crate::kernels::concepts::select_uniqueness::{
     schema::BoundProjectionFacts, types::RowDelivery,
 };
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
+use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::prepare::types::PreparedProgram;
@@ -48,6 +56,8 @@ use crate::run::types::Publication;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::NodeAddress;
 use instrumentation::MeasurementCount;
+use ryo_table::table::types::RowNumber;
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
@@ -70,7 +80,9 @@ use crate::kernels::concepts::select::service as select_kernel;
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
-use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use crate::kernels::concepts::selection_binding::interface::{
+    SelectionBindingServicePort as _, SelectionWorkerServicePort,
+};
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::concepts::subgraph::interface::SubgraphServicePort as _;
 use crate::kernels::concepts::subgraph::schema::{PartitionEntry, SlotAvailability};
@@ -125,7 +137,6 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{KeyReach, RowCount};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
-use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
@@ -405,7 +416,7 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
         scratch: UnaryScratch<'scan>,
     ) -> impl UnaryDispatchServicePort<Writer = Writer> + 'scan
     where
-        Source: TableReadServicePort,
+        Source: TableRead,
         File: FileResourcesServicePort,
         Writer: RowWriteServicePort,
     {
@@ -488,6 +499,52 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
     }
 }
 impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
+    BandWorkerServicePort for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
+{
+    fn band<'scan, 'cols, S, E, F>(
+        &'scan self,
+        inputs: Option<[&'scan S; 2]>,
+        ctx: PairContext<'scan, S::Cursor<'cols>>,
+        eval: E,
+        emit: F,
+    ) -> impl BandServicePort + 'scan
+    where
+        'cols: 'scan,
+        S: TableRead + 'cols,
+        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+        F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
+    {
+        let paths = crate::kernels::concepts::band::factory::paths(inputs, ctx, eval, emit);
+        self.policies.scans().selection().bands().bind(paths)
+    }
+}
+
+impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
+    SelectionWorkerServicePort
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
+where
+    Self: ObservationServicePort + EvaluationBindingServicePort,
+{
+    fn selection<'scan, S, W, R>(
+        &'scan self,
+        inputs: &'scan [S],
+        resources: &'scan mut R,
+        writer: &'scan mut W,
+        scratch: SelectScratch<'scan>,
+    ) -> impl SelectionScanServicePort<'scan> + 'scan
+    where
+        S: TableRead,
+        W: ProjectionWriterServicePort,
+        R: FileResourcesServicePort,
+    {
+        let paths = crate::kernels::concepts::selection_scan::factory::paths(
+            self, inputs, resources, writer, scratch,
+        );
+        self.policies.scans().selection().bind(paths)
+    }
+}
+
+impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
     ExecutionBindingServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 where
@@ -497,7 +554,7 @@ where
         + UnaryBindingServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort
-        + SelectionBindingServicePort,
+        + SelectionWorkerServicePort,
 {
     fn execution<'scope, 'r, D, Store, P, R>(
         &'scope self,
@@ -893,7 +950,7 @@ where
     Native: NativeKeyedServicePort,
     Order: SelectOrderServicePort,
     I: Instruments,
-    O: ObservationServicePort<Kit = I> + KernelPrepareServicePort + SelectionBindingServicePort,
+    O: ObservationServicePort<Kit = I> + KernelPrepareServicePort + SelectionWorkerServicePort,
     Store: Tables + 'r,
     P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
@@ -1074,7 +1131,7 @@ where
         + KernelPrepareServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort
-        + SelectionBindingServicePort,
+        + SelectionWorkerServicePort,
     Store: Tables + 'r,
     P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
@@ -1515,7 +1572,7 @@ where
         + KernelPrepareServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort
-        + SelectionBindingServicePort,
+        + SelectionWorkerServicePort,
     Store: Tables + 'r,
     P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
@@ -1966,7 +2023,7 @@ where
         + UnaryBindingServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort
-        + SelectionBindingServicePort,
+        + SelectionWorkerServicePort,
     D: RunDriverServicePort<Store>,
     Store: Tables + 'r,
     P: PlanInputsServicePort<Store>,
@@ -2576,7 +2633,7 @@ where
         + UnaryBindingServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort
-        + SelectionBindingServicePort,
+        + SelectionWorkerServicePort,
     Store: Tables + 'r,
     D: RunDriverServicePort<Store>,
     P: PlanInputsServicePort<Store>,

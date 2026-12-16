@@ -3,8 +3,10 @@ pub(crate) mod as_of_kernel;
 pub mod axis;
 pub mod axis_binding;
 pub(crate) mod axis_kernel;
-pub(crate) mod band;
-pub(crate) mod band_binding;
+/// Two-source scan dispatch.
+pub mod band;
+/// Bind the selected two-source scan.
+pub mod band_binding;
 pub(crate) mod base_kernel;
 pub(crate) mod binding;
 pub(crate) mod capture_kernel;
@@ -58,10 +60,13 @@ pub(crate) mod select_kernel;
 pub mod select_order;
 /// Select the select uniqueness policy.
 pub mod select_uniqueness;
-pub(crate) mod selection_binding;
+/// Bind a selection to its available execution paths.
+pub mod selection_binding;
 pub(crate) mod selection_compiler;
-mod selection_paths;
-pub(crate) mod selection_scan;
+/// Candidate operations available to a selection.
+pub mod selection_paths;
+/// Project rows from the selected candidate path.
+pub mod selection_scan;
 pub(crate) mod source_matches_kernel;
 pub(crate) mod span_between_kernel;
 pub(crate) mod span_bounds_kernel;

@@ -4,7 +4,7 @@ use crate::compare::types::{
 };
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
-use crate::kernels::concepts::selection_scan::types::SelectSpec;
+use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
 use crate::operands::types::SelectedColumns;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::service as columns;
@@ -118,7 +118,7 @@ impl<'scan, Worker: SelectionScanServicePort<'scan>> SelectKernelServicePort<'sc
     fn select_rows(self, spec: SelectSpec<'_>) -> Result<(), OperatorFault> {
         self.observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                if self.empty_input().is_some() {
+                if matches!(self.empty_input(), ScanInputs::Empty(_)) {
                     return Ok(());
                 }
                 self.scan(spec)

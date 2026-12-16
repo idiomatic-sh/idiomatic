@@ -1,9 +1,9 @@
 // ignore: idiomatic.arch/file-length - sorted-band join and two-source pushdown equijoin share band classification, filtered-row collection, and pair driving as one cohesive module
 //! Sorted-band join/semi-join and two-source filter pushdown execution without collaborator params.
-use super::interface::BandServicePort;
+use super::interface::{BandPathsServicePort, BandServicePort};
 use super::schema::{
-    BandBound, BandDomain, BandEq, BandHandled, BandShape, BandSide, PairContext, PairPhase,
-    SplitPair,
+    BandBound, BandDomain, BandEq, BandHandled, BandRequest, BandShape, BandSide, PairContext,
+    PairPhase, SplitPair,
 };
 use crate::compare::collections::functions::interface::FunctionKind;
 use crate::compare::schema::ScalarCell;
@@ -960,7 +960,7 @@ struct ChosenPartner<'a, C> {
     key_match: KeyMatchKind,
 }
 
-/// Inputs to [`BandService::choose_partner_probe`] describing the oriented driver/partner sides.
+/// Inputs to [`BandPathsService::choose_partner_probe`] describing the oriented driver/partner sides.
 struct PartnerChoiceInput<'a, 'b> {
     /// Join direction (`Forward` or `Reversed`).
     direction: PairDirection,
@@ -1329,12 +1329,10 @@ fn local_rows(index: &LocalHashIndex, key: Option<BandKey>) -> Option<&[RowNumbe
 }
 
 /// One pair scan over the opened rows, with the selected evaluation and publication behavior.
-pub(super) struct BandService<'scan, 'cols: 'scan, I, S, E, F>
+pub(super) struct BandPathsService<'scan, 'cols: 'scan, S, E, F>
 where
     S: TableRead + 'cols,
 {
-    /// Worker-selected recording scope.
-    kit: &'scan I,
     /// Both sides, or no pair when the general selector must handle the input count.
     inputs: Option<[&'scan S; 2]>,
     /// Cursors and piece routing for the pair.
@@ -1344,23 +1342,21 @@ where
     /// Publish the selected row using the same evaluator.
     emit: F,
 }
-impl<'scan, 'cols: 'scan, I, S, E, F> BandService<'scan, 'cols, I, S, E, F>
+
+impl<'scan, 'cols: 'scan, S, E, F> BandPathsService<'scan, 'cols, S, E, F>
 where
-    I: Instruments,
     S: TableRead + 'cols,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
     /// Bind the selected reader pair and behavior once for the entire invocation.
     pub(super) fn new(
-        kit: &'scan I,
         inputs: Option<[&'scan S; 2]>,
         ctx: PairContext<'scan, S::Cursor<'cols>>,
         eval: E,
         emit: F,
     ) -> Self {
         Self {
-            kit,
             inputs,
             ctx,
             eval,
@@ -2620,31 +2616,50 @@ where
         }
     }
 }
-impl<'scan, 'cols: 'scan, I, S, E, F> BandServicePort for BandService<'scan, 'cols, I, S, E, F>
+
+impl<'scan, 'cols: 'scan, S, E, F> BandPathsServicePort for BandPathsService<'scan, 'cols, S, E, F>
 where
-    I: Instruments,
     S: TableRead + 'cols,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
-    fn run_pair(
-        &mut self,
-        select: &Selection,
-        args_probe: &ProbeMark,
-    ) -> Result<BandHandled, OperatorFault> {
+    fn sorted(&mut self, request: BandRequest<'_>) -> Result<BandHandled, OperatorFault> {
+        if self.inputs.is_none() {
+            return Ok(BandHandled::Fallback);
+        }
+        self.try_run_band(request.select, request.probe)
+    }
+    fn pushed(&mut self, request: BandRequest<'_>) -> Result<BandHandled, OperatorFault> {
+        if self.inputs.is_none() {
+            return Ok(BandHandled::Fallback);
+        }
+        self.run_pair_pushed(request.select, request.probe)?;
+        Ok(BandHandled::Handled)
+    }
+}
+
+/// Try a sorted band before falling back to a pushed pair.
+pub(super) struct BandService<'a, I, P> {
+    /// Observer retained by the selected binding.
+    kit: &'a I,
+    /// Paths over the caller's current reader pair.
+    paths: P,
+}
+
+impl<'a, I: Instruments, P> BandService<'a, I, P> {
+    /// Bind a single reader pair for the complete dispatch.
+    pub(super) const fn new(kit: &'a I, paths: P) -> Self {
+        Self { kit, paths }
+    }
+}
+
+impl<I: Instruments, P: BandPathsServicePort> BandServicePort for BandService<'_, I, P> {
+    fn run_pair(&mut self, request: BandRequest<'_>) -> Result<BandHandled, OperatorFault> {
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::run_pair)).into(),
-            || {
-                if self.inputs.is_none() {
-                    return Ok(BandHandled::Fallback);
-                }
-                match self.try_run_band(select, args_probe)? {
-                    BandHandled::Handled => Ok(BandHandled::Handled),
-                    BandHandled::Fallback => {
-                        self.run_pair_pushed(select, args_probe)?;
-                        Ok(BandHandled::Handled)
-                    }
-                }
+            || match self.paths.sorted(request)? {
+                BandHandled::Handled => Ok(BandHandled::Handled),
+                BandHandled::Fallback => self.paths.pushed(request),
             },
         )
     }

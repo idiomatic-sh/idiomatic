@@ -3,11 +3,12 @@ use super::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 
 /// The caller's physical scan bindings.
 #[derive(Clone)]
-pub(super) struct ScanBindingsService<Axis, Unary, Paired, Sets> {
+pub(super) struct ScanBindingsService<Axis, Unary, Paired, Sets, Selection> {
     /// Hierarchy traversal.
     hierarchy: Axis,
     /// Single-input dispatch.
@@ -16,20 +17,26 @@ pub(super) struct ScanBindingsService<Axis, Unary, Paired, Sets> {
     paired_columns: Paired,
     /// Ordered and set operations.
     sets: Sets,
+    /// Selection scan.
+    selection: Selection,
 }
-impl<Axis, Unary, Paired, Sets> ScanBindingsService<Axis, Unary, Paired, Sets> {
+impl<Axis, Unary, Paired, Sets, Selection>
+    ScanBindingsService<Axis, Unary, Paired, Sets, Selection>
+{
     /// Store each selected binder once.
     pub(super) const fn new(
         hierarchy: Axis,
         single_source: Unary,
         paired_columns: Paired,
         sets: Sets,
+        selection: Selection,
     ) -> Self {
         Self {
             hierarchy,
             single_source,
             paired_columns,
             sets,
+            selection,
         }
     }
 }
@@ -38,7 +45,8 @@ impl<
     Unary: UnaryBindingServicePort + Clone + Send + Sync,
     Paired: PairedBindingServicePort + Clone + Send + Sync,
     Sets: OrderedSetsBindingServicePort + Clone + Send + Sync,
-> ScanBindingsServicePort for ScanBindingsService<Axis, Unary, Paired, Sets>
+    Selection: SelectionBindingServicePort + Clone + Send + Sync,
+> ScanBindingsServicePort for ScanBindingsService<Axis, Unary, Paired, Sets, Selection>
 {
     type Axis = Axis;
     fn hierarchy(&self) -> &Axis {
@@ -55,5 +63,9 @@ impl<
     type Sets = Sets;
     fn sets(&self) -> &Sets {
         &self.sets
+    }
+    type Selection = Selection;
+    fn selection(&self) -> &Selection {
+        &self.selection
     }
 }

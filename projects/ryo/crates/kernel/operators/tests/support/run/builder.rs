@@ -109,7 +109,11 @@ pub(crate) fn execution(
             ops::kernels::concepts::axis::factory::new(kit.clone()),
             ops::kernels::concepts::unary_binding::factory::new(kit.clone(), words),
             paired.clone(),
-            ops::kernels::concepts::ordered_sets::factory::new(kit, paired),
+            ops::kernels::concepts::ordered_sets::factory::new(kit.clone(), paired),
+            ops::kernels::concepts::selection_scan::factory::new(
+                kit.clone(),
+                ops::kernels::concepts::band::factory::new(kit),
+            ),
         ),
     )
 }

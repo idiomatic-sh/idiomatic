@@ -6,7 +6,7 @@ use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServic
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
-use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use crate::kernels::concepts::selection_binding::interface::SelectionWorkerServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::service::KernelExecutionService;
 use crate::kernels::types::Evaluation;
@@ -36,7 +36,7 @@ where
         + UnaryBindingServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort
-        + SelectionBindingServicePort,
+        + SelectionWorkerServicePort,
     Store: Tables + 'r,
     D: RunDriverServicePort<Store>,
     P: PlanInputsServicePort<Store>,

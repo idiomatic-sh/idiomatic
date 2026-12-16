@@ -1,17 +1,20 @@
 //! Specialized pair handling and general selection fallback.
 use crate::kernels::concepts::band::schema::BandHandled;
-use crate::kernels::concepts::selection_scan::types::SelectSpec;
+use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
 use crate::operator_catalog::errors::OperatorFault;
 
 /// Execution paths share one exclusive selection loan until the final column is published.
-pub(in crate::kernels::concepts) trait SelectionPathsServicePort {
-    /// Deduplicate projected values before publishing a pair.
-    fn run_select_pair_distinct(
-        &mut self,
-        spec: SelectSpec<'_>,
-    ) -> Result<BandHandled, OperatorFault>;
+pub trait SelectionPathsServicePort {
+    /// Locate the first empty reader before opening candidates.
+    fn empty_input(&self) -> ScanInputs;
     /// Decline unsupported pairs before opening any writer.
+    ///
+    /// # Errors
+    /// Propagates the first evaluation or publication error.
     fn run_select_pair(&mut self, spec: SelectSpec<'_>) -> Result<BandHandled, OperatorFault>;
     /// Visit arbitrary candidates and project values in original order.
+    ///
+    /// # Errors
+    /// Propagates the first evaluation or publication error.
     fn run_select_general(&mut self, spec: SelectSpec<'_>) -> Result<(), OperatorFault>;
 }

@@ -2,12 +2,13 @@
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::types::SelectArguments;
+use crate::steps::types::SourceOrdinal;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::KeyReach;
 
 /// Bundled recipe, arguments, and bucket/phase metadata for one select execution.
-#[derive(Clone, Copy)]
-pub(crate) struct SelectSpec<'a> {
+#[derive(Debug, Clone, Copy)]
+pub struct SelectSpec<'a> {
     /// Bound selection recipe.
     pub(crate) select: &'a Selection,
     /// Authored select arguments (probe mark, count mark).
@@ -18,4 +19,13 @@ pub(crate) struct SelectSpec<'a> {
     pub(crate) phase: PairPhase,
     /// Piece-routing reach for each candidate key column (`EveryPiece` on single-file).
     pub(crate) reaches: [KeyReach; 2],
+}
+
+/// Admission of the current sources before a selection is executed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanInputs {
+    /// Every reader has rows.
+    Ready,
+    /// The first reader without rows, in authored order.
+    Empty(SourceOrdinal),
 }

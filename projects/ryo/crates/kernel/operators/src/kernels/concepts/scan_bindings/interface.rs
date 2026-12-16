@@ -2,6 +2,7 @@
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 
 /// Select the service that opens each kind of physical scan.
@@ -22,4 +23,8 @@ pub trait ScanBindingsServicePort: Clone + Send + Sync {
     type Sets: OrderedSetsBindingServicePort;
     /// Borrow the caller-selected ordered and set operations.
     fn sets(&self) -> &Self::Sets;
+    /// Selection scan.
+    type Selection: SelectionBindingServicePort;
+    /// Borrow the caller-selected selection scan.
+    fn selection(&self) -> &Self::Selection;
 }

@@ -1,12 +1,14 @@
 //! A reader admitted by the select item is projected onto the supplied destination.
 use super::interface::SelectionScanServicePort;
-use super::types::SelectSpec;
+use super::types::{ScanInputs, SelectSpec};
 use crate::compare::types::Scalar;
 use crate::compare::types::SourceAlias;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
-use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort as _;
+use crate::kernels::concepts::selection_binding::interface::{
+    SelectionBindingServicePort as _, SelectionWorkerServicePort as _,
+};
 use crate::kernels::schema::SelectScratch;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::collections::operators::select::types::{
@@ -61,7 +63,7 @@ fn projects_the_bound_source_in_encounter_order() {
         answers: &mut state.answers,
     };
     let service = worker.selection(&readers, &mut work.context, &mut writer, scratch);
-    assert_eq!(service.empty_input(), None);
+    assert_eq!(service.empty_input(), ScanInputs::Ready);
     assert_eq!(service.scan(spec), Ok(()));
     assert_eq!(writer.finish().rows_as_words(), [[8], [2], [8]]);
     let empty = TestTable::from_rows(&shape, &[]);
@@ -77,7 +79,7 @@ fn projects_the_bound_source_in_encounter_order() {
         &mut empty_writer,
         empty_scratch,
     );
-    assert_eq!(empty_scan.empty_input(), Some(0.into()));
+    assert_eq!(empty_scan.empty_input(), ScanInputs::Empty(0.into()));
     assert_eq!(empty_scan.select_rows(spec), Ok(()));
     assert_eq!(
         empty_writer.finish().rows_as_words(),
@@ -138,8 +140,8 @@ fn check<'a>(
         select: &invalid_recipe,
         ..spec
     };
-    assert_eq!(admitted.empty_input(), None);
-    assert_eq!(empty.empty_input(), Some(1.into()));
+    assert_eq!(admitted.empty_input(), ScanInputs::Ready);
+    assert_eq!(empty.empty_input(), ScanInputs::Empty(1.into()));
     assert_eq!(empty.select_rows(spec), Ok(()));
     assert_eq!(admitted.scan(spec), Ok(()));
     assert_eq!(invalid.scan(malformed), Err(OperatorFault::MissingInput));
@@ -157,12 +159,16 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
     let [mut output, mut skipped] = [(); 2].map(|()| TestWriter::new(&shape));
     let mut refused = TestWriter::new(&test_dispatch::numeric_shape(2));
     let kit = Recorder::default();
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let binding = super::factory::new(
+        kit.clone(),
+        crate::kernels::concepts::band::factory::new(Off),
+    );
     let good_state = &mut good.worker.frame_mut().scratch;
     let bad_state = &mut bad.worker.frame_mut().scratch;
     let vacant_state = &mut vacant.worker.frame_mut().scratch;
     check(
-        super::factory::new(
+        binding.bind(super::factory::paths(
             &worker,
             &readers,
             &mut good.context,
@@ -171,8 +177,8 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
                 seen: &mut good_state.projected,
                 answers: &mut good_state.answers,
             },
-        ),
-        super::factory::new(
+        )),
+        binding.bind(super::factory::paths(
             &worker,
             &readers,
             &mut bad.context,
@@ -181,8 +187,8 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
                 seen: &mut bad_state.projected,
                 answers: &mut bad_state.answers,
             },
-        ),
-        super::factory::new(
+        )),
+        binding.bind(super::factory::paths(
             &worker,
             &pair,
             &mut vacant.context,
@@ -191,7 +197,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
                 seen: &mut vacant_state.projected,
                 answers: &mut vacant_state.answers,
             },
-        ),
+        )),
     );
     assert_eq!(output.finish().rows_as_words(), [[17], [11]]);
     assert_eq!(refused.finish().rows_as_words(), Vec::<Vec<u64>>::new());

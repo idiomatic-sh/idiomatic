@@ -1,10 +1,12 @@
 //! Verify selected policies through actual kernel dispatch.
+use super::interface::ExecutionPoliciesServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::axis::interface::AxisServicePort;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
@@ -178,6 +180,7 @@ pub(crate) fn configured(
             unary,
             paired.clone(),
             crate::kernels::concepts::ordered_sets::factory::new(Off, paired),
+            selection_policy(),
         ),
     )
 }
@@ -196,7 +199,13 @@ fn execute_with_bindings(
         kind,
         size,
         native,
-        crate::kernels::concepts::scan_bindings::factory::new(hierarchy, unary, paired, sets),
+        crate::kernels::concepts::scan_bindings::factory::new(
+            hierarchy,
+            unary,
+            paired,
+            sets,
+            selection_policy(),
+        ),
     )
 }
 
@@ -253,3 +262,39 @@ fn run_configured(
     driver.ended();
     result
 }
+
+fn selection_policy() -> impl SelectionBindingServicePort + Clone + Send + Sync {
+    crate::kernels::concepts::selection_scan::factory::new(
+        Off,
+        crate::kernels::concepts::band::factory::new(Off),
+    )
+}
+
+fn policies(
+    native: impl NativeKeyedServicePort + Clone + Send + Sync,
+    hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
+    selection: impl SelectionBindingServicePort + Clone + Send + Sync,
+) -> impl ExecutionPoliciesServicePort {
+    let paired = builder::paired_columns(Off);
+    super::factory::new(
+        crate::run::concepts::evaluate::factory::new(Off),
+        crate::run::concepts::inputs::factory::new(
+            Off,
+            crate::run::concepts::native_tables::factory::new(Off),
+        ),
+        native,
+        crate::kernels::concepts::select_order::factory::new(Off),
+        crate::kernels::concepts::scan_bindings::factory::new(
+            hierarchy,
+            crate::kernels::concepts::unary_binding::factory::new(
+                Off,
+                ryo_symbols::factory::new(Off),
+            ),
+            paired.clone(),
+            crate::kernels::concepts::ordered_sets::factory::new(Off, paired),
+            selection,
+        ),
+    )
+}
+
+mod selection;

@@ -4,15 +4,15 @@ use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServ
 use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
-use crate::kernels::concepts::band::schema::{BandHandled, PairContext, PairPhase};
-use crate::kernels::concepts::band_binding::interface::BandBindingServicePort as _;
-use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
+use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairContext, PairPhase};
+use crate::kernels::concepts::band_binding::interface::BandWorkerServicePort;
+use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_eval::service as flat_eval;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
-use crate::kernels::concepts::selection_scan::types::SelectSpec;
+use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
 use crate::kernels::schema::SelectScratch;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::select::types::{
@@ -21,13 +21,11 @@ use crate::operator_catalog::collections::operators::select::types::{
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort as _;
 use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort as _;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::select_execution::schema::{ColumnPredicate, Conjuncts};
 use crate::operator_catalog::concepts::select_execution::schema::{ColumnWordsMatch, Fallibility};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use crate::run::concepts::row_groups::service as groups;
-use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
@@ -194,14 +192,10 @@ where
 }
 
 /// A single scan borrows all tables and the file's reusable projection buffers.
-pub(super) struct SelectionScanService<'scan, I, O, S, W, R>
+pub(super) struct SelectionPathsService<'scan, O, S, W, R>
 where
-    I: Instruments,
-    O: ObservationServicePort<Kit = I>,
     W: ProjectionWriterServicePort,
 {
-    /// Recorder inherited by the nested band worker.
-    kit: &'scan I,
     /// Selected projection compiler and scalar evaluator.
     owner: &'scan O,
     /// Readers in authored order.
@@ -213,17 +207,16 @@ where
     /// Unique-row set and evaluation answer pages.
     scratch: SelectScratch<'scan>,
 }
-impl<'scan, I, O, S, W, R> SelectionScanService<'scan, I, O, S, W, R>
+
+impl<'scan, O, S, W, R> SelectionPathsService<'scan, O, S, W, R>
 where
-    I: Instruments,
-    O: ObservationServicePort<Kit = I> + EvaluationBindingServicePort,
+    O: FlatEvalServicePort + EvaluationBindingServicePort + BandWorkerServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
 {
     /// Bind dependencies before candidate selection.
     pub(super) fn new(
-        kit: &'scan I,
         owner: &'scan O,
         inputs: &'scan [S],
         resources: &'scan mut R,
@@ -231,7 +224,6 @@ where
         scratch: SelectScratch<'scan>,
     ) -> Self {
         Self {
-            kit,
             owner,
             inputs,
             resources,
@@ -296,15 +288,6 @@ where
         };
         Ok(groups::first(seen, keys, *row))
     }
-}
-impl<I, O, S, W, R> SelectionPathsServicePort for SelectionScanService<'_, I, O, S, W, R>
-where
-    I: Instruments,
-    O: ObservationServicePort<Kit = I> + EvaluationBindingServicePort,
-    S: TableRead,
-    W: ProjectionWriterServicePort,
-    R: FileResourcesServicePort,
-{
     /// Execute a distinct two-source select using sorted-band or pushdown equijoin.
     #[inline(never)]
     fn run_select_pair_distinct(
@@ -383,7 +366,10 @@ where
                 }
                 Ok(())
             })
-            .run_pair(select, &spec.args.probe);
+            .run_pair(BandRequest {
+                select,
+                probe: &spec.args.probe,
+            });
         if !fields.is_empty() {
             let out = writer.projection();
             for mut field in fields {
@@ -395,7 +381,23 @@ where
         }
         outcome
     }
+}
 
+impl<O, S, W, R> SelectionPathsServicePort for SelectionPathsService<'_, O, S, W, R>
+where
+    O: FlatEvalServicePort + EvaluationBindingServicePort + BandWorkerServicePort,
+    S: TableRead,
+    W: ProjectionWriterServicePort,
+    R: FileResourcesServicePort,
+{
+    fn empty_input(&self) -> ScanInputs {
+        self.inputs
+            .iter()
+            .position(|reader| usize::from(reader.rows()) == 0)
+            .map_or(ScanInputs::Ready, |ordinal| {
+                ScanInputs::Empty(ordinal.into())
+            })
+    }
     /// Execute a two-source select using sorted-band or pushdown equijoin when eligible.
     fn run_select_pair(&mut self, spec: SelectSpec<'_>) -> Result<BandHandled, OperatorFault> {
         let select = spec.select;
@@ -452,7 +454,10 @@ where
                 }
                 Ok(())
             })
-            .run_pair(select, &spec.args.probe);
+            .run_pair(BandRequest {
+                select,
+                probe: &spec.args.probe,
+            });
         if !fields.is_empty() {
             let out = writer.projection();
             for mut field in fields {
@@ -564,32 +569,39 @@ where
         outcome
     }
 }
-impl<'scan, I, O, S, W, R> SelectionScanServicePort<'scan>
-    for SelectionScanService<'scan, I, O, S, W, R>
-where
-    I: Instruments,
-    O: ObservationServicePort<Kit = I> + EvaluationBindingServicePort,
-    S: TableRead,
-    W: ProjectionWriterServicePort,
-    R: FileResourcesServicePort,
+
+/// A selection strategy over one set of opened paths.
+pub(super) struct SelectionScanService<'a, I, P> {
+    /// Recorder selected before the scan opened.
+    kit: &'a I,
+    /// Paths with shared state and file-local projection.
+    paths: P,
+}
+
+impl<'a, I: Instruments, P> SelectionScanService<'a, I, P> {
+    /// Bind one set of paths for the current file.
+    pub(super) const fn new(kit: &'a I, paths: P) -> Self {
+        Self { kit, paths }
+    }
+}
+
+impl<'scan, I: Instruments, P: SelectionPathsServicePort> SelectionScanServicePort<'scan>
+    for SelectionScanService<'scan, I, P>
 {
     type Kit = I;
-    fn observer(&self) -> &'scan Self::Kit {
+    fn observer(&self) -> &'scan I {
         self.kit
     }
-    fn empty_input(&self) -> Option<SourceOrdinal> {
-        self.inputs
-            .iter()
-            .position(|reader| usize::from(reader.rows()) == 0)
-            .map(Into::into)
+    fn empty_input(&self) -> ScanInputs {
+        self.paths.empty_input()
     }
     fn scan(mut self, spec: SelectSpec<'_>) -> Result<(), OperatorFault> {
         self.kit
             .measure_result(concat!(module_path!(), stringify!(::scan)).into(), || {
-                if self.run_select_pair(spec)? == BandHandled::Handled {
+                if self.paths.run_select_pair(spec)? == BandHandled::Handled {
                     return Ok(());
                 }
-                self.run_select_general(spec)
+                self.paths.run_select_general(spec)
             })
     }
 }
