@@ -64,10 +64,10 @@ impl<'a, I: Instruments, S: Tables> PartitionProbeService<'a, I, S> {
         Self { kit, buffers }
     }
 }
-impl<'a, I: Instruments, S: Tables> From<(&'a PartitionBindingService<I>, &'a FileBuffers<S>)>
-    for PartitionProbeService<'a, I, S>
+impl<'a, W: PartitionBindingServicePort, S: Tables> From<(&'a W, &'a FileBuffers<S>)>
+    for PartitionProbeService<'a, W::Kit, S>
 {
-    fn from((owner, buffers): (&'a PartitionBindingService<I>, &'a FileBuffers<S>)) -> Self {
+    fn from((owner, buffers): (&'a W, &'a FileBuffers<S>)) -> Self {
         Self::new(owner.observer(), buffers)
     }
 }
@@ -85,10 +85,10 @@ impl<'a, I: Instruments, S: Tables> PartitionFilterService<'a, I, S> {
         Self { kit, buffers }
     }
 }
-impl<'a, I: Instruments, S: Tables> From<(&'a PartitionBindingService<I>, &'a mut FileBuffers<S>)>
-    for PartitionFilterService<'a, I, S>
+impl<'a, W: PartitionBindingServicePort, S: Tables> From<(&'a W, &'a mut FileBuffers<S>)>
+    for PartitionFilterService<'a, W::Kit, S>
 {
-    fn from((owner, buffers): (&'a PartitionBindingService<I>, &'a mut FileBuffers<S>)) -> Self {
+    fn from((owner, buffers): (&'a W, &'a mut FileBuffers<S>)) -> Self {
         Self::new(owner.observer(), buffers)
     }
 }

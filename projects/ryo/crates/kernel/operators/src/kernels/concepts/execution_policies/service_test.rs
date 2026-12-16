@@ -53,9 +53,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 mod pairs;
 
 #[derive(Clone)]
-struct EmptyNative(Arc<AtomicUsize>);
+struct EmptyNative(Arc<AtomicUsize>, Off);
 
 impl NativeKeyedServicePort for EmptyNative {
+    type Kit = Off;
+    fn observer(&self) -> &Off {
+        &self.1
+    }
     type Probe<'a, 'p, D, S, P, R>
         = &'a Self
     where
@@ -110,7 +114,7 @@ fn injected_native_probe_can_short_circuit_a_nonempty_select() {
     ));
     assert!(matches!(baseline, NodeTable::Materialized(_)));
     let calls = Arc::new(AtomicUsize::default());
-    let replacement = select_using(EmptyNative(Arc::clone(&calls)));
+    let replacement = select_using(EmptyNative(Arc::clone(&calls), Off));
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     assert!(matches!(replacement, NodeTable::Empty));
 }

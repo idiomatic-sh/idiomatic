@@ -46,13 +46,10 @@ impl<I: Instruments> WritersServicePort for WritersService<I> {
         S: Tables + 'a;
 }
 
-impl<'a, I: Instruments, S: Tables>
-    From<(&'a WritersService<I>, &'a mut S, &'a S::Prepared, RowCount)>
-    for WorkerOutputService<'a, I, S>
+impl<'a, W: WritersServicePort, S: Tables> From<(&'a W, &'a mut S, &'a S::Prepared, RowCount)>
+    for WorkerOutputService<'a, W::Kit, S>
 {
-    fn from(
-        (policy, store, shape, room): (&'a WritersService<I>, &'a mut S, &'a S::Prepared, RowCount),
-    ) -> Self {
+    fn from((policy, store, shape, room): (&'a W, &'a mut S, &'a S::Prepared, RowCount)) -> Self {
         Self::new(policy.observer(), store, shape, room)
     }
 }

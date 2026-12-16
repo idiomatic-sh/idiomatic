@@ -30,8 +30,7 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::{CellWord, Position};
+use ryo_table::table::types::{CellKind, CellWord, Position};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -317,6 +316,10 @@ struct CountedTables<T> {
     inner: T,
 }
 impl<T: NativeTablesServicePort> NativeTablesServicePort for CountedTables<T> {
+    type Kit = T::Kit;
+    fn observer(&self) -> &Self::Kit {
+        self.inner.observer()
+    }
     type Rows<'a, S, P, R>
         = CountedRows<T::Rows<'a, S, P, R>>
     where

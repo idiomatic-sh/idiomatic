@@ -718,7 +718,7 @@ impl<T: BindingServicePort> BindingServicePort for Trace<T> {
     }
 }
 
-/// The keyed probe and input reader both borrow the same execution frame.
+/// Record keyed probe operations of the selected native strategy.
 struct TracedProbe<'a, T> {
     /// Native probe selected by the worker.
     inner: T,
@@ -726,6 +726,10 @@ struct TracedProbe<'a, T> {
     kit: &'a RecordingKit,
 }
 impl<W: ExecutionPoliciesServicePort> NativeKeyedServicePort for Trace<W> {
+    type Kit = <W::Native as NativeKeyedServicePort>::Kit;
+    fn observer(&self) -> &Self::Kit {
+        self.inner.native().observer()
+    }
     type Probe<'a, 'p, D, S, P, R>
         = TracedProbe<'a, <W::Native as NativeKeyedServicePort>::Probe<'a, 'p, D, S, P, R>>
     where

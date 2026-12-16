@@ -247,6 +247,10 @@ impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedService<I, T> {
 impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedServicePort
     for NativeKeyedService<I, T>
 {
+    type Kit = I;
+    fn observer(&self) -> &I {
+        &self.instruments
+    }
     type Probe<'a, 'p, D, S, P, R>
         = NativeProbeService<'a, 'p, I, T, D, S, P, R>
     where
@@ -259,10 +263,28 @@ impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedServicePort
 }
 /// Native access scoped to this kernel's exclusive evaluation frame.
 pub(super) struct NativeProbeService<'a, 'r, I, T, D, S: Tables, P, R> {
-    /// The same selected projection service and recorder for both probe operations.
-    owner: &'a NativeKeyedService<I, T>,
+    /// Worker observer for both operations.
+    instruments: &'a I,
+    /// Projection service selected at worker construction.
+    tables: &'a T,
     /// Active input and output frame.
     run: &'a mut Evaluation<'r, D, S, P, R>,
+}
+impl<'a, 'r, I: Instruments, T: NativeTablesServicePort, D, S: Tables, P, R>
+    NativeProbeService<'a, 'r, I, T, D, S, P, R>
+{
+    /// Borrow the worker-selected observer and materializer with one execution frame.
+    pub(super) const fn new(
+        instruments: &'a I,
+        tables: &'a T,
+        run: &'a mut Evaluation<'r, D, S, P, R>,
+    ) -> Self {
+        Self {
+            instruments,
+            tables,
+            run,
+        }
+    }
 }
 impl<'a, 'r, I: Instruments, T: NativeTablesServicePort, D, S: Tables, P, R>
     From<(
@@ -276,7 +298,7 @@ impl<'a, 'r, I: Instruments, T: NativeTablesServicePort, D, S: Tables, P, R>
             &'a mut Evaluation<'r, D, S, P, R>,
         ),
     ) -> Self {
-        Self { owner, run }
+        Self::new(owner.observer(), &owner.tables, run)
     }
 }
 impl<I, T, D, S, P, R> NativeProbeService<'_, '_, I, T, D, S, P, R>
@@ -410,7 +432,7 @@ where
             columns: resolved.columns,
         };
         let BucketedTable { table, column } = match T::Rows::from((
-            &self.owner.tables,
+            self.tables,
             &mut *run.buffers,
             &*run.inputs,
             &mut *run.resources,
@@ -454,7 +476,7 @@ where
     where
         S: 't,
     {
-        let kit = &self.owner.instruments;
+        let kit = self.instruments;
         let point = concat!(module_path!(), stringify!(::select_bucket)).into();
         let start = kit.enter(point);
         let answer = self.read_bucket(ordinal, condition.0, slot);
@@ -558,7 +580,7 @@ where
             return Ok(NativePartner::Empty);
         }
         let result = T::Rows::from((
-            &self.owner.tables,
+            self.tables,
             &mut *run.buffers,
             &*run.inputs,
             &mut *run.resources,

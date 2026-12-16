@@ -89,6 +89,10 @@ impl<I: Instruments> NativeTablesService<I> {
     }
 }
 impl<I: Instruments> NativeTablesServicePort for NativeTablesService<I> {
+    type Kit = I;
+    fn observer(&self) -> &I {
+        &self.instruments
+    }
     type Rows<'a, S, P, R>
         = NativeRowsService<'a, I, S, P, R>
     where
@@ -101,7 +105,7 @@ impl<I: Instruments> NativeTablesServicePort for NativeTablesService<I> {
 /// Retain one coherent set of tree, file and store borrows while reading native rows.
 pub(super) struct NativeRowsService<'a, I, S: Tables, P, R> {
     /// Borrow the worker selected for the whole evaluation.
-    owner: &'a NativeTablesService<I>,
+    instruments: &'a I,
     /// Store and reusable worker scratch.
     buffers: &'a mut FileBuffers<S>,
     /// Tree and bound native columns.
@@ -110,31 +114,32 @@ pub(super) struct NativeRowsService<'a, I, S: Tables, P, R> {
     resources: &'a mut R,
 }
 
-impl<'a, I: Instruments, S: Tables, P, R>
-    From<(
-        &'a NativeTablesService<I>,
-        &'a mut FileBuffers<S>,
-        &'a P,
-        &'a mut R,
-    )> for NativeRowsService<'a, I, S, P, R>
-{
-    fn from(
-        (owner, buffers, inputs, resources): (
-            &'a NativeTablesService<I>,
-            &'a mut FileBuffers<S>,
-            &'a P,
-            &'a mut R,
-        ),
+impl<'a, I: Instruments, S: Tables, P, R> NativeRowsService<'a, I, S, P, R> {
+    /// Keep the worker's original observer and file state for a single read.
+    pub(super) const fn new(
+        instruments: &'a I,
+        buffers: &'a mut FileBuffers<S>,
+        inputs: &'a P,
+        resources: &'a mut R,
     ) -> Self {
         Self {
-            owner,
+            instruments,
             buffers,
             inputs,
             resources,
         }
     }
 }
-
+impl<'a, W: NativeTablesServicePort, S: Tables, P, R>
+    From<(&'a W, &'a mut FileBuffers<S>, &'a P, &'a mut R)>
+    for NativeRowsService<'a, W::Kit, S, P, R>
+{
+    fn from(
+        (worker, buffers, inputs, resources): (&'a W, &'a mut FileBuffers<S>, &'a P, &'a mut R),
+    ) -> Self {
+        Self::new(worker.observer(), buffers, inputs, resources)
+    }
+}
 impl<I, S, P, R> NativeRowsServicePort for NativeRowsService<'_, I, S, P, R>
 where
     I: Instruments,
@@ -149,7 +154,7 @@ where
         extent: NativeExtent,
         file: CellWord,
     ) -> Result<Self::Table, OperatorFault> {
-        self.owner.instruments.measure_result(
+        self.instruments.measure_result(
             concat!(module_path!(), stringify!(::materialize)).into(),
             || {
                 let limit = usize::from(self.visible_limit(extent)?);
@@ -274,7 +279,7 @@ where
             NativeExtent::Own => usize::try_from(u32::from(summary.own_end))
                 .map(Count::from)
                 .map_err(|_overflow| OperatorFault::ShapeMismatch),
-            NativeExtent::Whole => Ok(Count::from(usize::from(summary.elements))),
+            NativeExtent::Whole => Ok(summary.elements),
             NativeExtent::Filled => Err(OperatorFault::WrongOperation),
         }
     }
