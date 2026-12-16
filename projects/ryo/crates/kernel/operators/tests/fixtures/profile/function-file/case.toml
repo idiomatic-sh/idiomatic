@@ -75,6 +75,12 @@ counts = {}
 
 [[points]]
 operation = "function-file"
+point = "operators.stop.policy"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "function-file"
 point = "operators.stop"
 calls = 1
 counts = {}

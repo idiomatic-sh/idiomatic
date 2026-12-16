@@ -7,6 +7,8 @@ use ops::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePor
 use ops::kernel_prepare::interface::KernelPrepareServicePort;
 use ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use ops::kernels::concepts::select::interface::SelectServicePort;
+use ops::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use ops::operator_catalog::collections::operators::interface::OperatorSelection;
 use ops::operator_catalog::interface::OperatorCatalogServicePort;
 use ops::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
@@ -173,21 +175,31 @@ where
     I: Instruments,
     Words: InternServicePort,
 {
-    ryo_operators::kernels::factory::new(
-        &operator_catalog(kit.clone()),
-        ryo_operators::compare::factory::new(
-            ryo_operators::compare::concepts::evaluation_binding::factory::new(
-                FunctionItems,
-                globs(&kit),
-                kit.clone(),
-            ),
-            kit.clone(),
-        ),
-        ryo_operators::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
+    configured_kernels(
+        dictionaries.clone(),
         kit.clone(),
         ops::kernels::concepts::select::factory::new(kit.clone()),
         ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
         execution(kit, dictionaries),
+    )
+}
+
+/// Compose the native worker and the replay observer around the same policies.
+pub(crate) fn configured_kernels(
+    dictionaries: impl InternServicePort,
+    kit: impl Instruments,
+    select: impl SelectServicePort,
+    uniqueness: impl SelectUniquenessServicePort,
+    policies: impl ExecutionPoliciesServicePort,
+) -> impl KernelsServicePort<Store, Selection = FunctionItems> {
+    ryo_operators::kernels::factory::new(
+        &operator_catalog(kit.clone()),
+        ryo_operators::compare::factory::new(evaluation(FunctionItems, &kit), kit.clone()),
+        ryo_operators::compare::concepts::binding::factory::new(kit.clone(), dictionaries),
+        kit,
+        select,
+        uniqueness,
+        policies,
     )
 }
 /// File-local resources lent to the evaluation worker.

@@ -49,7 +49,8 @@ use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::marker::PhantomData;
 use std::path::Path;
 
-/// Separate the caller's dispatch clock from the production service spans.
+/// Record dispatches across the policy boundary. The isolated suite disables
+/// inner spans. In a workflow these timings include the nested production work.
 #[derive(Clone)]
 struct Trace<T> {
     /// Actual service selected by the composition root.
@@ -64,13 +65,8 @@ fn kernels(
     kit: RecordingKit,
 ) -> impl KernelsServicePort<Store, Selection = FunctionItems> {
     let policies = builder::execution(services.clone(), words.clone());
-    op::kernels::factory::new(
-        &builder::operator_catalog(services.clone()),
-        op::compare::factory::new(
-            builder::evaluation(FunctionItems, &services),
-            services.clone(),
-        ),
-        op::compare::concepts::binding::factory::new(services.clone(), words),
+    builder::configured_kernels(
+        words,
         services.clone(),
         Trace {
             inner: op::kernels::concepts::select::factory::new(services.clone()),
@@ -200,7 +196,10 @@ impl<'scope, 'frame, S: Tables, T: OrderedSetsServicePort<'scope, 'frame, S>>
         right: &S::Reader<'_>,
         expected: RowHit,
     ) -> Result<(), OperatorFault> {
-        self.inner.membership(step, left, right, expected)
+        self.kit
+            .measure_result("operators.policy.membership".into(), || {
+                self.inner.membership(step, left, right, expected)
+            })
     }
     fn run_paired<'a>(
         &mut self,
@@ -220,7 +219,10 @@ impl<'scope, 'frame, S: Tables, T: OrderedSetsServicePort<'scope, 'frame, S>>
         left: &S::Reader<'a>,
         right: &S::Reader<'a>,
     ) -> Result<(), OperatorFault> {
-        self.inner.as_of(node, arguments, left, right)
+        self.kit
+            .measure_result("operators.policy.as_of".into(), || {
+                self.inner.as_of(node, arguments, left, right)
+            })
     }
     fn ordered_match<'a>(
         &mut self,
@@ -229,10 +231,14 @@ impl<'scope, 'frame, S: Tables, T: OrderedSetsServicePort<'scope, 'frame, S>>
         left: &S::Reader<'a>,
         right: &S::Reader<'a>,
     ) -> Result<(), OperatorFault> {
-        self.inner.ordered_match(node, arguments, left, right)
+        self.kit
+            .measure_result("operators.policy.ordered_match".into(), || {
+                self.inner.ordered_match(node, arguments, left, right)
+            })
     }
     fn rows(&mut self, step: &PreparedStep) -> Result<(), OperatorFault> {
-        self.inner.rows(step)
+        self.kit
+            .measure_result("operators.policy.rows".into(), || self.inner.rows(step))
     }
     fn finish_anti_owned(
         &mut self,
@@ -249,7 +255,10 @@ impl<'scope, 'frame, S: Tables, T: OrderedSetsServicePort<'scope, 'frame, S>>
 }
 impl<P: ExecutionPoliciesServicePort> SelectOrderServicePort for Trace<P> {
     fn partner_ordinal(&self, probe: &ProbeMark) -> SourceOrdinal {
-        self.inner.order().partner_ordinal(probe)
+        self.kit
+            .measure("operators.policy.partner_ordinal".into(), || {
+                self.inner.order().partner_ordinal(probe)
+            })
     }
     fn kept_ordinal(&self, partner: SourceOrdinal) -> SourceOrdinal {
         self.kit
