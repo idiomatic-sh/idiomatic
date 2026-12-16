@@ -347,4 +347,5 @@ fn selected_merger_controls_the_rows_written_from_the_bound_pair() {
     let merge =
         "ryo_operators::operator_catalog::concepts::ordered_match_keys::service::merge_keys";
     assert_eq!(points[merge].calls, 1);
+    assert!(!points[merge].outcomes.contains_key("Succeeded"));
 }

@@ -125,11 +125,8 @@ impl<I: Instruments> OrderedMatchKeysServicePort for OrderedMatchKeysService<I> 
                 return Err(OperatorFault::DuplicateOrder);
             }
         }
-        self.kit.outcome(point, outcome_literal(b"Succeeded"));
         let mut remaining = right.iter().peekable();
-        Ok(left.iter().filter_map(move |entry| {
-            // Hold the opening thread's span through projection of the final pair.
-            let _active = &span;
+        let mut matches = left.iter().filter_map(move |entry| {
             while remaining
                 .next_if(|candidate| {
                     candidate.key < entry.key
@@ -144,6 +141,18 @@ impl<I: Instruments> OrderedMatchKeysServicePort for OrderedMatchKeysService<I> 
                     left: entry.point.row,
                     right: matched.point.row,
                 })
+        });
+        // As with the original emitting loop, include the last projection in the span.
+        // A caller that stops early closes the span without claiming a complete merge.
+        let mut active = Some(span);
+        Ok(std::iter::from_fn(move || {
+            let pair = matches.next();
+            if pair.is_none()
+                && let Some(_span) = active.take()
+            {
+                self.kit.outcome(point, outcome_literal(b"Succeeded"));
+            }
+            pair
         }))
     }
 }

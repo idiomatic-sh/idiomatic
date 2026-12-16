@@ -64,6 +64,20 @@ fn orders_symbols_lexically_and_numbers_signed() {
     .expect("valid symbol");
     assert!(second < first);
 
+    for mismatched in [&[][..], &[CellKind::Symbol, CellKind::Number][..]] {
+        assert!(matches!(
+            SemanticKey::try_from(KeyFields {
+                key: Key {
+                    columns: &columns,
+                    row: 0.into(),
+                },
+                symbols: &dict,
+                kinds: mismatched,
+            }),
+            Err(OperatorFault::ShapeMismatch)
+        ));
+    }
+
     let bad_words = [CellWord::from(999_u64)];
     let bad_cols = [SliceColumn(&bad_words)];
     assert_eq!(
