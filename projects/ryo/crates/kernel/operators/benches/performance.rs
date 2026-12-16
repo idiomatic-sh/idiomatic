@@ -24,6 +24,7 @@ use suites::kernels::{
     IsolatedReplay, OpenCandidates, Pair, ProjectReplay, Projection, PushedPair, ResolveInput,
     SelectReplay, SelectionPair, SelectionScan, SortedBand,
 };
+use suites::native_kind::{KindBucketReplay, KindReplay};
 use suites::operator_catalog::CatalogReplay;
 use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget};
 use suites::prefix_stages::StagesReplay;
@@ -32,8 +33,8 @@ use suites::prepare::{
     Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
 };
 use suites::run::{
-    BoundItemReplay, KindBucketReplay, KindReplay, NestedAnti, PartitionReplay, PlacesReplay,
-    Probe, Restrict, UnionReplay, WorkerFrameReplay, WorkerWriteReplay,
+    BoundItemReplay, NestedAnti, PartitionReplay, PlacesReplay, Probe, Restrict, UnionReplay,
+    WorkerFrameReplay, WorkerWriteReplay,
 };
 use suites::run_driver::RunDriverReplay;
 use suites::snapshot::SnapshotReplay;

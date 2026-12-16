@@ -5,6 +5,7 @@ use crate::file_run::interface::FileRunServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::test_tables::Store;
+use crate::test_worker::Work;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{compare::types::FunctionItems, run::types::FileBuffers};
 use crate::{
@@ -37,7 +38,7 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
 
 fn check<D, Tree, Words, W>(
     driver: &D,
-    work: &mut test_worker::Work<Tree, Words, W>,
+    work: &mut Work<Tree, Words, W>,
 ) -> Result<(), OperatorFault>
 where
     D: RunDriverServicePort<Store>,

@@ -3,6 +3,7 @@ pub(crate) mod active_kernel;
 pub(crate) mod compare;
 pub(crate) mod kernel_prepare;
 pub(crate) mod kernels;
+pub(crate) mod native_kind;
 pub(crate) mod operator_catalog;
 pub(crate) mod prefix;
 mod prefix_observed;
