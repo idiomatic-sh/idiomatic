@@ -55,6 +55,11 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**Scoped checks and replay call resolution · 2026-12-16**
+
+- [Tool PR #1133](https://github.com/idiomatic-sh/idiomatic/pull/1133) passed formatting, architecture, PR Clippy and 95 TM core tests locally. Remote checks started. The new scope regression failed before the fix. The tool can serve different paths from a verified full report, including suppressions. A changed input still invalidates that answer. The migration still uses the released TM 0.1.9.
+- All 26 replay routing scenarios passed. Shared definitions validated 328/328 and product definitions 402/402. The isolated Operators scan with these definitions and the latest local writer, frame and probe changes found 267 findings with zero suppressions. All six routing findings from the prior batch are clear. No new Operators build. The final CI status for the current PR heads is unverified.
+
 **No-compile checks and shared sessions · 2026-12-16**
 
 - [#1132](https://github.com/idiomatic-sh/idiomatic/pull/1132) adds the Ryo `no-compile` tag to four existing tools. The Asymptote plan for the 21 PR checks is unchanged. Use `--tool tastemaker` alone for TM. A positional path skips that untargeted tool. Use `tm check <path>` from the product root to narrow the report. Default to the no-compile loop until the crate is clean. Explain and isolate any earlier compiler check needed to resolve a blocker.
