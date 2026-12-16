@@ -1,5 +1,6 @@
 //! Exercise the configured literal binder and the resumable selection state.
 use super::super::super::{
+    interface::BindingServicePort,
     schema::SelectBinder,
     schema::{BindFrame, BoundColumns, BoundSelect, SelectBindStep},
 };
@@ -26,7 +27,7 @@ fn binding_resolves_qualified_names_and_preserves_literal_ids() {
     let mut base = dictionaries.layer(&FrozenDictionary::default());
     let known = dictionaries.intern(&mut base, b"shared".as_slice().into());
     let mut words = dictionaries.layer(&dictionaries.freeze(base));
-    let kernels = crate::test_kernels::worker(dictionaries, Off);
+    let kernels = crate::test_kernels::worker(dictionaries.clone(), Off);
     let args = SelectArguments {
         sources: vec![],
         columns: SelectedColumns::All,
@@ -34,15 +35,13 @@ fn binding_resolves_qualified_names_and_preserves_literal_ids() {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     };
-    check(&kernels, &mut words, known, &args);
+    check(&kernels, &mut words, known);
+    let resolver = super::super::super::factory::new(Off, dictionaries);
+    check(&resolver, &mut words, known);
+    check_traversal(&resolver, &mut words, known, &args);
 }
 
-fn check(
-    service: &impl ScalarLiteralsServicePort,
-    words: &mut Dictionary,
-    known: TextId,
-    args: &SelectArguments,
-) {
+fn check(service: &impl ScalarLiteralsServicePort, words: &mut Dictionary, known: TextId) {
     let alias = |name: &str| SourceAlias::Written(name.to_owned().into());
     let aliases = [alias("left"), alias("right")];
     let shape = Shape::from(vec![ShapeColumn {
@@ -86,12 +85,25 @@ fn check(
         panic!("an unqualified non-column is retained as a literal");
     };
     assert_eq!((fallback_kind, u64::from(fallback_value)), expected);
+}
 
+fn check_traversal(
+    service: &impl BindingServicePort,
+    words: &mut Dictionary,
+    known: TextId,
+    args: &SelectArguments,
+) {
+    let expected = (CellKind::Symbol, u64::from(u32::from(known)));
+    let tested = |expr: PlanExpression| SelectArguments {
+        condition: RowCondition::Tested(expr.into()),
+        ..args.clone()
+    };
     let expr = PlanExpression::Literal(PlanConstant::Text("shared".to_owned().into()));
     let call = literal_match(&expr);
-    let mut binder = SelectBinder::from(args);
-    let Ok(Some(Err(SelectBindStep::NeedLiteral(function, pattern)))) =
-        service.descend_call(&mut binder, &call, &[], words)
+    let request = tested(PlanExpression::Call(call));
+    let mut binder = SelectBinder::from(&request);
+    let Ok(SelectBindStep::NeedLiteral(function, pattern)) =
+        service.bind_select_step(&mut binder, None.into(), &[], words)
     else {
         panic!("a constant regular expression requires compilation");
     };
@@ -101,35 +113,46 @@ fn check(
     );
     assert_eq!(
         service
-            .step_select_inner(&mut binder, Some(Err(OperatorFault::NotRun)), &[], words)
+            .bind_select_step(
+                &mut binder,
+                Some(Err(OperatorFault::NotRun)).into(),
+                &[],
+                words
+            )
             .err(),
         Some(OperatorFault::NotRun)
     );
-    let invalid = nested_globs(&expr);
-    let list = PlanExpression::List(vec![]);
-    let mut fresh = SelectBinder::from(args);
-    assert_eq!(
-        service.descend_call(&mut fresh, &invalid, &[], words).err(),
-        Some(OperatorFault::WrongBinding)
-    );
-    assert!(fresh.frames.is_empty());
-    let Ok(Some(Ok(Scalar::Value(expression_kind, expression_value)))) =
-        service.descend_expression(&mut fresh, &expr, &[], words)
+    for wrong in [
+        PlanExpression::Call(nested_globs(&expr)),
+        PlanExpression::List(vec![]),
+    ] {
+        let invalid_request = tested(wrong);
+        let mut fresh = SelectBinder::from(&invalid_request);
+        assert_eq!(
+            service
+                .bind_select_step(&mut fresh, None.into(), &[], words)
+                .err(),
+            Some(OperatorFault::WrongBinding)
+        );
+        assert!(fresh.frames.is_empty());
+    }
+    let literal_request = tested(expr);
+    let mut literal = SelectBinder::from(&literal_request);
+    let Ok(SelectBindStep::Done(BoundSelect {
+        condition: Scalar::Value(expression_kind, expression_value),
+        columns: BoundColumns::All,
+        admission: None,
+    })) = service.bind_select_step(&mut literal, None.into(), &[], words)
     else {
         panic!("the expression binds to the existing symbol");
     };
     assert_eq!((expression_kind, u64::from(expression_value)), expected);
-    assert_eq!(
-        service
-            .descend_expression(&mut fresh, &list, &[], words)
-            .err(),
-        Some(OperatorFault::WrongBinding)
-    );
+    let mut fresh = SelectBinder::from(args);
     let Ok(SelectBindStep::Done(BoundSelect {
         condition: Scalar::Value(condition_kind, condition_value),
         columns: BoundColumns::All,
         admission: None,
-    })) = service.step_select_inner(&mut fresh, None, &[], words)
+    })) = service.bind_select_step(&mut fresh, None.into(), &[], words)
     else {
         panic!("the original selection still accepts every row");
     };

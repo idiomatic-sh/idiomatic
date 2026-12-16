@@ -56,10 +56,18 @@ fn check(
         service.evaluate_bound(&bound, other),
         PredicateOutcome::Fails
     );
-    assert!(matches!(
-        service.bind_expression(Function::Concat, other),
+    assert_eq!(
+        service
+            .bind_expression(Function::StartsWith, matching)
+            .map(|value| Function::from(&value)),
+        Ok(Function::StartsWith)
+    );
+    assert_eq!(
+        service
+            .bind_expression(Function::Concat, other)
+            .map(|value| Function::from(&value)),
         Err(OperatorFault::WrongTest)
-    ));
+    );
 
     let dictionaries = ryo_symbols::factory::new(Off);
     let dictionary = dictionaries.layer(&FrozenDictionary::default());
@@ -75,6 +83,13 @@ fn check(
             .evaluation(&mut words)
             .evaluate_file(&value, 1.into()),
         Ok(ScalarCell(CellKind::Number, 7.into()))
+    );
+    let invalid = Scalar::Call(Function::StartsWith, vec![]);
+    assert_eq!(
+        service
+            .evaluation(&mut words)
+            .evaluate_file(&invalid, 1.into()),
+        Err(OperatorFault::WrongBinding)
     );
     let snapshot = service
         .operation_observer()

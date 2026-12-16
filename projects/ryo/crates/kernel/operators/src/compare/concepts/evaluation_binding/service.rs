@@ -82,7 +82,7 @@ impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
         words: &'a mut impl ScalarWordsServicePort,
     ) -> impl ScalarEvaluationServicePort + 'a {
         self.instruments.measure_leaf(
-            concat!(module_path!(), stringify!(::evaluation)).into(),
+            concat!(module_path!(), "::", stringify!(evaluation)).into(),
             || {
                 crate::compare::concepts::scalar_evaluation::factory::new(
                     &self.instruments,

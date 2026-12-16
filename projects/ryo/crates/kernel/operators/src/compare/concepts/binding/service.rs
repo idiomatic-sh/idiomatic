@@ -383,28 +383,21 @@ fn reduce_list_frame<'a>(
 
 /// Resume an expression traversal with the same dictionary across binding requests.
 #[derive(Clone)]
-pub(super) struct SelectBindingService<I, W> {
+pub(super) struct BindingService<I, W> {
     /// Recorder selected by the worker owner.
     kit: I,
     /// The same dictionary service used by the other preparation steps.
     words: W,
 }
 
-impl<I: Instruments, W: InternServicePort> SelectBindingService<I, W> {
-    /// Retain a single word resolver across resumed binding steps.
-    pub(super) const fn new(kit: I, words: W) -> Self {
-        Self { kit, words }
-    }
-}
-
-impl<I, W: InternServicePort> BindingWordsServicePort for SelectBindingService<I, W> {
+impl<I, W: InternServicePort> BindingWordsServicePort for BindingService<I, W> {
     type Words = W;
     fn literals(&self) -> &W {
         &self.words
     }
 }
 
-impl<I: Instruments, W: InternServicePort> BindingServicePort for SelectBindingService<I, W> {
+impl<I: Instruments, W: InternServicePort> BindingServicePort for BindingService<I, W> {
     fn bind_select_step(
         &self,
         binder: &mut SelectBinder<'_>,
@@ -990,6 +983,15 @@ impl<Owner: BindingWordsServicePort> ScalarLiteralsServicePort for Owner {
             .into(),
         )
     }
+}
+
+impl<I: Instruments, W: InternServicePort> BindingService<I, W> {
+    /// Retain a single word resolver across resumed binding steps.
+    pub(super) const fn new(kit: I, words: W) -> Self {
+        Self { kit, words }
+    }
+
+    /// Hoist a literal predicate or start binding the call's arguments.
     fn descend_call<'a>(
         &self,
         binder: &mut SelectBinder<'a>,
@@ -1079,6 +1081,7 @@ impl<Owner: BindingWordsServicePort> ScalarLiteralsServicePort for Owner {
             Ok(Some(Ok(Scalar::Call(expression.function, Vec::new()))))
         }
     }
+    /// Bind a leaf, request a compiler, or schedule the next child on the traversal stack.
     fn descend_expression<'a>(
         &self,
         binder: &mut SelectBinder<'a>,
@@ -1147,6 +1150,7 @@ impl<Owner: BindingWordsServicePort> ScalarLiteralsServicePort for Owner {
             | PlanExpression::Number(PlanNumber::Fraction(_)) => Err(OperatorFault::WrongBinding),
         }
     }
+    /// Resume traversal up to the next compiler request or completed selection.
     fn step_select_inner(
         &self,
         binder: &mut SelectBinder<'_>,
