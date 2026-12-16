@@ -3,6 +3,7 @@ use super::interface::NodePublicationServicePort;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
@@ -355,21 +356,28 @@ const OUTPUT_ROWS: &str = "ryo_operators::run::concepts::worker_recipe::service:
 #[test]
 fn only_overwriting_a_live_slot_invalidates_cached_stop_answers() {
     let observed = Recorder::default();
+    let published = Recorder::default();
     check(&super::factory::new(
-        Off,
+        published.clone(),
         crate::run::concepts::worker_recipe::factory::new(ScanRecorder {
             scope: "recipe-only",
             events: observed.clone(),
         }),
     ));
+    assert_eq!(published, Calls("ryo_operators::run::service::install", 8));
     // Publishing and rolling over these slots must not reinspect the recipe output.
     assert_eq!(observed, Calls(OUTPUT_ROWS, 1));
 }
 
 fn check<E>(evaluator: &E)
 where
-    E: NodePublicationServicePort<Recipes: WorkerRecipeServicePort<Kit = ScanRecorder>>,
+    E: NodePublicationServicePort<Recipes: WorkerRecipeServicePort<Kit = ScanRecorder>>
+        + ObservationServicePort<Kit = Recorder>,
 {
+    assert_eq!(
+        evaluator.operation_observer(),
+        &Calls("ryo_operators::run::service::install", 0)
+    );
     assert_eq!(evaluator.recipes().observer().scope, "recipe-only");
     assert_eq!(evaluator.recipes().observer().events, Calls(OUTPUT_ROWS, 0));
     let mut buffers = FileBuffers::from(Store::<false>::default());
@@ -431,6 +439,10 @@ where
     assert_eq!(buffers.store.pooled_tables(), 1);
 
     check_rollover(evaluator);
+    assert_eq!(
+        evaluator.operation_observer(),
+        &Calls("ryo_operators::run::service::install", 8)
+    );
 }
 
 fn check_recipe_rows<W>(

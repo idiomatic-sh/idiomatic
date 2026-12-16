@@ -1,5 +1,6 @@
 //! Worker recipe caching and installation of completed results.
 use super::interface::NodePublicationServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort;
@@ -49,12 +50,24 @@ impl<I: Instruments, W: WorkerRecipeServicePort> NodePublicationServicePort
         S: Tables + 'a;
 }
 
-impl<'a, I, W, S: Tables> From<(&'a NodePublicationService<I, W>, &'a mut FileBuffers<S>)>
-    for NodePublicationService<&'a I, &'a mut FileBuffers<S>>
+impl<I: Instruments, W: WorkerRecipeServicePort> ObservationServicePort
+    for NodePublicationService<I, W>
 {
-    fn from((worker, frame): (&'a NodePublicationService<I, W>, &'a mut FileBuffers<S>)) -> Self {
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        &self.instruments
+    }
+}
+
+impl<'a, I, W, S> From<(&'a W, &'a mut FileBuffers<S>)>
+    for NodePublicationService<&'a I, &'a mut FileBuffers<S>>
+where
+    W: NodePublicationServicePort + ObservationServicePort<Kit = I>,
+    S: Tables,
+{
+    fn from((worker, frame): (&'a W, &'a mut FileBuffers<S>)) -> Self {
         Self {
-            instruments: &worker.instruments,
+            instruments: worker.operation_observer(),
             state: frame,
         }
     }
