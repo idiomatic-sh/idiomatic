@@ -72,7 +72,7 @@ pub enum TreeDomainCoverage {
 }
 
 /// The physical hierarchy used by this traversal. Materialized edges may have multiple parents.
-pub(super) enum Links {
+pub(super) enum AxisLinks {
     /// Read parents and children from the compact file tree up to the admitted extent.
     Tree(NodeId),
     /// Use the supplied edge rows when the worker does not own their tree.

@@ -9,7 +9,7 @@ pub(crate) trait SubtreeSignaturesServicePort {
     /// Original row positions for one reachable node.
     type Member;
     /// Interned representatives borrowing members from the current traversal.
-    type Index<'a>
+    type Representatives<'a>
     where
         Self::Member: 'a;
     /// Read a signature lazily. An unresolved child leaves a missing word.
@@ -23,7 +23,7 @@ pub(crate) trait SubtreeSignaturesServicePort {
         &self,
         member: &'a Self::Member,
         classes: &FxHashMap<NodeId, Option<CellWord>>,
-        index: &mut Self::Index<'a>,
+        index: &mut Self::Representatives<'a>,
     ) -> Result<Option<CellWord>, OperatorFault>;
     /// Classify in postorder, retaining missing classes for cycles and incomplete subtrees.
     fn classify(

@@ -1,7 +1,7 @@
 //! Hierarchy axis traversal over native syntax trees and materialized edge rows.
 use super::interface::AxisServicePort;
 use super::schema::{
-    AxisPlan, Domain, INITIAL_VISITED_SLOTS, Links, MAX_RETAINED_VISITED_SLOTS, NodeEncounter,
+    AxisLinks, AxisPlan, Domain, INITIAL_VISITED_SLOTS, MAX_RETAINED_VISITED_SLOTS, NodeEncounter,
     TreeDomainCoverage, VisitEpoch, VisitedCount, VisitedIndex, VisitedMask, VisitedNodes,
     VisitedSlot,
 };
@@ -452,8 +452,8 @@ where
     P: PlanInputsServicePort<S>,
 {
     /// Resolve both column ordinals on the supplied edge reader.
-    fn row_links(shape: &Shape) -> Result<Links, OperatorFault> {
-        Ok(Links::Rows {
+    fn row_links(shape: &Shape) -> Result<AxisLinks, OperatorFault> {
+        Ok(AxisLinks::Rows {
             parent: ColumnNumber::from(DeclaredFieldIndex::try_from(BorrowedIndex(
                 shape,
                 <&str>::from(NameRef::PARENT).into(),
@@ -467,7 +467,7 @@ where
     /// Read one adjacency list lazily so existential walks never fetch the tail.
     fn neighbors(
         &self,
-        links: &Links,
+        links: &AxisLinks,
         node: NodeId,
         direction: Direction,
     ) -> Result<impl Iterator<Item = NodeId>, OperatorFault> {
@@ -476,7 +476,7 @@ where
         let mut ancestor = None;
         let mut children = None;
         match *links {
-            Links::Rows { parent, child } => {
+            AxisLinks::Rows { parent, child } => {
                 let source = self
                     .readers
                     .edges
@@ -494,7 +494,7 @@ where
                         .map(move |row| NodeId::from(u64::from(endpoint.at(row)))),
                 );
             }
-            Links::Tree(limit) => {
+            AxisLinks::Tree(limit) => {
                 if let Ok(position) = u32::try_from(u64::from(node))
                     && u64::from(position) < u64::from(limit)
                 {
@@ -525,7 +525,7 @@ where
     /// Push children in reverse order so the next pop descends into the first child.
     fn descendants(
         &self,
-        links: &Links,
+        links: &AxisLinks,
         node: NodeId,
         stack: &mut Vec<NodeId>,
     ) -> Result<(), OperatorFault> {
@@ -551,11 +551,11 @@ where
     /// Siblings belong to the source tree's ordered child list.
     fn sibling(
         &self,
-        links: &Links,
+        links: &AxisLinks,
         start: NodeId,
         direction: Direction,
     ) -> Result<Option<NodeId>, OperatorFault> {
-        let Links::Tree(limit) = links else {
+        let AxisLinks::Tree(limit) = links else {
             return Err(OperatorFault::WrongBinding);
         };
         let tree = self.inputs.tree();
@@ -600,7 +600,7 @@ where
         args: &AxisArguments,
         shape: &Shape,
         domain_shape: Option<&Shape>,
-        links: &Links,
+        links: &AxisLinks,
     ) -> Result<(), OperatorFault> {
         let Some(domain_shape) = domain_shape else {
             return self.traverse(args, shape, links, Domain::Universal);
@@ -632,7 +632,7 @@ where
         self,
         args: &AxisArguments,
         shape: &Shape,
-        links: &Links,
+        links: &AxisLinks,
         domain: Domain<'_>,
     ) -> Result<(), OperatorFault> {
         let input = self.readers.input;
@@ -685,7 +685,7 @@ where
                     }
                 }
                 Direction::Deep => {
-                    let Links::Tree(_) = links else {
+                    let AxisLinks::Tree(_) = links else {
                         return Err(OperatorFault::WrongOperation);
                     };
                     let tree = graph.inputs.tree();
@@ -788,7 +788,7 @@ where
         let domain = filtered
             .then(|| shapes.get(2).ok_or(OperatorFault::MissingInput))
             .transpose()?;
-        let links = Links::Tree(NodeId::from(limit));
+        let links = AxisLinks::Tree(NodeId::from(limit));
         self.axis_run(args, shape, domain, &links)
     }
     fn run_filled(self, args: &AxisArguments, shapes: &[Shape]) -> Result<(), OperatorFault> {

@@ -94,7 +94,7 @@ enum Visit<'a> {
 
 impl<C: ColumnRead> SubtreeSignaturesServicePort for SignatureReader<'_, C> {
     type Member = Member;
-    type Index<'a> = HashTable<Representative<'a>>;
+    type Representatives<'a> = HashTable<Representative<'a>>;
     /// Enumerate the original class signature lazily. Within each family the label and edge widths
     /// are fixed by the schema. A missing child class makes the entire signature incomplete.
     fn signature<'a>(
