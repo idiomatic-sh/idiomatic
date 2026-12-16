@@ -1390,11 +1390,10 @@ fn empty_selection_invalidates_previous_prefix_hits() {
     // Re-establish a real hit before both kinds of empty pass. A program
     // with no matchers must expire an earlier program's answers too.
     for next in [&program, &PreparedProgram::default()] {
-        crate::file_loans::prefix_pass(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
-            &program,
-            &[node],
-            &scan,
-        );
+        let mut active_selection = worker.selection();
+        active_selection.activate_nodes(&program, &[node]);
+        crate::file_loans::prefix_pass(active_selection, |_| NativeExtent::Own)
+            .execute_active_pass(&program, &scan);
         let PrefixResolution::Ready(NodeTable::Materialized(table)) =
             file_run::new(&mut worker, &mut inputs, &mut resources)
                 .try_materialize(&program, node)
@@ -1403,11 +1402,10 @@ fn empty_selection_invalidates_previous_prefix_hits() {
             panic!("expected the singleton token to match")
         };
         assert_eq!(table.rows_as_words().len(), 1);
-        crate::file_loans::prefix_pass(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
-            next,
-            &[],
-            &scan,
-        );
+        let mut next_selection = worker.selection();
+        next_selection.activate_nodes(next, &[]);
+        crate::file_loans::prefix_pass(next_selection, |_| NativeExtent::Own)
+            .execute_active_pass(next, &scan);
         let resolution = file_run::new(&mut worker, &mut inputs, &mut resources)
             .try_materialize(&program, node)
             .unwrap();
@@ -1422,9 +1420,10 @@ fn empty_selection_invalidates_previous_prefix_hits() {
     resources.source = miss.to_vec();
     for extent in [NativeExtent::Own, NativeExtent::Whole] {
         inputs.extent = extent;
-        crate::file_loans::prefix_pass(worker.selection(), |_| extent).run_prefix_pass(
+        let mut active_selection = worker.selection();
+        active_selection.activate_nodes(&program, &[node]);
+        crate::file_loans::prefix_pass(active_selection, |_| extent).execute_active_pass(
             &program,
-            &[node],
             &PrefixPassInput {
                 tree: tree.as_ref(),
                 source: OpenFileBytes::from(miss),
@@ -1462,9 +1461,10 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         node_to_slot: Box::from([FrameSlot(1), FrameSlot(0), FrameSlot(0)]),
         slot_count: Count::from(2_usize),
     })));
-    crate::file_loans::prefix_pass(buffers.selection(), |_| NativeExtent::Own).run_prefix_pass(
+    let mut active_selection = buffers.selection();
+    active_selection.activate_nodes(&program, &[first_node, second_node]);
+    crate::file_loans::prefix_pass(active_selection, |_| NativeExtent::Own).execute_active_pass(
         &program,
-        &[first_node, second_node],
         &PrefixPassInput {
             tree: tree.as_ref(),
             source: OpenFileBytes::from(source.as_slice()),

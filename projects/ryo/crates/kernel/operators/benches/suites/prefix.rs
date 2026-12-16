@@ -416,10 +416,11 @@ impl<
                     "expected one matcher bound to the single selection",
                 ));
             }
-            crate::file_loans::prefix_pass(work.worker.selection(), |_| NativeExtent::Own)
-                .run_prefix_pass(
+            let mut active_selection = work.worker.selection();
+            active_selection.activate_nodes(&work.plan, &[work.node]);
+            crate::file_loans::prefix_pass(active_selection, |_| NativeExtent::Own)
+                .execute_active_pass(
                     &work.plan,
-                    &[work.node],
                     &PrefixPassInput {
                         tree: work.input.tree.as_ref(),
                         source: work.context.bytes.as_slice().into(),

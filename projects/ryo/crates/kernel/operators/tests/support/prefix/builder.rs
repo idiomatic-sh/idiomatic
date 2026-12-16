@@ -5,6 +5,7 @@ use crate::tables::{Store, TestTable};
 use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use ryo_operators::prefix::interface::PrefixSelectionServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prefix_pass::interface::PrefixPassServicePort as _;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
@@ -190,17 +191,19 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
     };
     move || {
         worker.clear_file_memo();
-        crate::file_loans::prefix_pass(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
-            &plan,
-            &[node],
-            &PrefixPassInput {
-                tree: inputs.tree.as_ref(),
-                source: context.bytes.as_slice().into(),
-                kind_words: inputs.grammar_kinds.vocabulary_words(),
-                field_words: &[],
-                text_kinds: &inputs.text_policy,
-            },
-        );
+        let mut active_selection = worker.selection();
+        active_selection.activate_nodes(&plan, &[node]);
+        crate::file_loans::prefix_pass(active_selection, |_| NativeExtent::Own)
+            .execute_active_pass(
+                &plan,
+                &PrefixPassInput {
+                    tree: inputs.tree.as_ref(),
+                    source: context.bytes.as_slice().into(),
+                    kind_words: inputs.grammar_kinds.vocabulary_words(),
+                    field_words: &[],
+                    text_kinds: &inputs.text_policy,
+                },
+            );
         (
             worker.prefix().compiled_matcher_count(&plan),
             file_run::new(&mut worker, &mut inputs, &mut context).is_known_empty(&plan, node),

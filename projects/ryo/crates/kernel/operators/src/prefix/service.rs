@@ -452,18 +452,6 @@ impl<I: Instruments, A: PrefixEvalServicePort, T, Prepared, F: FnMut(RelationInp
             },
         );
     }
-    fn run_prefix_pass(
-        self,
-        program: &PreparedProgram,
-        active_nodes: &[PlanNodeId],
-        input: &PrefixPassInput<'_>,
-    ) {
-        // The empty selection must expire any matches from the previous pass.
-        let mut selection =
-            PrefixSelectionService::new(self.instruments, self.scan, self.buffers, ());
-        selection.activate_nodes(program, active_nodes);
-        Self::from((selection, self.resolve)).execute_active_pass(program, input);
-    }
 }
 /// A file loan retaining the policy, table store and the dictionary supplying its words.
 pub(super) struct PrefixFileService<'a, I, W, S: Tables, D, R> {

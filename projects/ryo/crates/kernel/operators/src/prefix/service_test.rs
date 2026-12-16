@@ -292,12 +292,10 @@ fn check_active_selection<W>(
     let mut buffers = FileBuffers::from(Store::<false>::default());
     W::Selection::from((service, &mut buffers.scratch)).activate_root(empty, 0.into());
     assert!(buffers.scratch.prefix.is_none());
-    let fresh = W::Selection::from((service, &mut buffers.scratch));
-    crate::file_loans::prefix_pass(fresh, |_| panic!("unexpected relation")).run_prefix_pass(
-        empty,
-        &[],
-        input,
-    );
+    let mut fresh = W::Selection::from((service, &mut buffers.scratch));
+    fresh.activate_nodes(empty, &[]);
+    crate::file_loans::prefix_pass(fresh, |_| panic!("unexpected relation"))
+        .execute_active_pass(empty, input);
     assert!(buffers.scratch.prefix.is_none());
     W::Selection::from((service, &mut buffers.scratch))
         .activate_nodes(active, &[0.into(), 1.into(), 2.into()]);
@@ -359,11 +357,12 @@ fn check_active_selection<W>(
             Ok(PrefixResolution::Fallback)
         ));
     }
-    let next_selection = W::Selection::from((service, &mut buffers.scratch));
+    let mut next_selection = W::Selection::from((service, &mut buffers.scratch));
+    next_selection.activate_nodes(active, &[]);
     crate::file_loans::prefix_pass(next_selection, |_| {
         panic!("empty selection resolved a relation")
     })
-    .run_prefix_pass(active, &[], input);
+    .execute_active_pass(active, input);
     let scratch = buffers.scratch.prefix.as_deref().unwrap();
     assert_eq!(scratch.active_list, Vec::<PrefixMatcherId>::new());
     assert_eq!(scratch.file_epoch, PrefixEpoch(3));
@@ -382,12 +381,13 @@ where
         (3, NativeExtent::Whole, MatcherEvalStatus::EmptyWhole),
     ] {
         let mut relations = Vec::new();
-        let selection = W::Selection::from((service, &mut buffers.scratch));
+        let mut selection = W::Selection::from((service, &mut buffers.scratch));
+        selection.activate_nodes(program, &[0.into(), 2.into()]);
         crate::file_loans::prefix_pass(selection, |relation| {
             relations.push(relation);
             extent
         })
-        .run_prefix_pass(program, &[0.into(), 2.into()], input);
+        .execute_active_pass(program, input);
         assert_eq!(relations, [crate::steps::types::RelationInput::from(0)]);
         let scratch = buffers.scratch.prefix.as_deref().unwrap();
         assert_eq!(scratch.active_list, [PrefixMatcherId(0)]);
