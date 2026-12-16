@@ -9,6 +9,7 @@ pub(crate) mod prefix;
 pub(crate) mod prepare;
 pub(crate) mod run;
 pub(crate) mod run_driver;
+pub(crate) mod scalar_selection;
 pub(crate) mod snapshot;
 pub(crate) mod stops;
 pub(crate) mod worker;

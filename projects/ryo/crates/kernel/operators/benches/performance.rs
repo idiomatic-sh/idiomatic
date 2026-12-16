@@ -154,6 +154,7 @@ fn replay() -> Result<(), ReplayError> {
         &Capture::manifest(&kernels_dir.join("native-places")),
         bind_scan,
     )?;
+    suites::scalar_selection::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
     compare::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
     suite.run_with::<FileGateReplay, _>(&scalar_manifest, |kit| {
         let (kit, words) = fixtures::bind_words(kit);

@@ -12,7 +12,6 @@ use instrumentation::Off;
 use op::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use op::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use op::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
-use op::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use op::compare::concepts::{glob_matching, glob_pattern, scalar_selection};
 use op::compare::schema::FileDecision;
 use op::compare::types::{AnswerBank, AnswerScope, Scalar};
@@ -142,7 +141,7 @@ impl<Owner: ?Sized> Counterexample<Owner> for NamedVerdict {
 }
 
 /// Decode the independent answers and raw operands for either phase of the scalar capture.
-fn prefix_inputs(
+pub(super) fn prefix_inputs(
     capture: &Capture,
     operation: OperationId,
 ) -> Result<(Vec<[String; 3]>, Vec<NamedVerdict>), ReplayError> {
@@ -239,80 +238,6 @@ impl<C: CompareServicePort + 'static> ReplayCase<RecordingKit, C> for CompareRep
     }
 }
 
-/// Select the authored affix function once for each historical predicate.
-struct SelectionReplay;
-
-impl Counterexample<SelectionReplay> for Function {
-    fn change(&mut self) -> Result<(), ReplayError> {
-        *self = if *self == Function::EndsWith {
-            Function::StartsWith
-        } else {
-            Function::EndsWith
-        };
-        Ok(())
-    }
-}
-
-impl<S: ScalarSelectionServicePort + 'static> ReplayCase<RecordingKit, S> for SelectionReplay {
-    const OPERATION: OperationId = OperationId::new("compare.select-function");
-    type Prepared = (S, Vec<Function>);
-    type Expected = Vec<Function>;
-    type Output<'a> = Vec<Function>;
-
-    fn prepare(
-        capture: &Capture,
-        kit: S,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (rows, answers) =
-            prefix_inputs(capture, <Self as ReplayCase<RecordingKit, S>>::OPERATION)?;
-        // Each saved answer distinguishes prefix from suffix on the same two spellings.
-        let expected = rows
-            .iter()
-            .zip(answers)
-            .map(|([name, left, right], answer)| {
-                if name != &answer.name {
-                    return Err(fixtures::err("mismatched historical affix assertion"));
-                }
-                match (
-                    left.starts_with(right) == answer.holds,
-                    left.ends_with(right) == answer.holds,
-                ) {
-                    (true, false) => Ok(Function::StartsWith),
-                    (false, true) => Ok(Function::EndsWith),
-                    _ => Err(fixtures::err("ambiguous historical affix identity")),
-                }
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(Preparation {
-            prepared: (kit, vec![StartsWith::FUNCTION; rows.len()]),
-            expected,
-        })
-    }
-
-    fn run((selection, functions): &mut Self::Prepared) -> Self::Output<'_> {
-        functions
-            .iter()
-            .map(|&function| selection.select(function))
-            .collect()
-    }
-
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        checks.check(
-            "function-identities",
-            if &actual == expected {
-                Ok(())
-            } else {
-                Err(fixtures::err(format!(
-                    "expected {expected:?}, got {actual:?}"
-                )))
-            },
-        );
-    }
-}
-
 /// Production operation that prepares the predicate for a captured set of subjects.
 enum Binding {
     /// Exercise the worker's configured function table.
@@ -351,11 +276,11 @@ impl ScalarCase for GlobCompiler {
 
 /// One binding and the subjects on which its result must be correct.
 #[derive(serde::Deserialize)]
-struct PredicateInput {
+pub(super) struct PredicateInput {
     /// Constant right operand.
-    right: String,
+    pub(super) right: String,
     /// Subjects evaluated against the completed binding.
-    subjects: Vec<String>,
+    pub(super) subjects: Vec<String>,
 }
 
 /// Bind once with the selected kit. Evaluate the resulting predicate on independent subject spellings.
@@ -614,11 +539,6 @@ macro_rules! scalar_cases {
             const OPERATION: OperationId = OperationId::new(concat!("scalar.", stringify!($directory), ".", stringify!($action)));
         })+
         pub(crate) fn register(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
-            suite.run_with::<SelectionReplay,_>(&Capture::manifest(&root.join("affix")), |kit| {
-                scalar_selection::factory::new(kit.at_batch_point(
-                    "ryo_operators::compare::concepts::scalar_selection::service::select",
-                ))
-            })?;
             suite.run_with::<CellReplay,_>(&Capture::manifest(&root.join("affix")), |kit| {
                 let (kit, words) = fixtures::bind_words(kit);
                 let observer = kit.at_batch_point(
