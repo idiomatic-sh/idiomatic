@@ -39,7 +39,7 @@ fn paired_membership_uses_the_selected_policy_for_build_probe_and_deduplication(
         Off,
         crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
     );
-    let paired = crate::operator_catalog::concepts::columns::factory::new(matcher, groups);
+    let paired = crate::operator_catalog::concepts::columns::factory::new(Off, matcher, groups);
     let shape = crate::test_dispatch::numeric_shape(1);
     let left = TestTable::from_rows(&shape, &[&[1], &[7], &[7], &[3]]);
     let right = TestTable::from_rows(&shape, &[&[3], &[7]]);

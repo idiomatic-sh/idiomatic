@@ -1,14 +1,16 @@
 //! Lend paired columns to the current kernel.
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use instrumentation::Instruments;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 /// Select the column operations once per step, including its statically sized auxiliary readers.
 pub trait PairedBindingServicePort {
     /// Ordered pairing policy selected before either reader is borrowed.
-    type Matcher: OrderedMatchGroupsServicePort + ObservationServicePort;
+    type Matcher: OrderedMatchGroupsServicePort;
+    /// The recorder chosen for paired operations can differ from the matcher recorder.
+    type PairKit: Instruments;
     /// Both policies remain bound to one worker throughout a scan.
     type Policy;
     /// Borrow the policy selected for this execution.
@@ -21,7 +23,7 @@ pub trait PairedBindingServicePort {
             Right = R,
             Writer = W,
             Matcher = Self::Matcher,
-            Kit = <Self::Matcher as ObservationServicePort>::Kit,
+            Kit = Self::PairKit,
         > + From<(&'a Self::Policy, &'a L, &'a R, [&'a R; N], &'a mut W)>
         + 'a
     where

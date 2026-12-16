@@ -257,6 +257,7 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
     assert_eq!(
         open(
             &crate::operator_catalog::concepts::columns::factory::new(
+                kit.clone(),
                 Earlier(
                     crate::operator_catalog::concepts::ordered_match_groups::factory::new(
                         kit.clone(),
@@ -294,6 +295,7 @@ fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
 
     let source = left.reader();
     let binding = super::factory::new(
+        Recorder::default(),
         &matcher,
         crate::run::concepts::row_groups::factory::new(Off),
     );
@@ -302,11 +304,12 @@ fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
         check(
             &mut open(&binding, &source, &right.reader(), [], &mut selected),
             &matcher,
+            binding.operation_observer(),
         );
         assert_eq!(selected.finish().rows_as_words(), [[7, 11]]);
     }
 
-    let snapshot = matcher
+    let snapshot = binding
         .operation_observer()
         .snapshot()
         .expect("paired observer closed");
@@ -317,14 +320,16 @@ fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
 }
 
 fn check<'a, 'm, M>(
-    columns: &mut impl ColumnsServicePort<'a, 0, Matcher = &'m M, Kit = M::Kit>,
+    columns: &mut impl ColumnsServicePort<'a, 0, Matcher = &'m M, Kit = Recorder>,
     matcher: &'m M,
+    recorder: &Recorder,
 ) where
     'm: 'a,
-    M: ObservationServicePort,
+    M: ObservationServicePort<Kit = Recorder>,
 {
     assert!(std::ptr::eq(*columns.matcher(), matcher));
-    assert!(std::ptr::eq(
+    assert!(std::ptr::eq(columns.recorder(), recorder));
+    assert!(!std::ptr::eq(
         columns.recorder(),
         matcher.operation_observer()
     ));

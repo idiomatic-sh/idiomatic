@@ -117,7 +117,7 @@ fn check(
         column: "id".to_owned().into(),
     });
     let groups = crate::run::concepts::row_groups::factory::new(Off);
-    let binding = crate::operator_catalog::concepts::columns::factory::new(owner, groups);
+    let binding = crate::operator_catalog::concepts::columns::factory::new(Off, owner, groups);
     let mut matched = TestWriter::new(&crate::test_dispatch::numeric_shape(2));
     {
         let mut session = crate::operator_catalog::concepts::columns::service_test::open(
@@ -201,7 +201,7 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         let left = TestTable::from_rows(&shape, rows);
         let right = TestTable::from_rows(&right_shape, &[&[1, 3]]);
         let groups = crate::run::concepts::row_groups::factory::new(Off);
-        let binding = crate::operator_catalog::concepts::columns::factory::new(&owner, groups);
+        let binding = crate::operator_catalog::concepts::columns::factory::new(Off, &owner, groups);
         let mut writer = TestWriter::new(&Shape::from(Vec::new()));
         let left_reader = left.reader();
         let right_reader = right.reader();
@@ -317,7 +317,7 @@ fn selected_merger_controls_the_rows_written_from_the_bound_pair() {
     let keys = crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone());
     let owner = super::factory::new(Off, FirstMatch(keys));
     let groups = crate::run::concepts::row_groups::factory::new(Off);
-    let binding = crate::operator_catalog::concepts::columns::factory::new(&owner, groups);
+    let binding = crate::operator_catalog::concepts::columns::factory::new(Off, &owner, groups);
     let mut writer = TestWriter::new(&shape);
     {
         let lhs = left.reader();

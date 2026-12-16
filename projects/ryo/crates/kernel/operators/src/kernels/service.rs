@@ -407,6 +407,8 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
     PairedBindingServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
+    type PairKit =
+        <<Policies::Scans as ScanBindingsServicePort>::Paired as PairedBindingServicePort>::PairKit;
     type Matcher =
         <<Policies::Scans as ScanBindingsServicePort>::Paired as PairedBindingServicePort>::Matcher;
     type Policy =

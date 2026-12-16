@@ -98,6 +98,7 @@ pub(crate) fn paired_columns(
         ops::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone()),
     );
     ops::operator_catalog::concepts::columns::factory::new(
+        kit.clone(),
         matcher,
         ops::run::concepts::row_groups::factory::new(kit),
     )
