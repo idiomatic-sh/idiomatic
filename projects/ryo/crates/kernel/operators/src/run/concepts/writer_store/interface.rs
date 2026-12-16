@@ -1,7 +1,6 @@
 //! Prepare worker table shapes and open writers for output and temporary rows.
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::concepts::writers::schema::LazyWriter;
 use crate::run::types::{PreparedShapeId, WorkerStorage, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -58,19 +57,12 @@ pub(crate) trait WriterStoreServicePort: Tables + Sized {
         keys: Self::DistinctKeys,
         policy: NullKeyPolicy,
     ) -> Result<Self::Table, OperatorFault>;
-    /// Construct a [`LazyWriter`] directly from disjoint store and prepared-shape borrows.
-    fn lazy_writer_from<'a>(
-        &'a mut self,
-        shape: &'a Self::Prepared,
-        room: RowCount,
-    ) -> LazyWriter<'a, Self>;
-    /// Open a [`LazyWriter`] for a bound node's prepared output columns.
-    fn lazy_writer<'a>(
-        &'a mut self,
+    /// Resolve an existing prepared output without opening a table.
+    fn prepared_shape<'a>(
+        &self,
         state: &'a WorkerStorage<Self::Table, Self::Prepared>,
         node: PlanNodeId,
-        room: RowCount,
-    ) -> Result<LazyWriter<'a, Self>, OperatorFault>;
+    ) -> Result<&'a Self::Prepared, OperatorFault>;
     /// Return a partial table to its writer's store when the operation refused it.
     fn finish_output(
         &mut self,

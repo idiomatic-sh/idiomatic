@@ -1,17 +1,19 @@
 //! Commit or discard the output of a lazy worker.
-use super::schema::LazyWriter;
+use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// End a worker write without requiring an empty physical table.
-pub(crate) trait WritersServicePort {
-    /// Finalize a [`LazyWriter`], releasing any partially written table on error and returning `Ok(None)`
-    /// without touching `Tables::write` or `Tables::release` when zero rows were emitted.
-    fn finish_lazy<S>(
-        &self,
-        lazy: LazyWriter<'_, S>,
+/// Complete one write, returning partially written tables to their owning store on failure.
+pub(crate) trait WritersServicePort: ProjectionWriterServicePort {
+    /// Finished output retained by the worker.
+    type Table;
+    /// Leave an empty output unallocated when the caller can publish it logically.
+    fn finish_lazy(
+        self,
         outcome: Result<(), OperatorFault>,
-    ) -> Result<Option<S::Table>, OperatorFault>
-    where
-        S: Tables;
+    ) -> Result<Option<Self::Table>, OperatorFault>;
+    /// Supply a physical table even when no rows were emitted.
+    fn finish_lazy_table(
+        self,
+        outcome: Result<(), OperatorFault>,
+    ) -> Result<Self::Table, OperatorFault>;
 }

@@ -3,13 +3,11 @@ use super::interface::WritersServicePort;
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort;
-use crate::run::concepts::writers::schema::LazyWriter;
 use crate::run::types::{PreparedShapeId, WorkerStorage, WriterSlot};
 use crate::steps::types::PlanNodeId;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellWord, RowCount, RowNumber};
@@ -19,7 +17,36 @@ use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-impl<S: Tables> LazyWriter<'_, S> {
+/// Output bound to one worker store and its recording scope.
+pub(super) struct WritersService<'a, I, S: Tables> {
+    /// Installed operation recorder.
+    instruments: &'a I,
+    /// Store owning this output and any partial result.
+    store: &'a mut S,
+    /// Prepared schema shared by outputs of the same shape.
+    shape: &'a S::Prepared,
+    /// Initial capacity hint for nonempty outputs.
+    room: RowCount,
+    /// Open physical table, if emission has begun.
+    inner: Option<S::Writer>,
+}
+
+impl<'a, I: Instruments, S: Tables> WritersService<'a, I, S> {
+    /// Bind the prepared shape without opening storage.
+    pub(super) const fn new(
+        instruments: &'a I,
+        store: &'a mut S,
+        shape: &'a S::Prepared,
+        room: RowCount,
+    ) -> Self {
+        Self {
+            instruments,
+            store,
+            shape,
+            room,
+            inner: None,
+        }
+    }
     /// Open the store writer once, on the first nonempty write or projection.
     #[inline]
     fn open(&mut self) -> &mut S::Writer {
@@ -28,54 +55,32 @@ impl<S: Tables> LazyWriter<'_, S> {
     }
 }
 
-impl<Owner: ObservationServicePort> WritersServicePort for Owner {
-    fn finish_lazy<S>(
-        &self,
-        lazy: LazyWriter<'_, S>,
+impl<I: Instruments, S: Tables> WritersServicePort for WritersService<'_, I, S> {
+    type Table = S::Table;
+    fn finish_lazy(
+        self,
         outcome: Result<(), OperatorFault>,
-    ) -> Result<Option<S::Table>, OperatorFault>
-    where
-        S: Tables,
-    {
-        self.operation_observer().measure_result(
+    ) -> Result<Option<Self::Table>, OperatorFault> {
+        self.instruments.measure_result(
             concat!(module_path!(), stringify!(::finish_lazy)).into(),
-            || match (lazy.inner, outcome) {
-                (Some(writer), Ok(())) => Ok(Some(writer.finish())),
-                (Some(writer), Err(fault)) => {
-                    let table = writer.finish();
-                    lazy.store.release(table);
-                    Err(fault)
-                }
-                (None, Ok(())) => Ok(None),
-                (None, Err(fault)) => Err(fault),
+            || match self.inner {
+                Some(writer) => self.store.finish_output(writer, outcome).map(Some),
+                None => outcome.map(|()| None),
             },
         )
     }
-}
-
-/// Finalize a [`LazyWriter`] into a concrete `S::Table`, opening an empty table only if required.
-pub(crate) fn finish_lazy_table<S>(
-    lazy: LazyWriter<'_, S>,
-    outcome: Result<(), OperatorFault>,
-) -> Result<S::Table, OperatorFault>
-where
-    S: Tables,
-{
-    let store = lazy.store;
-    let shape = lazy.shape;
-    match (lazy.inner, outcome) {
-        (Some(writer), Ok(())) => Ok(writer.finish()),
-        (Some(writer), Err(fault)) => {
-            let table = writer.finish();
-            store.release(table);
-            Err(fault)
+    fn finish_lazy_table(
+        self,
+        outcome: Result<(), OperatorFault>,
+    ) -> Result<Self::Table, OperatorFault> {
+        match self.inner {
+            Some(writer) => self.store.finish_output(writer, outcome),
+            None => outcome.map(|()| self.store.write(self.shape, 0.into()).finish()),
         }
-        (None, Ok(())) => Ok(store.write(shape, 0.into()).finish()),
-        (None, Err(fault)) => Err(fault),
     }
 }
 
-impl<S: Tables> RowWriteServicePort for LazyWriter<'_, S> {
+impl<I: Instruments, S: Tables> RowWriteServicePort for WritersService<'_, I, S> {
     #[inline]
     fn row(&mut self, cells: &[CellWord]) {
         TableWriteServicePort::row(self.open(), cells);
@@ -103,7 +108,7 @@ impl<S: Tables> RowWriteServicePort for LazyWriter<'_, S> {
     }
 }
 
-impl<S: Tables> ProjectionWriterServicePort for LazyWriter<'_, S> {
+impl<I: Instruments, S: Tables> ProjectionWriterServicePort for WritersService<'_, I, S> {
     #[inline]
     fn projection(&mut self) -> &mut impl TableFillServicePort {
         self.open()
@@ -117,10 +122,7 @@ impl<S: Tables> WriterStoreServicePort for S {
         node: PlanNodeId,
         room: RowCount,
     ) -> Result<Self::Writer, OperatorFault> {
-        let &slot = state.prepared.get(&node).ok_or(OperatorFault::NotRun)?;
-        let Some(shape) = state.prepared_shapes.get(slot.0) else {
-            return Err(OperatorFault::NotRun);
-        };
+        let shape = self.prepared_shape(state, node)?;
         Ok(self.write(shape, room))
     }
     fn temporary_writer(
@@ -226,29 +228,16 @@ impl<S: Tables> WriterStoreServicePort for S {
         RowWriteServicePort::gather(&mut writer, read, &state.numbers, &columns);
         Ok(writer.finish())
     }
-    fn lazy_writer_from<'a>(
-        &'a mut self,
-        shape: &'a Self::Prepared,
-        room: RowCount,
-    ) -> LazyWriter<'a, Self> {
-        LazyWriter {
-            store: self,
-            shape,
-            room,
-            inner: None,
-        }
-    }
-    fn lazy_writer<'a>(
-        &'a mut self,
+    fn prepared_shape<'a>(
+        &self,
         state: &'a WorkerStorage<Self::Table, Self::Prepared>,
         node: PlanNodeId,
-        room: RowCount,
-    ) -> Result<LazyWriter<'a, Self>, OperatorFault> {
+    ) -> Result<&'a Self::Prepared, OperatorFault> {
         let &slot = state.prepared.get(&node).ok_or(OperatorFault::NotRun)?;
-        let Some(shape) = state.prepared_shapes.get(slot.0) else {
-            return Err(OperatorFault::NotRun);
-        };
-        Ok(self.lazy_writer_from(shape, room))
+        state
+            .prepared_shapes
+            .get(slot.0)
+            .ok_or(OperatorFault::NotRun)
     }
     fn finish_output(
         &mut self,

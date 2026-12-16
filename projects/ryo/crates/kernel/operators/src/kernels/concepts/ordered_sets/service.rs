@@ -28,6 +28,7 @@ use crate::operator_catalog::types::OrderedMatchArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::writers::factory as writers;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::service as execution;
 use crate::run::types::RunPhase;
@@ -139,17 +140,23 @@ where
                     return Err(OperatorFault::ShapeMismatch);
                 };
                 let result = {
-                    let mut out =
-                        run.buffers
-                            .store
-                            .lazy_writer(&run.buffers.scratch, run.node, 0.into())?;
+                    let prepared = run
+                        .buffers
+                        .store
+                        .prepared_shape(&run.buffers.scratch, run.node)?;
+                    let mut out = writers::new(
+                        worker.operation_observer(),
+                        &mut run.buffers.store,
+                        prepared,
+                        0.into(),
+                    );
                     let outcome = self.paired.paired(left, right, [], &mut out).write_as_of(
                         arguments,
                         left_shape,
                         right_shape,
                         run.excluded,
                     );
-                    worker.finish_lazy(out, outcome)?
+                    out.finish_lazy(outcome)?
                 };
                 execution::publish_optional(run, result);
                 Ok(())
@@ -170,15 +177,21 @@ where
             return Err(OperatorFault::ShapeMismatch);
         };
         let result = {
-            let mut out =
-                run.buffers
-                    .store
-                    .lazy_writer(&run.buffers.scratch, run.node, 0.into())?;
+            let prepared = run
+                .buffers
+                .store
+                .prepared_shape(&run.buffers.scratch, run.node)?;
+            let mut out = writers::new(
+                worker.operation_observer(),
+                &mut run.buffers.store,
+                prepared,
+                0.into(),
+            );
             let outcome = self
                 .paired
                 .paired(left, right, [], &mut out)
                 .write_ordered_match(arguments, left_shape, right_shape, run.resources.symbols());
-            worker.finish_lazy(out, outcome)?
+            out.finish_lazy(outcome)?
         };
         execution::publish_optional(run, result);
         Ok(())
@@ -217,10 +230,16 @@ where
             return Err(OperatorFault::Unbound);
         };
         let result = {
-            let mut out =
-                run.buffers
-                    .store
-                    .lazy_writer(&run.buffers.scratch, run.node, 0.into())?;
+            let prepared = run
+                .buffers
+                .store
+                .prepared_shape(&run.buffers.scratch, run.node)?;
+            let mut out = writers::new(
+                worker.operation_observer(),
+                &mut run.buffers.store,
+                prepared,
+                0.into(),
+            );
             let outcome = match expected {
                 RowHit::Miss => self
                     .paired
@@ -231,7 +250,7 @@ where
                     .paired(left, right, [], &mut out)
                     .intersection(order),
             };
-            worker.finish_lazy(out, outcome)?
+            out.finish_lazy(outcome)?
         };
         execution::publish_optional(run, result);
         Ok(())
@@ -301,10 +320,16 @@ where
         } else {
             Vec::new()
         };
-        let mut out = run
+        let prepared = run
             .buffers
             .store
-            .lazy_writer(&run.buffers.scratch, run.node, 0.into())?;
+            .prepared_shape(&run.buffers.scratch, run.node)?;
+        let mut out = writers::new(
+            worker.operation_observer(),
+            &mut run.buffers.store,
+            prepared,
+            0.into(),
+        );
         let answer = self.paired.paired(left, right, [], &mut out).antijoin(
             arguments,
             AntijoinShapes {
@@ -317,7 +342,7 @@ where
                 right_reaches: &right_reaches,
             },
         );
-        let result = worker.finish_lazy(out, answer)?;
+        let result = out.finish_lazy(answer)?;
         execution::publish_optional(run, result);
         Ok(())
     }
