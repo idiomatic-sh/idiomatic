@@ -16,6 +16,7 @@ use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::prepare::types::{PartitionTarget, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
+use crate::run::service_test::{Calls, ScanRecorder};
 use crate::run::types::{AdmittedSubjects, FileBuffers, RunPhase};
 use crate::run::types::{
     FrameColoring, FrameSlot, FrameSlotEntry, NodeRows, SlotColoring, SlotDirty,
@@ -44,10 +45,26 @@ use std::sync::Arc;
 
 #[test]
 fn slot_availability_and_partition_entry_respect_memo_state() {
-    check(&super::factory::new(Off));
+    let events = Recorder::default();
+    check(&super::factory::new(ScanRecorder {
+        scope: "partition slots",
+        events: events.clone(),
+    }));
+    assert_eq!(
+        events,
+        Calls(
+            "ryo_operators::kernels::concepts::partition_binding::service::slots",
+            2
+        )
+    );
 }
 
-fn check<B>(policy: &B)
+fn check(service: &impl PartitionBindingServicePort<Kit = ScanRecorder>) {
+    assert_eq!(service.observer().scope, "partition slots");
+    check_slots(service);
+}
+
+fn check_slots<B>(policy: &B)
 where
     B: PartitionBindingServicePort,
 {

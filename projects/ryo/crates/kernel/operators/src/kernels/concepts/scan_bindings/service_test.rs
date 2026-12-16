@@ -24,6 +24,7 @@ use crate::kernels::types::Evaluation;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::errors::OperatorFault;
@@ -36,7 +37,7 @@ use crate::run::concepts::row_groups::service_test::{self as grouping, Projectio
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test as worker_tests;
-use crate::run::service_test::ScanRecorder;
+use crate::run::service_test::{Calls, ScanRecorder};
 use crate::run::types::TestFrame;
 use crate::run::types::{NodeTable, Publication, WriterSlot};
 use crate::test_tables::{Store, TestTable, TestWriter};
@@ -62,7 +63,7 @@ fn selected_bindings_are_retained_across_operations() {
     let selection = selected.selection();
     let worklist = selected.worklist();
     let partitions = selected.partitions();
-    check(selected);
+    check_operations(selected);
     assert!(ptr::eq(selected, policies.scans()));
     assert!(ptr::eq(hierarchy, selected.hierarchy()));
     assert!(ptr::eq(unary, selected.single_source()));
@@ -76,19 +77,19 @@ fn selected_bindings_are_retained_across_operations() {
 #[test]
 fn scans_reach_the_independently_selected_policies() {
     let (single, unary_calls) = grouping::traced(Projection::All);
-    let paired = Recorder::default();
-    let axis = Recorder::default();
-    let sets = Recorder::default();
-    let selection = Recorder::default();
-    let partitions = Recorder::default();
+    let [paired, axis, sets, selection, partitions, worklist] =
+        std::array::from_fn(|_| Recorder::default());
     check(&super::factory::new(
         Off,
         TraversalPolicies {
             hierarchy: crate::kernels::concepts::axis::factory::new(axis.clone()),
-            worklist: builder::worklist(Off),
+            worklist: builder::worklist(worklist.clone()),
         },
         crate::kernels::concepts::unary_binding::factory::new(
-            Off,
+            ScanRecorder {
+                scope: "unary",
+                events: Recorder::default(),
+            },
             ryo_symbols::factory::new(Off),
             single,
             crate::kernels::concepts::graph_index_binding::factory::new(
@@ -96,7 +97,15 @@ fn scans_reach_the_independently_selected_policies() {
                 crate::kernels::concepts::graph_read_binding::factory::new(Off),
             ),
         ),
-        builder::paired_columns(paired.clone()),
+        crate::operator_catalog::concepts::paired_columns::factory::new(
+            paired.clone(),
+            crate::operator_catalog::concepts::ordered_match_groups::factory::new(
+                Off,
+                crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
+            ),
+            crate::run::concepts::row_groups::factory::new(Off),
+            CompositeProbeReader::default(),
+        ),
         crate::kernels::concepts::ordered_sets_binding::factory::new(
             ScanRecorder {
                 scope: "sets",
@@ -121,6 +130,13 @@ fn scans_reach_the_independently_selected_policies() {
         }),
     ));
     assert_eq!(unary_calls.first_output_fields.load(Ordering::Relaxed), 2);
+    assert_eq!(
+        worklist,
+        Calls(
+            "ryo_operators::kernels::concepts::worklist_kernel::service::write_worklist",
+            1
+        )
+    );
     assert_eq!(
         recorded_calls(
             &axis,
@@ -263,7 +279,57 @@ fn selected_rows(binding: &impl SelectionBindingServicePort) -> Vec<Vec<u64>> {
     writer.finish().rows_as_words()
 }
 
-fn check<S>(service: &S)
+fn check(
+    service: &impl ScanBindingsServicePort<
+        Axis: AxisBindingServicePort<Kit = Recorder>,
+        Unary: ObservationServicePort<Kit = ScanRecorder>,
+        Paired: ObservationServicePort<Kit = Recorder>,
+        Sets: ObservationServicePort<Kit = ScanRecorder>,
+        Selection: ObservationServicePort<Kit = Recorder>,
+        Partitions: PartitionBindingServicePort<Kit = ScanRecorder>,
+    >,
+) {
+    const AXIS: &str = "ryo_operators::kernels::concepts::axis::service::run_filled";
+    const MATCH: &str =
+        "ryo_operators::operator_catalog::concepts::paired_columns::service::copy_matching";
+    const SELECT: &str = "ryo_operators::kernels::concepts::selection_scan::service::scan";
+    assert_eq!(service.single_source().operation_observer().scope, "unary");
+    assert_eq!(service.sets().operation_observer().scope, "sets");
+    assert_eq!(service.partitions().observer().scope, "partitions");
+    assert_eq!(service.hierarchy().observer(), &Calls(AXIS, 0));
+    assert_eq!(
+        service.paired_columns().operation_observer(),
+        &Calls(MATCH, 0)
+    );
+    assert_eq!(service.selection().operation_observer(), &Calls(SELECT, 0));
+    check_operations(service);
+    assert_eq!(service.hierarchy().observer(), &Calls(AXIS, 1));
+    assert_eq!(
+        service.paired_columns().operation_observer(),
+        &Calls(MATCH, 1)
+    );
+    assert_eq!(service.selection().operation_observer(), &Calls(SELECT, 1));
+    let output = crate::kernels::concepts::execution_policies::service_test::run_configured(
+        OperatorName::Worklist,
+        2,
+        crate::run::concepts::native_keyed::factory::new(
+            Off,
+            crate::run::concepts::native_tables::factory::new(Off),
+        ),
+        service.clone(),
+        crate::run::concepts::writers::factory::new(Off),
+    )
+    .unwrap();
+    let NodeTable::Materialized(rows) = output else {
+        panic!("worklist must publish both transitions");
+    };
+    assert_eq!(
+        rows.rows_as_words(),
+        [[0, 0, 1, 0, 0, 0], [0, 0, 1, 1, 0, 0]]
+    );
+}
+
+fn check_operations<S>(service: &S)
 where
     S: ScanBindingsServicePort,
 {

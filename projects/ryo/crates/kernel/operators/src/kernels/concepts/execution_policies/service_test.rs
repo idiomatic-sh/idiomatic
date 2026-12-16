@@ -420,7 +420,8 @@ fn execute_with_bindings(
     )
 }
 
-fn run_configured(
+/// Execute a workload with these exact scan bindings installed on the worker.
+pub(crate) fn run_configured(
     kind: OperatorName,
     size: u32,
     native: impl NativeKeyedServicePort + Clone + Send + Sync,

@@ -9,6 +9,7 @@ use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
 use crate::operator_catalog::errors::OperatorFault;
+use crate::run::service_test::{Calls, ScanRecorder};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
@@ -381,10 +382,25 @@ impl PartialEq<ExpectedProjection<'_>> for FlatProj<'_, DirectCol<'_>> {
 
 #[test]
 fn the_scan_uses_direct_columns_and_the_selected_fallback() {
-    let worker = super::factory::new(Off);
+    let events = Recorder::default();
+    check(&super::factory::new(ScanRecorder {
+        scope: "flat compiler",
+        events: events.clone(),
+    }));
+    assert_eq!(
+        events,
+        Calls(
+            "ryo_operators::kernels::concepts::flat_eval::service::compile_projections",
+            4
+        )
+    );
+}
+
+fn check(service: &impl FlatEvalServicePort<Kit = ScanRecorder>) {
+    assert_eq!(service.observer().scope, "flat compiler");
     let symbols = [10_u64, 20, 10].map(CellWord::from);
     let columns = [vec![DirectCol(&symbols)]];
-    check(&open_compiler(&worker, &columns));
+    check_compiler(&open_compiler(service, &columns));
 }
 
 #[test]
@@ -442,7 +458,7 @@ fn selection() -> Selection {
     }
 }
 
-fn check<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>) {
+fn check_compiler<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>) {
     let selection = selection();
     let literal = &Candidates::Literal {
         column: 0.into(),
@@ -536,4 +552,66 @@ fn check<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>) {
         Err(OperatorFault::WrongBinding)
     );
     assert_eq!(calls, [2, 0, 1, 2]);
+}
+
+#[test]
+fn bucket_exemption_does_not_cross_inputs_or_columns() {
+    let left = [10_u64, 20].map(CellWord::from);
+    let right = [20_u64, 30].map(CellWord::from);
+    let columns = [vec![DirectCol(&left)], vec![DirectCol(&right)]];
+    let worker = super::factory::new(Off);
+    let compiler = open_compiler(&worker, &columns);
+    let select = selection();
+    for (sources, bucket) in [(1_usize, 1_u32), (2, 0)] {
+        let plan = compiler.plan_select_scan(ScanFilter::from((
+            &select,
+            sources.into(),
+            Some(bucket.into()),
+        )));
+        assert_eq!(
+            plan.candidates,
+            &Candidates::Literal {
+                column: 0.into(),
+                key: 10.into()
+            }
+        );
+        assert_eq!(plan.checks, [ExpectedCheck::Equals(&left, 10.into())]);
+        let mut fallback = never_fallback;
+        let mut predicate = compiler.predicate()(&plan.checks, &mut fallback);
+        assert_eq!(
+            predicate.evaluate(&[0.into(), 1.into()]),
+            Ok(FlatVerdict::Holds)
+        );
+        assert_eq!(
+            predicate.evaluate(&[1.into(), 0.into()]),
+            Ok(FlatVerdict::Fails)
+        );
+    }
+    let condition = Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
+        Box::new(Scalar::Column(1.into(), 0.into(), CellKind::Symbol)),
+    );
+    let checks = compiler.compile_checks(&[&condition]);
+    let values = [Scalar::Column(1.into(), 0.into(), CellKind::Symbol)];
+    let projections = compiler.compile_projections(&values);
+    let mut check_fallback = never_fallback;
+    let mut value_fallback = never_fallback;
+    let mut predicate = compiler.predicate()(&checks, &mut check_fallback);
+    let mut read = compiler.projection()(&projections[0], &mut value_fallback);
+    assert_eq!(
+        predicate.evaluate(&[1.into(), 0.into()]),
+        Ok(FlatVerdict::Holds)
+    );
+    assert_eq!(
+        predicate.evaluate(&[0.into(), 0.into()]),
+        Ok(FlatVerdict::Fails)
+    );
+    assert_eq!(read.evaluate(&[0.into(), 1.into()]), Ok(30.into()));
+    assert_eq!(read.evaluate(&[1.into(), 0.into()]), Ok(20.into()));
+    assert_eq!(
+        predicate.evaluate(&[1.into()]),
+        Err(OperatorFault::MissingInput)
+    );
+    assert_eq!(read.evaluate(&[1.into()]), Err(OperatorFault::MissingInput));
 }

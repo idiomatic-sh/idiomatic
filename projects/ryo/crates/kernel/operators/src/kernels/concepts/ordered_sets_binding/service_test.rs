@@ -1,6 +1,8 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
+use super::interface::OrderedSetsBindingServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernel_prepare::types::PreparedStep;
+use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
@@ -8,7 +10,11 @@ use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::types::Evaluation;
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::operator_bindings;
+use crate::operator_catalog::concepts::output_binding::{
+    interface::OutputBindingServicePort, interface_test as outputs,
+};
 use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::{BoundNode, PreparedProgram};
@@ -16,6 +22,7 @@ use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort;
+use crate::run::service_test::{Calls, ScanRecorder};
 use crate::run::types::TestFrame;
 use crate::run::types::{FileBuffers, TableHandle, WriterSlot};
 use crate::run_driver::interface::RunDriverServicePort;
@@ -602,7 +609,7 @@ fn compatible_text_operations_recover_on_one_prepared_slot() {
     let mut frame = prepared_frame(&mut work, &slots);
     let mark = frame.buffers.scratch.temporaries.len();
     let literal = &frame.program.as_ref()[frame.node];
-    check(
+    check_session(
         &mut worker.execution(&mut frame).ordered_sets(),
         literal,
         &step,
@@ -614,7 +621,7 @@ fn compatible_text_operations_recover_on_one_prepared_slot() {
     release_output(&mut frame, mark);
 }
 
-fn check<'scope, 'frame>(
+fn check_session<'scope, 'frame>(
     service: &mut impl OrderedSetsServicePort<'scope, 'frame, Store>,
     literal: &BoundNode,
     rows: &PreparedStep,
@@ -699,4 +706,50 @@ fn check<'scope, 'frame>(
     assert_eq!(service.run_paired(pair, &source, &source), Ok(()));
     assert_eq!(service.rows(merged), Err(OperatorFault::Unbound));
     assert_eq!(service.rows(rows), Ok(()));
+}
+
+#[test]
+fn published_base_and_failed_read_use_the_chosen_output_worker() {
+    const BASE: &str = "ryo_operators::operator_catalog::collections::operators::base::item::run";
+    let writes = Recorder::default();
+    let sets = Recorder::default();
+    check(&super::factory::new(
+        ScanRecorder {
+            scope: "sets",
+            events: sets.clone(),
+        },
+        crate::builder::paired_columns(Off),
+        crate::run::concepts::writers::factory::new(Off),
+        crate::operator_catalog::concepts::output_binding::factory::new(ScanRecorder {
+            scope: "outputs",
+            events: writes.clone(),
+        }),
+    ));
+    assert_eq!(writes, Calls(BASE, 2));
+    assert_eq!(sets, Calls(BASE, 0));
+}
+
+fn check(
+    service: &(
+         impl OrderedSetsBindingServicePort<
+        Outputs: OutputBindingServicePort<OutputPolicy = ScanRecorder>,
+    > + ObservationServicePort<Kit = ScanRecorder>
+     ),
+) {
+    assert_eq!(service.operation_observer().scope, "sets");
+    assert_eq!(service.outputs().output_policy().scope, "outputs");
+    let mut buffers = FileBuffers::from(Store::<true>::default());
+    let rows = 1_usize.into();
+    let mark = 0_usize.into();
+    let missing =
+        outputs::base(service.outputs(), &mut buffers).finish_base(OnceCell::new(), rows, mark);
+    assert!(matches!(missing, Err(OperatorFault::NotRun)));
+    let source = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[13]]);
+    let published = outputs::base(service.outputs(), &mut buffers)
+        .finish_base(OnceCell::from(source), rows, mark)
+        .unwrap();
+    let NodeTable::Materialized(TableHandle::Lent(table)) = published.0 else {
+        panic!("the source table must be lent without a temporary");
+    };
+    assert_eq!(table.rows_as_words(), [[13]]);
 }

@@ -136,13 +136,20 @@ fn materialized_arguments(node: &BoundNode) -> &AxisArguments {
 }
 
 /// A selected binding must plan and execute against the supplied readers.
-fn check<B>(binding: &B, invalid: &B)
-where
-    B: AxisBindingServicePort<Kit = ScanRecorder>,
-{
+fn check(
+    binding: &impl AxisBindingServicePort<Kit = ScanRecorder>,
+    invalid: &impl AxisBindingServicePort<Kit = ScanRecorder>,
+) {
     assert_eq!(binding.observer().scope, "selected");
     assert_eq!(invalid.observer().scope, "missing edges");
+    check_walks(binding, invalid);
+}
 
+fn check_walks<B, Rejected>(binding: &B, invalid: &Rejected)
+where
+    B: AxisBindingServicePort<Kit = ScanRecorder>,
+    Rejected: AxisBindingServicePort<Kit = ScanRecorder>,
+{
     let work = test_operations::workload(OperatorName::Axis, 4, Off).unwrap();
     let tables = &work.input.tables;
     let input = tables[0].reader();
@@ -185,7 +192,7 @@ where
         &mut walked,
     ));
     assert!(std::ptr::eq(walk.observer(), binding.observer()));
-    let missing_edges = B::Walk::<'_, '_, '_, Store, _, _>::from((
+    let missing_edges = Rejected::Walk::<'_, '_, '_, Store, _, _>::from((
         invalid,
         &input,
         domain(),

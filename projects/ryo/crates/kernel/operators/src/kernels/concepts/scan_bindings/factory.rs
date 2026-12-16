@@ -20,7 +20,15 @@ pub fn new<I, Axis, Unary, Paired, Sets, Selection, Partitions, Worklist>(
     sets: Sets,
     selection: Selection,
     partitions: Partitions,
-) -> impl ScanBindingsServicePort
+) -> impl ScanBindingsServicePort<
+    Axis = Axis,
+    Unary = Unary,
+    Paired = Paired,
+    Sets = Sets,
+    Selection = Selection,
+    Partitions = Partitions,
+    Worklist = Worklist,
+>
 where
     I: Instruments,
     Axis: AxisBindingServicePort + Clone + Send + Sync,

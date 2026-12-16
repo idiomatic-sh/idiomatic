@@ -22,6 +22,7 @@ use crate::operator_catalog::types::{OperatorCall, OperatorName, RenderSyntaxArg
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
+use crate::run::service_test::Calls;
 use crate::run::types::NodeTable;
 use crate::test_operations;
 use crate::test_tables::TestTable;
@@ -307,11 +308,23 @@ fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
     }
 }
 
+fn check(service: &(impl UnaryBindingServicePort<Kit = Recorder> + Clone + Send + Sync)) {
+    const CLOSURE: &str =
+        "ryo_operators::operator_catalog::collections::operators::closure::item::run";
+    assert_eq!(service.operation_observer(), &Calls(CLOSURE, 0));
+    let NodeTable::Materialized(output) = run(OperatorName::Closure, service.clone()).unwrap()
+    else {
+        panic!("missing closure rows")
+    };
+    assert_eq!(output.rows_as_words(), [[0, 1], [2, 3]]);
+    assert_eq!(service.operation_observer(), &Calls(CLOSURE, 1));
+}
+
 #[test]
 fn independent_graph_observer_owns_the_read_and_index_spans() {
     let graph = Recorder::default();
     let scan = Recorder::default();
-    let unary = super::factory::new(
+    check(&super::factory::new(
         scan.clone(),
         ryo_symbols::factory::new(Off),
         crate::run::concepts::row_groups::factory::new(Off),
@@ -319,11 +332,7 @@ fn independent_graph_observer_owns_the_read_and_index_spans() {
             graph.clone(),
             crate::kernels::concepts::graph_read_binding::factory::new(graph.clone()),
         ),
-    );
-    let NodeTable::Materialized(output) = run(OperatorName::Closure, unary).unwrap() else {
-        panic!("missing closure rows")
-    };
-    assert_eq!(output.rows_as_words(), [[0, 1], [2, 3]]);
+    ));
     let current = std::thread::current().id();
     let scan = scan.snapshot().unwrap();
     let graph = graph.snapshot().unwrap();

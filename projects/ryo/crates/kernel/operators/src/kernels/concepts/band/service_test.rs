@@ -23,6 +23,7 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::types::PlanInput;
+use crate::run::service_test::Calls;
 use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
 use crate::test_worker;
@@ -860,6 +861,7 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
 }
 
 fn check(binding: &impl BandBindingServicePort<Kit = Recorder>, paths: impl BandPathsServicePort) {
+    const RUN_PAIR: &str = "ryo_operators::kernels::concepts::band::service::run_pair";
     assert!(
         binding
             .observer()
@@ -868,7 +870,9 @@ fn check(binding: &impl BandBindingServicePort<Kit = Recorder>, paths: impl Band
             .threads
             .is_empty()
     );
+    assert_eq!(binding.observer(), &Calls(RUN_PAIR, 0));
     check_retry(&mut dispatch(binding, paths));
+    assert_eq!(binding.observer(), &Calls(RUN_PAIR, 2));
     let snapshot = binding.observer().snapshot().expect("both calls closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::band::service::run_pair"];
     assert_eq!(point.calls, 2);

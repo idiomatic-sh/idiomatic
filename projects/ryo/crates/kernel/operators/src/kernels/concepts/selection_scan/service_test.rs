@@ -4,17 +4,23 @@ use super::types::{ScanReadiness, SelectSpec};
 use crate::compare::types::Scalar;
 use crate::compare::types::SourceAlias;
 use crate::kernels::concepts::band::schema::PairPhase;
+use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
+use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
 use crate::kernels::schema::SelectScratch;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
+use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SelectArguments;
 use crate::run::interface::RunServicePort as _;
+use crate::run::service_test::ScanRecorder;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName};
 use crate::{test_dispatch, test_operations};
@@ -111,7 +117,22 @@ impl ProjectionWriterServicePort for TestWriter {
     }
 }
 
-fn check<'a>(
+fn check(
+    service: &(
+         impl SelectionBindingServicePort<
+        Band: BandBindingServicePort<Kit = ScanRecorder>,
+        Candidates: CandidateCursorServicePort<Kit = ScanRecorder>,
+        Flat: FlatEvalServicePort<Kit = ScanRecorder>,
+    > + ObservationServicePort<Kit = ScanRecorder>
+     ),
+) {
+    assert_eq!(service.operation_observer().scope, "selection");
+    assert_eq!(service.bands().observer().scope, "pairs");
+    assert_eq!(service.candidates().observer().scope, "cursor");
+    assert_eq!(service.flat().observer().scope, "compiler");
+}
+
+fn check_scans<'a>(
     admitted: impl SelectionScanServicePort<'a>,
     invalid: impl SelectionScanServicePort<'a>,
     empty: impl SelectionScanServicePort<'a>,
@@ -174,18 +195,31 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
     let mut refused = TestWriter::new(&test_dispatch::numeric_shape(2));
     let kit = Recorder::default();
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
-    let binding = crate::kernels::concepts::selection_scan::factory::new(
-        kit.clone(),
-        crate::kernels::concepts::band::factory::new(Off),
-        crate::operator_catalog::concepts::candidate_cursor::factory::new(Off),
-        crate::kernels::concepts::flat_eval::factory::new(Off),
+    let service = super::factory::new(
+        ScanRecorder {
+            scope: "selection",
+            events: kit.clone(),
+        },
+        crate::kernels::concepts::band::factory::new(ScanRecorder {
+            scope: "pairs",
+            events: Recorder::default(),
+        }),
+        crate::operator_catalog::concepts::candidate_cursor::factory::new(ScanRecorder {
+            scope: "cursor",
+            events: Recorder::default(),
+        }),
+        crate::kernels::concepts::flat_eval::factory::new(ScanRecorder {
+            scope: "compiler",
+            events: Recorder::default(),
+        }),
     );
+    check(&service);
     let good_state = &mut good.worker.frame_mut().scratch;
     let bad_state = &mut bad.worker.frame_mut().scratch;
     let vacant_state = &mut vacant.worker.frame_mut().scratch;
-    check(
+    check_scans(
         crate::test_kernels::selection(
-            &binding,
+            &service,
             crate::kernels::concepts::selection_paths::factory::new(
                 &worker,
                 worker.selection(),
@@ -199,7 +233,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
             ),
         ),
         crate::test_kernels::selection(
-            &binding,
+            &service,
             crate::kernels::concepts::selection_paths::factory::new(
                 &worker,
                 worker.selection(),
@@ -213,7 +247,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
             ),
         ),
         crate::test_kernels::selection(
-            &binding,
+            &service,
             crate::kernels::concepts::selection_paths::factory::new(
                 &worker,
                 worker.selection(),
