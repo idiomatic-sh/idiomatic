@@ -6,8 +6,8 @@ use crate::compare::types::{Comparator, Function, LiteralText};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::prepare::types::{
-    BoundObservationPlace, BoundSource, FrontierPlace, HostedNumber, InputDemand, InputNumber,
-    RuleFault, RuleOrdinal, StepScope, StepSummary, SubjectScope,
+    BoundGraph, BoundObservationPlace, BoundSource, FrontierPlace, HostedNumber, InputDemand,
+    InputNumber, RuleFault, RuleOrdinal, StepScope, StepSummary, SubjectScope,
 };
 use crate::snapshot::schema::{
     GlobPoolId, RegexPoolId, SnapshotBytes, SnapshotWord, SyntaxPrefixSnapshot,
@@ -545,4 +545,13 @@ pub enum PreparedRestoreFault {
     InvalidPrefixRegister,
     /// Prefix node mapping length did not match `0` or `nodes.len()`.
     InvalidNodeCount,
+}
+
+/// Only the snapshot restorer can hand preparation a fully validated graph.
+pub(crate) struct RestoredGraph(pub(super) BoundGraph);
+
+impl From<RestoredGraph> for BoundGraph {
+    fn from(restored: RestoredGraph) -> Self {
+        restored.0
+    }
 }

@@ -415,7 +415,7 @@ pub(crate) struct LogicalGraph<'p> {
 /// fn forged() -> PreparedProgram { PreparedProgram(todo!()) }
 /// ```
 ///
-/// Workers can inspect a graph, but they cannot borrow it for mutation.
+/// External callers cannot overwrite the graph through the tuple field.
 ///
 /// ```compile_fail,E0616
 /// use ryo_operators::prepare::types::PreparedProgram;
@@ -433,9 +433,6 @@ pub struct PreparedProgram(BoundGraph);
 
 /// Only preparation stages can borrow a program for mutation.
 pub(super) struct PreparingGraph<'a>(pub &'a mut BoundGraph);
-
-/// A validated snapshot can restore a program without gaining edit access.
-pub(crate) struct RestoredGraph(pub BoundGraph);
 
 /// Whether the logical program declared explicit rule emissions (`emit()`), making
 /// `Consumers::Single` safe to release immediately after its sole consumer finishes.

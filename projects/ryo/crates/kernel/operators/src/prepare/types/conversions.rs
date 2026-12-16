@@ -1,8 +1,9 @@
 //! Representation conversions for graph storage and its public ordinal types.
 use super::{
     BoundGraph, HostedNumber, InputNumber, LogicalGraph, LogicalProgram, ObservationBindingId,
-    PreparedProgram, PreparingGraph, RestoredGraph, RuleOrdinal,
+    PreparedProgram, PreparingGraph, RuleOrdinal,
 };
+use crate::snapshot::types::RestoredGraph;
 
 impl From<u32> for HostedNumber {
     fn from(value: u32) -> Self {
@@ -78,6 +79,6 @@ impl<'a> From<&'a mut PreparedProgram> for PreparingGraph<'a> {
 
 impl From<RestoredGraph> for PreparedProgram {
     fn from(graph: RestoredGraph) -> Self {
-        Self(graph.0)
+        Self(graph.into())
     }
 }

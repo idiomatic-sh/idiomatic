@@ -10,9 +10,9 @@ use crate::prepare::concepts::step_snapshot::interface::StepSnapshotServicePort;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::concepts::step_snapshot::types::RestoredPools;
 use crate::prepare::types::{
-    BoundGraph, BoundNode, EmissionMode, PartitionTarget, PreparedProgram, RestoredGraph,
-    StaticPartitionEntry,
+    BoundGraph, BoundNode, EmissionMode, PartitionTarget, PreparedProgram, StaticPartitionEntry,
 };
+use crate::snapshot::types::RestoredGraph;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use rustc_hash::{FxBuildHasher, FxHashMap};
