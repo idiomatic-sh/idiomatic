@@ -535,7 +535,6 @@ impl<W: InternServicePort> BindingServicePort for RejectSelect<W> {
     }
 }
 
-/// The probe has already selected an input key when a worker-local recipe is missing.
 /// Restore the enclosing thread-local trace on normal return or panic.
 struct PriorTrace(Option<Vec<PortCall>>);
 
@@ -545,6 +544,7 @@ impl Drop for PriorTrace {
     }
 }
 
+/// The probe has already selected an input key when a worker-local recipe is missing.
 #[test]
 fn restricted_select_recycles_its_gather_when_preparation_fails() {
     let mut work = crate::test_operations::workload(OperatorName::Select, 3, Off).unwrap();
