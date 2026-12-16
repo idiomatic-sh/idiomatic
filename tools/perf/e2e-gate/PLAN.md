@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · scoped inputs, stop decisions, traversal and writer lifetimes** · 2026-12-16
+
+- [Local checkpoint ca28b941c](https://github.com/idiomatic-sh/idiomatic/commit/ca28b941c) has 1,023 focused findings and three file-length suppressions. Starting at 1,073, 151 disappeared and 101 appeared. 326 shared contract and 94 replay-method findings remain. This is an Operators scan. No updated whole-workspace total.
+- Generated the prefix replacement in a disposable workspace with `tm scaffold idiomatic.ryo/domain-crate --at crates/kernel/operators --set concept=prefix --set case=prefix/boundary`. Generated the input roles from `tm scaffold idiomatic.arch/subconcept --at src/run/concepts/inputs` inside the crate. Input reader and store follow that placement. Prefix scratch stays private and allocates on first use. Tests prove cache retention at file end and eviction at request end.
+- Opus review prompted fixes for external stop delegation, partial merge timing, empty writers, and axis traversal across input suspension. All six axis plans now have dispatch coverage. Missing required readers fail explicitly. Unifying gate and kernel fill handling, verifying refusal through the selected provider, and migrating band and column access are in progress.
+- Passed 847 unit tests, 20 allocation checks, 34 contracts, 6 positive and 39 negative doctests with exact diagnostics, all 2,861 replay audit checks, strict Clippy and rustdoc, and Asymptote formatting. No full-workload timing claim.
+- [Previous CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49702472841) failed Ryo and the gate. The log contains architecture findings and a downstream language compilation failure including missing associated type Row. Downstream changes stay in their own PRs.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · recursive execution and projection checks** · 2026-12-16
 
 - The complete workspace scan at [bd61b0daa](https://github.com/idiomatic-sh/idiomatic/commit/bd61b0daa) now shows 6,802 findings and 27 suppressions, versus 6,872 and 27 at cda971e1d. Operators accounts for 1,185, down from 1,254. This scan predates the remaining updates below.
