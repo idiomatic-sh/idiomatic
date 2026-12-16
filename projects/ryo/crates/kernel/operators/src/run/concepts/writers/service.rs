@@ -14,7 +14,6 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellWord, RowCount, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
-use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -34,6 +33,10 @@ impl<I: Instruments> WritersService<I> {
 }
 
 impl<I: Instruments> WritersServicePort for WritersService<I> {
+    type Kit = I;
+    fn observer(&self) -> &Self::Kit {
+        &self.instruments
+    }
     type Writer<'a, S>
         = WorkerOutputService<'a, I, S>
     where
@@ -48,7 +51,7 @@ impl<'a, I: Instruments, S: Tables>
     fn from(
         (policy, store, shape, room): (&'a WritersService<I>, &'a mut S, &'a S::Prepared, RowCount),
     ) -> Self {
-        Self::new(&policy.instruments, store, shape, room)
+        Self::new(policy.observer(), store, shape, room)
     }
 }
 
@@ -84,17 +87,6 @@ impl<'a, I: Instruments, S: Tables> WorkerOutputService<'a, I, S> {
     }
 }
 
-/// Open one backing writer on demand, retaining it for the remaining batches.
-#[inline]
-fn open<'w, I, S>(output: &'w mut WorkerOutputService<'_, I, S>) -> &'w mut S::Writer
-where
-    S: Tables,
-{
-    output
-        .inner
-        .get_or_insert_with(|| output.store.write(output.shape, output.room))
-}
-
 impl<I: Instruments, S: Tables> WorkerOutputServicePort for WorkerOutputService<'_, I, S> {
     type Table = S::Table;
     fn finish_lazy(
@@ -126,7 +118,7 @@ impl<I: Instruments, S: Tables> WorkerOutputServicePort for WorkerOutputService<
 impl<I: Instruments, S: Tables> RowWriteServicePort for WorkerOutputService<'_, I, S> {
     #[inline]
     fn row(&mut self, cells: &[CellWord]) {
-        TableWriteServicePort::row(open(self), cells);
+        TableWriteServicePort::row(self.projection(), cells);
     }
 
     #[inline]
@@ -139,7 +131,7 @@ impl<I: Instruments, S: Tables> RowWriteServicePort for WorkerOutputService<'_, 
         if rows.is_empty() && self.inner.is_none() {
             return;
         }
-        RowWriteServicePort::gather(open(self), from, rows, columns);
+        RowWriteServicePort::gather(self.projection(), from, rows, columns);
     }
 
     #[inline]
@@ -147,14 +139,16 @@ impl<I: Instruments, S: Tables> RowWriteServicePort for WorkerOutputService<'_, 
         if usize::from(from.rows()) == 0 && self.inner.is_none() {
             return;
         }
-        RowWriteServicePort::append(open(self), from);
+        RowWriteServicePort::append(self.projection(), from);
     }
 }
 
 impl<I: Instruments, S: Tables> ProjectionWriterServicePort for WorkerOutputService<'_, I, S> {
+    type Sink = S::Writer;
     #[inline]
-    fn projection(&mut self) -> &mut impl TableFillServicePort {
-        open(self)
+    fn projection(&mut self) -> &mut Self::Sink {
+        self.inner
+            .get_or_insert_with(|| self.store.write(self.shape, self.room))
     }
 }
 

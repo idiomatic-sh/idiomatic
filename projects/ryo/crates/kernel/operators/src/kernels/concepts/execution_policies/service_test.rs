@@ -43,7 +43,6 @@ use instrumentation::Off;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellWord, RowCount, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
-use ryo_table::table_fill::interface::TableFillServicePort;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 mod pairs;
@@ -419,6 +418,10 @@ struct CountingOutputs<W> {
 }
 
 impl<W: WritersServicePort> WritersServicePort for CountingOutputs<W> {
+    type Kit = W::Kit;
+    fn observer(&self) -> &Self::Kit {
+        self.inner.observer()
+    }
     type Writer<'a, S>
         = CountedOutput<W::Writer<'a, S>>
     where
@@ -462,7 +465,8 @@ impl<T: WorkerOutputServicePort> WorkerOutputServicePort for CountedOutput<T> {
 }
 
 impl<T: ProjectionWriterServicePort> ProjectionWriterServicePort for CountedOutput<T> {
-    fn projection(&mut self) -> &mut impl TableFillServicePort {
+    type Sink = T::Sink;
+    fn projection(&mut self) -> &mut Self::Sink {
         self.0.projection()
     }
 }

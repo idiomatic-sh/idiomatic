@@ -116,6 +116,15 @@ fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
         }
     }
     let snapshot = kit.snapshot().expect("finalized writers closed");
+    assert_eq!(
+        writers
+            .observer()
+            .snapshot()
+            .expect("same recorder")
+            .threads
+            .len(),
+        1
+    );
     let points = &snapshot.threads[&std::thread::current().id()].points;
     let measured = &points["ryo_operators::run::concepts::writers::service::finish_lazy"];
     assert_eq!(measured.calls, 4);

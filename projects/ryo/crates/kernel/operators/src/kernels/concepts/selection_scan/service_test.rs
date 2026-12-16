@@ -21,7 +21,6 @@ use crate::{operator_catalog::types::OperatorCall, operator_catalog::types::Oper
 use crate::{test_dispatch, test_operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::{
     table::types::{CellKind, KeyReach},
     table_write::interface::TableWriteServicePort as _,
@@ -104,7 +103,8 @@ fn projects_the_bound_source_in_encounter_order() {
 }
 
 impl ProjectionWriterServicePort for TestWriter {
-    fn projection(&mut self) -> &mut impl TableFillServicePort {
+    type Sink = Self;
+    fn projection(&mut self) -> &mut Self::Sink {
         self
     }
 }
