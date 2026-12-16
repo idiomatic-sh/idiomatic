@@ -23,16 +23,17 @@ pub(crate) trait TraversalBindingServicePort: PairedBindingServicePort {
         R: TableColumnsServicePort + 'a,
         W: RowWriteServicePort + TableWriteServicePort + 'a;
     /// Lend the worklist with the order and frontier chosen for this worker.
-    fn work_queue<'a, L, R, W>(
+    fn work_queue<'a, L, R, K, W>(
         &'a self,
         roots: &'a L,
         edges: &'a R,
         out: &'a mut W,
-        lattice: &'a R,
+        lattice: &'a K,
         queue: &'a mut WorkQueue,
     ) -> impl WorklistExecutionServicePort + 'a
     where
         L: TableColumnsServicePort + 'a,
         R: TableColumnsServicePort + 'a,
+        K: TableColumnsServicePort + 'a,
         W: RowWriteServicePort + TableWriteServicePort + 'a;
 }

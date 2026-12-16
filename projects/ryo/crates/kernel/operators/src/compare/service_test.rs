@@ -181,12 +181,13 @@ fn check<'a>(
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
+    let matcher = service.matcher();
     let prefix = service
         .bind(Function::StartsWith, b"django/".as_slice().into())
         .unwrap();
     let file_id = 1_u64.into();
     assert_eq!(
-        service.matcher()(&mut words).matched(CellKind::File, file_id, &prefix),
+        matcher(&mut words).matched(CellKind::File, file_id, &prefix),
         Holds
     );
     assert_eq!(

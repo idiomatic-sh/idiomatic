@@ -85,17 +85,18 @@ impl<Compare, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServiceP
         let columns = Self::Pair::from((self.pair_policy(), roots, edges, [], out));
         crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(columns, walk)
     }
-    fn work_queue<'a, L, R, W>(
+    fn work_queue<'a, L, R, K, W>(
         &'a self,
         roots: &'a L,
         edges: &'a R,
         out: &'a mut W,
-        lattice: &'a R,
+        lattice: &'a K,
         queue: &'a mut WorkQueue,
     ) -> impl WorklistExecutionServicePort + 'a
     where
         L: TableColumnsServicePort + 'a,
         R: TableColumnsServicePort + 'a,
+        K: TableColumnsServicePort + 'a,
         W: RowWriteServicePort + TableWriteServicePort + 'a,
     {
         let columns = Self::Pair::from((self.pair_policy(), roots, edges, [], out));

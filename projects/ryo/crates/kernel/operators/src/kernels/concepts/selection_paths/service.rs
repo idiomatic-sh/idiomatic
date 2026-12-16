@@ -1,5 +1,4 @@
 //! Evaluate pair and general SELECT plans over the same opened writer and projection state.
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -11,7 +10,6 @@ use crate::kernels::concepts::flat_eval::factory as flat_compiler;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
 use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
 use crate::kernels::concepts::flat_eval::service as flat_eval;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
@@ -31,7 +29,6 @@ use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCur
 use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort as _;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
@@ -201,10 +198,7 @@ impl<'a, 'scope, O, S, W, R>
         SelectScratch<'a>,
     )> for ProjectionLoan<'a, O::Kit, O, S, W, R>
 where
-    O: ObservationServicePort
-        + EvaluationBindingServicePort
-        + SelectionWorkerServicePort
-        + GroupWorkerServicePort,
+    O: SelectionWorkerServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
@@ -232,7 +226,7 @@ where
 
 impl<'scan, I: Instruments, O, S, W, R> ProjectionLoan<'scan, I, O, S, W, R>
 where
-    O: EvaluationBindingServicePort + SelectionWorkerServicePort + GroupWorkerServicePort,
+    O: SelectionWorkerServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
@@ -372,7 +366,7 @@ where
 
 impl<I: Instruments, O, S, W, R> SelectionPathsServicePort for ProjectionLoan<'_, I, O, S, W, R>
 where
-    O: EvaluationBindingServicePort + SelectionWorkerServicePort + GroupWorkerServicePort,
+    O: SelectionWorkerServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
@@ -388,7 +382,7 @@ where
     /// Execute a two-source select using sorted-band or pushdown equijoin when eligible.
     fn run_select_pair(&mut self, spec: SelectSpec<'_>) -> Result<BandHandled, OperatorFault> {
         self.kit.measure_result(
-            concat!(module_path!(), stringify!(::run_select_pair)).into(),
+            concat!(module_path!(), "::", stringify!(run_select_pair)).into(),
             || {
                 let select = spec.select;
                 let inputs = self.inputs;

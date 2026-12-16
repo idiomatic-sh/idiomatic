@@ -1,4 +1,4 @@
-//! Verify select kernel execution and seeded target recognition on worker buffers.
+//! Verify select kernel execution on worker buffers.
 use super::interface::SelectServicePort;
 use super::types::{AccessPath, Admission, CandidateSource};
 use crate::compare::types::Comparator;

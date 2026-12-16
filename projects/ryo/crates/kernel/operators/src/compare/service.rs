@@ -1,7 +1,7 @@
 //! Bind scalar predicates and evaluate prepared programs against worker cells.
 use super::collections::functions;
 use super::collections::functions::interface::{
-    FunctionInput, FunctionKind, FunctionResult, FunctionsItem as _, PredicateInput, PredicateMode,
+    FunctionInput, FunctionKind, FunctionResult, FunctionsItem, PredicateInput, PredicateMode,
 };
 use super::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use super::concepts::glob_pattern::types::TextGlobProgram;
@@ -67,6 +67,14 @@ impl ScalarSelectionServicePort for FunctionItems {
     }
 }
 
+/// Read the dispatch key from the implementation constant.
+fn item_name<T>(_: &T) -> Function
+where
+    T: FunctionsItem,
+{
+    T::NAME
+}
+
 /// Row writers have no predicate compiler. Reject glob writes before borrowing one.
 macro_rules! apply_item {
     (write, $owner:expr, $selected:expr, $input:expr, $module:ident, glob_compiler) => {
@@ -75,7 +83,7 @@ macro_rules! apply_item {
     ($mode:ident, $owner:expr, $selected:expr, $input:expr, $module:ident $(, $dependency:ident)?) => {{
         let owner = $owner;
         let item = functions::$module::factory::new(owner $(, owner.$dependency())?);
-        if item.name() != $selected {
+        if item_name(&item) != $selected {
             return Err(OperatorFault::WrongBinding);
         }
         item.apply($input)
