@@ -92,7 +92,7 @@ impl<
         &self.selection
     }
     type Partitions = Partitions;
-    fn partitions(&self) -> &Partitions {
+    fn partitions(&self) -> &Self::Partitions {
         &self.partitions
     }
     type Worklist = Worklist;

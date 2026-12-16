@@ -85,6 +85,19 @@ where
         W::Session::from((worker, &mut buffers)).output_rows(&empty),
         RowCount::from(0_usize)
     );
+    // An owned zero-column result can still represent several matches.
+    let unit_rows = TestTable::from_rows(&test_dispatch::numeric_shape(0), &[&[], &[], &[]]);
+    let owned = Publication(NodeTable::Materialized(TableHandle::Owned(unit_rows)));
+    let absent = Publication(NodeTable::Absent);
+    assert_eq!(
+        W::Session::from((worker, &mut buffers)).output_rows(&owned),
+        RowCount::from(3_usize)
+    );
+    assert_eq!(
+        W::Session::from((worker, &mut buffers)).output_rows(&absent),
+        RowCount::from(0_usize)
+    );
+    drop(materialized);
     buffers.scratch.temporaries.push(rows);
     buffers
         .scratch
@@ -94,6 +107,9 @@ where
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     assert_eq!(buffers.scratch.temporaries[0].rows_as_words(), [[5], [9]]);
     assert_eq!(buffers.store.pooled_tables(), 1);
+    W::Session::from((worker, &mut buffers)).release_temporaries(0.into());
+    assert_eq!(buffers.scratch.temporaries, []);
+    assert_eq!(buffers.store.pooled_tables(), 2);
     let events = &worker.observer().events;
     assert_eq!(
         events,
@@ -113,14 +129,14 @@ where
         events,
         &Calls(
             "ryo_operators::run::concepts::worker_recipe::service::output_rows",
-            3
+            5
         )
     );
     assert_eq!(
         events,
         &Calls(
             "ryo_operators::run::concepts::worker_recipe::service::release_temporaries",
-            1
+            2
         )
     );
 }

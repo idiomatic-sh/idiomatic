@@ -419,8 +419,7 @@ fn check_store_publication<S>(
 
 #[test]
 fn selected_writer_preserves_independent_publications_and_faults() {
-    let service = super::factory::new(Off);
-    check(&service);
+    check(&super::factory::new(Off));
 }
 
 pub(crate) fn check<W>(service: &W)
@@ -433,12 +432,11 @@ where
     let source = TestTable::from_rows(&shape, &[&[3, 5], &[7, 11]]);
     let reader = source.reader();
     let empty = W::Writer::from((service, &mut store, &shape, room));
-    assert_eq!(
-        empty
-            .finish_lazy_table(Ok(()))
-            .map(|table| (usize::from(table.width()), usize::from(table.rows()))),
-        Ok((2, 0))
-    );
+    let physical = empty.finish_lazy_table(Ok(()));
+    assert_eq!(physical, Ok(TestTable::from_rows(&shape, &[])));
+    let physical = physical.unwrap();
+    assert_eq!(usize::from(physical.width()), 2);
+    assert_eq!(usize::from(physical.rows()), 0);
     assert_eq!(store.pooled_tables(), 0);
     let seed = TestTable::from_rows(&shape, &[]);
     let allocation = Arc::as_ptr(seed.as_ref()).addr();
@@ -447,9 +445,7 @@ where
     let mut partial = W::Writer::from((service, &mut store, &shape, room));
     partial.row(&[61.into(), 67.into()]);
     assert_eq!(
-        partial
-            .finish_lazy_table(Err(OperatorFault::WrongBinding))
-            .map(|table| table.rows_as_words()),
+        partial.finish_lazy_table(Err(OperatorFault::WrongBinding)),
         Err(OperatorFault::WrongBinding)
     );
     assert_eq!(store.pooled_tables(), 1);
@@ -457,7 +453,7 @@ where
     assert_eq!(
         failed
             .finish_lazy(Err(OperatorFault::NotRun))
-            .map(|table| Option::<TestTable>::from(table).map(|table| table.rows_as_words())),
+            .map(Option::<TestTable>::from),
         Err(OperatorFault::NotRun)
     );
     assert_eq!(
@@ -474,36 +470,31 @@ where
     let published = rows.finish_lazy_table(Ok(())).unwrap();
     assert_eq!(Arc::as_ptr(published.as_ref()).addr(), allocation);
     assert_eq!(store.pooled_tables(), 0);
-    assert_eq!(published.rows_as_words(), [[13, 17], [37, 41]]);
+    let expected = TestTable::from_rows(&shape, &[&[13, 17], &[37, 41]]);
+    assert_eq!(published, expected);
     let mut gathered = W::Writer::from((service, &mut store, &shape, room));
     gathered.gather(
         reader.gathered(&[1.into(), 0.into()], &[1.into(), 0.into()]),
         2_usize.into(),
     );
     assert_eq!(
-        gathered
-            .finish_lazy_table(Ok(()))
-            .map(|table| table.rows_as_words()),
-        Ok(vec![vec![11, 7], vec![5, 3]])
+        gathered.finish_lazy_table(Ok(())),
+        Ok(TestTable::from_rows(&shape, &[&[11, 7], &[5, 3]]))
     );
     let mut appended = W::Writer::from((service, &mut store, &shape, room));
     appended.append(reader.batches(), reader.rows());
     assert_eq!(
-        appended
-            .finish_lazy(Ok(()))
-            .map(|table| Option::<TestTable>::from(table).map(|table| table.rows_as_words())),
-        Ok(Some(vec![vec![3, 5], vec![7, 11]]))
+        appended.finish_lazy(Ok(())).map(Option::<TestTable>::from),
+        Ok(Some(TestTable::from_rows(&shape, &[&[3, 5], &[7, 11]])))
     );
     let mut columns = W::Writer::from((service, &mut store, &shape, room));
     columns.projection().column(vec![19.into(), 23.into()]);
     columns.projection().column(vec![29.into(), 31.into()]);
     assert_eq!(
-        columns
-            .finish_lazy_table(Ok(()))
-            .map(|table| table.rows_as_words()),
-        Ok(vec![vec![19, 29], vec![23, 31]])
+        columns.finish_lazy_table(Ok(())),
+        Ok(TestTable::from_rows(&shape, &[&[19, 29], &[23, 31]]))
     );
-    assert_eq!(published.rows_as_words(), [[13, 17], [37, 41]]);
+    assert_eq!(published, expected);
 }
 
 #[test]

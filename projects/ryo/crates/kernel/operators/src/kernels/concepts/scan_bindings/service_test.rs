@@ -7,6 +7,7 @@ use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
+use crate::kernels::concepts::execution_policies::service_test::{Loans, TracePolicy};
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
@@ -50,9 +51,17 @@ use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellKind, KeyReach, RowHit};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::cell::OnceCell;
+use std::fmt::{Debug, Formatter, Result as FormatResult};
 use std::ptr;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::thread;
+
+const SLOT: &str = "ryo_operators::kernels::concepts::partition_binding::service::slots";
+const BIND: &str = "ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets";
+const AXIS: &str = "ryo_operators::kernels::concepts::axis::service::run_filled";
+const MATCH: &str =
+    "ryo_operators::operator_catalog::concepts::paired_columns::service::copy_matching";
+const SELECT: &str = "ryo_operators::kernels::concepts::selection_scan::service::scan";
 
 #[test]
 fn selected_bindings_are_retained_across_operations() {
@@ -85,7 +94,11 @@ fn scans_reach_the_independently_selected_policies() {
         Off,
         TraversalPolicies {
             hierarchy: crate::kernels::concepts::axis::factory::new(axis.clone()),
-            worklist: builder::worklist(worklist.clone()),
+            worklist: TracePolicy {
+                inner: builder::worklist(worklist.clone()),
+                calls: Arc::default(),
+                limit: 1,
+            },
         },
         crate::kernels::concepts::unary_binding::factory::new(
             ScanRecorder {
@@ -99,27 +112,35 @@ fn scans_reach_the_independently_selected_policies() {
                 crate::kernels::concepts::graph_read_binding::factory::new(Off),
             ),
         ),
-        crate::operator_catalog::concepts::paired_columns::factory::new(
-            paired.clone(),
-            crate::operator_catalog::concepts::ordered_match_groups::factory::new(
-                Off,
-                crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
+        TracePolicy {
+            inner: crate::operator_catalog::concepts::paired_columns::factory::new(
+                paired.clone(),
+                crate::operator_catalog::concepts::ordered_match_groups::factory::new(
+                    Off,
+                    crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
+                ),
+                crate::run::concepts::row_groups::factory::new(Off),
+                CompositeProbeReader::default(),
             ),
-            crate::run::concepts::row_groups::factory::new(Off),
-            CompositeProbeReader::default(),
-        ),
-        crate::kernels::concepts::ordered_sets_binding::factory::new(
-            ScanRecorder {
-                scope: "sets",
-                events: sets.clone(),
-            },
-            builder::paired_columns(Off),
-            crate::run::concepts::writers::factory::new(Off),
-            crate::operator_catalog::concepts::output_binding::factory::new(ScanRecorder {
-                scope: "sets",
-                events: sets.clone(),
-            }),
-        ),
+            calls: Arc::default(),
+            limit: 2,
+        },
+        TracePolicy {
+            inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
+                ScanRecorder {
+                    scope: "sets",
+                    events: sets.clone(),
+                },
+                builder::paired_columns(Off),
+                crate::run::concepts::writers::factory::new(Off),
+                crate::operator_catalog::concepts::output_binding::factory::new(ScanRecorder {
+                    scope: "sets",
+                    events: sets.clone(),
+                }),
+            ),
+            calls: Arc::default(),
+            limit: 2,
+        },
         crate::kernels::concepts::selection_scan::factory::new(
             selection.clone(),
             crate::kernels::concepts::band::factory::new(Off),
@@ -139,45 +160,11 @@ fn scans_reach_the_independently_selected_policies() {
             1
         )
     );
-    assert_eq!(
-        recorded_calls(
-            &axis,
-            "ryo_operators::kernels::concepts::axis::service::run_filled"
-        ),
-        1
-    );
-    assert_eq!(
-        recorded_calls(
-            &selection,
-            "ryo_operators::kernels::concepts::selection_scan::service::scan"
-        ),
-        1
-    );
-    assert_eq!(
-        recorded_calls(
-            &paired,
-            "ryo_operators::operator_catalog::concepts::paired_columns::service::copy_matching"
-        ),
-        1
-    );
-    assert_eq!(
-        recorded_calls(
-            &sets,
-            "ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets"
-        ),
-        2
-    );
-    assert_eq!(
-        recorded_calls(
-            &partitions,
-            "ryo_operators::kernels::concepts::partition_binding::service::slots"
-        ),
-        2
-    );
-}
-
-fn recorded_calls(recorder: &Recorder, point: &str) -> u64 {
-    recorder.snapshot().unwrap().threads[&thread::current().id()].points[point].calls
+    assert_eq!(axis, Calls(AXIS, 1));
+    assert_eq!(selection, Calls(SELECT, 1));
+    assert_eq!(paired, Calls(MATCH, 1));
+    assert_eq!(sets, Calls(BIND, 2));
+    assert_eq!(partitions, Calls(SLOT, 2));
 }
 
 #[test]
@@ -281,30 +268,64 @@ fn selected_rows(binding: &impl SelectionBindingServicePort) -> Vec<Vec<u64>> {
     writer.finish().rows_as_words()
 }
 
+#[derive(Debug)]
+struct ScopedCalls(&'static str, Calls);
+
+impl PartialEq<ScopedCalls> for ScanRecorder {
+    fn eq(&self, other: &ScopedCalls) -> bool {
+        self.scope == other.0 && self.events == other.1
+    }
+}
+
+impl Debug for ScanRecorder {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FormatResult {
+        f.debug_struct("ScanRecorder")
+            .field("scope", &self.scope)
+            .field("events", &self.events)
+            .finish()
+    }
+}
+
 fn check(
     service: &impl ScanBindingsServicePort<
         Axis: AxisBindingServicePort<Kit = Recorder>,
         Unary: ObservationServicePort<Kit = ScanRecorder>,
-        Paired: ObservationServicePort<Kit = Recorder>,
-        Sets: ObservationServicePort<Kit = ScanRecorder>,
+        Paired: ObservationServicePort<Kit = Recorder> + Debug + PartialEq<Loans>,
+        Sets: ObservationServicePort<Kit = ScanRecorder> + Debug + PartialEq<Loans>,
+        Worklist: Debug + PartialEq<Loans>,
         Selection: ObservationServicePort<Kit = Recorder>,
         Partitions: PartitionBindingServicePort<Kit = ScanRecorder>,
     >,
 ) {
-    const AXIS: &str = "ryo_operators::kernels::concepts::axis::service::run_filled";
-    const MATCH: &str =
-        "ryo_operators::operator_catalog::concepts::paired_columns::service::copy_matching";
-    const SELECT: &str = "ryo_operators::kernels::concepts::selection_scan::service::scan";
     assert_eq!(service.single_source().operation_observer().scope, "unary");
-    assert_eq!(service.sets().operation_observer().scope, "sets");
-    assert_eq!(service.partitions().observer().scope, "partitions");
+    assert_eq!(
+        service.partitions().observer(),
+        &ScopedCalls("partitions", Calls(SLOT, 0))
+    );
+    assert_eq!(
+        service.sets().operation_observer(),
+        &ScopedCalls("sets", Calls(BIND, 0))
+    );
     assert_eq!(service.hierarchy().observer(), &Calls(AXIS, 0));
     assert_eq!(
         service.paired_columns().operation_observer(),
         &Calls(MATCH, 0)
     );
     assert_eq!(service.selection().operation_observer(), &Calls(SELECT, 0));
+    assert_eq!(service.paired_columns(), &Loans(0));
+    assert_eq!(service.sets(), &Loans(0));
     check_operations(service);
+    assert_eq!(service.paired_columns(), &Loans(1));
+    assert_eq!(service.sets(), &Loans(2));
+    assert_eq!(service.worklist(), &Loans(0));
+    assert_eq!(
+        service.partitions().observer(),
+        &ScopedCalls("partitions", Calls(SLOT, 2))
+    );
+    assert_eq!(
+        service.sets().operation_observer(),
+        &ScopedCalls("sets", Calls(BIND, 2))
+    );
     assert_eq!(service.hierarchy().observer(), &Calls(AXIS, 1));
     assert_eq!(
         service.paired_columns().operation_observer(),
@@ -322,6 +343,10 @@ fn check(
         crate::run::concepts::writers::factory::new(Off),
     )
     .unwrap();
+    assert_eq!(service.worklist(), &Loans(1));
+    // Worklist propagation borrows a second pair for the roots and edges.
+    assert_eq!(service.paired_columns(), &Loans(2));
+    assert_eq!(service.sets(), &Loans(2));
     let NodeTable::Materialized(rows) = output else {
         panic!("worklist must publish both transitions");
     };

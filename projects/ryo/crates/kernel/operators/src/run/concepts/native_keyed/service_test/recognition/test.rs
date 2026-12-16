@@ -301,25 +301,29 @@ where
         Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
         Box::new(Scalar::Value(CellKind::Symbol, 7.into())),
     );
-    assert!(matches!(
-        N::Probe::from((native, &mut run)).select_bucket(0.into(), (&condition).into(), &bucket),
-        Ok(BucketedScan::Matched(_))
-    ));
+    let expected_shape = super::super::shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
+    let expected = TestTable::from_rows(&expected_shape, &[&[0, 7]]);
+    let BucketedScan::Matched(found) = N::Probe::from((native, &mut run))
+        .select_bucket(0.into(), (&condition).into(), &bucket)
+        .unwrap()
+    else {
+        panic!("the only element has kind 7");
+    };
+    assert_eq!(found.column, 1.into());
+    assert_eq!(found.reader, expected.reader());
     assert_eq!(bucket.get().unwrap().rows_as_words(), [[0, 7]]);
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 
     let partner = OnceCell::new();
     let keys = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[0], &[0]]);
     let join = equal(0, 0, CellKind::Node);
-    assert!(matches!(
-        N::Probe::from((native, &mut run)).partner(
-            (&join).into(),
-            0.into(),
-            &keys.reader(),
-            &partner
-        ),
-        Ok(NativePartner::Matched(_))
-    ));
+    let NativePartner::Matched(reader) = N::Probe::from((native, &mut run))
+        .partner((&join).into(), 0.into(), &keys.reader(), &partner)
+        .unwrap()
+    else {
+        panic!("both driving keys name the only element");
+    };
+    assert_eq!(reader, expected.reader());
     assert_eq!(partner.get().unwrap().rows_as_words(), [[0, 7]]);
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     assert_eq!(u64::from(run.rows_in), 2);

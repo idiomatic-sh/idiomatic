@@ -1,6 +1,6 @@
 //! Independent state and join expectations over authored bounds.
 use super::interface::WorklistLatticeServicePort;
-use super::interface::WorklistLatticeSessionServicePort as _;
+use super::interface::WorklistLatticeSessionServicePort;
 use super::schema::LatticeOrder;
 use super::schema::{Lattice, StateId};
 use crate::operator_catalog::errors::OperatorFault;
@@ -16,10 +16,17 @@ where
 {
     assert_eq!(worker.lattice_policy().scope, "lattice");
     let mut order = B::Session::from((worker.lattice_policy(), reader, index));
+    check_order(&mut order);
+}
+
+fn check_order(order: &mut impl WorklistLatticeSessionServicePort) {
     // Ordinals follow sorted words, independently of the order of the chain.
     let low = StateId(2);
     let mid = StateId(0);
     let top = StateId(1);
+    assert_eq!(order.state_id(90.into()), Err(OperatorFault::NotALattice));
+    assert_eq!(order.state_word(low), Err(OperatorFault::NotALattice));
+    assert_eq!(order.join_states(low, top), Err(OperatorFault::NotALattice));
     assert_eq!(
         order.read_lattice(0.into(), 1.into()),
         Ok(LatticeOrder::Bottom(low))
@@ -51,6 +58,21 @@ where
     assert_eq!(order.state_word(top), Err(OperatorFault::NotALattice));
     assert_eq!(order.join_states(mid, top), Err(OperatorFault::NotALattice));
     assert_eq!(order.state_id(10.into()), Err(OperatorFault::NotALattice));
+
+    check_recovery(order);
+}
+
+fn check_recovery(order: &mut impl WorklistLatticeSessionServicePort) {
+    let low = StateId(2);
+    let top = StateId(1);
+    // Re-reading the valid columns must rebuild the order after a cycle.
+    assert_eq!(
+        order.read_lattice(0.into(), 1.into()),
+        Ok(LatticeOrder::Bottom(low))
+    );
+    assert_eq!(order.state_id(90.into()), Ok(low));
+    assert_eq!(order.state_word(top), Ok(30.into()));
+    assert_eq!(order.join_states(top, low), Ok(top));
 }
 
 #[test]
@@ -72,7 +94,7 @@ fn validates_chain_lattice_and_rejects_cycles() {
         events,
         Calls(
             "ryo_operators::operator_catalog::concepts::worklist_lattice::service::read_lattice",
-            2
+            3
         )
     );
 }

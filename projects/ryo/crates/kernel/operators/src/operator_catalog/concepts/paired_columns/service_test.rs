@@ -396,6 +396,9 @@ fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
             .all(|thread| !thread.points.contains_key("columns.contract"))
     );
     let snapshot = events.snapshot().expect("paired observer closed");
+    let copies = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::paired_columns::service::copy_matching"];
+    assert_eq!(copies.calls, 5);
+    assert_eq!(copies.outcomes["Succeeded"], 5);
     assert_eq!(
         snapshot.threads[&std::thread::current().id()].points["columns.contract"].calls,
         3
@@ -417,6 +420,9 @@ fn check<'m, M>(
     assert_eq!(binding.operation_observer().scope, "membership");
     let source = left.reader();
     let lookup = right.reader();
+    // A lookup with no rows must never inherit the previous session's memberships.
+    let empty = TestTable::from_rows(shape, &[]);
+    let mut unmatched = TestWriter::new(shape);
     for _ in 0_usize..2 {
         let mut selected = TestWriter::new(shape);
         check_columns(
@@ -426,7 +432,13 @@ fn check<'m, M>(
             binding.operation_observer(),
         );
         assert_eq!(selected.finish().rows_as_words(), [[7, 11]]);
+        assert_eq!(
+            open(binding, &source, &empty.reader(), [], &mut unmatched)
+                .copy_matching(&[1.into(), 0.into()], RowHit::Hit),
+            Ok(())
+        );
     }
+    assert_eq!(unmatched.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     let extra = TestTable::from_rows(shape, &[&[19, 23]]);
     let related = extra.reader();
     let mut rejected = TestWriter::new(shape);

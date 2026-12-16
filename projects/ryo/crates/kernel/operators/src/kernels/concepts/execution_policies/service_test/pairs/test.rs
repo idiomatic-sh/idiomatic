@@ -1,7 +1,6 @@
 //! Exercise both selections through a live kernel invocation and output publication.
-use super::super::CountingOutputs;
+use super::super::{CountingOutputs, TracePolicy};
 use crate::builder;
-use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
@@ -13,45 +12,16 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
-use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
-use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::service_test::ScanRecorder;
 use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_table::table_columns::interface::TableColumnsServicePort;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
-
-/// Track reader sessions through the installed implementation.
-#[derive(Clone)]
-struct TracePairs<B> {
-    /// Factory selected independently of frame binding.
-    inner: B,
-    /// Number of pairs opened by this path.
-    calls: Arc<AtomicUsize>,
-}
-impl<B: PairedBindingServicePort> PairedBindingServicePort for TracePairs<B> {
-    type PairKit = B::PairKit;
-    type Matcher = <B as PairedBindingServicePort>::Matcher;
-    type Policy = <B as PairedBindingServicePort>::Policy;
-    fn pair_policy(&self) -> &Self::Policy {
-        assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
-        self.inner.pair_policy()
-    }
-    type Pair<'a, L, R, W, const N: usize>
-        = <B as PairedBindingServicePort>::Pair<'a, L, R, W, N>
-    where
-        Self: 'a,
-        L: TableColumnsServicePort + 'a,
-        R: TableColumnsServicePort + 'a,
-        W: RowWriteServicePort + 'a;
-}
 
 /// Count completed loans on the set worker's own recorder, separately from policy selection.
 fn bindings(kit: &Recorder) -> u64 {
@@ -65,35 +35,6 @@ fn bindings(kit: &Recorder) -> u64 {
                 .get("ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets")
         })
         .map_or(0, |point| point.calls)
-}
-
-/// Track policy selection separately from the lifetime of the session.
-#[derive(Clone)]
-struct TraceSets<B> {
-    /// Actual worker used to publish the result.
-    inner: B,
-    /// Number of times the caller requested the policy.
-    calls: Arc<AtomicUsize>,
-}
-impl<B: OrderedSetsBindingServicePort> OrderedSetsBindingServicePort for TraceSets<B> {
-    type Outputs = B::Outputs;
-    fn outputs(&self) -> &Self::Outputs {
-        self.inner.outputs()
-    }
-    type Policy = B::Policy;
-    fn set_policy(&self) -> &Self::Policy {
-        assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
-        self.inner.set_policy()
-    }
-    type Session<'scan, 'frame, D, S, P, R>
-        = B::Session<'scan, 'frame, D, S, P, R>
-    where
-        Self: 'scan,
-        'frame: 'scan,
-        D: 'frame,
-        S: Tables + 'frame,
-        P: PlanInputsServicePort<S> + 'frame,
-        R: FileResourcesServicePort + 'frame;
 }
 
 fn run(
@@ -120,16 +61,19 @@ fn traversal_and_membership_use_their_own_selected_readers() {
     let membership = Arc::new(AtomicUsize::default());
     let outputs = Arc::new(AtomicUsize::default());
     let frames = Arc::new(AtomicUsize::default());
-    let direct = TracePairs {
+    let direct = TracePolicy {
+        limit: 1,
         inner: builder::paired_columns(Off),
         calls: Arc::clone(&traversal),
     };
-    let nested = TracePairs {
+    let nested = TracePolicy {
+        limit: 1,
         inner: builder::paired_columns(Off),
         calls: Arc::clone(&membership),
     };
     let loans = Recorder::default();
-    let sets = TraceSets {
+    let sets = TracePolicy {
+        limit: 1,
         inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
             ScanRecorder {
                 scope: "sets",
@@ -235,7 +179,8 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
     );
     let calls = Arc::new(AtomicUsize::default());
     let loans = Recorder::default();
-    let replacement = TraceSets {
+    let replacement = TracePolicy {
+        limit: 1,
         inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
             ScanRecorder {
                 scope: "sets",

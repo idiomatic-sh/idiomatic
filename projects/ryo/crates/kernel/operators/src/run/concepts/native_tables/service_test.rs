@@ -132,7 +132,7 @@ where
             extent,
             0.into(),
         );
-        assert_eq!(actual.err(), Some(fault));
+        assert_eq!(actual, Err(fault));
         assert_eq!(work.worker.frame().scratch.temporaries, []);
     }
     assert_eq!(tables.observer(), expected);
@@ -255,9 +255,14 @@ where
         NativeExtent::Whole,
         0.into(),
         &[1.into(), 0.into(), 1.into()],
-    )
-    .unwrap();
-    assert_eq!(rows.rows_as_words(), [[17, 1], [17, 0], [17, 1]]);
+    );
+    assert_eq!(
+        rows,
+        Ok(TestTable::from_rows(
+            &shape,
+            &[&[17, 1], &[17, 0], &[17, 1]]
+        ))
+    );
     let invalid = T::Rows::from((
         tables,
         work.worker.frame_mut(),
@@ -270,7 +275,7 @@ where
         0.into(),
         &[0.into(), 2.into()],
     );
-    assert_eq!(invalid.err(), Some(OperatorFault::ShapeMismatch));
+    assert_eq!(invalid, Err(OperatorFault::ShapeMismatch));
     assert_eq!(work.worker.frame().scratch.temporaries.len(), 1);
 
     let condition = Scalar::Compare(
@@ -308,7 +313,10 @@ where
         panic!("bucket fits the larger row budget")
     };
     assert_eq!(bucket.column, 0.into());
-    assert_eq!(bucket.table.rows_as_words(), [[17, 0], [17, 1]]);
+    assert_eq!(
+        bucket.table,
+        TestTable::from_rows(&shape, &[&[17, 0], &[17, 1]])
+    );
     work.input.grammar_kinds = TestTable::vocabulary([]);
     assert_eq!(
         T::Rows::from((

@@ -17,7 +17,9 @@ use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServiceP
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
 use crate::kernels::types::SelectionPolicies;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::ProbeMark;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
@@ -39,8 +41,11 @@ use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use rustc_hash::FxHashSet;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
+use std::fmt::{Debug, Formatter, Result as FormatResult};
 
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
@@ -808,10 +813,12 @@ where
 fn check<S>(service: &S)
 where
     S: ExecutionPoliciesServicePort,
+    S::Evaluator: ObservationServicePort<Kit = Recorder>,
     S::Resolver: InputsServicePort<Kit = Recorder>,
     S::Native: NativeKeyedServicePort<Kit = Recorder>,
     S::Writers: WritersServicePort<Kit = Recorder>,
 {
+    let install = "ryo_operators::run::service::install";
     let resolve = "ryo_operators::run::concepts::inputs::service::resolve_input";
     let probe = "ryo_operators::run::concepts::native_keyed::service::select_bucket";
     let finish = "ryo_operators::run::concepts::writers::service::finish_lazy";
@@ -880,6 +887,7 @@ where
         availability(service.scans().partitions(), run.buffers, work.node),
         SlotAvailability::Vacant
     );
+    assert_eq!(service.evaluator().operation_observer(), &Calls(install, 0));
     worker_tests::publisher(service.evaluator(), run.buffers).install(
         work.node,
         publication,
@@ -889,6 +897,7 @@ where
         availability(service.scans().partitions(), run.buffers, work.node),
         SlotAvailability::Occupied
     );
+    assert_eq!(service.evaluator().operation_observer(), &Calls(install, 1));
     let NodeTable::Materialized(result) = work.worker.table(work.node) else {
         panic!("expected the installed rows")
     };
@@ -924,4 +933,93 @@ fn check_reader_order(order: &impl SelectOrderServicePort) {
         order.order_pair_readers(partner, [11_u64, 13], [17_u64, 19]),
         [[17_u64, 19], [11_u64, 13]]
     );
+}
+
+/// The expected number of policy borrows on a selected worker.
+#[derive(Debug)]
+pub(crate) struct Loans(pub(crate) usize);
+
+/// Track policy borrows across worker clones while preserving the actual sessions.
+#[derive(Clone)]
+pub(crate) struct TracePolicy<B> {
+    /// Binding supplied by the worker factory.
+    pub(crate) inner: B,
+    /// Borrow counter shared by this policy's clones.
+    pub(crate) calls: Arc<AtomicUsize>,
+    /// Refuse an extra loan before it can affect the session.
+    pub(crate) limit: usize,
+}
+
+impl<B> Debug for TracePolicy<B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FormatResult {
+        f.debug_struct("TracePolicy")
+            .field("calls", &self.calls)
+            .field("limit", &self.limit)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<B> PartialEq<Loans> for TracePolicy<B> {
+    fn eq(&self, other: &Loans) -> bool {
+        self.calls.load(Ordering::Relaxed) == other.0
+    }
+}
+
+impl<B: ObservationServicePort> ObservationServicePort for TracePolicy<B> {
+    type Kit = B::Kit;
+    fn operation_observer(&self) -> &Self::Kit {
+        self.inner.operation_observer()
+    }
+}
+
+impl<B: PairedBindingServicePort> PairedBindingServicePort for TracePolicy<B> {
+    type PairKit = B::PairKit;
+    type Matcher = <B as PairedBindingServicePort>::Matcher;
+    type Policy = <B as PairedBindingServicePort>::Policy;
+    fn pair_policy(&self) -> &Self::Policy {
+        assert!(self.calls.fetch_add(1, Ordering::Relaxed) < self.limit);
+        self.inner.pair_policy()
+    }
+    type Pair<'a, L, R, W, const N: usize>
+        = <B as PairedBindingServicePort>::Pair<'a, L, R, W, N>
+    where
+        Self: 'a,
+        L: TableColumnsServicePort + 'a,
+        R: TableColumnsServicePort + 'a,
+        W: RowWriteServicePort + 'a;
+}
+
+impl<B: OrderedSetsBindingServicePort> OrderedSetsBindingServicePort for TracePolicy<B> {
+    type Outputs = B::Outputs;
+    fn outputs(&self) -> &Self::Outputs {
+        self.inner.outputs()
+    }
+    type Policy = B::Policy;
+    fn set_policy(&self) -> &Self::Policy {
+        assert!(self.calls.fetch_add(1, Ordering::Relaxed) < self.limit);
+        self.inner.set_policy()
+    }
+    type Session<'scan, 'frame, D, S, P, R>
+        = B::Session<'scan, 'frame, D, S, P, R>
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        D: 'frame,
+        S: Tables + 'frame,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+}
+
+impl<B: WorklistKernelServicePort> WorklistKernelServicePort for TracePolicy<B> {
+    type Policy = B::Policy;
+    fn propagation_policy(&self) -> &Self::Policy {
+        assert!(self.calls.fetch_add(1, Ordering::Relaxed) < self.limit);
+        self.inner.propagation_policy()
+    }
+    type Session<'a, C, K>
+        = B::Session<'a, C, K>
+    where
+        Self: 'a,
+        C: PairedColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+        K: TableColumnsServicePort + 'a;
 }

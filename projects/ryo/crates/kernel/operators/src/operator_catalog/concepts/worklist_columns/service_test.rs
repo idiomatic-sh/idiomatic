@@ -1,6 +1,6 @@
 //! Verify named positions and partition columns on deliberately reordered readers.
 use super::interface::WorklistColumnsServicePort;
-use super::interface::WorklistColumnsSessionServicePort as _;
+use super::interface::WorklistColumnsSessionServicePort;
 use super::schema::WorklistColumns;
 use crate::operator_catalog::collections::operators::worklist::item_test;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
@@ -53,6 +53,14 @@ where
 {
     assert_eq!(worker.columns_policy().scope, "columns");
     let mut service = B::Session::from((worker.columns_policy(), pair));
+    check_projection(&mut service, roots, edges);
+}
+
+fn check_projection<'scan>(
+    service: &mut impl WorklistColumnsSessionServicePort<'scan>,
+    roots: &Shape,
+    edges: &Shape,
+) {
     assert_eq!(
         service
             .pair()
@@ -66,6 +74,15 @@ where
     let root_keys = [2.into()];
     let edge_keys = [5.into()];
     let missing = Shape::from(Vec::new());
+    assert_eq!(
+        service
+            .bind_worklist(&args, &missing, edges, &root_keys, &edge_keys)
+            .map(|fields| Projection::from(&fields)),
+        Err(OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+            name: "root".to_owned().into(),
+            shape: missing.clone(),
+        })))
+    );
     assert_eq!(
         service
             .bind_worklist(&args, roots, &missing, &root_keys, &edge_keys)
@@ -132,7 +149,7 @@ fn source_and_transition_columns_keep_their_declared_roles() {
         events,
         Calls(
             "ryo_operators::operator_catalog::concepts::worklist_columns::service::bind_worklist",
-            2
+            3
         )
     );
 }

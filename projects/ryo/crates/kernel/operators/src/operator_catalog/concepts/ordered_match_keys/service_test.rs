@@ -102,32 +102,36 @@ fn orders_symbols_lexically_and_numbers_signed() {
 fn merge_keys_rejects_duplicate_orders_before_emitting_from_either_input() {
     let kit = Recorder::default();
     check(&super::factory::new(kit.clone()));
-    let snapshot = kit.snapshot().expect("all three merges completed");
+    let snapshot = kit.snapshot().expect("all merges completed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::ordered_match_keys::service::merge_keys"];
-    assert_eq!(point.calls, 3);
+    assert_eq!(point.calls, 4);
     assert_eq!(point.outcomes["Failed"], 2);
-    assert_eq!(point.outcomes["Succeeded"], 1);
+    assert_eq!(point.outcomes["Succeeded"], 2);
 }
 
 fn check(service: &impl OrderedMatchKeysServicePort) {
-    let entry = |row: u32, order| OrderedKey {
-        key: 7_i64,
+    let entry = |key: i64, row: u32, order| OrderedKey {
+        key,
         point: OrderedRow {
             order: SignedWord(order),
             row: row.into(),
         },
     };
-    let duplicate = [entry(0, 2), entry(1, 2)];
-    let left = [entry(3, 1), entry(8, 2), entry(2, 4)];
-    let right = [entry(4, 1), entry(5, 3), entry(9, 4)];
-    for (first, second) in [(&duplicate[..], &right[..]), (&left[..], &duplicate[..])] {
-        assert_eq!(
-            service
-                .merge_keys(first, second)
-                .map(Iterator::collect::<Vec<_>>),
-            Err(OperatorFault::DuplicateOrder)
-        );
-    }
+    let duplicate = [entry(7, 0, 2), entry(7, 1, 2)];
+    let left = [entry(7, 3, 1), entry(7, 8, 2), entry(7, 2, 4)];
+    let right = [entry(7, 4, 1), entry(7, 5, 3), entry(7, 9, 4)];
+    assert_eq!(
+        service
+            .merge_keys(&duplicate, &right)
+            .map(Iterator::collect::<Vec<_>>),
+        Err(OperatorFault::DuplicateOrder)
+    );
+    assert_eq!(
+        service
+            .merge_keys(&left, &duplicate)
+            .map(Iterator::collect::<Vec<_>>),
+        Err(OperatorFault::DuplicateOrder)
+    );
     assert_eq!(
         service
             .merge_keys(&left, &right)
@@ -140,6 +144,25 @@ fn check(service: &impl OrderedMatchKeysServicePort) {
             OrderedMatchRows {
                 left: 8.into(),
                 right: 9.into()
+            }
+        ])
+    );
+
+    // Order numbers may restart across keys. A missing group cannot consume the next one.
+    let sources = [entry(1, 6, -2), entry(2, 1, -2), entry(3, 8, -2)];
+    let partners = [entry(1, 7, -1), entry(3, 4, -1)];
+    assert_eq!(
+        service
+            .merge_keys(&sources, &partners)
+            .map(Iterator::collect::<Vec<_>>),
+        Ok(vec![
+            OrderedMatchRows {
+                left: 6.into(),
+                right: 7.into()
+            },
+            OrderedMatchRows {
+                left: 8.into(),
+                right: 4.into()
             }
         ])
     );

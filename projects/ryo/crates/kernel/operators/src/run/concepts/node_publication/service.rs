@@ -39,7 +39,7 @@ impl<I: Instruments, W: WorkerRecipeServicePort> NodePublicationServicePort
     for NodePublicationService<I, W>
 {
     type Recipes = W;
-    fn recipes(&self) -> &W {
+    fn recipes(&self) -> &Self::Recipes {
         &self.state
     }
     type Session<'a, S>

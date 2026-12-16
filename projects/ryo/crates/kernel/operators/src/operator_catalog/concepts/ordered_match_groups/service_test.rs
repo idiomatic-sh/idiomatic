@@ -14,6 +14,7 @@ use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMat
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
+use crate::operator_catalog::errors::NoColumnNamedFault;
 use crate::run::service_test::ScanRecorder;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operands::types::AsOfBound, operator_catalog::errors::OperatorFault};
@@ -253,10 +254,10 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         attempt("key", CellKind::Symbol, &rows, consume),
         Err(OperatorFault::ShapeMismatch)
     );
-    assert!(matches!(
+    assert_eq!(
         attempt("unknown", CellKind::Number, &rows, consume),
-        Err(OperatorFault::NoColumnNamed(_))
-    ));
+        Err(missing_column("unknown", shape.clone()))
+    );
     assert_eq!(
         attempt("key", CellKind::Number, &[&[1, 2], &[1, 2]], consume),
         Err(OperatorFault::DuplicateOrder)
@@ -275,11 +276,18 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         side: Side::Right,
         column: "missing".to_owned().into(),
     };
-    assert!(matches!(
+    assert_eq!(
         project("key", CellKind::Number, &rows, consume, &[missing]),
-        Err(OperatorFault::NoColumnNamed(_))
-    ));
+        Err(missing_column("missing", shape))
+    );
     check_group_and_pair_recorders(&kit, &pair_kit);
+}
+
+fn missing_column(name: &str, shape: Shape) -> OperatorFault {
+    OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+        name: name.to_owned().into(),
+        shape,
+    }))
 }
 
 fn check_group_and_pair_recorders(kit: &Recorder, pair_kit: &Recorder) {

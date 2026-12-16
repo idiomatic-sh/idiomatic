@@ -355,19 +355,71 @@ const OUTPUT_ROWS: &str = "ryo_operators::run::concepts::worker_recipe::service:
 fn only_overwriting_a_live_slot_invalidates_cached_stop_answers() {
     let observed = Recorder::default();
     let published = Recorder::default();
-    check(&super::factory::new(
+    check_installations(&super::factory::new(
         published.clone(),
         crate::run::concepts::worker_recipe::factory::new(ScanRecorder {
             scope: "recipe-only",
             events: observed.clone(),
         }),
     ));
-    assert_eq!(published, Calls("ryo_operators::run::service::install", 8));
+    assert_eq!(published, Calls(INSTALL, 8));
     // Publishing and rolling over these slots must not reinspect the recipe output.
     assert_eq!(observed, Calls(OUTPUT_ROWS, 1));
 }
 
-fn check<E>(evaluator: &E)
+#[test]
+fn publishing_keeps_the_recipe_and_publication_recorders_separate() {
+    // Both recorders have the same type. Give the recipe recorder a distinct history.
+    let recipe = Recorder::default();
+    let published = Recorder::default();
+    check_rollover(&super::factory::new(
+        recipe.clone(),
+        crate::run::concepts::worker_recipe::factory::new(Off),
+    ));
+    check(&super::factory::new(
+        published.clone(),
+        crate::run::concepts::worker_recipe::factory::new(recipe.clone()),
+    ));
+    assert_eq!(recipe, Calls(INSTALL, 4));
+    assert_eq!(published, Calls(INSTALL, 1));
+}
+
+const INSTALL: &str = "ryo_operators::run::service::install";
+
+fn check<R>(
+    service: &(impl NodePublicationServicePort<Recipes = R> + ObservationServicePort<Kit = Recorder>),
+) where
+    R: WorkerRecipeServicePort<Kit = Recorder>,
+{
+    assert_eq!(
+        service.operation_observer(),
+        &Recording(Snapshot::default())
+    );
+    assert_eq!(service.recipes().observer(), &Calls(INSTALL, 4));
+    check_first_write(service);
+    assert_eq!(service.operation_observer(), &Calls(INSTALL, 1));
+    assert_eq!(service.recipes().observer(), &Calls(INSTALL, 4));
+}
+
+fn check_first_write<E>(service: &E)
+where
+    E: NodePublicationServicePort,
+{
+    let mut frame = FileBuffers::from(Store::<false>::default());
+    let node = PlanNodeId::from(1);
+    assert!(frame.scratch.constants.is_empty());
+    E::Session::from((service, &mut frame)).install(
+        node,
+        Publication(NodeTable::Empty),
+        StepScope::CrossFile,
+    );
+    assert!(matches!(
+        frame.scratch.constants.get(&node),
+        Some(NodeTable::Empty)
+    ));
+}
+
+fn check_installations<E>(evaluator: &E)
 where
     E: NodePublicationServicePort<Recipes: WorkerRecipeServicePort<Kit = ScanRecorder>>
         + ObservationServicePort<Kit = Recorder>,
@@ -436,15 +488,9 @@ where
     assert_eq!(buffers.scratch, removed);
     assert_eq!(buffers.store.pooled_tables(), 1);
 
-    assert_eq!(
-        evaluator.operation_observer(),
-        &Calls("ryo_operators::run::service::install", 4)
-    );
+    assert_eq!(evaluator.operation_observer(), &Calls(INSTALL, 4));
     check_rollover(evaluator);
-    assert_eq!(
-        evaluator.operation_observer(),
-        &Calls("ryo_operators::run::service::install", 8)
-    );
+    assert_eq!(evaluator.operation_observer(), &Calls(INSTALL, 8));
 }
 
 fn check_recipe_rows<W>(
