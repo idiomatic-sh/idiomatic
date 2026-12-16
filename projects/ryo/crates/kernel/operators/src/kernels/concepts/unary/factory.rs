@@ -2,9 +2,10 @@
 use super::service::UnaryService;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+
 use crate::kernels::concepts::unary_binding::types::UnaryScratch;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use instrumentation::Instruments;
 use ryo_table::table_read::interface::TableReadServicePort;
@@ -19,7 +20,7 @@ pub(crate) fn new<'a, I, Worker, Source, File, Writer>(
 ) -> UnaryService<'a, I, Worker, Source, File, Writer>
 where
     I: Instruments,
-    Worker: ObservationServicePort<Kit = I> + BindingWordsServicePort + GroupWorkerServicePort,
+    Worker: UnaryBindingServicePort<Kit = I> + BindingWordsServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
@@ -36,7 +37,7 @@ where
 
 impl<
     'a,
-    Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort,
+    Worker: UnaryBindingServicePort + BindingWordsServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,

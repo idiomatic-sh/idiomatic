@@ -57,7 +57,10 @@ fn subject(
     let mut writer = TestWriter::new(&shape([CellKind::Span]));
     let mut work = crate::test_operations::workload(OperatorName::SpanBetween, 1, Off).unwrap();
     work.context.bytes.resize(source_length, 0);
-    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let owner = crate::kernels::concepts::unary_binding::service_test::worker(
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
     let result = crate::kernels::concepts::unary::factory::new(
         &owner,
         &source.reader(),

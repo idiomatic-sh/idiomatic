@@ -43,7 +43,7 @@ fn direct_projection_and_extension_recover_on_the_same_writer() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let owner = crate::test_kernels::worker(dictionaries, Off);
+    let owner = crate::kernels::concepts::unary_binding::service_test::worker(dictionaries, Off);
     let source = table.reader();
     let mut writer = TestWriter::new(&extended);
     check(

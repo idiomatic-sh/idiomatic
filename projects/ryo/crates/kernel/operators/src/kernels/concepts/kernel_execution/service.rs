@@ -11,7 +11,6 @@ use crate::kernels::concepts::execute::schema::{
 };
 use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
-use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort;
@@ -19,11 +18,14 @@ use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort;
 use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
+use crate::kernels::concepts::traversal::service::GraphTraversalInput;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort as _;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::kernels::schema::{
     PairDescent, PairPartner, PairProbeOutcome, RestrictedSelectFrame, SubgraphDescent,
 };
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
@@ -77,7 +79,7 @@ use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+
 use crate::operator_catalog::concepts::select_execution::schema::SeedJoin;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall, SelectArguments};
@@ -1736,18 +1738,17 @@ where
             let driving = self.take_primary()?;
             let e_slot = OnceCell::new();
             let edges = self.pull_ready(target.closure_id, 0.into(), &e_slot)?;
-            let destination =
-                <<O::Scans as ScanBindingsServicePort>::Unary as GraphReadBindingServicePort>::Index::from((
-                    self.owner.policies().scans().single_source(),
-                    &edges,
-                    &mut self.run.buffers.scratch.graph,
-                ))
-                .index_graph(
-                    target.endpoints,
-                    &[],
-                    target.edge_shape,
-                    Destinations::Reachable,
-                )?;
+            let destination = GraphTraversalInput::from((
+                self.owner.policies().scans().single_source().graph_reads(),
+                &edges,
+                &mut self.run.buffers.scratch.graph,
+            ))
+            .index_graph(
+                target.endpoints,
+                &[],
+                target.edge_shape,
+                Destinations::Reachable,
+            )?;
             let buffers = &mut *self.run.buffers;
             let out = buffers
                 .store

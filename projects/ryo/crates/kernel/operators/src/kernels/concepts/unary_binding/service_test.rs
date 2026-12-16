@@ -1,6 +1,7 @@
 //! Worker dispatch must honor the caller's choice for every unary writer mode.
 use super::interface::UnaryBindingServicePort;
 use super::types::{UnaryContext, UnaryScratch, UnaryStep};
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execution_policies::service_test;
 use crate::kernels::concepts::graph_read_binding::interface::{
@@ -18,8 +19,9 @@ use crate::run::concepts::row_groups::service_test::{self as grouping, Projectio
 use crate::run::types::NodeTable;
 use crate::test_operations;
 use crate::test_tables::TestTable;
-use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
@@ -305,10 +307,10 @@ impl<'a, 'r: 'a, T: TableColumnsServicePort + 'r> From<(&'a RefuseGraph, &'r T, 
 impl<C: ColumnReadServicePort> GraphReaderServicePort for RefusingReader<'_, C> {
     type Cursor = C;
     fn read(self, request: GraphRequest<'_>) -> Result<GraphInput<C>, TableError> {
-        self.0.fetch_add(1, Ordering::Relaxed);
+        let _ = self.0.fetch_add(1, Ordering::Relaxed);
         assert_eq!(request.start.as_ref(), "parent");
         assert_eq!(request.end.as_ref(), "child");
-        assert!(request.partitions.is_empty());
+        assert_eq!(request.partitions, []);
         Err(TableError::NoSuchColumn {
             name: "selected-reader".to_owned().into(),
             shape: request.shape.clone(),
@@ -340,4 +342,21 @@ fn native_unary_dispatch_propagates_the_selected_graph_readers_error_once() {
         );
         assert_eq!(calls.load(Ordering::Relaxed), 1, "{kind:?}");
     }
+}
+
+/// Build the same unary worker the production binding uses, preserving concrete test types.
+pub(crate) fn worker<I, W>(
+    words: W,
+    kit: I,
+) -> impl UnaryBindingServicePort<Kit = I> + BindingWordsServicePort<Words = W>
+where
+    I: Instruments,
+    W: InternServicePort,
+{
+    super::service::UnaryBindingService::new(
+        kit.clone(),
+        words,
+        crate::run::concepts::row_groups::factory::new(kit.clone()),
+        crate::kernels::concepts::graph_read_binding::factory::new(kit),
+    )
 }

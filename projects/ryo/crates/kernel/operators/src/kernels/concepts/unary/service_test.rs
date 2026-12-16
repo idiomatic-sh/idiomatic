@@ -112,7 +112,8 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
         bytes: vec![],
     };
     let kit = Recorder::default();
-    let owner = crate::test_kernels::worker(dictionaries, kit.clone());
+    let owner =
+        crate::kernels::concepts::unary_binding::service_test::worker(dictionaries, kit.clone());
     let mut writer = TestWriter::new(&shape);
     let mut numbers = Vec::new();
     check(

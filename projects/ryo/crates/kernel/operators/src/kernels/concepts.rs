@@ -27,7 +27,7 @@ pub(crate) mod flat_eval;
 pub(crate) mod flat_rows;
 pub(crate) mod follow_kernel;
 pub(crate) mod graph_output;
-pub(crate) mod graph_read_binding;
+pub mod graph_read_binding;
 pub(crate) mod graph_traversal;
 pub(crate) mod group_count_kernel;
 pub(crate) mod group_digest_kernel;

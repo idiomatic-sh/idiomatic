@@ -1,0 +1,74 @@
+//! A refused graph request must not open physical columns.
+use super::factory;
+use super::interface::{GraphReadBindingServicePort, GraphReaderServicePort as _};
+use super::types::{GraphBuffers, GraphRequest};
+use crate::test_dispatch;
+use crate::test_tables::TestCursor;
+use instrumentation::Off;
+use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use std::cell::Cell;
+
+struct Incompatible(Cell<usize>);
+impl StoredReadServicePort for Incompatible {
+    fn width(&self) -> Count {
+        2.into()
+    }
+    fn kind(&self, column: ColumnNumber) -> CellKind {
+        if column == 0.into() {
+            CellKind::Number
+        } else {
+            CellKind::Node
+        }
+    }
+    fn rows(&self) -> RowCount {
+        1.into()
+    }
+    fn cell(&self, _: RowNumber, _: ColumnNumber) -> CellWord {
+        panic!("no cells should be read")
+    }
+}
+
+impl TableColumnsServicePort for Incompatible {
+    type Cursor<'a> = TestCursor<'a>;
+    fn column(&self, _: ColumnNumber) -> Self::Cursor<'_> {
+        self.0.set(self.0.get() + 1);
+        panic!("invalid graph opened a cursor")
+    }
+}
+
+#[test]
+fn cycles_refuse_missing_or_incompatible_endpoints_before_opening_either_cursor() {
+    check(&factory::new(Off));
+}
+
+fn check<G>(selected: &G)
+where
+    G: GraphReadBindingServicePort,
+{
+    let source = Incompatible(Cell::new(0));
+    let shape = test_dispatch::numeric_shape(2);
+    for (name, expected) in [
+        (
+            "missing",
+            TableError::NoSuchColumn {
+                name: "missing".to_owned().into(),
+                shape: shape.clone(),
+            },
+        ),
+        ("1", TableError::ShapesDiffer),
+    ] {
+        let graph = G::Reader::from((selected, &source, GraphBuffers::Components));
+        let result = graph.read(GraphRequest {
+            shape: &shape,
+            start: &"0".to_owned().into(),
+            end: &name.to_owned().into(),
+            partitions: &[],
+        });
+        assert_eq!(result.err(), Some(expected));
+        assert_eq!(source.0.get(), 0);
+    }
+}

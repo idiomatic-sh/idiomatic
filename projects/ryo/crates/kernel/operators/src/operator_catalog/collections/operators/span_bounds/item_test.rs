@@ -56,7 +56,10 @@ fn subject((row, column): (Vec<Cell>, u32)) -> Result<[Cell; 2], OperatorFault> 
     let original = source.rows_as_words();
     let mut writer = TestWriter::new(&shape([CellKind::Number; 2]));
     let mut work = crate::test_operations::workload(OperatorName::SpanBounds, 1, Off).unwrap();
-    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let owner = crate::kernels::concepts::unary_binding::service_test::worker(
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
     let result = crate::kernels::concepts::unary::factory::new(
         &owner,
         &source.reader(),

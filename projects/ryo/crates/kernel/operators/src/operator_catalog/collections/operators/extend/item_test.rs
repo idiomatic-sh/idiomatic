@@ -171,7 +171,7 @@ fn extended_text_uses_the_installed_dictionary_service_and_the_current_file() {
     let recorder = Recorder::default();
     let dictionaries = ryo_symbols::factory::new(recorder.clone());
     let symbols = dictionaries.layer(&FrozenDictionary::default());
-    let worker = crate::test_kernels::worker(dictionaries, Off);
+    let worker = crate::kernels::concepts::unary_binding::service_test::worker(dictionaries, Off);
     let arguments = ExtendArguments {
         from: 0.into(),
         values: vec![ExtendedValue {

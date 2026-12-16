@@ -57,7 +57,10 @@ fn empty_graph_validates_both_endpoints_before_finishing_without_rows() {
     let mut file = test_operations::workload(OperatorName::Closure, 0, Off)
         .unwrap()
         .context;
-    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let owner = crate::kernels::concepts::unary_binding::service_test::worker(
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
     let mut writer = TestWriter::new(&shape);
     let mut worker = FileBuffers::from(Store::<false>::default());
     check(
@@ -109,7 +112,10 @@ fn graph_invocations_recover_after_invalid_endpoints_without_partial_rows() {
     let mut file = test_operations::workload(OperatorName::Closure, 3, Off)
         .unwrap()
         .context;
-    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let owner = crate::kernels::concepts::unary_binding::service_test::worker(
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
     let mut worker = FileBuffers::from(Store::<false>::default());
     let reachable = [[1, 2], [1, 3], [2, 3], [3, 3]];
     for (mode, expected) in [
@@ -141,7 +147,10 @@ fn partitioned_closure_does_not_follow_another_groups_edges() {
     let mut file = test_operations::workload(OperatorName::Closure, 3, Off)
         .unwrap()
         .context;
-    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let owner = crate::kernels::concepts::unary_binding::service_test::worker(
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
     let mut worker = FileBuffers::from(Store::<false>::default());
     let mut writer = TestWriter::new(&shape);
     let args = EdgeArguments {

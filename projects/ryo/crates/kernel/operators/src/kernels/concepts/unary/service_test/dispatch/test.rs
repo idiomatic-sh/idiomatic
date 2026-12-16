@@ -41,7 +41,8 @@ fn rows_columns_and_render_preserve_written_order_and_refuse_incompatible_calls(
     let table = TestTable::from_rows(&shape, &[&[1], &[0], &[1]]);
     let source = table.reader();
     let dictionaries = ryo_symbols::factory::new(Off);
-    let owner = crate::test_kernels::worker(dictionaries.clone(), Off);
+    let owner =
+        crate::kernels::concepts::unary_binding::service_test::worker(dictionaries.clone(), Off);
     let [
         mut projection,
         mut bad_rows,

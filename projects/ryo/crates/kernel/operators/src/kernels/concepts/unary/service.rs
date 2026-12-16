@@ -10,14 +10,15 @@ use crate::kernels::concepts::follow_kernel::interface::FollowKernelServicePort 
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::graph_read_binding::interface::ComponentEdgesServicePort as _;
 use crate::kernels::concepts::graph_read_binding::interface::GraphIndexServicePort as _;
-use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
 use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
 use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelServicePort as _;
 use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort as _;
 use crate::kernels::concepts::group_max_kernel::interface::GroupMaxKernelServicePort as _;
 use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelServicePort as _;
 use crate::kernels::concepts::group_ordinal_kernel::interface::GroupOrdinalKernelServicePort as _;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::kernels::concepts::traversal::service::GraphTraversalInput;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+
 use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort as _;
 use crate::kernels::concepts::prefixes_kernel::interface::PrefixesKernelServicePort as _;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
@@ -34,7 +35,7 @@ use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePor
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort as _;
 use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryService;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+
 use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -106,7 +107,7 @@ impl<'a, I: Instruments, Worker, Source, File, Writer>
 impl<'scan, I: Instruments, Worker, Source, File, Writer> UnaryServicePort<'scan>
     for UnaryService<'scan, I, Worker, Source, File, Writer>
 where
-    Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort,
+    Worker: UnaryBindingServicePort + BindingWordsServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
@@ -308,7 +309,7 @@ where
 impl<'scan, I: Instruments, Worker, Source, File, Writer> GraphTraversalServicePort<'scan>
     for UnaryService<'scan, I, Worker, Source, File, Writer>
 where
-    Worker: GraphReadBindingServicePort,
+    Worker: UnaryBindingServicePort,
     Source: TableReadServicePort,
     Writer: RowWriteServicePort,
 {
@@ -324,12 +325,9 @@ where
         destinations: Destinations,
     ) -> Result<(), OperatorFault> {
         let scratch = &mut *self.scratch.graph;
-        let columns = Worker::Index::from((self.owner, self.source, &mut *scratch)).index_graph(
-            endpoints,
-            partitions,
-            shape,
-            destinations,
-        )?;
+        let columns =
+            GraphTraversalInput::from((self.owner.graph_reads(), self.source, &mut *scratch))
+                .index_graph(endpoints, partitions, shape, destinations)?;
         self.writer
             .write_graph(scratch, &columns, destinations)
             .map_err(OperatorFault::from)
@@ -340,8 +338,8 @@ where
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
         let scratch = &mut *self.scratch.graph;
-        let edges =
-            Worker::Edges::from((self.owner, self.source)).component_edges(endpoints, shape)?;
+        let edges = GraphTraversalInput::from((self.owner.graph_reads(), self.source, ()))
+            .component_edges(endpoints, shape)?;
         self.writer
             .emit_components(&mut scratch.components, edges)
             .map_err(OperatorFault::from)
@@ -351,7 +349,7 @@ where
 impl<I: Instruments, Worker, Source, File, Writer> UnaryDispatchServicePort
     for UnaryService<'_, I, Worker, Source, File, Writer>
 where
-    Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort,
+    Worker: UnaryBindingServicePort + BindingWordsServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
