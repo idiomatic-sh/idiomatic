@@ -12,9 +12,8 @@ fn only_bound_keys_are_visible_in_the_inline_result() {
         width: 1.into(),
     });
     assert_eq!(keys.as_ref(), [ColumnNumber::from(3)]);
-    assert!(
-        GraphKeys::from(BoundCursors::<ColumnNumber>::Empty)
-            .as_ref()
-            .is_empty()
+    assert_eq!(
+        GraphKeys::from(BoundCursors::<ColumnNumber>::Empty).as_ref(),
+        []
     );
 }
