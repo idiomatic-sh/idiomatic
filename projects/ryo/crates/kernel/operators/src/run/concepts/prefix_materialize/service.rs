@@ -21,6 +21,7 @@ use crate::run::concepts::prefix_materialize::types::{
 };
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::concepts::prefix_pattern_eval::types::AnchorBudget;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{
     NativeExtent, NodeTable, PrefixPassInput, SourceSpelling, TextCarriage, WriterSlot,
@@ -188,7 +189,7 @@ impl<
                 program,
                 matcher_id,
                 &pass_in,
-                None,
+                AnchorBudget::Unbounded,
                 buffers.prefix_mut(),
             );
             let mid = usize::try_from(matcher_id.0).unwrap_or(usize::MAX);

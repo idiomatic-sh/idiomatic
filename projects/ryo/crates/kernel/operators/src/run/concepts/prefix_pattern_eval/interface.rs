@@ -1,8 +1,9 @@
 //! Resolve deferred syntax patterns on demand.
+use super::types::AnchorBudget;
 use crate::prefix::types::PrefixScratch;
 use crate::prepare::concepts::prefix::types::{PrefixMatcherId, SyntaxPrefixProgram};
 use crate::run::types::PrefixPassInput;
-use ryo_table::table::types::{Count, Position};
+use ryo_table::table::types::Position;
 use ryo_tree::tree_read::types::Presence;
 
 /// Evaluate a deferred matcher in the current file.
@@ -13,17 +14,7 @@ pub trait PrefixPatternEvalServicePort {
         program: &SyntaxPrefixProgram,
         mid: PrefixMatcherId,
         input: &PrefixPassInput<'_>,
-        max_anchor_count: Option<Count>,
-        scratch: &mut PrefixScratch,
-    );
-    /// Evaluate one pending `TreePattern` matcher on demand (optionally bounded by `max_anchor_count`
-    /// when invoked speculatively by the stop policy).
-    fn evaluate_pattern(
-        &self,
-        program: &SyntaxPrefixProgram,
-        mid: PrefixMatcherId,
-        input: &PrefixPassInput<'_>,
-        max_anchor_count: Option<Count>,
+        budget: AnchorBudget,
         scratch: &mut PrefixScratch,
     );
     /// Fast O(1) per-matcher kind-presence prescreen run at the end of `run_active_pass`.

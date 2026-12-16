@@ -1,7 +1,8 @@
 //! Per-element byte-slice resolution and condition evaluation for syntax prefix matchers.
 use super::interface::PrefixMatchServicePort;
 use super::types::{
-    AnchorChoice, AnchorSource, ChildCountOutcome, EvalOutcome, GuardEvalCtx, SeedStatus,
+    AnchorChoice, AnchorSource, ByteTest, ChildCountOutcome, ConditionInput, EvalOutcome,
+    FieldTest, GuardEvalCtx, OrdinalTest, SeedLookup, SeedStatus, SpanBytes,
 };
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome};
 use crate::file_resources::types::OpenFileBytes;
@@ -12,47 +13,33 @@ use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::FieldConstraint;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, ChildCountSpec, FieldCondition, NodeCheck, PatternChildOrdinal, PatternCountLit,
-    PatternGuard, PrefixAtom, PrefixCondition, PrefixExpr, PrefixMatcherId, PrefixPatternBytes,
-    PrefixReg, TreePattern,
+    PatternGuard, PrefixAtom, PrefixCondition, PrefixExpr, PrefixPatternBytes, PrefixReg,
+    TreePattern,
 };
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::types::{ByteSpan, CellWord, Count, Position};
+use ryo_table::table::types::{ByteSpan, Count, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
-use ryo_tree::tree_read::types::{Element, FieldCode, FileColumns, Presence, TokenText};
+use ryo_tree::tree_read::types::{Element, FileColumns, Presence, TokenText};
 
-/// Decoded raw source byte slice for `SourceMatches` span inspection.
-#[derive(Clone, Copy)]
-pub(crate) enum SpanBytes<'a> {
-    /// Valid `&source[start..end]` slice.
-    Slice(TextBytes<'a>),
-    /// `ryo_table::table::types::ByteSpan::NO_SPAN` sentinel skipped without faulting by `SourceMatches`.
-    NoSpan,
-    /// Out-of-bounds span that faults with `InvalidSourceMatchSpan`.
-    Invalid,
-}
-
-/// Extract raw source span bytes for `SourceMatches` (`NoSpan` skipped, `Invalid` triggers fallback).
-#[inline]
-pub(crate) fn resolve_span<'a>(
-    tree: &FileColumns,
-    source: OpenFileBytes<'a>,
-    pos: Position,
-) -> SpanBytes<'a> {
-    let range = Element::from((tree, pos)).span;
-    if range == ByteSpan::NO_SPAN {
-        return SpanBytes::NoSpan;
-    }
-    let (Ok(start), Ok(end)) = (
-        usize::try_from(u32::from(range.start)),
-        usize::try_from(u32::from(range.end)),
-    ) else {
-        return SpanBytes::Invalid;
-    };
-    match <&[u8]>::from(source).get(start..end) {
-        Some(bytes) => SpanBytes::Slice(bytes.into()),
-        None => SpanBytes::Invalid,
+/// A source match distinguishes a missing span from a malformed one.
+impl<'a> From<(ByteSpan, OpenFileBytes<'a>)> for SpanBytes<'a> {
+    #[inline]
+    fn from((range, source): (ByteSpan, OpenFileBytes<'a>)) -> Self {
+        if range == ByteSpan::NO_SPAN {
+            return SpanBytes::NoSpan;
+        }
+        let (Ok(start), Ok(end)) = (
+            usize::try_from(u32::from(range.start)),
+            usize::try_from(u32::from(range.end)),
+        ) else {
+            return SpanBytes::Invalid;
+        };
+        match <&[u8]>::from(source).get(start..end) {
+            Some(bytes) => SpanBytes::Slice(bytes.into()),
+            None => SpanBytes::Invalid,
+        }
     }
 }
 
@@ -82,7 +69,7 @@ fn eval_atom(
             let Some(pred) = predicates.get(usize::try_from(id.0).unwrap_or(usize::MAX)) else {
                 return EvalOutcome::Fallback;
             };
-            let holds = eval_predicate(pred, bytes) == PredicateOutcome::Holds;
+            let holds = PredicateOutcome::from(ByteTest(pred, bytes)) == PredicateOutcome::Holds;
             let want = matches!(atom, PrefixAtom::Text(_));
             outcome_from_match(if holds == want {
                 Presence::Present
@@ -97,7 +84,7 @@ fn eval_atom(
                 let Some(pred) = predicates.get(usize::try_from(id.0).unwrap_or(usize::MAX)) else {
                     return EvalOutcome::Fallback;
                 };
-                if eval_predicate(pred, bytes) == PredicateOutcome::Holds {
+                if PredicateOutcome::from(ByteTest(pred, bytes)) == PredicateOutcome::Holds {
                     EvalOutcome::Match
                 } else {
                     EvalOutcome::NoMatch
@@ -167,133 +154,112 @@ fn eval_expr(
     }
 }
 
-/// Evaluate a [`PrefixCondition`] for one tree element.
-#[inline]
-pub(crate) fn eval_condition(
-    cond: &PrefixCondition,
-    predicates: &[BytePredicate],
-    kind_word: LiteralWord,
-    text: Option<TextBytes<'_>>,
-    span: SpanBytes<'_>,
-) -> EvalOutcome {
-    match cond {
-        PrefixCondition::Always => EvalOutcome::Match,
-        PrefixCondition::All(atoms) => {
-            for atom in atoms {
-                match eval_atom(atom, predicates, kind_word, text, span) {
-                    EvalOutcome::Match => {}
-                    other @ (EvalOutcome::NoMatch | EvalOutcome::Fallback) => return other,
+impl From<ConditionInput<'_>> for EvalOutcome {
+    #[inline]
+    fn from(input: ConditionInput<'_>) -> Self {
+        let ConditionInput {
+            cond,
+            predicates,
+            kind_word,
+            text,
+            span,
+        } = input;
+        match cond {
+            PrefixCondition::Always => EvalOutcome::Match,
+            PrefixCondition::All(atoms) => {
+                for atom in atoms {
+                    match eval_atom(atom, predicates, kind_word, text, span) {
+                        EvalOutcome::Match => {}
+                        other @ (EvalOutcome::NoMatch | EvalOutcome::Fallback) => return other,
+                    }
+                }
+                EvalOutcome::Match
+            }
+            PrefixCondition::Tree(expr) => eval_expr(expr, predicates, kind_word, text, span),
+        }
+    }
+}
+
+impl From<FieldTest<'_>> for Presence {
+    #[inline]
+    fn from(FieldTest(cond, field_code, field_words): FieldTest<'_>) -> Self {
+        let idx = usize::from(u16::from(field_code));
+        let Some(&word) = field_words.get(idx) else {
+            return match cond {
+                FieldCondition::Positive { matches_empty, .. }
+                | FieldCondition::Negative { matches_empty, .. } => *matches_empty,
+            };
+        };
+        let target = LiteralWord(u64::from(word));
+        match cond {
+            FieldCondition::Positive { words, .. } => {
+                let found = if words.len() <= 8 {
+                    words.contains(&target)
+                } else {
+                    words.binary_search(&target).is_ok()
+                };
+                if found {
+                    Presence::Present
+                } else {
+                    Presence::Absent
                 }
             }
-            EvalOutcome::Match
+            FieldCondition::Negative { words, .. } => {
+                let excluded = if words.len() <= 8 {
+                    words.contains(&target)
+                } else {
+                    words.binary_search(&target).is_ok()
+                };
+                if excluded {
+                    Presence::Absent
+                } else {
+                    Presence::Present
+                }
+            }
         }
-        PrefixCondition::Tree(expr) => eval_expr(expr, predicates, kind_word, text, span),
     }
 }
 
-/// Evaluate a [`FieldCondition`] against `field_code` using `field_words` (`NO_FIELD` uses `matches_empty`).
-#[inline]
-pub(crate) fn eval_field_condition(
-    cond: &FieldCondition,
-    field_code: FieldCode,
-    field_words: &[CellWord],
-) -> Presence {
-    let idx = usize::from(u16::from(field_code));
-    let Some(&word) = field_words.get(idx) else {
-        return match cond {
-            FieldCondition::Positive { matches_empty, .. }
-            | FieldCondition::Negative { matches_empty, .. } => *matches_empty,
+impl From<OrdinalTest> for Presence {
+    #[inline]
+    fn from(OrdinalTest(lhs, rhs, op): OrdinalTest) -> Self {
+        let holds = match op {
+            Comparator::Equal => lhs.0 == rhs.0,
+            Comparator::NotEqual => lhs.0 != rhs.0,
+            Comparator::Less => lhs.0 < rhs.0,
+            Comparator::LessOrEqual => lhs.0 <= rhs.0,
+            Comparator::Greater => lhs.0 > rhs.0,
+            Comparator::GreaterOrEqual => lhs.0 >= rhs.0,
         };
-    };
-    let target = LiteralWord(u64::from(word));
-    match cond {
-        FieldCondition::Positive { words, .. } => {
-            let found = if words.len() <= 8 {
-                words.contains(&target)
-            } else {
-                words.binary_search(&target).is_ok()
-            };
-            if found {
-                Presence::Present
-            } else {
-                Presence::Absent
+        if holds {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
+    }
+}
+
+impl From<ByteTest<'_>> for PredicateOutcome {
+    #[inline]
+    fn from(ByteTest(pred, text): ByteTest<'_>) -> Self {
+        let bytes: &[u8] = text.into();
+        let matched = match pred {
+            BytePredicate::Eq(target) => bytes == target.0.as_ref(),
+            BytePredicate::Ne(target) => bytes != target.0.as_ref(),
+            BytePredicate::InSet(set) => in_byte_set(set, text) == Presence::Present,
+            BytePredicate::NotInSet(set) => in_byte_set(set, text) == Presence::Absent,
+            BytePredicate::StartsWith(prefix) => bytes.starts_with(prefix.0.as_ref()),
+            BytePredicate::EndsWith(suffix) => bytes.ends_with(suffix.0.as_ref()),
+            BytePredicate::Regex(regex) => regex.is_match(bytes),
+            BytePredicate::Glob(program) => {
+                return program.holds(text);
             }
+        };
+        if matched {
+            PredicateOutcome::Holds
+        } else {
+            PredicateOutcome::Fails
         }
-        FieldCondition::Negative { words, .. } => {
-            let excluded = if words.len() <= 8 {
-                words.contains(&target)
-            } else {
-                words.binary_search(&target).is_ok()
-            };
-            if excluded {
-                Presence::Absent
-            } else {
-                Presence::Present
-            }
-        }
-    }
-}
-
-/// Evaluate a child ordinal comparison (`lhs <op> rhs`).
-#[inline]
-pub(crate) const fn eval_ordinal_cmp(
-    lhs: PatternChildOrdinal,
-    rhs: PatternChildOrdinal,
-    op: Comparator,
-) -> Presence {
-    let holds = match op {
-        Comparator::Equal => lhs.0 == rhs.0,
-        Comparator::NotEqual => lhs.0 != rhs.0,
-        Comparator::Less => lhs.0 < rhs.0,
-        Comparator::LessOrEqual => lhs.0 <= rhs.0,
-        Comparator::Greater => lhs.0 > rhs.0,
-        Comparator::GreaterOrEqual => lhs.0 >= rhs.0,
-    };
-    if holds {
-        Presence::Present
-    } else {
-        Presence::Absent
-    }
-}
-
-/// Compare a signed 64-bit child count against a literal using `op`.
-#[inline]
-const fn eval_count_cmp(lhs: PatternCountLit, rhs: PatternCountLit, op: Comparator) -> Presence {
-    let holds = match op {
-        Comparator::Equal => lhs.0 == rhs.0,
-        Comparator::NotEqual => lhs.0 != rhs.0,
-        Comparator::Less => lhs.0 < rhs.0,
-        Comparator::LessOrEqual => lhs.0 <= rhs.0,
-        Comparator::Greater => lhs.0 > rhs.0,
-        Comparator::GreaterOrEqual => lhs.0 >= rhs.0,
-    };
-    if holds {
-        Presence::Present
-    } else {
-        Presence::Absent
-    }
-}
-
-/// Evaluate one [`BytePredicate`] directly against a raw byte slice (zero dictionary interning).
-#[inline]
-pub(crate) fn eval_predicate(pred: &BytePredicate, text: TextBytes<'_>) -> PredicateOutcome {
-    let bytes: &[u8] = text.into();
-    let matched = match pred {
-        BytePredicate::Eq(target) => bytes == target.0.as_ref(),
-        BytePredicate::Ne(target) => bytes != target.0.as_ref(),
-        BytePredicate::InSet(set) => in_byte_set(set, text) == Presence::Present,
-        BytePredicate::NotInSet(set) => in_byte_set(set, text) == Presence::Absent,
-        BytePredicate::StartsWith(prefix) => bytes.starts_with(prefix.0.as_ref()),
-        BytePredicate::EndsWith(suffix) => bytes.ends_with(suffix.0.as_ref()),
-        BytePredicate::Regex(regex) => regex.is_match(bytes),
-        BytePredicate::Glob(program) => {
-            return program.holds(text);
-        }
-    };
-    if matched {
-        PredicateOutcome::Holds
-    } else {
-        PredicateOutcome::Fails
     }
 }
 
@@ -314,31 +280,51 @@ fn in_byte_set(set: &[PrefixPatternBytes], text: TextBytes<'_>) -> Presence {
     }
 }
 
-/// Read the per-file status of an optional `SingleNode` seed matcher for `is_own`.
-#[inline]
-pub(crate) fn inspect_seed(
-    seed: Option<PrefixMatcherId>,
-    states: &[MatcherFileState],
-    file_epoch: PrefixEpoch,
-    is_own: Presence,
-) -> SeedStatus {
-    let Some(seed_mid) = seed else {
-        return SeedStatus::Unavailable;
-    };
-    let Some(&st) = states.get(usize::try_from(seed_mid.0).unwrap_or(usize::MAX)) else {
-        return SeedStatus::Unavailable;
-    };
-    if st.epoch != file_epoch {
-        return SeedStatus::Unavailable;
-    }
-    match (st.status, is_own) {
-        (MatcherEvalStatus::EmptyOwn, Presence::Present)
-        | (MatcherEvalStatus::EmptyWhole, Presence::Absent) => SeedStatus::Empty,
-        (MatcherEvalStatus::HitsOwn, Presence::Present)
-        | (MatcherEvalStatus::HitsWhole, Presence::Absent) => {
-            SeedStatus::Hits(st.hit_start, st.hit_end)
+impl From<SeedLookup<'_>> for SeedStatus {
+    #[inline]
+    fn from(lookup: SeedLookup<'_>) -> Self {
+        let SeedLookup {
+            node,
+            states,
+            file_epoch,
+            is_own,
+        } = lookup;
+        let Some(seed_mid) = node.seed else {
+            return SeedStatus::Unavailable;
+        };
+        let Some(&st) = states.get(usize::try_from(seed_mid.0).unwrap_or(usize::MAX)) else {
+            return SeedStatus::Unavailable;
+        };
+        if st.epoch != file_epoch {
+            return SeedStatus::Unavailable;
         }
-        _ => SeedStatus::Unavailable,
+        match (st.status, is_own) {
+            (MatcherEvalStatus::EmptyOwn, Presence::Present)
+            | (MatcherEvalStatus::EmptyWhole, Presence::Absent) => SeedStatus::Empty,
+            (MatcherEvalStatus::HitsOwn, Presence::Present)
+            | (MatcherEvalStatus::HitsWhole, Presence::Absent) => {
+                SeedStatus::Hits(st.hit_start, st.hit_end)
+            }
+            _ => SeedStatus::Unavailable,
+        }
+    }
+}
+
+/// Compare a signed 64-bit child count against a literal using `op`.
+#[inline]
+const fn eval_count_cmp(lhs: PatternCountLit, rhs: PatternCountLit, op: Comparator) -> Presence {
+    let holds = match op {
+        Comparator::Equal => lhs.0 == rhs.0,
+        Comparator::NotEqual => lhs.0 != rhs.0,
+        Comparator::Less => lhs.0 < rhs.0,
+        Comparator::LessOrEqual => lhs.0 <= rhs.0,
+        Comparator::Greater => lhs.0 > rhs.0,
+        Comparator::GreaterOrEqual => lhs.0 >= rhs.0,
+    };
+    if holds {
+        Presence::Present
+    } else {
+        Presence::Absent
     }
 }
 
@@ -378,17 +364,24 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
         file_epoch: PrefixEpoch,
         is_own: Presence,
         postings: impl Fn(PrefixReg) -> Count,
-    ) -> Option<AnchorChoice<'a>> {
+    ) -> Result<AnchorChoice<'a>, OperatorFault> {
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::select_rarest_anchor)).into(),
             || {
                 let mut best: Option<AnchorChoice<'a>> = None;
                 for plan in &pattern.anchors {
-                    let node = pattern.nodes.get(usize::from(plan.anchor.0))?;
-                    let (count, source) = match inspect_seed(node.seed, states, file_epoch, is_own)
-                    {
+                    let node = pattern
+                        .nodes
+                        .get(usize::from(plan.anchor.0))
+                        .ok_or(OperatorFault::WrongBinding)?;
+                    let (count, source) = match SeedStatus::from(SeedLookup {
+                        node,
+                        states,
+                        file_epoch,
+                        is_own,
+                    }) {
                         SeedStatus::Empty => {
-                            return Some(AnchorChoice {
+                            return Ok(AnchorChoice {
                                 plan,
                                 count: Count::from(0_usize),
                                 source: AnchorSource::Empty,
@@ -402,7 +395,7 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
                         SeedStatus::Unavailable => (postings(plan.anchor), AnchorSource::KindCodes),
                     };
                     if usize::from(count) == 0 {
-                        return Some(AnchorChoice {
+                        return Ok(AnchorChoice {
                             plan,
                             count: Count::from(0_usize),
                             source: AnchorSource::Empty,
@@ -429,7 +422,7 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
                         Some(_) => {}
                     }
                 }
-                best
+                best.ok_or(OperatorFault::WrongBinding)
             },
         )
     }
@@ -458,21 +451,21 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
                     else {
                         return EvalOutcome::NoMatch;
                     };
-                    eval_ordinal_cmp(
+                    Presence::from(OrdinalTest(
                         PatternChildOrdinal(u32::from(Element::from((tree, lp)).ordinal)),
                         PatternChildOrdinal(u32::from(Element::from((tree, rp)).ordinal)),
                         op,
-                    ) == Presence::Present
+                    )) == Presence::Present
                 }
                 PatternGuard::OrdinalLit(reg, op, lit) => {
                     let Some(&pos) = regs.get(usize::from(reg.0)) else {
                         return EvalOutcome::NoMatch;
                     };
-                    eval_ordinal_cmp(
+                    Presence::from(OrdinalTest(
                         PatternChildOrdinal(u32::from(Element::from((tree, pos)).ordinal)),
                         lit,
                         op,
-                    ) == Presence::Present
+                    )) == Presence::Present
                 }
                 PatternGuard::ChildCountLit(reg, idx, op, lit) => {
                     let (Some(&pos), Some(spec)) = (
@@ -509,11 +502,11 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
         let mut count = 0_usize;
         let mut check_child = |child: Position| -> Result<(), ()> {
             for guard in &spec.child_ordinals {
-                if eval_ordinal_cmp(
+                if Presence::from(OrdinalTest(
                     PatternChildOrdinal(u32::from(Element::from((tree, child)).ordinal)),
                     guard.ordinal,
                     guard.op,
-                ) == Presence::Absent
+                )) == Presence::Absent
                 {
                     return Ok(());
                 }
@@ -562,11 +555,11 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
             return EvalOutcome::NoMatch;
         }
         if FieldConstraint::from(&check.field) != FieldConstraint::Always
-            && eval_field_condition(
+            && Presence::from(FieldTest(
                 &check.field,
                 Element::from((file.tree, pos)).field,
                 file.field_words,
-            ) == Presence::Absent
+            )) == Presence::Absent
         {
             return EvalOutcome::NoMatch;
         }
@@ -593,7 +586,9 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
                 .get(kind_code)
                 .copied()
                 .unwrap_or(TextCarriage::Omitted);
-            let resolved = self.resolve_text(file.tree, file.source, pos, carriage);
+            let resolved = self
+                .resolve_text(file.tree, file.source, pos, carriage)
+                .ok();
             if check.reads_base_text == Presence::Present && resolved.is_none() {
                 return EvalOutcome::Fallback;
             }
@@ -602,11 +597,17 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
             Some(TextBytes::from([].as_slice()))
         };
         let span = if check.needs_span == Presence::Present {
-            resolve_span(file.tree, file.source, pos)
+            SpanBytes::from((Element::from((file.tree, pos)).span, file.source))
         } else {
             SpanBytes::NoSpan
         };
-        eval_condition(&check.condition, predicates, kind_word, text, span)
+        EvalOutcome::from(ConditionInput {
+            cond: &check.condition,
+            predicates,
+            kind_word,
+            text,
+            span,
+        })
     }
     /// Check that a text-carrying token has either a decoded value or an in-bounds span.
     fn validate_text_span(
@@ -620,13 +621,13 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
         if text_kinds.get(kind) == Some(&TextCarriage::Carries)
             && self
                 .resolve_text(tree, source, at, TextCarriage::Carries)
-                .is_none()
+                .is_err()
         {
             return Err(OperatorFault::InvalidSpan);
         }
         Ok(())
     }
-    /// Extract element `text` bytes matching `native_tables::native_word` (`None` on out-of-bounds span).
+    /// Extract element `text` bytes matching `native_tables::native_word`.
     #[inline]
     fn resolve_text<'file>(
         &self,
@@ -634,21 +635,24 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
         source: OpenFileBytes<'file>,
         pos: Position,
         carriage: TextCarriage,
-    ) -> Option<TextBytes<'file>> {
+    ) -> Result<TextBytes<'file>, OperatorFault> {
         if carriage != TextCarriage::Carries {
-            return Some([].as_slice().into());
+            return Ok([].as_slice().into());
         }
         match self.reader.decoded_of(tree, pos) {
-            TokenText::Decoded(text) => Some(<&str>::from(text).as_bytes().into()),
+            TokenText::Decoded(text) => Ok(<&str>::from(text).as_bytes().into()),
             TokenText::AsWritten => {
                 let range = Element::from((tree, pos)).span;
                 let Ok(start) = usize::try_from(u32::from(range.start)) else {
-                    return None;
+                    return Err(OperatorFault::InvalidSpan);
                 };
                 let Ok(end) = usize::try_from(u32::from(range.end)) else {
-                    return None;
+                    return Err(OperatorFault::InvalidSpan);
                 };
-                <&[u8]>::from(source).get(start..end).map(TextBytes::from)
+                <&[u8]>::from(source)
+                    .get(start..end)
+                    .map(TextBytes::from)
+                    .ok_or(OperatorFault::InvalidSpan)
             }
         }
     }

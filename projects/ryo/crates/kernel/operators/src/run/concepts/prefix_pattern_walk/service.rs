@@ -13,8 +13,9 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
-use crate::run::concepts::prefix_match::service as prefix_match;
-use crate::run::concepts::prefix_match::types::{EvalOutcome, GuardEvalCtx, SeedStatus};
+use crate::run::concepts::prefix_match::types::{
+    EvalOutcome, FieldTest, GuardEvalCtx, OrdinalTest, SeedLookup, SeedStatus,
+};
 use crate::run::types::TextCarriage;
 use instrumentation::Instruments;
 use ryo_table::table::types::{CellWord, Count, Position};
@@ -155,7 +156,12 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
         states: &[MatcherFileState],
     ) -> Presence {
         for (reg_idx, node) in pattern.nodes.iter().enumerate() {
-            match prefix_match::inspect_seed(node.seed, states, frame.file_epoch, frame.is_own) {
+            match SeedStatus::from(SeedLookup {
+                node,
+                states,
+                file_epoch: frame.file_epoch,
+                is_own: frame.is_own,
+            }) {
                 SeedStatus::Empty => return Presence::Present,
                 SeedStatus::Hits(..) => continue,
                 SeedStatus::Unavailable => {}
@@ -219,7 +225,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
                         if self
                             .pass
                             .resolve_text(frame.input.tree, frame.input.source, pos, carriage)
-                            .is_none()
+                            .is_err()
                         {
                             return WalkOutcome::Fallback;
                         }
@@ -471,7 +477,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkService<I, M> {
                     pos,
                     TextCarriage::Carries,
                 )
-                .is_none()
+                .is_err()
             {
                 if invalid_vec.len() <= kind_code {
                     invalid_vec.resize(kind_code + 1, PrefixEpoch(0));
@@ -511,11 +517,8 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkService<I, M> {
                 }
                 let row = Element::from((frame.input.tree, cur));
                 if FieldConstraint::from(child_field) != FieldConstraint::Always
-                    && prefix_match::eval_field_condition(
-                        child_field,
-                        row.field,
-                        frame.input.field_words,
-                    ) == Presence::Absent
+                    && Presence::from(FieldTest(child_field, row.field, frame.input.field_words))
+                        == Presence::Absent
                 {
                     return ProbeOutcome::NotFound;
                 }
@@ -617,11 +620,11 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkService<I, M> {
             return ProbeOutcome::NotFound;
         }
         if FieldConstraint::from(self_field) != FieldConstraint::Always
-            && prefix_match::eval_field_condition(
+            && Presence::from(FieldTest(
                 self_field,
                 Element::from((tree, cur)).field,
                 frame.input.field_words,
-            ) == Presence::Absent
+            )) == Presence::Absent
         {
             return ProbeOutcome::NotFound;
         }
@@ -636,11 +639,11 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkService<I, M> {
                 return ControlFlow::Continue(());
             }
             if let Some(op) = *ordinal_cmp
-                && prefix_match::eval_ordinal_cmp(
+                && Presence::from(OrdinalTest(
                     PatternChildOrdinal(u32::from(Element::from((tree, sib)).ordinal)),
                     PatternChildOrdinal(self_ord),
                     op,
-                ) == Presence::Absent
+                )) == Presence::Absent
             {
                 return ControlFlow::Continue(());
             }

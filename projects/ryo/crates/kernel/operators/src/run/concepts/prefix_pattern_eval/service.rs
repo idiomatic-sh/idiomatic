@@ -1,5 +1,6 @@
 //! O(1) kind-presence prescreening and lazy rarest-kind anchor evaluation of [`TreePattern`] matchers.
 use super::interface::PrefixPatternEvalServicePort;
+use super::types::AnchorBudget;
 use crate::prefix::types::{MatcherEvalStatus, PrefixHitOffset, PrefixScratch};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
@@ -7,7 +8,7 @@ use crate::prepare::concepts::prefix::types::{
     PrefixReg, SyntaxPrefixProgram, TreePattern,
 };
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
-use crate::run::concepts::prefix_match::service::inspect_seed;
+use crate::run::concepts::prefix_match::types::SeedLookup;
 use crate::run::concepts::prefix_match::types::{
     AnchorChoice, AnchorSource, EvalOutcome, SeedStatus,
 };
@@ -18,10 +19,6 @@ use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::{Element, FileColumns, FileSummary, KindBits, Presence};
 use std::ops::ControlFlow;
-
-/// Maximum anchor posting-list count evaluated eagerly inside the stop policy to kill rules early.
-/// Larger anchors remain `Pending*` until demanded in `try_materialize`, avoiding wasted scans on dead rules.
-pub(crate) const LAZY_STOP_ANCHOR_LIMIT: usize = 64;
 
 /// Step index inside [`AnchorPlan::hops`].
 #[derive(Clone, Copy)]
@@ -103,39 +100,15 @@ where
 }
 
 impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
-    PrefixPatternEvalServicePort for PrefixPatternEvalService<I, M, W>
+    PrefixPatternEvalService<I, M, W>
 {
-    fn eval_pending_matcher(
-        &self,
-        program: &SyntaxPrefixProgram,
-        mid: PrefixMatcherId,
-        input: &PrefixPassInput<'_>,
-        max_anchor_count: Option<Count>,
-        scratch: &mut PrefixScratch,
-    ) {
-        let kit = &self.instruments;
-        let point = concat!(module_path!(), stringify!(::eval_pending_matcher)).into();
-        let start = kit.enter(point);
-        let previous = scratch.hit_positions.len();
-        self.evaluate_pattern(program, mid, input, max_anchor_count, scratch);
-        let added = scratch.hit_positions.len().saturating_sub(previous);
-        kit.leave(
-            start,
-            &[MeasurementCount {
-                name: stringify!(positions_out).into(),
-                value: u64::try_from(added).unwrap_or(u64::MAX).into(),
-            }],
-        );
-    }
-
-    /// Evaluate one pending [`TreePattern`] matcher on demand (optionally bounded by `max_anchor_count`
-    /// when invoked speculatively by the stop policy).
+    /// Keep the matcher pending when speculation exceeds its candidate budget.
     fn evaluate_pattern(
         &self,
         program: &SyntaxPrefixProgram,
         mid: PrefixMatcherId,
         input: &PrefixPassInput<'_>,
-        max_anchor_count: Option<Count>,
+        budget: AnchorBudget,
         scratch: &mut PrefixScratch,
     ) {
         let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
@@ -168,14 +141,13 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
             let node_codes = |reg| self.walk.pattern_node_codes(pat_dispatch, mid, reg);
             let up_codes = pattern_text_codes(pat_dispatch, mid, Presence::Absent);
             let rhs_codes = pattern_text_codes(pat_dispatch, mid, Presence::Present);
-            if let Some(choice) = self.pass.select_rarest_anchor(
+            if let Ok(choice) = self.pass.select_rarest_anchor(
                 pattern,
                 &scratch.states,
                 ctx.frame.file_epoch,
                 ctx.frame.is_own,
                 |reg| ctx.walker.count_codes_postings(&ctx.frame, node_codes(reg)),
-            ) && max_anchor_count
-                .is_none_or(|budget| usize::from(choice.count) <= usize::from(budget))
+            ) && !matches!(budget, AnchorBudget::AtMost(limit) if usize::from(choice.count) > usize::from(limit))
             {
                 if (pattern.upstream_all_spans == Presence::Present
                     || !up_codes.is_empty()
@@ -195,12 +167,12 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                     let any_empty_reg = usize::from(choice.count) == 0
                         || pattern.nodes.iter().enumerate().any(|(reg_idx, node)| {
                             matches!(
-                                inspect_seed(
-                                    node.seed,
-                                    &scratch.states,
-                                    ctx.frame.file_epoch,
-                                    ctx.frame.is_own
-                                ),
+                                SeedStatus::from(SeedLookup {
+                                    node,
+                                    states: &scratch.states,
+                                    file_epoch: ctx.frame.file_epoch,
+                                    is_own: ctx.frame.is_own
+                                }),
                                 SeedStatus::Empty
                             ) || (!node.required_kinds.is_empty()
                                 && u8::try_from(reg_idx).is_ok_and(|raw| {
@@ -233,6 +205,33 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
             }
         }
         scratch.dispatch_cache = dispatch_cache;
+    }
+}
+
+impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
+    PrefixPatternEvalServicePort for PrefixPatternEvalService<I, M, W>
+{
+    fn eval_pending_matcher(
+        &self,
+        program: &SyntaxPrefixProgram,
+        mid: PrefixMatcherId,
+        input: &PrefixPassInput<'_>,
+        budget: AnchorBudget,
+        scratch: &mut PrefixScratch,
+    ) {
+        let kit = &self.instruments;
+        let point = concat!(module_path!(), stringify!(::eval_pending_matcher)).into();
+        let start = kit.enter(point);
+        let previous = scratch.hit_positions.len();
+        self.evaluate_pattern(program, mid, input, budget, scratch);
+        let added = scratch.hit_positions.len().saturating_sub(previous);
+        kit.leave(
+            start,
+            &[MeasurementCount {
+                name: stringify!(positions_out).into(),
+                value: u64::try_from(added).unwrap_or(u64::MAX).into(),
+            }],
+        );
     }
 
     /// Fast O(1) per-matcher kind-presence prescreen run at the end of `run_active_pass`.

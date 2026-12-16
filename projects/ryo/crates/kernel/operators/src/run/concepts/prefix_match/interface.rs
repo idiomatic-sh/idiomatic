@@ -17,6 +17,9 @@ use ryo_tree::tree_read::types::{FileColumns, Presence};
 /// Choose a starting register before walking the pattern.
 pub trait PrefixMatchServicePort: ObservationServicePort {
     /// Prefer fused seeds and break ties by static branching cost.
+    ///
+    /// # Errors
+    /// Returns `WrongBinding` if no anchor was compiled or an anchor references a missing register.
     fn select_rarest_anchor<'a>(
         &self,
         pattern: &'a TreePattern,
@@ -24,7 +27,7 @@ pub trait PrefixMatchServicePort: ObservationServicePort {
         file_epoch: PrefixEpoch,
         is_own: Presence,
         postings: impl Fn(PrefixReg) -> Count,
-    ) -> Option<AnchorChoice<'a>>;
+    ) -> Result<AnchorChoice<'a>, OperatorFault>;
     /// Configured syntax lookup.
     type Reader: TreeLookupServicePort;
     /// Resolve syntax positions through the reader selected by the worker.
@@ -63,12 +66,15 @@ pub trait PrefixMatchServicePort: ObservationServicePort {
         text_kinds: &[TextCarriage],
         at: Position,
     ) -> Result<(), OperatorFault>;
-    /// Extract element `text` bytes matching `native_tables::native_word` (`None` on out-of-bounds span).
+    /// Extract element `text` bytes matching `native_tables::native_word`.
+    ///
+    /// # Errors
+    /// Returns `InvalidSpan` if the token must be read from outside the source.
     fn resolve_text<'file>(
         &self,
         tree: &'file FileColumns,
         source: OpenFileBytes<'file>,
         pos: Position,
         carriage: TextCarriage,
-    ) -> Option<TextBytes<'file>>;
+    ) -> Result<TextBytes<'file>, OperatorFault>;
 }

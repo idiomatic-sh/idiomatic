@@ -15,6 +15,7 @@ use crate::run::concepts::prefix_materialize::interface::{
 };
 use crate::run::concepts::prefix_materialize::types::{HitColumns, MatchSource, PrefixResolution};
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
+use crate::run::concepts::prefix_pattern_eval::types::AnchorBudget;
 use crate::run::concepts::prefix_union::interface::{
     PrefixUnionServicePort, PrefixUnionWriterServicePort as _,
 };
@@ -424,7 +425,7 @@ impl<
                     field_words,
                     text_kinds: inputs.text_kinds(),
                 };
-                let budget = Count::from(prefix_pattern_eval::service::LAZY_STOP_ANCHOR_LIMIT);
+                let budget = Count::from(prefix_pattern_eval::constants::LAZY_STOP_ANCHOR_LIMIT);
 
                 match &matcher.plan {
                     MatcherPlan::Union(_) => {
@@ -441,7 +442,7 @@ impl<
                             prefix,
                             mid,
                             &pass_in,
-                            Some(budget),
+                            AnchorBudget::AtMost(budget),
                             buffers.prefix_mut(),
                         );
                     }

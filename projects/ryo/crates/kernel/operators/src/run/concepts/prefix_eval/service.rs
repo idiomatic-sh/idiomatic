@@ -13,9 +13,8 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
-use crate::run::concepts::prefix_match::service as prefix_match;
-use crate::run::concepts::prefix_match::service::SpanBytes;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
+use crate::run::concepts::prefix_match::types::{ConditionInput, SpanBytes};
 use crate::run::concepts::prefix_materialize::types::PrefixResolution;
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
@@ -26,6 +25,7 @@ use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{CellWord, Count, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
+use ryo_tree::tree_read::types::Element;
 use ryo_tree::tree_read::types::{FileSummary, Presence};
 
 /// Advance `file_epoch` in O(1), clearing `states` and span caches only on 32-bit wraparound.
@@ -635,17 +635,22 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
     ) {
         for &pos in slice {
             let text = if self.slice.any_needs_text == Presence::Present {
-                self.pass.resolve_text(
-                    self.slice.input.tree,
-                    self.slice.input.source,
-                    pos,
-                    self.slice.carriage,
-                )
+                self.pass
+                    .resolve_text(
+                        self.slice.input.tree,
+                        self.slice.input.source,
+                        pos,
+                        self.slice.carriage,
+                    )
+                    .ok()
             } else {
                 Some(TextBytes::from([].as_slice()))
             };
             let span = if self.slice.any_needs_span == Presence::Present {
-                prefix_match::resolve_span(self.slice.input.tree, self.slice.input.source, pos)
+                SpanBytes::from((
+                    Element::from((self.slice.input.tree, pos)).span,
+                    self.slice.input.source,
+                ))
             } else {
                 SpanBytes::NoSpan
             };
@@ -681,13 +686,13 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
                     state.status = MatcherEvalStatus::Fallback;
                     continue;
                 }
-                match prefix_match::eval_condition(
-                    condition,
-                    &self.slice.program.predicates,
-                    self.slice.kind_word,
+                match EvalOutcome::from(ConditionInput {
+                    cond: condition,
+                    predicates: &self.slice.program.predicates,
+                    kind_word: self.slice.kind_word,
                     text,
                     span,
-                ) {
+                }) {
                     EvalOutcome::Fallback => state.status = MatcherEvalStatus::Fallback,
                     EvalOutcome::Match => {
                         multi_hits.push(PrefixHit {
@@ -731,12 +736,14 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
         let hit_start = hit_positions.len();
         for &pos in slice {
             let text = if self.slice.any_needs_text == Presence::Present {
-                self.pass.resolve_text(
-                    self.slice.input.tree,
-                    self.slice.input.source,
-                    pos,
-                    self.slice.carriage,
-                )
+                self.pass
+                    .resolve_text(
+                        self.slice.input.tree,
+                        self.slice.input.source,
+                        pos,
+                        self.slice.carriage,
+                    )
+                    .ok()
             } else {
                 Some(TextBytes::from([].as_slice()))
             };
@@ -748,17 +755,20 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
                 return;
             }
             let span = if self.slice.any_needs_span == Presence::Present {
-                prefix_match::resolve_span(self.slice.input.tree, self.slice.input.source, pos)
+                SpanBytes::from((
+                    Element::from((self.slice.input.tree, pos)).span,
+                    self.slice.input.source,
+                ))
             } else {
                 SpanBytes::NoSpan
             };
-            match prefix_match::eval_condition(
-                condition,
-                &self.slice.program.predicates,
-                self.slice.kind_word,
+            match EvalOutcome::from(ConditionInput {
+                cond: condition,
+                predicates: &self.slice.program.predicates,
+                kind_word: self.slice.kind_word,
                 text,
                 span,
-            ) {
+            }) {
                 EvalOutcome::Fallback => {
                     if direct_hits {
                         hit_positions.truncate(hit_start);

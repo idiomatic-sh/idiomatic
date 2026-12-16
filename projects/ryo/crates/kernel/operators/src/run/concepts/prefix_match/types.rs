@@ -1,10 +1,18 @@
-//! Candidate positions for a syntax pattern anchor.
+//! Syntax anchor choices and observations from the current file.
+use crate::compare::types::{Comparator, LiteralWord};
 use crate::prefix::types::PrefixHitOffset;
+use crate::prefix::types::{MatcherFileState, PrefixEpoch};
 use crate::prepare::concepts::prefix::types::AnchorPlan;
 use crate::prepare::concepts::prefix::types::BytePredicate;
+use crate::prepare::concepts::prefix::types::{
+    FieldCondition, NodeCheck, PatternChildOrdinal, PrefixCondition,
+};
 use crate::run::types::PrefixPassInput;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::table::types::CellWord;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::Position;
+use ryo_tree::tree_read::types::FieldCode;
 use ryo_tree::tree_read::types::Presence;
 
 /// Source of candidate positions for the chosen [`AnchorPlan`].
@@ -73,4 +81,58 @@ pub struct GuardEvalCtx<'a> {
     pub limit: Position,
     /// Whether the file tree carries embedded subtrees.
     pub has_embedded: Presence,
+}
+
+/// Decoded raw source byte slice for `SourceMatches` span inspection.
+#[derive(Clone, Copy)]
+pub(crate) enum SpanBytes<'a> {
+    /// Valid `&source[start..end]` slice.
+    Slice(TextBytes<'a>),
+    /// `ryo_table::table::types::ByteSpan::NO_SPAN` sentinel skipped without faulting by `SourceMatches`.
+    NoSpan,
+    /// Out-of-bounds span that faults with `InvalidSourceMatchSpan`.
+    Invalid,
+}
+
+/// All precomputed values needed by a single condition on a syntax element.
+pub(crate) struct ConditionInput<'a> {
+    /// Compiled condition on this element.
+    pub(crate) cond: &'a PrefixCondition,
+    /// Shared byte predicates of the program.
+    pub(crate) predicates: &'a [BytePredicate],
+    /// Dictionary entry for the current kind.
+    pub(crate) kind_word: LiteralWord,
+    /// Resolved text, absent when its span is invalid.
+    pub(crate) text: Option<TextBytes<'a>>,
+    /// Span observed independently of the decoded text.
+    pub(crate) span: SpanBytes<'a>,
+}
+
+/// A field constraint, its code, and the current file's dictionary mapping.
+pub(crate) struct FieldTest<'a>(
+    pub(crate) &'a FieldCondition,
+    pub(crate) FieldCode,
+    pub(crate) &'a [CellWord],
+);
+
+/// A child ordinal comparison in authored operand order.
+pub(crate) struct OrdinalTest(
+    pub(crate) PatternChildOrdinal,
+    pub(crate) PatternChildOrdinal,
+    pub(crate) Comparator,
+);
+
+/// Compiled predicate paired with bytes from the current syntax element.
+pub(crate) struct ByteTest<'a>(pub(crate) &'a BytePredicate, pub(crate) TextBytes<'a>);
+
+/// A node's fused seed is usable only within its original file epoch and extent.
+pub(crate) struct SeedLookup<'a> {
+    /// Pattern node that may have a fused seed.
+    pub(crate) node: &'a NodeCheck,
+    /// Active file's matcher states.
+    pub(crate) states: &'a [MatcherFileState],
+    /// Epoch owning those states.
+    pub(crate) file_epoch: PrefixEpoch,
+    /// Whether the node must belong to this file.
+    pub(crate) is_own: Presence,
 }

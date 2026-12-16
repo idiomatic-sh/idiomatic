@@ -1,8 +1,9 @@
 //! Unit proofs for `run::concepts::prefix_pattern_eval::service` rarest-kind anchor execution.
 #![cfg(test)]
-use super::interface::PrefixPatternEvalServicePort as _;
+use super::interface::PrefixPatternEvalServicePort;
 use crate::compare::types::LiteralWord;
 use crate::file_resources::types::OpenFileBytes;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };
@@ -12,6 +13,7 @@ use crate::prepare::concepts::prefix::types::{
     SyntaxPrefixProgram, TreePattern,
 };
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
+use crate::run::concepts::prefix_pattern_eval::types::AnchorBudget;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
@@ -132,7 +134,6 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
     let kit = Recorder::default();
     let pass = crate::run::concepts::prefix_match::factory::new(kit.clone(), tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
-    let owner = super::factory::new(kit.clone(), pass.clone(), walk);
     let input = PrefixPassInput {
         tree: tree.as_ref(),
         source: OpenFileBytes::from(source.as_slice()),
@@ -140,27 +141,56 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
         field_words: &field_words,
         text_kinds: &text_kinds,
     };
-    owner.eval_pending_matcher(
+    check(
+        &super::factory::new(kit.clone(), pass, walk),
         &program,
-        PrefixMatcherId(0),
         &input,
-        Some(0.into()),
         &mut scratch,
+    );
+    let recording = kit.snapshot().unwrap();
+    let entry = &recording.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_pattern_eval::service::eval_pending_matcher"];
+    assert_eq!(entry.calls, 3);
+    assert_eq!(entry.counts["positions_out"], 2);
+}
+
+fn check(
+    owner: &impl PrefixPatternEvalServicePort,
+    program: &SyntaxPrefixProgram,
+    input: &PrefixPassInput<'_>,
+    scratch: &mut PrefixScratch,
+) {
+    owner.prescreen_pattern_matchers(program, input, 3.into(), Presence::Absent, scratch);
+    assert_eq!(scratch.states[0].status, MatcherEvalStatus::PendingOwn);
+    assert_eq!(scratch.pattern_active, []);
+    owner.eval_pending_matcher(
+        program,
+        PrefixMatcherId(0),
+        input,
+        AnchorBudget::AtMost(0.into()),
+        scratch,
     );
     assert_eq!(scratch.states[0].status, MatcherEvalStatus::PendingOwn);
     assert_eq!(scratch.hit_positions.len(), 0);
-    owner.eval_pending_matcher(&program, PrefixMatcherId(0), &input, None, &mut scratch);
+    owner.eval_pending_matcher(
+        program,
+        PrefixMatcherId(0),
+        input,
+        AnchorBudget::Unbounded,
+        scratch,
+    );
     assert_eq!(scratch.states[0].status, MatcherEvalStatus::HitsOwn);
     assert_eq!(
         scratch.hit_positions,
         vec![Position::from(1_u32), Position::from(2_u32)]
     );
-    owner.eval_pending_matcher(&program, PrefixMatcherId(0), &input, None, &mut scratch);
+    owner.eval_pending_matcher(
+        program,
+        PrefixMatcherId(0),
+        input,
+        AnchorBudget::Unbounded,
+        scratch,
+    );
     assert_eq!(scratch.hit_positions.len(), 2);
-    let recording = kit.snapshot().unwrap();
-    let entry = &recording.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_pattern_eval::service::eval_pending_matcher"];
-    assert_eq!(entry.calls, 3);
-    assert_eq!(entry.counts["positions_out"], 2);
 }
 
 #[test]
@@ -177,11 +207,11 @@ fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
             })
             .map(|choice| choice.plan.anchor)
     };
-    assert_eq!(choose(&pattern), Some(PrefixReg(1)));
+    assert_eq!(choose(&pattern), Ok(PrefixReg(1)));
     pattern.anchors[0].anchor = PrefixReg(9);
-    assert_eq!(choose(&pattern), None);
+    assert_eq!(choose(&pattern), Err(OperatorFault::WrongBinding));
     pattern.anchors = Box::new([]);
-    assert_eq!(choose(&pattern), None);
+    assert_eq!(choose(&pattern), Err(OperatorFault::WrongBinding));
     let recording = kit.snapshot().unwrap();
     let points = &recording.threads[&std::thread::current().id()].points;
     assert_eq!(

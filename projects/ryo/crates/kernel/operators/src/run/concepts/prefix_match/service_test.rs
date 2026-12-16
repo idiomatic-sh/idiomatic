@@ -1,8 +1,8 @@
 //! Unit proofs for `run::concepts::prefix_match::service` span/text resolution and condition eval.
 #![cfg(test)]
 use super::interface::PrefixMatchServicePort;
-use super::service::{SpanBytes, eval_condition, resolve_span};
 use super::types::{AnchorChoice, ChildCountOutcome, GuardEvalCtx};
+use super::types::{ConditionInput, SpanBytes};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::errors::OperatorFault;
@@ -23,6 +23,7 @@ use ryo_table::table::types::Position;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::Element;
 use ryo_tree::tree_read::types::{FileColumns, Presence};
 
 #[test]
@@ -59,18 +60,24 @@ fn eval_condition_signals_fallback_on_missing_text_or_invalid_span() {
     let preds = [BytePredicate::Eq(PrefixPatternBytes(Box::from(*b"abc")))];
     let text_cond = PrefixCondition::All(Box::from([PrefixAtom::Text(PrefixPredicateId(0))]));
     assert_eq!(
-        eval_condition(&text_cond, &preds, LiteralWord(1), None, SpanBytes::NoSpan),
+        EvalOutcome::from(ConditionInput {
+            cond: &text_cond,
+            predicates: &preds,
+            kind_word: LiteralWord(1),
+            text: None,
+            span: SpanBytes::NoSpan
+        }),
         EvalOutcome::Fallback
     );
     let span_cond = PrefixCondition::All(Box::from([PrefixAtom::SpanRegex(PrefixPredicateId(0))]));
     assert_eq!(
-        eval_condition(
-            &span_cond,
-            &preds,
-            LiteralWord(1),
-            Some(b"abc".as_slice().into()),
-            SpanBytes::Invalid
-        ),
+        EvalOutcome::from(ConditionInput {
+            cond: &span_cond,
+            predicates: &preds,
+            kind_word: LiteralWord(1),
+            text: Some(b"abc".as_slice().into()),
+            span: SpanBytes::Invalid
+        }),
         EvalOutcome::Fallback
     );
     let mut tree = crate::builder::empty_tree();
@@ -79,11 +86,10 @@ fn eval_condition_signals_fallback_on_missing_text_or_invalid_span() {
     sink.leave_node(99.into());
     let read = sink.finished();
     assert!(matches!(
-        resolve_span(
-            read.as_ref(),
-            OpenFileBytes::from(b"hi".as_slice()),
-            0.into()
-        ),
+        SpanBytes::from((
+            Element::from((read.as_ref(), 0.into())).span,
+            OpenFileBytes::from(b"hi".as_slice())
+        )),
         SpanBytes::Invalid
     ));
 }
@@ -113,11 +119,11 @@ fn check(service: &impl PrefixMatchServicePort, tree: &FileColumns) {
     );
     assert_eq!(
         service.resolve_text(tree, source, token, TextCarriage::Carries),
-        Some(b"abc".as_slice().into())
+        Ok(b"abc".as_slice().into())
     );
     assert_eq!(
         service.resolve_text(tree, short, token, TextCarriage::Carries),
-        None
+        Err(OperatorFault::InvalidSpan)
     );
     assert_eq!(
         service.validate_text_span(tree, source, &carriage, token),
@@ -184,7 +190,7 @@ fn check(service: &impl PrefixMatchServicePort, tree: &FileColumns) {
     assert!(matches!(
         service.select_rarest_anchor(&pattern, &[], PrefixEpoch(1), Presence::Present, |_| 1
             .into()),
-        Some(AnchorChoice {
+        Ok(AnchorChoice {
             plan: AnchorPlan {
                 anchor: PrefixReg(0),
                 ..

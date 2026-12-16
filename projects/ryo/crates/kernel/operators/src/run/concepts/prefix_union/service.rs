@@ -14,6 +14,7 @@ use crate::run::concepts::prefix_materialize::types::{
     HitColumns, HitLayout, PendingMatcher, PrefixResolution, VisiblePostings, WriteSpec,
 };
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
+use crate::run::concepts::prefix_pattern_eval::types::AnchorBudget;
 use crate::run::concepts::prefix_union::interface::{
     PrefixUnionServicePort, PrefixUnionWriterServicePort,
 };
@@ -355,7 +356,7 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
                     program,
                     branch.matcher,
                     input,
-                    Some(budget),
+                    AnchorBudget::AtMost(budget),
                     scratch,
                 );
             }
