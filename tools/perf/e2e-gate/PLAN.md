@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · provider retry and scaffolded band and column access** · 2026-12-16
+
+- Full workspace at [12d1f1dab](https://github.com/idiomatic-sh/idiomatic/commit/12d1f1dab) recorded 6,684 findings and 26 suppressions. The comparable previous numbers were 6,802 and 27 at bd61b0daa. Operators went from 1,185 to 1,069, with 358 removed and 242 added. Its two remaining suppressions concern file length. New work includes 28 column access factory calls outside the edge. Shared contract proofs (322) and replay method coverage (94) remain open.
+- The reduced scan with the table interface present missed 33 Operators findings on that same revision. The reduced scan without it also misclassified production column methods as test-only. Use the full run for counts. That scan predates the final cache fix and import cleanup.
+- Rebuilt band and column operations from `tm scaffold idiomatic.arch/subconcept --at src/kernels/concepts/band_paths` and the equivalent entries for column access, row writing and fact reading. Removed the callback-backed synthetic row table. Opus caught the ordering of source validation and a missing output-kind fallback. Both are restored. Follow-up work must move the column reader selection to the edge and finish pending contract suites.
+- [Provider regression](https://github.com/idiomatic-sh/idiomatic/blob/fe426ccd6/projects/ryo/crates/kernel/operators/src/run/service_test/provider/test.rs#L276) reproduced a stale stop after a refused loan followed by empty rows. Delaying the fill marker broke two tests by repeating the fill. The final fix remembers outstanding failed loans separately. The retry keeps one fill, updates the empty mask or overflow once, and changes a live cached Proceed to Empty. Tested shape errors and epoch wraparound as well.
+- Local [fe426ccd6](https://github.com/idiomatic-sh/idiomatic/commit/fe426ccd6) passed 854 unit, 20 allocation, 34 contract, 6 positive and 39 negative doc tests with exact diagnostics, all 2,861 replay audit checks, strict Clippy and rustdoc, and Asymptote formatting. [Previous CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49706542502) passed the root, changes and PR jobs while the Ryo job was still running. No production speed comparison yet.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · scoped inputs, stop decisions, traversal and writer lifetimes** · 2026-12-16
 
 - [Local checkpoint ca28b941c](https://github.com/idiomatic-sh/idiomatic/commit/ca28b941c) has 1,023 focused findings and three file-length suppressions. Starting at 1,073, 151 disappeared and 101 appeared. 326 shared contract and 94 replay-method findings remain. This is an Operators scan. No updated whole-workspace total.
