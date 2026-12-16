@@ -169,17 +169,18 @@ fn selected_reader_controls_cell_order_and_opens_only_consumed_columns() {
         source: table.reader(),
         opened: Cell::default(),
     };
-    let access = &reader;
-    let mut columns = access.batches();
+    let mut columns = reader.batches();
     assert_eq!(reader.opened.get(), 0);
     assert_eq!(
         columns.next().unwrap().map(u64::from).collect::<Vec<_>>(),
         [5, 11]
     );
     assert_eq!(reader.opened.get(), 1);
-    let mut output = TestWriter::new(&crate::test_dispatch::numeric_shape(1));
-    let first = access.cursors(&[0.into()]);
-    output.project_row(access.selected(&first, 1.into()));
-    assert_eq!(output.finish().rows_as_words(), [[11]]);
-    assert_eq!(reader.opened.get(), 2);
+    let mut output = TestWriter::new(&shape);
+    let opened = reader.all_columns().unwrap();
+    assert_eq!(reader.opened.get(), 3);
+    output.project_row(reader.selected(&opened, 1.into()));
+    output.project_row(reader.selected(&opened, 0.into()));
+    assert_eq!(output.finish().rows_as_words(), [[11, 7], [5, 13]]);
+    assert_eq!(reader.opened.get(), 3);
 }
