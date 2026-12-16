@@ -16,10 +16,10 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
 use crate::prefix::interface::PrefixSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
-use crate::prefix::types::{PrefixKindDispatch, PrefixScratch};
+use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::PrefixFingerprint;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
-use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort as _;
+use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort;
 use crate::run::concepts::request_seed::interface::RequestSeedServicePort;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::constants::{
@@ -46,6 +46,7 @@ use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::borrow::{Borrow, BorrowMut};
 use std::collections::BTreeMap;
+use std::ops::DerefMut;
 use std::panic::AssertUnwindSafe;
 
 impl<S: Tables> From<S> for FileBuffers<S> {
@@ -220,8 +221,8 @@ where
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         frame.store.clear_known(state);
-        if let Some(prefix) = state.prefix.as_deref_mut() {
-            clear_file(prefix);
+        if let Some(prefix) = state.prefix.as_mut() {
+            prefix.clear_file();
         }
         let target_len = match &coloring {
             FrameColoring::Identity => 0_usize,
@@ -256,8 +257,8 @@ where
         shrink_worklist(&mut state.worklist, graph_cap);
         shrink_ordered_dfs(&mut state.ordered_walk, graph_cap);
         frame.store.clear_known(state);
-        if let Some(prefix) = state.prefix.as_deref_mut() {
-            end_file_and_shrink(prefix);
+        if let Some(prefix) = state.prefix.as_mut() {
+            prefix.end_file_and_shrink();
         }
         clear_local(&mut state.answers);
         state.counts = RunCounts {
@@ -276,8 +277,8 @@ where
         state.empty_fills_mask = RunEmptyRelationMask(0);
         state.empty_fills_overflow = RunOverflowEpoch(0);
         frame.store.clear_known(state);
-        if let Some(prefix) = state.prefix.as_deref_mut() {
-            clear_file(prefix);
+        if let Some(prefix) = state.prefix.as_mut() {
+            prefix.clear_file();
         }
     }
     fn request_ended(&mut self) {
@@ -293,8 +294,8 @@ where
         }
         state.prepared.clear();
         state.steps.clear();
-        if let Some(prefix) = state.prefix.as_deref_mut() {
-            clear_request(prefix);
+        if let Some(prefix) = state.prefix.as_mut() {
+            prefix.clear_request();
         }
         clear_local(&mut state.answers);
     }
@@ -636,48 +637,70 @@ where
     }
 }
 
-/// Clear per-file prefix state in O(1) without releasing cross-file caches.
-fn clear_file(scratch: &mut PrefixScratch) {
-    let _epoch = scratch.bump_file_epoch();
-    scratch.hit_positions.clear();
-    scratch.multi_hits.clear();
-    scratch.active_list.clear();
-    scratch.kind_active.clear();
-    scratch.pattern_active.clear();
-    scratch.union_active.clear();
-    scratch.desc_stack.clear();
-}
+impl<File: DerefMut<Target = PrefixScratch>> PrefixEpochServicePort for File {
+    fn bump_file_epoch(&mut self) -> PrefixEpoch {
+        let next = self.file_epoch.0.wrapping_add(1);
+        if next == 0 {
+            for state in &mut self.states {
+                state.epoch = PrefixEpoch(0);
+            }
+            self.span_epochs.spans_valid_own.fill(PrefixEpoch(0));
+            self.span_epochs.spans_invalid_own.fill(PrefixEpoch(0));
+            self.span_epochs.spans_valid_whole.fill(PrefixEpoch(0));
+            self.span_epochs.spans_invalid_whole.fill(PrefixEpoch(0));
+            self.span_epochs.all_spans_valid_own = PrefixEpoch(0);
+            self.span_epochs.all_spans_invalid_own = PrefixEpoch(0);
+            self.span_epochs.all_spans_valid_whole = PrefixEpoch(0);
+            self.span_epochs.all_spans_invalid_whole = PrefixEpoch(0);
+            self.file_epoch = PrefixEpoch(1);
+        } else {
+            self.file_epoch = PrefixEpoch(next);
+        }
+        self.file_epoch
+    }
+    /// Clear per-file prefix state in O(1) without releasing cross-file caches.
+    fn clear_file(&mut self) {
+        let _epoch = self.bump_file_epoch();
+        self.hit_positions.clear();
+        self.multi_hits.clear();
+        self.active_list.clear();
+        self.kind_active.clear();
+        self.pattern_active.clear();
+        self.union_active.clear();
+        self.desc_stack.clear();
+    }
 
-/// Clear per-file prefix state and shrink scratch arenas back to soft caps at file end.
-fn end_file_and_shrink(scratch: &mut PrefixScratch) {
-    clear_file(scratch);
-    if scratch.hit_positions.capacity() > SOFT_CAP_PREFIX_HITS {
-        scratch.hit_positions.shrink_to(SOFT_CAP_PREFIX_HITS);
+    /// Clear per-file prefix state and shrink scratch arenas back to soft caps at file end.
+    fn end_file_and_shrink(&mut self) {
+        self.clear_file();
+        if self.hit_positions.capacity() > SOFT_CAP_PREFIX_HITS {
+            self.hit_positions.shrink_to(SOFT_CAP_PREFIX_HITS);
+        }
+        if self.multi_hits.capacity() > SOFT_CAP_PREFIX_HITS {
+            self.multi_hits.shrink_to(SOFT_CAP_PREFIX_HITS);
+        }
+        if self.active_list.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+            self.active_list.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+        }
+        if self.kind_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+            self.kind_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+        }
+        if self.pattern_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+            self.pattern_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+        }
+        if self.union_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+            self.union_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+        }
+        if self.desc_stack.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+            self.desc_stack.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+        }
     }
-    if scratch.multi_hits.capacity() > SOFT_CAP_PREFIX_HITS {
-        scratch.multi_hits.shrink_to(SOFT_CAP_PREFIX_HITS);
-    }
-    if scratch.active_list.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-        scratch.active_list.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-    }
-    if scratch.kind_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-        scratch.kind_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-    }
-    if scratch.pattern_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-        scratch.pattern_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-    }
-    if scratch.union_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-        scratch.union_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-    }
-    if scratch.desc_stack.capacity() > SOFT_CAP_PREFIX_ACTIVE {
-        scratch.desc_stack.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
-    }
-}
 
-/// Clear cross-file worker caches (`root_matchers`, `dispatch_cache`) at request end.
-fn clear_request(scratch: &mut PrefixScratch) {
-    end_file_and_shrink(scratch);
-    scratch.root_matchers.clear();
-    scratch.root_cache_fp = PrefixFingerprint(0);
-    scratch.dispatch_cache = PrefixKindDispatch::default();
+    /// Clear cross-file worker caches (`root_matchers`, `dispatch_cache`) at request end.
+    fn clear_request(&mut self) {
+        self.end_file_and_shrink();
+        self.root_matchers.clear();
+        self.root_cache_fp = PrefixFingerprint(0);
+        self.dispatch_cache = PrefixKindDispatch::default();
+    }
 }

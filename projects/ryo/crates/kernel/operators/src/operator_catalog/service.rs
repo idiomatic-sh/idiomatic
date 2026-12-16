@@ -76,6 +76,11 @@ const QUERY_OPERATORS: OperatorList = &[
 macro_rules! dispatch {
     ($( $variant:ident($arguments:ident) => $module:ident, $word:literal; )+) => {
         fn spelling(name:OperatorName)->OperatorWord<'static>{match name{OperatorName::Join=>super::constants::JOIN_SPELLING,$(OperatorName::$variant=>$word,)+}.into()}
+        impl From<&OperatorCall> for OperatorName {
+            fn from(call: &OperatorCall) -> Self {
+                match call { $(OperatorCall::$variant(_) => Self::$variant,)+ }
+            }
+        }
         fn identity(call: &OperatorCall) -> OperatorName {
             match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).name(),)+ }
         }

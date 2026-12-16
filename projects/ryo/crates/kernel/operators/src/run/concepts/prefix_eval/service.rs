@@ -12,7 +12,7 @@ use crate::prefix::types::{
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixMatcherId, SyntaxPrefixProgram,
 };
-use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort;
+use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort as _;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::concepts::prefix_match::types::{ConditionInput, SpanBytes};
@@ -33,30 +33,7 @@ use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::Element;
 use ryo_tree::tree_read::types::{FileSummary, Presence};
-use std::ops::DerefMut;
 
-impl<File: DerefMut<Target = PrefixScratch>> PrefixEpochServicePort for File {
-    fn bump_file_epoch(mut self) -> PrefixEpoch {
-        let next = self.file_epoch.0.wrapping_add(1);
-        if next == 0 {
-            for state in &mut self.states {
-                state.epoch = PrefixEpoch(0);
-            }
-            self.span_epochs.spans_valid_own.fill(PrefixEpoch(0));
-            self.span_epochs.spans_invalid_own.fill(PrefixEpoch(0));
-            self.span_epochs.spans_valid_whole.fill(PrefixEpoch(0));
-            self.span_epochs.spans_invalid_whole.fill(PrefixEpoch(0));
-            self.span_epochs.all_spans_valid_own = PrefixEpoch(0);
-            self.span_epochs.all_spans_invalid_own = PrefixEpoch(0);
-            self.span_epochs.all_spans_valid_whole = PrefixEpoch(0);
-            self.span_epochs.all_spans_invalid_whole = PrefixEpoch(0);
-            self.file_epoch = PrefixEpoch(1);
-        } else {
-            self.file_epoch = PrefixEpoch(next);
-        }
-        self.file_epoch
-    }
-}
 /// Read a span only when at least one matcher for this kind needs it.
 fn kind_span<'a>(kind: &KindSlice<'a>, pos: Position) -> SpanBytes<'a> {
     if kind.any_needs_span == Presence::Present {
@@ -292,11 +269,11 @@ impl<
     F: FnMut(RelationInput) -> NativeExtent,
 > ActivePassServicePort for ActivePassService<'_, I, PrefixEvalService<I, M, P, U>, F>
 {
-    fn run_active_pass(self, program: &SyntaxPrefixProgram, input: &PrefixPassInput<'_>) {
+    fn run_active_pass(mut self, program: &SyntaxPrefixProgram, input: &PrefixPassInput<'_>) {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::run_active_pass)).into(),
             || {
-                let file_epoch = (&mut *self.file).bump_file_epoch();
+                let file_epoch = self.file.bump_file_epoch();
                 self.file.evaluated_fingerprint = program.fingerprint;
                 self.file.hit_positions.clear();
                 self.file.multi_hits.clear();

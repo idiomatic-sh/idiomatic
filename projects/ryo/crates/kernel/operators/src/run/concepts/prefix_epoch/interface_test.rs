@@ -1,6 +1,9 @@
 //! A wrapped epoch must not reuse a previous matcher or span result.
 use super::interface::PrefixEpochServicePort;
+use crate::prefix::constants::SOFT_CAP_PREFIX_ACTIVE;
 use crate::prefix::types::{MatcherFileState, PrefixEpoch, PrefixScratch, SpanEpochs};
+use crate::prepare::concepts::prefix::types::PrefixFingerprint;
+use ryo_table::table::types::Position;
 
 #[test]
 fn wrapping_invalidates_matcher_and_span_epochs() {
@@ -40,6 +43,28 @@ fn wrapping_invalidates_matcher_and_span_epochs() {
         [PrefixEpoch(0), PrefixEpoch(1)]
     );
 }
-fn check_wrap(file: impl PrefixEpochServicePort) {
+fn check_wrap(mut file: impl PrefixEpochServicePort) {
     assert_eq!(file.bump_file_epoch(), PrefixEpoch(1));
+}
+
+#[test]
+fn file_cleanup_reuses_dispatch_until_the_request_ends() {
+    let mut scratch = Box::new(PrefixScratch::default());
+    let initial = scratch.file_epoch;
+    scratch.root_cache_fp = PrefixFingerprint(31);
+    scratch.dispatch_cache.fingerprint = PrefixFingerprint(47);
+    let pending = &mut scratch.desc_stack;
+    pending.resize(2 * SOFT_CAP_PREFIX_ACTIVE, Position::from(2_u32));
+    let large = pending.capacity();
+    scratch.clear_file();
+    assert_ne!(scratch.file_epoch, initial);
+    assert_eq!(scratch.desc_stack, []);
+    assert_eq!(scratch.desc_stack.capacity(), large);
+    scratch.end_file_and_shrink();
+    assert!(scratch.desc_stack.capacity() < large);
+    assert_eq!(scratch.root_cache_fp, PrefixFingerprint(31));
+    assert_eq!(scratch.dispatch_cache.fingerprint, PrefixFingerprint(47));
+    scratch.clear_request();
+    assert_eq!(scratch.root_cache_fp, PrefixFingerprint(0));
+    assert_eq!(scratch.dispatch_cache.fingerprint, PrefixFingerprint(0));
 }

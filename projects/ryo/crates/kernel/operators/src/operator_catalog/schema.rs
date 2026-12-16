@@ -1,5 +1,5 @@
 //! The closed operator vocabulary shared by names, calls, dispatch and instrumentation.
-use crate::operator_catalog::types::{OperatorCall, OperatorName};
+use crate::operator_catalog::types::OperatorName;
 
 /// Static ordered slice of query-language operator identities.
 pub(crate) type OperatorList = &'static [OperatorName];
@@ -56,15 +56,3 @@ macro_rules! call_types {
         pub enum OperatorCall { $( #[doc = $word] $variant($arguments), )+ }
     };
 }
-
-/// The call tag is fixed by the typed vocabulary, independently of the selected execution policy.
-macro_rules! call_tag {
-    ($( $variant:ident($arguments:ident) => $module:ident, $word:literal; )+) => {
-        impl From<&OperatorCall> for OperatorName {
-            fn from(call: &OperatorCall) -> Self {
-                match call { $(OperatorCall::$variant(_) => Self::$variant,)+ }
-            }
-        }
-    };
-}
-collection!(call_tag);
