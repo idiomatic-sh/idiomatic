@@ -291,6 +291,10 @@ struct SetTrace<T> {
 /// Installed policy for the currently active set session.
 type Sets<P> = <<P as ExecutionPoliciesServicePort>::Scans as ScanBindingsServicePort>::Sets;
 impl<P: ExecutionPoliciesServicePort> OrderedSetsBindingServicePort for Trace<P> {
+    type Outputs = <Sets<P> as OrderedSetsBindingServicePort>::Outputs;
+    fn outputs(&self) -> &Self::Outputs {
+        self.inner.scans().sets().outputs()
+    }
     type Policy = Self;
     fn set_policy(&self) -> &Self::Policy {
         self

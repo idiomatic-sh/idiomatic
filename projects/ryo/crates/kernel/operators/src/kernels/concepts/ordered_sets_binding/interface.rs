@@ -4,9 +4,14 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::Evaluation;
+use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 /// Bind a single live frame to the worker's selected ordered and set kernels.
 pub trait OrderedSetsBindingServicePort {
+    /// Base, literal and union publication selected with the set policy.
+    type Outputs: OutputBindingServicePort;
+    /// Use the same output implementation for ordinary and restricted runs.
+    fn outputs(&self) -> &Self::Outputs;
     /// Policy retained before any frame is opened.
     type Policy;
     /// Keep the same caller choice when the operation resumes.

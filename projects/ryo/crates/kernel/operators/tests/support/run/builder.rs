@@ -167,6 +167,7 @@ pub(crate) fn execution_with_scans(
                 kit.clone(),
                 paired,
                 writers.clone(),
+                ops::operator_catalog::concepts::output_binding::factory::new(kit.clone()),
             ),
             selection,
             ops::kernels::concepts::partition_binding::factory::new(kit),

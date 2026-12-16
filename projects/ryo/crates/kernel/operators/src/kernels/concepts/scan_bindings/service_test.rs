@@ -95,6 +95,10 @@ fn scans_reach_the_independently_selected_policies() {
             },
             builder::paired_columns(Off),
             crate::run::concepts::writers::factory::new(Off),
+            crate::operator_catalog::concepts::output_binding::factory::new(ScanRecorder {
+                scope: "sets",
+                events: sets.clone(),
+            }),
         ),
         crate::kernels::concepts::selection_scan::factory::new(
             selection.clone(),

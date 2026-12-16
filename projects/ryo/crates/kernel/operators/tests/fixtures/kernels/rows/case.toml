@@ -16,9 +16,11 @@ roles = ["expected"]
 sha256 = "33ef1c483a8299a78d428cbde250fb9b1e583aebdf91c22dbe791f2fafc8619c"
 
 [components]
+"kernel.bind-output" = "src/operator_catalog/concepts/output_binding/service.rs"
 "item.rows" = "src/operator_catalog/collections/operators/rows/item.rs"
 
 [operations]
+"kernel.bind-output" = 1
 "item.rows" = 1
 
 [[points]]
@@ -27,5 +29,12 @@ point = "ryo_operators::operator_catalog::collections::operators::rows::item::ru
 calls = 1
 counts = {}
 
+[[points]]
+operation = "kernel.bind-output"
+point = "ryo_operators::operator_catalog::concepts::output_binding::service::output_policy"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"kernel.bind-output" = ["ordered-table-and-dictionary"]
 "item.rows" = ["ordered-table-and-dictionary"]

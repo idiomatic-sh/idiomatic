@@ -12,7 +12,7 @@ use crate::prepare::types::TreeForm;
 use crate::prepare::types::TreeInput;
 use crate::run::types::NativeExtent;
 use crate::run::types::TextCarriage;
-use crate::run::types::{FileBuffers, NodeTable, TableHandle};
+use crate::run::types::{FileBuffers, NodeTable, Publication, TableHandle};
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
 use instrumentation::Off;
@@ -194,7 +194,7 @@ fn base_ownership_depends_on_temporary_growth_before_row_count() {
             0_usize.into(),
             mark
         ),
-        Ok(NodeTable::Empty)
+        Ok(Publication(NodeTable::Empty))
     ));
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     assert!(matches!(
@@ -203,16 +203,16 @@ fn base_ownership_depends_on_temporary_growth_before_row_count() {
             0_usize.into(),
             mark
         ),
-        Ok(NodeTable::Empty)
+        Ok(Publication(NodeTable::Empty))
     ));
     assert!(matches!(
         outputs::base(&worker, &mut buffers).finish_base(OnceCell::from(rows.clone()), 1_usize.into(), mark),
-        Ok(NodeTable::Materialized(TableHandle::Lent(table))) if table.rows_as_words() == [[7; 10]]
+        Ok(Publication(NodeTable::Materialized(TableHandle::Lent(table)))) if table.rows_as_words() == [[7; 10]]
     ));
     buffers.scratch.temporaries.push(rows.clone());
     assert!(matches!(
         outputs::base(&worker, &mut buffers).finish_base(OnceCell::from(rows), 1_usize.into(), mark),
-        Ok(NodeTable::Materialized(TableHandle::Owned(table))) if table.rows_as_words() == [[7; 10]]
+        Ok(Publication(NodeTable::Materialized(TableHandle::Owned(table)))) if table.rows_as_words() == [[7; 10]]
     ));
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     let snapshot = kit.snapshot().expect("all publication spans closed");

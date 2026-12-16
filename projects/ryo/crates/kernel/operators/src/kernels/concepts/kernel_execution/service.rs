@@ -2123,7 +2123,8 @@ where
                 let rows = self.pull_ready(owner, 0.into(), &slot)?.rows();
                 self.run.output =
                     O::Base::from((self.owner.output_policy(), &mut *self.run.buffers))
-                        .finish_base(slot, rows, mark)?;
+                        .finish_base(slot, rows, mark)?
+                        .0;
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {

@@ -16,14 +16,10 @@ use crate::kernels::types::{Evaluation, PreparedStep};
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
-use crate::operator_catalog::collections::operators::base::types::BaseWriter;
-use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
-use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndices;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
-use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::AsOfArguments;
@@ -46,68 +42,58 @@ use ryo_table::{
 
 use super::interface::OrderedSetsBindingServicePort;
 
-impl<I, B, W> OutputBindingServicePort for OrderedSetsBindingService<I, B, W>
-where
-    Self: ObservationServicePort,
-{
-    type OutputPolicy = Self;
-    fn output_policy(&self) -> &Self {
-        self
-    }
-    type Base<'a, S>
-        = BaseWriter<'a, Self, S>
-    where
-        Self: 'a,
-        S: Tables + 'a;
-    type Rows<'a, Writer>
-        = RowsWriter<'a, Self, Writer>
-    where
-        Self: 'a,
-        Writer: RowWriteServicePort + 'a;
-    type Union<'a, 'table, S>
-        = UnionWriter<'a, 'table, Self, S>
-    where
-        Self: 'a,
-        'table: 'a,
-        S: Tables + 'table;
-}
 /// Share one observer between set membership, projection and publication.
 #[derive(Clone)]
-pub(super) struct OrderedSetsBindingService<I, B, W> {
+pub(super) struct OrderedSetsBindingService<I, B, W, O> {
     /// Instrument the complete operation.
     kit: I,
     /// Select columns for this factory's reader pairs.
     paired: B,
     /// Caller-selected output policy.
     writers: W,
+    /// Composition-root choice of base, literal and union operations.
+    outputs: O,
 }
-impl<I: Instruments, B: PairedBindingServicePort, W: WritersServicePort>
-    OrderedSetsBindingService<I, B, W>
+impl<
+    I: Instruments,
+    B: PairedBindingServicePort,
+    W: WritersServicePort,
+    O: OutputBindingServicePort,
+> OrderedSetsBindingService<I, B, W, O>
 {
     /// Keep the caller's set observer and paired-column operations.
-    pub(super) const fn new(kit: I, paired: B, writers: W) -> Self {
+    pub(super) const fn new(kit: I, paired: B, writers: W, outputs: O) -> Self {
         Self {
             kit,
             paired,
             writers,
+            outputs,
         }
     }
 }
-impl<I: Instruments, B, W> ObservationServicePort for OrderedSetsBindingService<I, B, W> {
+impl<I: Instruments, B, W, O> ObservationServicePort for OrderedSetsBindingService<I, B, W, O> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.kit
     }
 }
-impl<I: Instruments, B: PairedBindingServicePort, W: WritersServicePort>
-    OrderedSetsBindingServicePort for OrderedSetsBindingService<I, B, W>
+impl<
+    I: Instruments,
+    B: PairedBindingServicePort,
+    W: WritersServicePort,
+    O: OutputBindingServicePort,
+> OrderedSetsBindingServicePort for OrderedSetsBindingService<I, B, W, O>
 {
+    type Outputs = O;
+    fn outputs(&self) -> &O {
+        &self.outputs
+    }
     type Policy = Self;
     fn set_policy(&self) -> &Self::Policy {
         self
     }
     type Session<'scan, 'frame, D, S, P, R>
-        = OrderedSetsService<'scan, 'frame, I, Self, B, W, D, S, P, R>
+        = OrderedSetsService<'scan, 'frame, I, O, B, W, D, S, P, R>
     where
         Self: 'scan,
         'frame: 'scan,
@@ -123,27 +109,35 @@ impl<
     I: Instruments,
     B: PairedBindingServicePort,
     W: WritersServicePort,
+    O: OutputBindingServicePort,
     D,
     S: Tables,
     P,
     R,
 >
     From<(
-        &'scan OrderedSetsBindingService<I, B, W>,
+        &'scan OrderedSetsBindingService<I, B, W, O>,
         &'scan mut Evaluation<'frame, D, S, P, R>,
-    )>
-    for OrderedSetsService<'scan, 'frame, I, OrderedSetsBindingService<I, B, W>, B, W, D, S, P, R>
+    )> for OrderedSetsService<'scan, 'frame, I, O, B, W, D, S, P, R>
 {
     fn from(
         (binding, frame): (
-            &'scan OrderedSetsBindingService<I, B, W>,
+            &'scan OrderedSetsBindingService<I, B, W, O>,
             &'scan mut Evaluation<'frame, D, S, P, R>,
         ),
     ) -> Self {
         let kit = binding.operation_observer();
         kit.measure_leaf(
             concat!(module_path!(), stringify!(::bind_sets)).into(),
-            || Self::new(kit, binding, &binding.paired, &binding.writers, frame),
+            || {
+                Self::new(
+                    kit,
+                    &binding.outputs,
+                    &binding.paired,
+                    &binding.writers,
+                    frame,
+                )
+            },
         )
     }
 }
@@ -151,7 +145,7 @@ impl<
 pub(super) struct OrderedSetsService<'scan, 'frame, I, O, B, W, D, S: Tables, P, R> {
     /// Instrument the complete paired operation on the worker's recorder.
     kit: &'scan I,
-    /// Observer for writes and group matches.
+    /// Selected output operations for literals and unions.
     owner: &'scan O,
     /// Paired implementation chosen with this set binder.
     paired: &'scan B,
@@ -183,7 +177,7 @@ impl<'scan, 'frame, I: Instruments, O, B, W, D, S: Tables, P, R>
 impl<'scan, 'frame, I: Instruments, O, B, W, D, S, P, R> OrderedSetsServicePort<'scan, 'frame, S>
     for OrderedSetsService<'scan, 'frame, I, O, B, W, D, S, P, R>
 where
-    O: ObservationServicePort<Kit = I> + OutputBindingServicePort,
+    O: OutputBindingServicePort,
     B: PairedBindingServicePort,
     W: WritersServicePort,
     S: Tables + 'frame,

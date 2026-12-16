@@ -1,6 +1,5 @@
 //! A failed set write and its retry retain the selected worker and observer.
 use super::super::super::interface::OrderedSetsBindingServicePort;
-use super::super::super::service::OrderedSetsService;
 use crate::builder;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
@@ -50,6 +49,7 @@ fn binding_retries_on_the_same_frame() {
         output: NodeTable::Absent,
     };
     let events = Recorder::default();
+    let writes = Recorder::default();
     check(
         &super::super::super::factory::new(
             ScanRecorder {
@@ -58,6 +58,7 @@ fn binding_retries_on_the_same_frame() {
             },
             builder::paired_columns(Off),
             crate::run::concepts::writers::factory::new(Off),
+            crate::operator_catalog::concepts::output_binding::factory::new(writes.clone()),
         ),
         &mut frame,
         &step,
@@ -66,12 +67,13 @@ fn binding_retries_on_the_same_frame() {
         panic!("missing literal output")
     };
     assert_eq!(table.rows_as_words(), [[1], [2], [3], [4]]);
+    let output = writes.snapshot().expect("writer recorded");
+    let write_points = &output.threads[&std::thread::current().id()].points;
     let snapshot = events.snapshot().expect("completed bindings");
     let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(
-        points["ryo_operators::operator_catalog::collections::operators::rows::item::run"].calls,
-        1
-    );
+    let rows = "ryo_operators::operator_catalog::collections::operators::rows::item::run";
+    assert_eq!(write_points[rows].calls, 1);
+    assert!(!points.contains_key(rows));
     assert_eq!(
         points["ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets"].calls,
         2
@@ -80,7 +82,7 @@ fn binding_retries_on_the_same_frame() {
 
 fn check<B, D, P, R>(service: &B, frame: &mut Evaluation<'_, D, Store, P, R>, step: &PreparedStep)
 where
-    B: OrderedSetsBindingServicePort + ObservationServicePort<Kit = ScanRecorder>,
+    B: OrderedSetsBindingServicePort + ObservationServicePort<Kit = ScanRecorder> + Clone + Sync,
     P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
 {
@@ -97,21 +99,29 @@ where
         &node.shape,
     );
     // A writer can accept the literal batch while declining to emit any rows.
-    let refusing = outputs::refusing(service);
-    assert_eq!(
-        OrderedSetsService::new(
-            service.operation_observer(),
-            &refusing,
-            &builder::paired_columns(Off),
-            &crate::run::concepts::writers::factory::new(Off),
-            &mut *frame,
-        )
-        .rows(step),
-        Ok(())
+    let refusing = super::super::super::factory::new(
+        Off,
+        builder::paired_columns(Off),
+        crate::run::concepts::writers::factory::new(Off),
+        outputs::refusing(service),
     );
+    assert_eq!(write_batch(&refusing, frame, step), Ok(()));
     assert!(matches!(frame.output, NodeTable::Empty));
     assert_eq!(
         B::Session::from((service.set_policy(), &mut *frame)).rows(step),
         Ok(())
     );
+}
+
+fn write_batch<B, D, P, R>(
+    binding: &B,
+    frame: &mut Evaluation<'_, D, Store, P, R>,
+    step: &PreparedStep,
+) -> Result<(), OperatorFault>
+where
+    B: OrderedSetsBindingServicePort,
+    P: PlanInputsServicePort<Store>,
+    R: FileResourcesServicePort,
+{
+    B::Session::from((binding.set_policy(), frame)).rows(step)
 }

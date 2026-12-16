@@ -76,6 +76,10 @@ struct TraceSets<B> {
     calls: Arc<AtomicUsize>,
 }
 impl<B: OrderedSetsBindingServicePort> OrderedSetsBindingServicePort for TraceSets<B> {
+    type Outputs = B::Outputs;
+    fn outputs(&self) -> &Self::Outputs {
+        self.inner.outputs()
+    }
     type Policy = B::Policy;
     fn set_policy(&self) -> &Self::Policy {
         assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
@@ -136,6 +140,10 @@ fn traversal_and_membership_use_their_own_selected_readers() {
                 inner: crate::run::concepts::writers::factory::new(Off),
                 calls: Arc::clone(&outputs),
             },
+            crate::operator_catalog::concepts::output_binding::factory::new(ScanRecorder {
+                scope: "sets",
+                events: loans.clone(),
+            }),
         ),
         calls: Arc::clone(&frames),
     };
@@ -208,6 +216,7 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
         Off,
         direct.clone(),
         crate::run::concepts::writers::factory::new(Off),
+        crate::operator_catalog::concepts::output_binding::factory::new(Off),
     );
     let NodeTable::Materialized(rows) = run(OperatorName::AsOf, direct.clone(), normal).unwrap()
     else {
@@ -230,6 +239,10 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
             },
             rejected,
             crate::run::concepts::writers::factory::new(Off),
+            crate::operator_catalog::concepts::output_binding::factory::new(ScanRecorder {
+                scope: "sets",
+                events: loans.clone(),
+            }),
         ),
         calls: Arc::clone(&calls),
     };

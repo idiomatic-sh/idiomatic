@@ -8,7 +8,7 @@ use crate::run::types::FileBuffers;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Open the operation selected for each kind of set output.
-pub(crate) trait OutputBindingServicePort {
+pub trait OutputBindingServicePort {
     /// State shared across writes on this worker.
     type OutputPolicy;
     /// Borrow the selected policy before lending the destination.

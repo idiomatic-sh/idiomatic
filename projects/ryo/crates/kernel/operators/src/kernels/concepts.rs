@@ -10,7 +10,7 @@ pub mod band;
 pub mod band_binding;
 /// Available algorithms over one pair of readers.
 pub mod band_paths;
-pub(crate) mod base_kernel;
+pub mod base_kernel;
 pub(crate) mod capture_kernel;
 pub(crate) mod closure_kernel;
 pub mod columns;
@@ -64,7 +64,7 @@ pub(crate) mod recipe_binding;
 pub(crate) mod render_syntax_kernel;
 pub(crate) mod replace_kernel;
 pub(crate) mod restricted;
-pub(crate) mod rows_kernel;
+pub mod rows_kernel;
 /// Caller-selected physical scan services.
 pub mod scan_bindings;
 pub(crate) mod seeded_projection;
@@ -95,7 +95,7 @@ pub(crate) mod unary;
 pub mod unary_binding;
 /// Operations on a constructed single-source scan.
 pub mod unary_dispatch;
-pub(crate) mod union_kernel;
+pub mod union_kernel;
 pub(crate) mod words_kernel;
 pub(crate) mod worklist_kernel;
 

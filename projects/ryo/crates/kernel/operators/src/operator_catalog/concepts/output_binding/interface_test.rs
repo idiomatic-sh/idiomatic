@@ -20,7 +20,7 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
-use crate::run::types::{NodeTable, TableHandle};
+use crate::run::types::Publication;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};
 use crate::{test_kernels, test_operations};
 use instrumentation::Off;
@@ -33,9 +33,12 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table::types::{Count, RowCount};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
-use std::cell::Cell;
 use std::cell::OnceCell;
 use std::ops::Index;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 /// Open the worker's publication operation for a supplied frame.
 pub(crate) fn base<'a, Worker, S>(
@@ -64,16 +67,15 @@ where
 }
 
 /// Keep pairing and observation unchanged while rejecting writes.
-struct RejectOutputs<'a, W>(&'a W, Cell<usize>);
+#[derive(Clone)]
+struct RejectOutputs<'a, W>(&'a W, Arc<AtomicUsize>);
 
 /// Replace output behavior without replacing the selected worker's recorder.
-pub(crate) fn refusing<W>(
-    worker: &W,
-) -> impl OutputBindingServicePort + ObservationServicePort<Kit = W::Kit>
+pub(crate) fn refusing<W>(worker: &W) -> impl OutputBindingServicePort + Clone + Send + Sync
 where
-    W: ObservationServicePort,
+    W: ObservationServicePort + Clone + Sync,
 {
-    RejectOutputs(worker, Cell::new(0))
+    RejectOutputs(worker, Arc::default())
 }
 
 impl<W: ObservationServicePort> ObservationServicePort for RejectOutputs<'_, W> {
@@ -122,7 +124,7 @@ impl<W: ObservationServicePort> OutputBindingServicePort for RejectOutputs<'_, W
         S: Tables + 'table;
 }
 
-struct Refusal<'a, S>(&'a Cell<usize>, &'a mut S);
+struct Refusal<'a, S>(&'a AtomicUsize, &'a mut S);
 
 impl<'a, W, Output> From<(&'a RejectOutputs<'_, W>, &'a mut Output)> for Refusal<'a, Output> {
     fn from((owner, out): (&'a RejectOutputs<'_, W>, &'a mut Output)) -> Self {
@@ -136,16 +138,16 @@ impl<S: Tables> BaseKernelServicePort for Refusal<'_, FileBuffers<S>> {
         slot: OnceCell<S::Table>,
         rows: RowCount,
         _mark: Count,
-    ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault> {
+    ) -> Result<Publication<S::Table>, OperatorFault> {
         assert!(slot.get().is_some());
         assert_eq!(usize::from(rows), 1);
-        self.0.set(self.0.get() + 1);
+        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
         Err(OperatorFault::WrongBinding)
     }
 }
 impl<Writer: RowWriteServicePort> RowsKernelServicePort for Refusal<'_, Writer> {
     fn write_rows(self, rows: &[Box<[TextId]>]) {
-        self.0.set(self.0.get() + rows.len());
+        let _previous = self.0.fetch_add(rows.len(), Ordering::Relaxed);
     }
 }
 
@@ -179,7 +181,7 @@ impl<S: Tables> UnionKernelServicePort for Refusal<'_, S> {
     ) -> Result<S::Table, OperatorFault> {
         assert!(matches!(layout, UnionColumns::Restricted(_)));
         let Self(calls, _store) = self;
-        calls.set(calls.get() + 1);
+        let _previous = calls.fetch_add(1, Ordering::Relaxed);
         Err(OperatorFault::WrongOperation)
     }
 }
@@ -189,7 +191,7 @@ fn restricted_union_uses_the_selected_writer() {
     let work = test_operations::workload(OperatorName::Union, 3, Off).unwrap();
     let node = Index::index(work.plan.as_ref(), work.node);
     let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
-    let refusing = RejectOutputs(&worker, Cell::new(0));
+    let refusing = RejectOutputs(&worker, Arc::default());
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let mut first = [0_u64; 10];
     first[0] = 2;
@@ -210,7 +212,7 @@ fn restricted_union_uses_the_selected_writer() {
         .apply_union_probe(target(), &order)
         .err();
     assert_eq!(fault, Some(OperatorFault::WrongOperation));
-    assert_eq!(refusing.1.get(), 1);
+    assert_eq!(refusing.1.load(Ordering::Relaxed), 1);
     let result = restricted::new(&Off, &worker, &mut buffers, &inputs)
         .apply_union_probe(target(), &order)
         .unwrap();
@@ -221,7 +223,7 @@ fn restricted_union_uses_the_selected_writer() {
         panic!("expected the distinct union")
     };
     assert_eq!(table.rows_as_words(), [first, second]);
-    assert_eq!(refusing.1.get(), 1);
+    assert_eq!(refusing.1.load(Ordering::Relaxed), 1);
 }
 
 fn rows<'a, Worker>(worker: &'a Worker, out: &'a mut TestWriter) -> Worker::Rows<'a, TestWriter>
@@ -276,7 +278,7 @@ fn outputs_retain_the_selected_worker_and_destination() {
 #[test]
 fn selected_policy_can_decline_base_publication_and_leave_a_literal_output_empty() {
     let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
-    let refusing = RejectOutputs(&worker, Cell::new(0));
+    let refusing = RejectOutputs(&worker, Arc::default());
     let mut buffers = FileBuffers::from(Store::<true>::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: "symbol".to_owned().into(),
@@ -293,7 +295,7 @@ fn selected_policy_can_decline_base_publication_and_leave_a_literal_output_empty
         0_usize.into(),
     );
     assert!(matches!(result, Err(OperatorFault::WrongBinding)));
-    assert_eq!(refusing.1.get(), 1);
+    assert_eq!(refusing.1.load(Ordering::Relaxed), 1);
     assert_eq!(buffers.store.pooled_tables(), 0);
     let trace = PORTS.take().expect("borrowed base trace");
     assert!(
@@ -304,7 +306,7 @@ fn selected_policy_can_decline_base_publication_and_leave_a_literal_output_empty
     assert_eq!(source.rows_as_words(), [[17]]);
     let mut out = TestWriter::new(&shape);
     rows(&refusing, &mut out).write_rows(&[Box::new([17_u32.into()])]);
-    assert_eq!(refusing.1.get(), 2);
+    assert_eq!(refusing.1.load(Ordering::Relaxed), 2);
     assert_eq!(out.finish().rows_as_words(), Vec::<Vec<u64>>::new());
 }
 
@@ -318,7 +320,7 @@ where
     W: WorkerRecipeServicePort,
 {
     let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
-    let refusing = RejectOutputs(&worker, Cell::new(0));
+    let refusing = RejectOutputs(&worker, Arc::default());
     let mut buffers = FileBuffers::from(Store::<true>::default());
     let table = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[23]]);
     let mark = Count::from(buffers.scratch.temporaries.len());
@@ -327,7 +329,7 @@ where
     let result =
         base(&refusing, &mut buffers).finish_base(OnceCell::from(table), 1_usize.into(), mark);
     assert!(matches!(result, Err(OperatorFault::WrongBinding)));
-    assert_eq!(refusing.1.get(), 1);
+    assert_eq!(refusing.1.load(Ordering::Relaxed), 1);
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     assert_eq!(buffers.store.pooled_tables(), 0);
     W::Session::from((policy, &mut buffers)).release_temporaries(mark);

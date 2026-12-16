@@ -14,8 +14,8 @@ pub struct UnionSource<R> {
 }
 
 /// Reordering of source columns into the left input's schema.
-#[derive(Clone, Copy)]
-pub(crate) enum UnionColumns<'a> {
+#[derive(Clone, Copy, Debug)]
+pub enum UnionColumns<'a> {
     /// A restricted pair maps only the right input.
     Restricted(&'a [ColumnNumber]),
     /// One complete mapping per authored non-leading input, including any empty ones.

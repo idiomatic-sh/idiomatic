@@ -47,10 +47,7 @@ use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServic
 use crate::kernels::types::Evaluation;
 use crate::kernels::types::{PreparedStep, SelectionPolicies};
 use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::base::types::BaseWriter;
-use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
-use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -392,6 +389,10 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
     OrderedSetsBindingServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
+    type Outputs = <<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::Outputs;
+    fn outputs(&self) -> &Self::Outputs {
+        self.policies.scans().sets().outputs()
+    }
     type Policy=<<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::Policy;
     fn set_policy(&self) -> &Self::Policy {
         self.policies.scans().sets().set_policy()
@@ -417,27 +418,36 @@ where
     }
 }
 
-impl<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns> OutputBindingServicePort
+impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
+    OutputBindingServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 where
     Self: ObservationServicePort,
 {
-    type OutputPolicy = Self;
-    fn output_policy(&self) -> &Self {
-        self
+    type OutputPolicy = <<Self as OrderedSetsBindingServicePort>::Outputs as OutputBindingServicePort>::OutputPolicy;
+    fn output_policy(&self) -> &Self::OutputPolicy {
+        self.outputs().output_policy()
     }
     type Base<'a, S>
-        = BaseWriter<'a, Self, S>
+        =
+        <<Self as OrderedSetsBindingServicePort>::Outputs as OutputBindingServicePort>::Base<'a, S>
     where
         Self: 'a,
         S: Tables + 'a;
     type Rows<'a, Writer>
-        = RowsWriter<'a, Self, Writer>
+        = <<Self as OrderedSetsBindingServicePort>::Outputs as OutputBindingServicePort>::Rows<
+        'a,
+        Writer,
+    >
     where
         Self: 'a,
         Writer: RowWriteServicePort + 'a;
     type Union<'a, 'table, S>
-        = UnionWriter<'a, 'table, Self, S>
+        = <<Self as OrderedSetsBindingServicePort>::Outputs as OutputBindingServicePort>::Union<
+        'a,
+        'table,
+        S,
+    >
     where
         Self: 'a,
         'table: 'a,

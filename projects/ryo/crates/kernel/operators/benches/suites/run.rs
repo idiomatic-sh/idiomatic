@@ -700,6 +700,13 @@ fn binding_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayErro
             "ryo_operators::kernels::concepts::scan_bindings::service::single_source"
         ),
         (
+            OutputBindingReplay,
+            Rows,
+            "rows",
+            "kernel.bind-output",
+            "ryo_operators::operator_catalog::concepts::output_binding::service::output_policy"
+        ),
+        (
             ExecutionPoliciesServiceReplay,
             GroupMin,
             "group-min",

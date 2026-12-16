@@ -9,7 +9,7 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SelectedRecipe};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
-use crate::run::types::{FileBuffers, NodeTable, TableHandle};
+use crate::run::types::{FileBuffers, NodeTable, Publication, TableHandle};
 use crate::steps::types::RelationInput;
 use instrumentation::Instruments as _;
 use ryo_table::table::schema::Shape;
@@ -55,20 +55,22 @@ impl<Owner: ObservationServicePort, S: Tables> BaseKernelServicePort for BaseWri
         slot: OnceCell<S::Table>,
         rows: RowCount,
         mark: Count,
-    ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault> {
+    ) -> Result<Publication<S::Table>, OperatorFault> {
         let Self(owner, buffers) = self;
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let result = slot.into_inner().ok_or(OperatorFault::NotRun)?;
-                Ok(if buffers.scratch.temporaries.len() > usize::from(mark) {
-                    drop(buffers.scratch.temporaries.pop());
-                    buffers.store.publish_output(Some(result))
-                } else if usize::from(rows) == 0 {
-                    NodeTable::Empty
-                } else {
-                    NodeTable::Materialized(TableHandle::Lent(result))
-                })
+                Ok(Publication(
+                    if buffers.scratch.temporaries.len() > usize::from(mark) {
+                        drop(buffers.scratch.temporaries.pop());
+                        buffers.store.publish_output(Some(result))
+                    } else if usize::from(rows) == 0 {
+                        NodeTable::Empty
+                    } else {
+                        NodeTable::Materialized(TableHandle::Lent(result))
+                    },
+                ))
             },
         )
     }
