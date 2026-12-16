@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · worker ownership and policy selection at 4f7ae962c** · 2026-12-16
+
+- Nine frame operations now take their store and scratch from an exclusive borrow of the same worker. Two workers can use the same node number without sharing tables, releases or counts. A refused second loan retains the original table. Union publication borrows the selected set policy and reader slice for one call. Scan and stop checks distinguish the observers selected by the caller.
+- Opus identified that a blanket implementation could borrow more than one store. The implementation now applies directly to exclusive frame loans. The existing scan contract already requires Clone. Review and verification covered Operators only. Callers migrate on their own PRs.
+- Local verification passed strict Clippy, rustdoc, Asymptote formatting, 1,039 unit tests, 21 allocation checks, 37 behavioral tests, six positive doctests and 43 negative cases with exact diagnostics. All 3,820 replay checks passed including 255 rejected wrong answers. Independently selected all 155 component and 22 workflow operations.
+- The last full scan at 64f96a904 found 5,937 findings and 24 suppressions across Ryo, including 332 findings and zero suppressions in Operators. On this revision focused TM reports 315 in Operators with zero suppressed. Nine frame obligations disappeared because the rule skipped reference receivers. The [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) overlay restores those and 15 other borrowed methods, recognizes nine other proofs and excludes three test-only replay methods, yielding 327. Use the stronger count for planning. The remaining work includes shared contracts, private construction and frame role naming.
+- [CI for the previous push](https://github.com/idiomatic-sh/idiomatic/actions/runs/49824936827) and the next run are separate from local evidence. No caller or performance changes included.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · render batches, kernel routing and prefix ownership** · 2026-12-16
 
 - Local code at 64f96a904. Rendered the concept scaffold for render_rows in a disposable worktree. Renderers return ordered outcomes on demand. The operator rejects short and surplus streams without publishing partial rows. The worker owns the only observer for the active dispatch. Both routing tests verify the selected binder and the primary scalar vocabulary. Moved PreparedStep to kernel_prepare::types, eliminating the remaining six module cycles. No caller crate changed.
