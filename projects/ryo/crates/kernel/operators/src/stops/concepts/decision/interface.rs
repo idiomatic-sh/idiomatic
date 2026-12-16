@@ -7,6 +7,32 @@ use crate::stop_file::interface::StopFileServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Apply the selected scalar and predicate rules to an active file.
+///
+/// A replacement cannot advertise another vocabulary while reusing the original file loan.
+///
+/// ```compile_fail,E0271
+/// # use ryo_operators::{
+/// #     file_resources::interface::FileResourcesServicePort,
+/// #     plan_inputs::interface::PlanInputsServicePort,
+/// #     prefix::interface::PrefixServicePort,
+/// #     stops::concepts::decision::interface::DecisionServicePort,
+/// # };
+/// # use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+/// struct Replacement<D>(D);
+/// struct OtherVocabulary;
+/// impl<D: DecisionServicePort> DecisionServicePort for Replacement<D> {
+///     type Policy = D::Policy;
+///     fn decision_policy(&self) -> &Self::Policy { self.0.decision_policy() }
+///     type Selection = OtherVocabulary;
+///     type File<'a, Prefix, S, P, R> = D::File<'a, Prefix, S, P, R>
+///     where
+///         Self: 'a,
+///         Prefix: PrefixServicePort + 'a,
+///         S: WorkerTablesServicePort + 'a,
+///         P: PlanInputsServicePort<S> + 'a,
+///         R: FileResourcesServicePort + 'a;
+/// }
+/// ```
 pub trait DecisionServicePort: Send + Sync {
     /// Worker configuration shared across successive file loans.
     type Policy;
