@@ -923,6 +923,101 @@ fn executes_only_the_requested_operation_in_the_requested_frame() {
 }
 
 fn check(service: &mut impl RunServicePort<Store>) {
+    check_invalid_requests(service);
+    let mut project = test_operations::workload(OperatorName::Project, 2, Off).unwrap();
+    assert_eq!(
+        service.prefix().has_matchers(&project.plan),
+        Presence::Absent
+    );
+    check_selection(service, &project.plan);
+    assert_eq!(
+        file_run::new(service, &mut project.input, &mut project.context)
+            .run(&project.plan, project.node),
+        Ok(())
+    );
+    assert_eq!(service.counts().step_runs, 1_u64.into());
+    assert_eq!(service.counts().nodes_made, 1_u64.into());
+    let shape = worker_shape(&[("key", CellKind::Number), ("node", CellKind::Node)]);
+    let expected = NodeTable::Materialized(TestTable::from_rows(&shape, &[&[0, 0], &[0, 1]]));
+    assert_eq!(service.table(project.node), expected);
+    assert_eq!(service.rows(project.node), expected);
+    let projected = materialized(
+        service.table(project.node),
+        "projection must publish both rows",
+    );
+    assert_eq!(projected.rows_as_words(), [[0, 0], [0, 1]]);
+    check_split_frame(service, &project.plan, project.node);
+    let projection = project.node;
+    let missing = NodeTable::Absent;
+    assert_ne!(service.table(projection), missing);
+    service.ended();
+    assert_eq!(service.table(projection), missing);
+    check_after_file(service, &projected);
+    let request = PlanNodeId::from(4);
+    let required = NodeTable::Materialized(TestTable::from_rows(&shape, &[&[5, 13]]));
+    let seed = TestTable::from_rows(&shape, &[&[5, 13]]);
+    assert_ne!(service.table(request), required);
+    service.seed(request, seed);
+    assert_eq!(service.table(request), required);
+    let absent = NodeTable::Absent;
+    assert_ne!(service.table(request), absent);
+    service.request_ended();
+    assert_eq!(service.table(request), absent);
+    let mut ordered = test_operations::workload(OperatorName::AsOf, 3, Off).unwrap();
+    assert_eq!(
+        file_run::new(service, &mut ordered.input, &mut ordered.context).as_of_excluding(
+            &ordered.plan,
+            ordered.node,
+            &[1.into()]
+        ),
+        Ok(())
+    );
+    let output = materialized(
+        service.table(ordered.node),
+        "as-of must produce a match for each retained key",
+    );
+    assert_eq!(output.rows_as_words(), [[0, 0], [2, 2]]);
+    let local = ordered.node;
+    assert_ne!(service.table(local), absent);
+    service.clear_file_memo();
+    assert_eq!(service.table(local), absent);
+    // After explicit eviction, the same plan must include the previously excluded file.
+    assert_eq!(
+        file_run::new(service, &mut ordered.input, &mut ordered.context).run(&ordered.plan, local),
+        Ok(())
+    );
+    let full = materialized(
+        service.table(local),
+        "as-of must include all keys after eviction",
+    );
+    // Only rows within a key have a defined order.
+    let mut pairs = full.rows_as_words();
+    pairs.sort_unstable();
+    assert_eq!(pairs, [[0, 0], [1, 1], [2, 2]]);
+    let released = [local];
+    assert_ne!(service.table(local), absent);
+    service.release_frame_nodes(&released);
+    assert_eq!(service.table(local), absent);
+    assert_eq!(output.rows_as_words(), [[0, 0], [2, 2]]);
+}
+
+fn check_after_file(service: &impl RunServicePort<Store>, projected: &TestTable) {
+    assert_eq!(service.counts().step_runs, 0_u64.into());
+    assert_eq!(
+        service.frame().scratch.prefix.as_ref().unwrap().file_epoch,
+        PrefixEpoch(13)
+    );
+    assert_eq!(projected.rows_as_words(), [[0, 0], [0, 1]]);
+}
+
+fn materialized(table: NodeTable<TestTable>, reason: &str) -> TestTable {
+    let NodeTable::Materialized(result) = table else {
+        panic!("{reason}")
+    };
+    result
+}
+
+fn check_invalid_requests(service: &mut impl RunServicePort<Store>) {
     let mut project = test_operations::workload(OperatorName::Project, 2, Off).unwrap();
     assert_eq!(
         file_run::new(service, &mut project.input, &mut project.context).as_of_excluding(
@@ -939,12 +1034,11 @@ fn check(service: &mut impl RunServicePort<Store>) {
     );
     assert_eq!(service.table(project.node), NodeTable::Absent);
     assert_eq!(service.rows(project.node), NodeTable::Absent);
+}
+
+fn check_selection(service: &mut impl RunServicePort<Store>, plan: &PreparedProgram) {
     assert_eq!(
-        service.prefix().has_matchers(&project.plan),
-        Presence::Absent
-    );
-    assert_eq!(
-        service.prefix().compiled_matcher_count(&project.plan),
+        service.prefix().compiled_matcher_count(plan),
         0_usize.into()
     );
     assert_eq!(service.counts().step_runs, 0_u64.into());
@@ -969,40 +1063,9 @@ fn check(service: &mut impl RunServicePort<Store>) {
     assert_eq!(selected.active_list, []);
     assert_eq!(selected.active_marks, [PrefixEpoch(3)]);
     assert_eq!(selected.file_epoch, PrefixEpoch(12));
-    assert_eq!(
-        file_run::new(service, &mut project.input, &mut project.context)
-            .run(&project.plan, project.node),
-        Ok(())
-    );
-    assert_eq!(service.counts().step_runs, 1_u64.into());
-    assert_eq!(service.counts().nodes_made, 1_u64.into());
-    let shape = worker_shape(&[("key", CellKind::Number), ("node", CellKind::Node)]);
-    let expected = NodeTable::Materialized(TestTable::from_rows(&shape, &[&[0, 0], &[0, 1]]));
-    assert_eq!(service.table(project.node), expected);
-    assert_eq!(service.rows(project.node), expected);
-    let NodeTable::Materialized(projected) = service.table(project.node) else {
-        panic!("projection must publish both rows")
-    };
-    assert_eq!(projected.rows_as_words(), [[0, 0], [0, 1]]);
-    check_split_cleanup(service, &project.plan, project.node);
-    assert_eq!(projected.rows_as_words(), [[0, 0], [0, 1]]);
-    service.request_ended();
-    let mut ordered = test_operations::workload(OperatorName::AsOf, 3, Off).unwrap();
-    assert_eq!(
-        file_run::new(service, &mut ordered.input, &mut ordered.context).as_of_excluding(
-            &ordered.plan,
-            ordered.node,
-            &[1.into()]
-        ),
-        Ok(())
-    );
-    let NodeTable::Materialized(output) = service.table(ordered.node) else {
-        panic!("as-of must produce a match for each retained key")
-    };
-    assert_eq!(output.rows_as_words(), [[0, 0], [2, 2]]);
 }
 
-fn check_split_cleanup(
+fn check_split_frame(
     service: &mut impl RunServicePort<Store>,
     program: &PreparedProgram,
     node: PlanNodeId,
@@ -1016,13 +1079,6 @@ fn check_split_cleanup(
         panic!("the split frame must contain the worker's projection")
     };
     assert_eq!(rows.cell(1.into(), 1.into()), 1.into());
-    service.ended();
-    assert!(matches!(service.table(node), NodeTable::Absent));
-    assert_eq!(service.counts().step_runs, 0_u64.into());
-    assert_eq!(
-        service.frame().scratch.prefix.as_ref().unwrap().file_epoch,
-        PrefixEpoch(13)
-    );
 }
 
 /// Open the worker's publication session for a fixture with an opaque policy.

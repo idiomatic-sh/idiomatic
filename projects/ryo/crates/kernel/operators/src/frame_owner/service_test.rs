@@ -1,7 +1,11 @@
 //! Observe the supplied frame across file and request boundaries.
 use super::interface::FrameOwnerServicePort;
 use super::types::{FrameLoan, FrameView};
-use crate::run::service_test::Calls;
+use crate::prepare::types::StepScope;
+use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
+use crate::run::concepts::{node_publication, worker_recipe};
+use crate::run::service_test::{self as worker_tests, Calls};
+use crate::run::types::{ColoringFingerprint, FrameColoring, FrameSlot, Publication, SlotColoring};
 use crate::run::types::{NodeRows, NodeTable, WordBindingSlot};
 use crate::steps::types::PlanNodeId;
 use crate::test_dispatch;
@@ -18,6 +22,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn, WordRenumbering};
 use ryo_table::table_fill::interface::TableFillServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use std::sync::Arc;
 
 /// The complete table expected at one node, including shape and row order.
 #[derive(Debug)]
@@ -64,29 +69,122 @@ impl PartialEq<NodeTable<TestTable>> for NodeRows<'_, Store> {
     }
 }
 
+/// Nodes that must outlive a final-consumer release.
+#[derive(Debug)]
+struct Protected(PlanNodeId);
+
+impl PartialEq<Protected> for FrameView<'_, Store> {
+    fn eq(&self, other: &Protected) -> bool {
+        self.0.scratch.protected.contains(&other.0)
+    }
+}
+
 fn check(service: &mut impl FrameOwnerServicePort<Store = Store, Kit = Recorder>) {
     let node = 0.into();
+    let local = PlanNodeId::from(1);
     let shape = test_dispatch::numeric_shape(1);
     let absent = ExpectedNode(node, NodeTable::Absent);
     let seeded = ExpectedNode(
         node,
         NodeTable::Materialized(TestTable::from_rows(&shape, &[&[37]])),
     );
-    assert_eq!(service.view(), absent);
-    assert_eq!(service.lend(), absent);
-    assert_eq!(service.rows(node), NodeTable::Absent);
-    assert_eq!(service.table(node), NodeTable::Absent);
-    service.seed(node, TestTable::from_rows(&shape, &[&[37]]));
+    check_absent(service, node, local);
+    let value = TestTable::from_rows(&shape, &[&[37]]);
+    assert_ne!(service.view(), seeded);
+    service.seed(node, value);
+    assert_eq!(service.view(), seeded);
     assert_eq!(service.lend(), seeded);
     assert_eq!(service.rows(node), seeded.1);
     assert_eq!(service.table(node), seeded.1);
+    // An empty file result is still live until the owner explicitly drops it.
+    let publish = node_publication::factory::new(Off, worker_recipe::factory::new(Off));
+    let forgotten = NodeTable::Absent;
+    let install = |destination, loan: FrameLoan<'_, Store>| {
+        worker_tests::publisher(&publish, loan.0).install(
+            destination,
+            Publication(NodeTable::Empty),
+            StepScope::PerFile,
+        );
+    };
+    install(local, service.lend());
+    assert_eq!(service.table(local), NodeTable::Empty);
+    assert_ne!(service.table(local), forgotten);
     service.ended();
+    assert_eq!(service.table(local), forgotten);
     assert_eq!(service.view(), seeded);
+
+    install(local, service.lend());
+    assert_ne!(service.table(local), forgotten);
+    service.clear_file_memo();
+    assert_eq!(service.table(local), forgotten);
+    assert_eq!(service.view(), seeded);
+
+    install(local, service.lend());
+    let released = [local];
+    assert_ne!(service.table(local), forgotten);
+    service.release_frame_nodes(&released);
+    assert_eq!(service.table(local), forgotten);
+
+    install(local, service.lend());
+    let coloring = FrameColoring::Colored(Arc::new(SlotColoring {
+        fingerprint: ColoringFingerprint(23),
+        node_to_slot: Box::from([FrameSlot(0), FrameSlot(0), FrameSlot(0)]),
+        slot_count: 1_usize.into(),
+    }));
+    assert_ne!(service.table(local), forgotten);
+    service.set_coloring(coloring);
+    assert_eq!(service.table(local), forgotten);
+
+    // Protecting a colored node must move its result into the dedicated slot.
+    install(local, service.lend());
+    let protected = Protected(local);
+    assert_ne!(service.view(), protected);
+    service.protect(&released);
+    assert_eq!(service.view(), protected);
+    let neighbor = PlanNodeId::from(2);
+    install(neighbor, service.lend());
+    check_shared_slot(service, local, neighbor);
+    assert_eq!(service.view(), seeded);
+    // Publishing and releasing cached values never execute a kernel.
+    assert_eq!(service.counts().step_runs, 0_u64.into());
     assert_eq!(
         service.operation_observer(),
         &Calls("operators.worker.frame", 1)
     );
 
+    check_dictionary(service);
+    assert_ne!(service.view(), absent);
+    service.request_ended();
+    assert_eq!(service.view(), absent);
+    check_absent(service, node, local);
+}
+
+fn check_shared_slot(
+    service: &mut impl FrameOwnerServicePort<Store = Store, Kit = Recorder>,
+    protected: PlanNodeId,
+    neighbor: PlanNodeId,
+) {
+    assert_eq!(service.table(protected), NodeTable::Empty);
+    assert_eq!(service.table(neighbor), NodeTable::Empty);
+    service.release_frame_nodes(&[protected, neighbor]);
+    assert_eq!(service.table(protected), NodeTable::Empty);
+    assert_eq!(service.table(neighbor), NodeTable::Absent);
+}
+
+fn check_absent(
+    service: &mut impl FrameOwnerServicePort<Store = Store, Kit = Recorder>,
+    node: PlanNodeId,
+    local: PlanNodeId,
+) {
+    assert_ne!(service.view(), Protected(local));
+    let absent = ExpectedNode(node, NodeTable::Absent);
+    assert_eq!(service.view(), absent);
+    assert_eq!(service.lend(), absent);
+    assert_eq!(service.rows(node), NodeTable::Absent);
+    assert_eq!(service.table(node), NodeTable::Absent);
+}
+
+fn check_dictionary(service: &mut impl FrameOwnerServicePort<Store = Store, Kit = Recorder>) {
     let symbols = Shape::from(vec![ShapeColumn {
         name: String::from("name").into(),
         kind: CellKind::Symbol,
@@ -120,11 +218,6 @@ fn check(service: &mut impl FrameOwnerServicePort<Store = Store, Kit = Recorder>
         service.operation_observer(),
         &Calls("operators.worker.bind_words", 1)
     );
-    service.request_ended();
-    assert_eq!(service.rows(node), NodeTable::Absent);
-    assert_eq!(service.table(node), NodeTable::Absent);
-    assert_eq!(service.view(), absent);
-    assert_eq!(service.lend(), absent);
 }
 
 #[test]
