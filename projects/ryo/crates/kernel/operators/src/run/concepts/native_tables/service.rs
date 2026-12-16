@@ -23,45 +23,41 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::{Element, FieldCode, FileSummary, KindBits, TokenText};
 
-/// A place in the original input, measured in physical lines and bytes.
-struct SourcePlace {
-    /// Line number beginning at one.
-    line: Count,
-    /// Byte displacement from the line's start, beginning at zero.
-    column: Count,
+/// Tree values that still need the open file or its dictionary are resolved during the write.
+enum NativeValue<'a> {
+    /// A column already encoded for the table.
+    Word(CellWord),
+    /// A spelling borrowed from the tree or the empty fallback.
+    Text(TextBytes<'a>),
+    /// An undecoded token borrowed by byte range.
+    Spelling(ByteSpan),
+    /// One-based physical line.
+    Line(Offset),
+    /// Zero-based byte displacement within a line.
+    Column(Offset),
 }
 
 /// CR, LF and CRLF each introduce one physical line.
-fn location(
-    starts: &mut Vec<Count>,
-    source: OpenFileBytes<'_>,
-    offset: Offset,
-) -> Result<SourcePlace, OperatorFault> {
+fn line_starts(source: OpenFileBytes<'_>) -> impl Iterator<Item = Count> + '_ {
     let bytes = <&[u8]>::from(source);
-    let offset =
-        usize::try_from(u32::from(offset)).map_err(|_overflow| OperatorFault::InvalidSpan)?;
-    if offset > bytes.len() {
-        return Err(OperatorFault::InvalidSpan);
-    }
-    if starts.is_empty() {
-        starts.push(0.into());
-        for (index, byte) in bytes.iter().enumerate() {
-            if *byte == b'\n' || *byte == b'\r' && bytes.get(index + 1) != Some(&b'\n') {
-                starts.push((index + 1).into());
-            }
-        }
-    }
-    let line = starts.partition_point(|start| usize::from(*start) <= offset);
-    let Some(line_idx) = line.checked_sub(1) else {
-        return Err(OperatorFault::InvalidSpan);
-    };
-    let Some(&start) = starts.get(line_idx) else {
-        return Err(OperatorFault::InvalidSpan);
-    };
-    Ok(SourcePlace {
-        line: line.into(),
-        column: (offset - usize::from(start)).into(),
-    })
+    std::iter::once(Count::from(0_usize)).chain(bytes.iter().enumerate().filter_map(
+        |(index, byte)| {
+            (*byte == b'\n' || *byte == b'\r' && bytes.get(index + 1) != Some(&b'\n'))
+                .then_some((index + 1).into())
+        },
+    ))
+}
+
+/// Validate both token boundaries before borrowing a raw spelling.
+fn spelling(source: OpenFileBytes<'_>, range: ByteSpan) -> Result<TextBytes<'_>, OperatorFault> {
+    let start =
+        usize::try_from(u32::from(range.start)).map_err(|_overflow| OperatorFault::InvalidSpan)?;
+    let end =
+        usize::try_from(u32::from(range.end)).map_err(|_overflow| OperatorFault::InvalidSpan)?;
+    <&[u8]>::from(source)
+        .get(start..end)
+        .map(TextBytes::from)
+        .ok_or(OperatorFault::InvalidSpan)
 }
 
 /// Slice sorted tree positions to the visible file extent.
@@ -355,7 +351,7 @@ where
 
     /// Write projected rows in the order selected by the full reader or index.
     fn write(
-        mut self,
+        self,
         projection: NativeProjection<'_>,
         file: CellWord,
         positions: impl ExactSizeIterator<Item = Result<Position, OperatorFault>>,
@@ -399,7 +395,48 @@ where
                         .map_err(|_overflow| OperatorFault::ShapeMismatch)?
                         .into(),
                 };
-                let word = self.native_word(form, at, physical, file)?;
+                let value = self.native_value(form, at, physical, file)?;
+                let word = match value {
+                    NativeValue::Word(word) => word,
+                    NativeValue::Text(text) => {
+                        u64::from(u32::from(self.resources.intern_word(text))).into()
+                    }
+                    NativeValue::Spelling(range) => {
+                        let bytes = spelling(self.resources.source(), range)?;
+                        let spelling = &mut self.buffers.scratch.spelling.0;
+                        spelling.clear();
+                        spelling.extend_from_slice(<&[u8]>::from(bytes));
+                        u64::from(u32::from(
+                            self.resources.intern_word(spelling.as_slice().into()),
+                        ))
+                        .into()
+                    }
+                    NativeValue::Line(offset) | NativeValue::Column(offset) => {
+                        let source = self.resources.source();
+                        let offset = usize::try_from(u32::from(offset))
+                            .map_err(|_overflow| OperatorFault::InvalidSpan)?;
+                        if offset > <&[u8]>::from(source).len() {
+                            return Err(OperatorFault::InvalidSpan);
+                        }
+                        let starts = &mut self.buffers.scratch.lines;
+                        if starts.is_empty() {
+                            starts.extend(line_starts(source));
+                        }
+                        let line = starts.partition_point(|start| usize::from(*start) <= offset);
+                        let coordinate = if matches!(value, NativeValue::Line(_)) {
+                            line
+                        } else {
+                            let start = line
+                                .checked_sub(1)
+                                .and_then(|idx| starts.get(idx))
+                                .ok_or(OperatorFault::InvalidSpan)?;
+                            offset - usize::from(*start)
+                        };
+                        u64::try_from(coordinate)
+                            .map_err(|_cause| OperatorFault::InvalidSpan)?
+                            .into()
+                    }
+                };
                 field.push(word);
             }
             Ok(())
@@ -420,23 +457,18 @@ where
     }
 
     /// Decode one requested physical column at a validated tree position.
-    fn native_word(
-        &mut self,
+    fn native_value(
+        &self,
         form: TreeForm,
         at: Position,
         physical: ColumnNumber,
         file: CellWord,
-    ) -> Result<CellWord, OperatorFault> {
+    ) -> Result<NativeValue<'a>, OperatorFault> {
         let inputs = self.inputs;
-        let resources = &mut *self.resources;
-        let buffers = &mut self.buffers.scratch;
-        let symbol = |dictionary: &mut R, bytes: TextBytes<'_>| {
-            CellWord::from(u64::from(u32::from(dictionary.intern_word(bytes))))
-        };
         let tree = inputs.tree();
         let span = || Element::from((tree, at)).span;
         let physical = u32::from(physical);
-        Ok(match (form, physical) {
+        Ok(NativeValue::Word(match (form, physical) {
             (TreeForm::Elements | TreeForm::Places, 0) | (TreeForm::Edges, 1) => {
                 u64::from(u32::from(at)).into()
             }
@@ -451,29 +483,15 @@ where
             }
             (TreeForm::Elements, 2) => {
                 let kind = usize::from(u16::from(Element::from((tree, at)).kind));
-                if inputs.text_kinds().get(kind) == Some(&TextCarriage::Carries) {
-                    match inputs.tree_reader().decoded_of(tree, at) {
-                        TokenText::Decoded(text) => {
-                            symbol(resources, <&str>::from(text).as_bytes().into())
-                        }
-                        TokenText::AsWritten => {
-                            let range = span();
-                            let Some(bytes) = <&[u8]>::from(resources.source()).get(
-                                usize::try_from(u32::from(range.start))
-                                    .map_err(|_overflow| OperatorFault::InvalidSpan)?
-                                    ..usize::try_from(u32::from(range.end))
-                                        .map_err(|_overflow| OperatorFault::InvalidSpan)?,
-                            ) else {
-                                return Err(OperatorFault::InvalidSpan);
-                            };
-                            buffers.spelling.0.clear();
-                            buffers.spelling.0.extend_from_slice(bytes);
-                            symbol(resources, buffers.spelling.0.as_slice().into())
-                        }
-                    }
-                } else {
-                    symbol(resources, [].as_slice().into())
+                if inputs.text_kinds().get(kind) != Some(&TextCarriage::Carries) {
+                    return Ok(NativeValue::Text([].as_slice().into()));
                 }
+                return Ok(match inputs.tree_reader().decoded_of(tree, at) {
+                    TokenText::Decoded(text) => {
+                        NativeValue::Text(<&str>::from(text).as_bytes().into())
+                    }
+                    TokenText::AsWritten => NativeValue::Spelling(span()),
+                });
             }
             (TreeForm::Elements, 3) | (TreeForm::Edges, 4) | (TreeForm::Places, 1) => file,
             (TreeForm::Elements, 4) | (TreeForm::Places, 2) => {
@@ -487,27 +505,17 @@ where
                 let fields = match inputs.field_words() {
                     FieldWords::Fixed(words) | FieldWords::File(words) => words,
                 };
-                fields
-                    .get(usize::from(u16::from(Element::from((tree, at)).field)))
-                    .copied()
-                    .unwrap_or_else(|| symbol(resources, [].as_slice().into()))
-            }
-            (TreeForm::Places, 3 | 4 | 7 | 8) => {
-                let range = span();
-                let offset = if matches!(physical, 3 | 7) {
-                    range.start
-                } else {
-                    range.end
+                let Some(&word) =
+                    fields.get(usize::from(u16::from(Element::from((tree, at)).field)))
+                else {
+                    return Ok(NativeValue::Text([].as_slice().into()));
                 };
-                let place = location(&mut buffers.lines, resources.source(), offset)?;
-                u64::try_from(usize::from(if physical < 7 {
-                    place.line
-                } else {
-                    place.column
-                }))
-                .map_err(|_cause| OperatorFault::InvalidSpan)?
-                .into()
+                word
             }
+            (TreeForm::Places, 3) => return Ok(NativeValue::Line(span().start)),
+            (TreeForm::Places, 4) => return Ok(NativeValue::Line(span().end)),
+            (TreeForm::Places, 7) => return Ok(NativeValue::Column(span().start)),
+            (TreeForm::Places, 8) => return Ok(NativeValue::Column(span().end)),
             (TreeForm::Places, 5 | 6) => {
                 let range = span();
                 u64::from(u32::from(if physical == 5 {
@@ -518,6 +526,6 @@ where
                 .into()
             }
             _ => return Err(OperatorFault::ShapeMismatch),
-        })
+        }))
     }
 }

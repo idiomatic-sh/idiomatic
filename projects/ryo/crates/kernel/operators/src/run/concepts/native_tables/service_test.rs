@@ -2,11 +2,11 @@
 use super::interface::NativeTablesServicePort;
 use super::schema::{BucketBudget, BucketMaterialize, BucketScan, NativeProjection};
 use crate::compare::types::{Comparator, Scalar};
-use crate::prepare::types::TreeForm as PrepareTreeForm;
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::Recording;
-use crate::run::types::{PreparedShapeId, WriterSlot};
+use crate::run::types::{PreparedShapeId, TextCarriage, WriterSlot};
 use crate::test_tables::TestTable;
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName,
@@ -16,7 +16,6 @@ use crate::{
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use instrumentation::recording::{PointSnapshot, Snapshot, ThreadSnapshot};
-use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{ByteSpan, CellKind};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
@@ -25,14 +24,6 @@ use std::collections::{BTreeMap, HashMap};
 
 #[test]
 fn materializes_base_relation_tables() {
-    let shape = Shape::from(Vec::new());
-    let projection = NativeProjection {
-        writer: WriterSlot::Output(0.into()),
-        shape: &shape,
-        form: PrepareTreeForm::Elements,
-        columns: &[],
-    };
-    assert_eq!(projection.columns, []);
     let mut work = test_operations::workload(OperatorName::Base, 3, Off).expect("base workload");
     let output = test_worker::execute(&mut work).expect("base executes");
     assert!(matches!(output, NodeTable::Materialized(_)));
@@ -41,9 +32,24 @@ fn materializes_base_relation_tables() {
 #[test]
 fn materialize_preserves_native_input_faults_without_retaining_partial_tables() {
     let kit = Recorder::default();
-    check(&super::factory::new(kit.clone()), &kit);
+    let point = PointSnapshot {
+        calls: 6,
+        counts: BTreeMap::new(),
+        outcomes: BTreeMap::from([("Failed", 6)]),
+    };
+    let thread = ThreadSnapshot {
+        points: BTreeMap::from([(
+            "ryo_operators::run::concepts::native_tables::service::materialize",
+            point,
+        )]),
+    };
+    let expected = Recording(Snapshot {
+        threads: HashMap::from([(std::thread::current().id(), thread)]),
+    });
+    check(&super::factory::new(kit.clone()), &expected);
+    assert_eq!(kit.snapshot(), Ok(expected.0));
 }
-fn check<T>(tables: &T, kit: &Recorder)
+fn check<T>(tables: &T, expected: &Recording)
 where
     T: NativeTablesServicePort<Kit = Recorder>,
 {
@@ -127,22 +133,7 @@ where
         assert_eq!(actual.err(), Some(fault));
         assert!(work.worker.frame().scratch.temporaries.is_empty());
     }
-    let point = PointSnapshot {
-        calls: 6,
-        counts: BTreeMap::new(),
-        outcomes: BTreeMap::from([("Failed", 6)]),
-    };
-    let thread = ThreadSnapshot {
-        points: BTreeMap::from([(
-            "ryo_operators::run::concepts::native_tables::service::materialize",
-            point,
-        )]),
-    };
-    let expected = Recording(Snapshot {
-        threads: HashMap::from([(std::thread::current().id(), thread)]),
-    });
-    assert_eq!(tables.observer(), &expected);
-    assert_eq!(kit.snapshot(), Ok(expected.0));
+    assert_eq!(tables.observer(), expected);
 }
 
 #[test]
@@ -316,6 +307,18 @@ where
     };
     assert_eq!(bucket.column, 0.into());
     assert_eq!(bucket.table.rows_as_words(), [[17, 0], [17, 1]]);
+    work.input.grammar_kinds = TestTable::vocabulary([]);
+    assert_eq!(
+        T::Rows::from((
+            tables,
+            work.worker.frame_mut(),
+            &work.input,
+            &mut work.context
+        ))
+        .materialize_bucket(scan)
+        .err(),
+        Some(OperatorFault::Unbound)
+    );
     assert_eq!(work.worker.frame().scratch.temporaries.len(), 2);
 }
 
@@ -400,4 +403,63 @@ where
     .project(projection, work.input.extent, 0.into(), &[]);
     assert_eq!(filled.err(), Some(OperatorFault::WrongOperation));
     assert_eq!(work.worker.frame().scratch.temporaries.len(), 2);
+}
+
+#[test]
+fn token_spellings_and_byte_coordinates_share_the_open_file() {
+    check_tokens(&super::factory::new(Off));
+}
+
+fn check_tokens<T: NativeTablesServicePort>(tables: &T) {
+    let mut work = test_operations::workload(OperatorName::Base, 1, Off).unwrap();
+    work.context.bytes = "x\r\nβ\rZ".as_bytes().to_vec();
+    work.input.text_policy = vec![TextCarriage::Omitted, TextCarriage::Carries];
+    let writer = work.input.tree.writer(3.into());
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.token(1.into(), 0.into(), 3.into(), 5.into());
+    writer.decoded_token(1.into(), 0.into(), 6.into(), 7.into(), "decoded".into());
+    writer.leave_node(7.into());
+    let _root = writer.finished();
+
+    let expected = ["", "β", "decoded"].map(|text| {
+        [u64::from(u32::from(
+            work.context.intern_word(text.as_bytes().into()),
+        ))]
+    });
+    let projection = NativeProjection {
+        writer: WriterSlot::Source,
+        shape: &crate::test_dispatch::numeric_shape(1),
+        form: TreeForm::Elements,
+        columns: &[2.into()],
+    };
+    assert_eq!(
+        T::Rows::from((
+            tables,
+            work.worker.frame_mut(),
+            &work.input,
+            &mut work.context
+        ))
+        .materialize(projection, NativeExtent::Whole, 0.into())
+        .unwrap()
+        .rows_as_words(),
+        expected
+    );
+    let places = NativeProjection {
+        shape: &crate::test_dispatch::numeric_shape(4),
+        form: TreeForm::Places,
+        columns: &[3.into(), 4.into(), 7.into(), 8.into()],
+        ..projection
+    };
+    assert_eq!(
+        T::Rows::from((
+            tables,
+            work.worker.frame_mut(),
+            &work.input,
+            &mut work.context
+        ))
+        .project(places, NativeExtent::Whole, 0.into(), &[2.into(), 1.into()])
+        .unwrap()
+        .rows_as_words(),
+        [[3, 3, 0, 1], [2, 2, 0, 2]]
+    );
 }
