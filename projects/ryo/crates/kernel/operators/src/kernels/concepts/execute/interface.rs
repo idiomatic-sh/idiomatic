@@ -1,5 +1,6 @@
 //! Methods that dispatch a prepared step to its physical kernels.
 use super::schema::PullRequest;
+use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;
@@ -14,6 +15,7 @@ pub(crate) trait ExecuteServicePort<'scope, 'frame, S: Tables> {
     /// Decide the next input pull needed for a standard operator given `primary` and `extras`.
     fn next_pull(
         &mut self,
+        axis_plan: AxisPlan,
         node: &BoundNode,
         primary: Option<&S::Reader<'_>>,
         extras: &[Option<S::Reader<'_>>; 3],
@@ -36,6 +38,7 @@ pub(crate) trait ExecuteServicePort<'scope, 'frame, S: Tables> {
     /// Execute a standard operator over its already-opened `primary` and stack-held `extras` readers.
     fn run_standard<'r>(
         &mut self,
+        axis_plan: AxisPlan,
         node: &BoundNode,
         step: &PreparedStep,
         primary: Option<&S::Reader<'_>>,
@@ -46,6 +49,7 @@ pub(crate) trait ExecuteServicePort<'scope, 'frame, S: Tables> {
     /// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
     fn publish_axis<'r>(
         &mut self,
+        axis_plan: AxisPlan,
         node: &BoundNode,
         args: &AxisArguments,
         source: &S::Reader<'_>,

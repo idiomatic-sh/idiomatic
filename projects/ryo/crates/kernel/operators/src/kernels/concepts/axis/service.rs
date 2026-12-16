@@ -1,8 +1,9 @@
 //! Hierarchy axis traversal over native syntax trees and materialized edge rows.
 use super::interface::AxisServicePort;
 use super::schema::{
-    INITIAL_VISITED_SLOTS, MAX_RETAINED_VISITED_SLOTS, NodeEncounter, TreeDomainCoverage,
-    VisitEpoch, VisitedCount, VisitedIndex, VisitedMask, VisitedNodes, VisitedSlot,
+    AxisPlan, Domain, INITIAL_VISITED_SLOTS, Links, MAX_RETAINED_VISITED_SLOTS, NodeEncounter,
+    TreeDomainCoverage, VisitEpoch, VisitedCount, VisitedIndex, VisitedMask, VisitedNodes,
+    VisitedSlot,
 };
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
@@ -31,7 +32,7 @@ use ryo_relations::cells::types::NodeId;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, CellWord, DirectSlice, RowNumber};
+use ryo_table::table::types::{CellKind, CellWord, DirectSlice};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -39,7 +40,6 @@ use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::{Element, FileSummary};
 use std::collections::VecDeque;
 use std::hash::Hasher as _;
-use std::ops::ControlFlow;
 
 /// Hash a `NodeId` into a power-of-two slot index without lossy casts.
 #[inline]
@@ -129,19 +129,6 @@ fn visited_insert(seen: &mut VisitedNodes, node: NodeId) -> NodeEncounter {
         idx = (idx + 1) & mask;
     }
     NodeEncounter::AlreadyVisited
-}
-
-/// The physical hierarchy used by this traversal. Materialized edges may have multiple parents.
-enum Links {
-    /// Read parents and children from the compact file tree up to the admitted extent.
-    Tree(NodeId),
-    /// Use the supplied edge rows when the worker does not own their tree.
-    Rows {
-        /// Column holding the parent identity.
-        parent: ColumnNumber,
-        /// Column holding the child identity.
-        child: ColumnNumber,
-    },
 }
 
 /// Resolve the underlying native `Tree` relation for an edge input (ordinal 1 on `node`).
@@ -459,20 +446,7 @@ where
     S: Tables + 'src + 'extra,
     P: PlanInputsServicePort<S>,
 {
-    /// Borrow the admitted portion of the native hierarchy.
-    fn tree_links(&self, extent: NativeExtent) -> Links {
-        let tree = self.inputs.tree();
-        let limit = match extent {
-            NativeExtent::Own => u64::from(u32::from(FileSummary::from(tree).own_end)),
-            NativeExtent::Whole => {
-                u64::try_from(usize::from(FileSummary::from(tree).elements)).unwrap_or(u64::MAX)
-            }
-            NativeExtent::Filled => 0,
-        };
-        Links::Tree(NodeId::from(limit))
-    }
-
-    /// Keep just the supplied reader and its two column ordinals. The store owns both postings.
+    /// Resolve both column ordinals on the supplied edge reader.
     fn row_links(shape: &Shape) -> Result<Links, OperatorFault> {
         Ok(Links::Rows {
             parent: ColumnNumber::try_from(BorrowedIndex(
@@ -483,101 +457,90 @@ where
         })
     }
 
-    /// Visit an adjacency list in original row order. A matched existential can stop before reading the tail.
+    /// Read one adjacency list lazily so existential walks never fetch the tail.
     fn neighbors(
         &self,
         links: &Links,
         node: NodeId,
         direction: Direction,
-        mut visit: impl FnMut(NodeId) -> ControlFlow<()>,
-    ) -> ControlFlow<()> {
-        match links {
+    ) -> Result<impl Iterator<Item = NodeId>, OperatorFault> {
+        let ascending = matches!(direction, Direction::Parent | Direction::Ancestor);
+        let mut rows = None;
+        let mut ancestor = None;
+        let mut children = None;
+        match *links {
             Links::Rows { parent, child } => {
-                let Some(source) = self.readers.edges.as_ref() else {
-                    return ControlFlow::Continue(());
-                };
-                let (key, value) = if matches!(direction, Direction::Parent | Direction::Ancestor) {
-                    (*child, *parent)
+                let source = self
+                    .readers
+                    .edges
+                    .as_ref()
+                    .ok_or(OperatorFault::MissingInput)?;
+                let (key, value) = if ascending {
+                    (child, parent)
                 } else {
-                    (*parent, *child)
+                    (parent, child)
                 };
                 let endpoint = source.column(value);
-                if source
-                    .find(key, u64::from(node).into())
-                    .any(|row| visit(NodeId::from(u64::from(endpoint.at(row)))).is_break())
-                {
-                    return ControlFlow::Break(());
-                }
+                rows = Some(
+                    source
+                        .find(key, u64::from(node).into())
+                        .map(move |row| NodeId::from(u64::from(endpoint.at(row)))),
+                );
             }
             Links::Tree(limit) => {
-                let tree = self.inputs.tree();
-                let Ok(position) = u32::try_from(u64::from(node)) else {
-                    return ControlFlow::Continue(());
-                };
-                if u64::from(position) < u64::from(*limit) {
-                    if matches!(direction, Direction::Parent | Direction::Ancestor) {
-                        let parent = u32::from(Element::from((tree, position.into())).parent);
-                        if position != 0 && parent != position {
-                            visit(NodeId::from(u64::from(parent)))?;
-                        }
+                if let Ok(position) = u32::try_from(u64::from(node))
+                    && u64::from(position) < u64::from(limit)
+                {
+                    let tree = self.inputs.tree();
+                    if ascending {
+                        let id = u32::from(Element::from((tree, position.into())).parent);
+                        ancestor =
+                            (position != 0 && id != position).then(|| NodeId::from(u64::from(id)));
                     } else {
-                        for child in self
-                            .inputs
-                            .tree_reader()
-                            .child_rows(tree, position.into())
-                            .map(u32::from)
-                            .filter(|id| u64::from(*id) < u64::from(*limit))
-                        {
-                            visit(NodeId::from(u64::from(child)))?;
-                        }
+                        children = Some(
+                            self.inputs
+                                .tree_reader()
+                                .child_rows(tree, position.into())
+                                .map(u32::from)
+                                .filter(move |id| u64::from(*id) < u64::from(limit))
+                                .map(|id| NodeId::from(u64::from(id))),
+                        );
                     }
                 }
             }
         }
-        ControlFlow::Continue(())
+        Ok(rows
+            .into_iter()
+            .flatten()
+            .chain(ancestor)
+            .chain(children.into_iter().flatten()))
     }
-
     /// Push children in reverse order so the next pop descends into the first child.
-    fn descendants(&self, links: &Links, node: NodeId, stack: &mut Vec<NodeId>) {
-        let before = stack.len();
-        let _visited = self.neighbors(links, node, Direction::Child, |child| {
-            stack.push(child);
-            ControlFlow::Continue(())
-        });
-        stack.get_mut(before..).unwrap_or_default().reverse();
-    }
-
-    /// Walk parents breadth-first and emit the first admitted ancestor.
-    fn nearest(
+    fn descendants(
         &self,
         links: &Links,
-        start: NodeId,
-        seen: &mut VisitedNodes,
-        queue: &mut VecDeque<NodeId>,
-        allowed: impl Fn(NodeId) -> Option<NodeId>,
-        mut emit: impl FnMut(NodeId),
-    ) {
-        queue.clear();
-        queue.push_back(start);
-        while let Some(candidate) = queue.pop_front() {
-            if self
-                .neighbors(links, candidate, Direction::Parent, |neighbor| {
-                    if visited_insert(seen, neighbor) == NodeEncounter::FirstVisit {
-                        if allowed(neighbor).is_some() {
-                            emit(neighbor);
-                            return ControlFlow::Break(());
-                        }
-                        queue.push_back(neighbor);
-                    }
-                    ControlFlow::Continue(())
-                })
-                .is_break()
-            {
-                break;
-            }
-        }
+        node: NodeId,
+        stack: &mut Vec<NodeId>,
+    ) -> Result<(), OperatorFault> {
+        let before = stack.len();
+        stack.extend(self.neighbors(links, node, Direction::Child)?);
+        stack.get_mut(before..).unwrap_or_default().reverse();
+        Ok(())
     }
 
+    /// Test a reached node against the previously resolved lookup.
+    fn admitted(&self, domain: &Domain<'_>, node: NodeId) -> Option<NodeId> {
+        let word = CellWord::from(u64::from(node));
+        match *domain {
+            Domain::Universal => true,
+            Domain::Small(values) => values.contains(&word),
+            Domain::Indexed(column) => self
+                .readers
+                .domain
+                .is_some_and(|reader| reader.find(column, word).next().is_some()),
+        }
+        .then_some(node)
+    }
     /// Siblings belong to the source tree's ordered child list.
     fn sibling(
         &self,
@@ -623,59 +586,44 @@ where
     P: PlanInputsServicePort<S>,
     W: RowWriteServicePort,
 {
-    /// Select the domain lookup once per walk.
+    /// Select the domain lookup once per walk. Only translated, tiny domains
+    /// need their values copied into stack storage.
     fn axis_run(
         self,
         args: &AxisArguments,
         shape: &Shape,
-        domain_shape: &Shape,
+        domain_shape: Option<&Shape>,
         links: &Links,
     ) -> Result<(), OperatorFault> {
-        let domain = self.readers.domain.ok_or(OperatorFault::MissingInput)?;
-        let domain_id = ColumnNumber::try_from(BorrowedIndex(domain_shape, AXIS_ID))?;
-        let domain_rows = usize::from(domain.rows());
-        if domain_rows <= SMALL_DOMAIN_SCAN_LIMIT {
-            let cursor = domain.column(domain_id);
-            return match cursor.direct_slice() {
-                DirectSlice::Contiguous(slice) => {
-                    let ids = slice.get(..domain_rows).unwrap_or(slice);
-                    self.axis_run_filtered(args, shape, links, |node| {
-                        ids.contains(&CellWord::from(u64::from(node)))
-                            .then_some(node)
-                    })
-                }
-                DirectSlice::Translated => {
-                    let mut ids = [CellWord::from(u64::MAX); SMALL_DOMAIN_SCAN_LIMIT];
-                    for (idx, slot) in ids.iter_mut().take(domain_rows).enumerate() {
-                        if let Ok(row_u32) = u32::try_from(idx) {
-                            *slot = cursor.at(RowNumber::from(row_u32));
-                        }
-                    }
-                    let slice = ids.get(..domain_rows).unwrap_or(&ids);
-                    self.axis_run_filtered(args, shape, links, |node| {
-                        slice
-                            .contains(&CellWord::from(u64::from(node)))
-                            .then_some(node)
-                    })
-                }
-            };
+        let Some(domain_shape) = domain_shape else {
+            return self.traverse(args, shape, links, Domain::Universal);
+        };
+        let source = self.readers.domain.ok_or(OperatorFault::MissingInput)?;
+        let column = ColumnNumber::try_from(BorrowedIndex(domain_shape, AXIS_ID))?;
+        let count = usize::from(source.rows());
+        if count > SMALL_DOMAIN_SCAN_LIMIT {
+            return self.traverse(args, shape, links, Domain::Indexed(column));
         }
-        self.axis_run_filtered(args, shape, links, |node| {
-            domain
-                .find(domain_id, u64::from(node).into())
-                .next()
-                .is_some()
-                .then_some(node)
-        })
+        let cursor = source.column(column);
+        let mut ids = [CellWord::from(u64::MAX); SMALL_DOMAIN_SCAN_LIMIT];
+        let values = match cursor.direct_slice() {
+            DirectSlice::Contiguous(slice) => slice.get(..count).unwrap_or(slice),
+            DirectSlice::Translated => {
+                for (slot, row) in ids.iter_mut().zip(RowNumbers::try_from(source.rows())?) {
+                    *slot = cursor.at(row);
+                }
+                ids.get(..count).unwrap_or(&ids)
+            }
+        };
+        self.traverse(args, shape, links, Domain::Small(values))
     }
-
-    /// Emit axis matches filtered by `allowed`, supporting both indexed domains and universal tree walks.
-    fn axis_run_filtered(
+    /// Emit admitted nodes in traversal order.
+    fn traverse(
         self,
         args: &AxisArguments,
         shape: &Shape,
         links: &Links,
-        allowed: impl Fn(NodeId) -> Option<NodeId>,
+        domain: Domain<'_>,
     ) -> Result<(), OperatorFault> {
         let input = self.readers.input;
         let writer = self.writer;
@@ -703,13 +651,27 @@ where
             match args.direction {
                 Direction::NextSibling | Direction::PreviousSibling => {
                     if let Some(candidate) = graph.sibling(links, start, args.direction)?
-                        && allowed(candidate).is_some()
+                        && graph.admitted(&domain, candidate).is_some()
                     {
                         emit(candidate);
                     }
                 }
                 Direction::NearestAncestor => {
-                    graph.nearest(links, start, &mut seen, &mut queue, &allowed, &mut emit);
+                    queue.clear();
+                    queue.push_back(start);
+                    'ancestors: while let Some(candidate) = queue.pop_front() {
+                        for neighbor in graph.neighbors(links, candidate, Direction::Parent)? {
+                            if visited_insert(&mut seen, neighbor) == NodeEncounter::AlreadyVisited
+                            {
+                                continue;
+                            }
+                            if let Some(reached) = graph.admitted(&domain, neighbor) {
+                                emit(reached);
+                                break 'ancestors;
+                            }
+                            queue.push_back(neighbor);
+                        }
+                    }
                 }
                 Direction::Deep => {
                     let Links::Tree(_) = links else {
@@ -720,19 +682,19 @@ where
                         continue;
                     };
                     stack.clear();
-                    graph.descendants(links, start, &mut stack);
+                    graph.descendants(links, start, &mut stack)?;
                     while let Some(candidate) = stack.pop() {
                         let position = u32::try_from(u64::from(candidate))
                             .map_err(|_overflow| OperatorFault::WrongBinding)?;
                         if u32::from(Element::from((tree, position.into())).parent) != origin
-                            && allowed(candidate).is_some()
+                            && graph.admitted(&domain, candidate).is_some()
                         {
                             emit(candidate);
                             if args.exists == ExistsMark::Marked {
                                 break;
                             }
                         }
-                        graph.descendants(links, candidate, &mut stack);
+                        graph.descendants(links, candidate, &mut stack)?;
                     }
                 }
                 direction @ (Direction::Parent
@@ -741,28 +703,22 @@ where
                 | Direction::Descendant) => {
                     let transitive =
                         matches!(direction, Direction::Ancestor | Direction::Descendant);
-                    while let Some(candidate) = stack.pop() {
-                        let visit = |neighbor| {
+                    'walk: while let Some(candidate) = stack.pop() {
+                        for neighbor in graph.neighbors(links, candidate, direction)? {
                             if visited_insert(&mut seen, neighbor) == NodeEncounter::AlreadyVisited
                             {
-                                return ControlFlow::Continue(());
+                                continue;
                             }
-                            if let Some(reached) = allowed(neighbor) {
-                                emit(reached);
-                                if args.exists == ExistsMark::Marked {
-                                    return ControlFlow::Break(());
-                                }
+                            let reached = graph.admitted(&domain, neighbor);
+                            if let Some(result) = reached {
+                                emit(result);
+                            }
+                            if reached.is_some() && args.exists == ExistsMark::Marked {
+                                break 'walk;
                             }
                             if transitive {
                                 stack.push(neighbor);
                             }
-                            ControlFlow::Continue(())
-                        };
-                        if graph
-                            .neighbors(links, candidate, direction, visit)
-                            .is_break()
-                        {
-                            break;
                         }
                     }
                 }
@@ -787,37 +743,42 @@ where
     }
     fn walk(
         self,
-        program: &PreparedProgram,
+        plan: AxisPlan,
         node: &BoundNode,
         args: &AxisArguments,
     ) -> Result<(), OperatorFault> {
-        if usize::from(self.readers.input.rows()) == 0
-            || self
-                .readers
-                .domain
-                .is_some_and(|domain| usize::from(domain.rows()) == 0)
-        {
+        if usize::from(self.readers.input.rows()) == 0 {
             return Ok(());
         }
-        let extent = self.extent(program, node)?;
-        if self.readers.domain.is_some() {
-            if matches!(extent, NativeExtent::Filled) {
-                return self.run_filled(args, &node.source_shapes);
+
+        let filtered = matches!(
+            plan,
+            AxisPlan::Filled
+                | AxisPlan::Own(TreeDomainCoverage::Filtered)
+                | AxisPlan::Whole(TreeDomainCoverage::Filtered)
+        );
+        if filtered {
+            let domain = self.readers.domain.ok_or(OperatorFault::MissingInput)?;
+            if usize::from(domain.rows()) == 0 {
+                return Ok(());
             }
-            let [s0, _, s2, ..] = node.source_shapes.as_slice() else {
-                return Err(OperatorFault::MissingInput);
-            };
-            let links = self.tree_links(extent);
-            return self.axis_run(args, s0, s2, &links);
         }
-        if self.coverage(program, node, args, extent) == TreeDomainCoverage::Universal {
-            let Some(s0) = node.source_shapes.first() else {
-                return Err(OperatorFault::MissingInput);
-            };
-            let links = self.tree_links(extent);
-            self.axis_run_filtered(args, s0, &links, Some)?;
-        }
-        Ok(())
+        let limit = match plan {
+            AxisPlan::Filled => return self.run_filled(args, &node.source_shapes),
+            AxisPlan::Empty => return Err(OperatorFault::MissingInput),
+            AxisPlan::Own(_) => u64::from(u32::from(FileSummary::from(self.inputs.tree()).own_end)),
+            AxisPlan::Whole(_) => {
+                u64::try_from(usize::from(FileSummary::from(self.inputs.tree()).elements))
+                    .unwrap_or(u64::MAX)
+            }
+        };
+        let shapes = &node.source_shapes;
+        let shape = shapes.first().ok_or(OperatorFault::MissingInput)?;
+        let domain = filtered
+            .then(|| shapes.get(2).ok_or(OperatorFault::MissingInput))
+            .transpose()?;
+        let links = Links::Tree(NodeId::from(limit));
+        self.axis_run(args, shape, domain, &links)
     }
     fn run_filled(self, args: &AxisArguments, shapes: &[Shape]) -> Result<(), OperatorFault> {
         if self.readers.edges.is_none() {
@@ -830,7 +791,7 @@ where
                     return Err(OperatorFault::MissingInput);
                 };
                 let links = Self::row_links(s1)?;
-                self.axis_run(args, s0, s2, &links)
+                self.axis_run(args, s0, Some(s2), &links)
             },
         )
     }

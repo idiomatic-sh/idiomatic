@@ -26,6 +26,7 @@ use crate::compare::types::Scalar;
 use crate::compare::types::{BoundComparison, Function};
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
@@ -121,6 +122,7 @@ use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort;
 use crate::run::service as run;
+use crate::run::types::NativeExtent;
 use crate::run::types::{NodeRows, NodeTable, RunPhase, TableHandle, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -617,7 +619,11 @@ where
     }
 
     /// Check if any extra input of a standard operator requires an upstream node run before opening readers.
-    fn missing_standard_node(&self, node: &BoundNode) -> Result<Option<PlanNodeId>, OperatorFault>
+    fn missing_standard_node(
+        &self,
+        node: &BoundNode,
+        axis_plan: &mut Option<AxisPlan>,
+    ) -> Result<Option<PlanNodeId>, OperatorFault>
     where
         P: PlanInputsServicePort<Store>,
         O: ExecutionBindingServicePort,
@@ -648,14 +654,28 @@ where
                 ],
             ),
             OperatorCall::Axis(args) if primary_nonempty => {
-                let plan = <O::Hierarchy as AxisBindingServicePort>::Plan::<'_, Store, P>::from((
-                    self.owner.hierarchy(),
-                    &*self.run.inputs,
-                ));
-                let extent = plan.extent(self.run.program, node)?;
-                if plan.coverage(self.run.program, node, args, extent)
-                    == TreeDomainCoverage::Universal
-                {
+                if axis_plan.is_none() {
+                    let plan = <O::Hierarchy as AxisBindingServicePort>::Plan::<'_, Store, P>::from(
+                        (self.owner.hierarchy(), &*self.run.inputs),
+                    );
+                    let extent = plan.extent(self.run.program, node)?;
+                    *axis_plan = Some(match extent {
+                        NativeExtent::Own => {
+                            AxisPlan::Own(plan.coverage(self.run.program, node, args, extent))
+                        }
+                        NativeExtent::Whole => {
+                            AxisPlan::Whole(plan.coverage(self.run.program, node, args, extent))
+                        }
+                        NativeExtent::Filled => AxisPlan::Filled,
+                    });
+                }
+                if matches!(
+                    axis_plan,
+                    Some(
+                        AxisPlan::Own(TreeDomainCoverage::Universal)
+                            | AxisPlan::Whole(TreeDomainCoverage::Universal)
+                    )
+                ) {
                     Ok(None)
                 } else {
                     self.missing_node(owner, 2.into())
@@ -2532,13 +2552,14 @@ where
                 {
                     return Ok(KernelProgress::NeedNode(id));
                 }
-                if let Some(id) = self.missing_standard_node(node)? {
+                if let Some(id) = self.missing_standard_node(node, &mut state.axis_plan)? {
                     return Ok(KernelProgress::NeedNode(id));
                 }
+                let axis_plan = state.axis_plan.unwrap_or(AxisPlan::Empty);
                 let primary = std::mem::take(&mut self.run.primary_reader);
                 let slots = [const { OnceCell::new() }; 3];
                 let mut extras: [Option<Store::Reader<'_>>; 3] = [None, None, None];
-                while let Some(req) = self.next_pull(node, primary.as_ref(), &extras)? {
+                while let Some(req) = self.next_pull(axis_plan, node, primary.as_ref(), &extras)? {
                     if req.kind == PullKind::Standard {
                         if let Some(id) = self.missing_node(owner, req.ordinal)? {
                             self.run.primary_reader = primary;
@@ -2552,7 +2573,7 @@ where
                         *extra = Some(self.pull_ready(owner, req.ordinal, slot)?);
                     }
                 }
-                self.run_standard(node, step, primary.as_ref(), extras)?;
+                self.run_standard(axis_plan, node, step, primary.as_ref(), extras)?;
                 Ok(KernelProgress::Done)
             }
         }
@@ -2647,6 +2668,7 @@ where
             .measure_result(concat!(module_path!(), stringify!(::kernel)).into(), || {
                 let node = self.check_step_ready(step)?;
                 let mut state = KernelState {
+                    axis_plan: None,
                     primary_counted: PrimaryCount::Pending,
                     primary_bucket: None,
                     probe_span: None,

@@ -1,9 +1,9 @@
 //! Pure kernel readiness checks, pull planning, and standard operator execution over opened readers.
 use super::schema::{PullKind, PullRequest};
+use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort as _;
-use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as ExecutionBinding;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
@@ -29,7 +29,6 @@ use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as Writers;
 use crate::run::service as execution;
-use crate::run::types::NativeExtent;
 use crate::run::types::RunPhase;
 use crate::steps::types::NodeAddress;
 use crate::steps::types::SourceOrdinal;
@@ -186,6 +185,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
     /// Decide the next input pull needed for a standard operator given `primary` and `extras`.
     fn next_pull(
         &mut self,
+        axis_plan: AxisPlan,
         node: &BoundNode,
         primary: Option<&S::Reader<'_>>,
         extras: &[Option<S::Reader<'_>>; 3],
@@ -228,17 +228,13 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
             Call::Axis(_) if primary.is_none() => {
                 Ok(Some(pull_request(0.into(), PullKind::Primary)))
             }
-            Call::Axis(args) if primary_nonempty && count == 0 => {
-                let hierarchy = self.worker().hierarchy();
-                let run = self.frame();
-                let plan = <Hierarchy<T::Worker> as AxisBindingServicePort>::Plan::<'_, S, _>::from(
-                    (hierarchy, &*run.inputs),
-                );
-                let extent = plan.extent(run.program, node)?;
-                let coverage = plan.coverage(run.program, node, args, extent);
-                Ok((coverage != TreeDomainCoverage::Universal)
-                    .then(|| pull_request(2.into(), PullKind::Standard)))
-            }
+            Call::Axis(_) if primary_nonempty && count == 0 => Ok(matches!(
+                axis_plan,
+                AxisPlan::Filled
+                    | AxisPlan::Own(TreeDomainCoverage::Filtered)
+                    | AxisPlan::Whole(TreeDomainCoverage::Filtered)
+            )
+            .then(|| pull_request(2.into(), PullKind::Standard))),
             Call::Axis(_)
                 if primary_nonempty
                     && count == 1
@@ -246,13 +242,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                         .as_ref()
                         .is_some_and(|reader| usize::from(reader.rows()) > 0) =>
             {
-                let hierarchy = self.worker().hierarchy();
-                let run = self.frame();
-                let plan = <Hierarchy<T::Worker> as AxisBindingServicePort>::Plan::<'_, S, _>::from(
-                    (hierarchy, &*run.inputs),
-                );
-                let extent = plan.extent(run.program, node)?;
-                Ok(matches!(extent, NativeExtent::Filled)
+                Ok((axis_plan == AxisPlan::Filled)
                     .then(|| pull_request(1.into(), PullKind::Standard)))
             }
             Call::Base(_)
@@ -321,6 +311,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
     /// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
     fn publish_axis<'r>(
         &mut self,
+        axis_plan: AxisPlan,
         node: &BoundNode,
         args: &AxisArguments,
         source: &S::Reader<'_>,
@@ -356,7 +347,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                     &*run.inputs,
                     &mut out,
                 ))
-                .run_axis(run.program, node, args);
+                .run_axis(axis_plan, node, args);
                 out.finish_lazy(outcome)?.into()
             };
         execution::publish_optional(run, result);
@@ -472,6 +463,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
     /// Execute a standard operator over its already-opened `primary` and stack-held `extras` readers.
     fn run_standard<'r>(
         &mut self,
+        axis_plan: AxisPlan,
         node: &BoundNode,
         step: &PreparedStep,
         primary: Option<&S::Reader<'_>>,
@@ -501,7 +493,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                     return Err(OperatorFault::MissingInput);
                 };
                 let [domain, edge_rows, _] = extras;
-                self.publish_axis(node, args, source, domain, edge_rows)
+                self.publish_axis(axis_plan, node, args, source, domain, edge_rows)
             }
             Call::Base(_)
             | Call::AsOf(_)

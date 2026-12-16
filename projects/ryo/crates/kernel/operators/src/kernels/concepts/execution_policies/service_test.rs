@@ -3,6 +3,7 @@ use super::interface::ExecutionPoliciesServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernels::concepts::axis::interface::AxisServicePort;
+use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_binding::schema::AxisRows;
@@ -166,7 +167,7 @@ impl<S: Tables> AxisPlanServicePort<S> for &RejectAxis {
         _program: &PreparedProgram,
         _node: &BoundNode,
     ) -> Result<NativeExtent, OperatorFault> {
-        Ok(NativeExtent::Filled)
+        Ok(NativeExtent::Whole)
     }
     fn coverage(
         &self,
@@ -175,7 +176,7 @@ impl<S: Tables> AxisPlanServicePort<S> for &RejectAxis {
         _args: &AxisArguments,
         _extent: NativeExtent,
     ) -> TreeDomainCoverage {
-        TreeDomainCoverage::Filtered
+        TreeDomainCoverage::Universal
     }
 }
 
@@ -186,10 +187,11 @@ impl<'scan> AxisServicePort<'scan> for &'scan RejectAxis {
     }
     fn walk(
         self,
-        _program: &PreparedProgram,
+        plan: AxisPlan,
         _node: &BoundNode,
         _args: &AxisArguments,
     ) -> Result<(), OperatorFault> {
+        assert_eq!(plan, AxisPlan::Whole(TreeDomainCoverage::Universal));
         assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
         Err(OperatorFault::WrongBinding)
     }

@@ -1,4 +1,5 @@
 //! Pull-planning schemas and resumable kernel state for operator dispatch.
+use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::keyed::schema::{PairProbePhase, PendingAnti, PendingPairFrame};
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::errors::OperatorFault;
@@ -139,6 +140,8 @@ pub(crate) struct KernelState<'a, S, Span>
 where
     S: Tables,
 {
+    /// Retain the same projection across suspension for missing axis inputs.
+    pub axis_plan: Option<AxisPlan>,
     /// Whether `run.primary_reader` has been accounted for in `run.rows_in`.
     pub primary_counted: PrimaryCount,
     /// Logical column already bucket-filtered on `run.primary_reader` when opened via `select_bucket`.

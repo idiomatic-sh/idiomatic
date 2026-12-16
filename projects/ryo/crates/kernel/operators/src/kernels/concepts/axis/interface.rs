@@ -1,7 +1,8 @@
 //! Materialized or native hierarchy traversal.
+use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;
-use crate::prepare::types::{BoundNode, PreparedProgram};
+use crate::prepare::types::BoundNode;
 use instrumentation::Instruments;
 use ryo_table::table::schema::Shape;
 
@@ -17,7 +18,7 @@ pub trait AxisServicePort<'scan> {
     /// Returns input and hierarchy errors without publishing a partial walk.
     fn walk(
         self,
-        program: &PreparedProgram,
+        plan: AxisPlan,
         node: &BoundNode,
         args: &AxisArguments,
     ) -> Result<(), OperatorFault>;

@@ -1,5 +1,7 @@
 //! Generation-stamped open-addressed visited-node set for hierarchy axis traversals.
 use ryo_relations::cells::types::NodeId;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::CellWord;
 
 /// Maximum slot count retained in a local `VisitedNodes` table across start rows (8192 × 16B = 128 KiB).
 pub(crate) const MAX_RETAINED_VISITED_SLOTS: usize = 8_192;
@@ -67,4 +69,41 @@ pub enum TreeDomainCoverage {
     Universal,
     /// Domain may filter reached nodes; domain input must be evaluated.
     Filtered,
+}
+
+/// The physical hierarchy used by this traversal. Materialized edges may have multiple parents.
+pub(super) enum Links {
+    /// Read parents and children from the compact file tree up to the admitted extent.
+    Tree(NodeId),
+    /// Use the supplied edge rows when the worker does not own their tree.
+    Rows {
+        /// Column holding the parent identity.
+        parent: ColumnNumber,
+        /// Column holding the child identity.
+        child: ColumnNumber,
+    },
+}
+
+/// Membership strategy selected once per hierarchy traversal.
+#[derive(Clone, Copy)]
+pub(super) enum Domain<'a> {
+    /// Native coverage includes every reached node.
+    Universal,
+    /// A small domain fits in a borrowed or stack-resident slice.
+    Small(&'a [CellWord]),
+    /// Consult the materialized domain reader's existing postings.
+    Indexed(ColumnNumber),
+}
+
+/// Physical hierarchy and domain selected before a walk opens its readers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AxisPlan {
+    /// No input demand was made for an empty primary.
+    Empty,
+    /// Both edge and domain readers must be supplied for nonempty input.
+    Filled,
+    /// Traverse only nodes owned by the current file.
+    Own(TreeDomainCoverage),
+    /// Traverse the entire native tree.
+    Whole(TreeDomainCoverage),
 }

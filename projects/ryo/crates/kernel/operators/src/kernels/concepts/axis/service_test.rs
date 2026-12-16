@@ -1,12 +1,17 @@
 //! Verify axis traversal helpers execute over native and materialized hierarchies.
 use super::{interface::AxisServicePort, schema::TreeDomainCoverage};
+use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
+use crate::operands::types::{SelectItem, SelectedColumns};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::prepare::types::BoundNode;
+use crate::prepare::types::{BoundNode, PreparedProgram};
+use crate::prepare::types::{PlanInput, TreeForm, TreeInput};
+use crate::test_streams;
+use crate::test_tables::TestTable;
 use crate::test_tables::{Store, TestReader, TestWriter};
 use crate::{
     operands::types::Direction, operands::types::ExistsMark,
@@ -15,6 +20,8 @@ use crate::{
     test_operations, test_worker,
 };
 use instrumentation::{Off, recording::Recorder};
+use ryo_relations::catalog::types::Relation;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::{table::schema::Shape, table_write::interface::TableWriteServicePort as _};
 use std::ops::Index;
 use std::thread;
@@ -39,12 +46,8 @@ where
     axis
 }
 
-fn demand<B, P>(
-    binding: &B,
-    inputs: &P,
-    program: &crate::prepare::types::PreparedProgram,
-    bound: &BoundNode,
-) where
+fn demand<B, P>(binding: &B, inputs: &P, program: &PreparedProgram, bound: &BoundNode)
+where
     B: AxisBindingServicePort,
     P: PlanInputsServicePort<Store>,
 {
@@ -115,21 +118,21 @@ fn run_filled_reports_malformed_inputs_and_tree_only_directions() {
     assert_eq!(point.outcomes["Failed"], 6);
 }
 
+fn child_arguments() -> AxisArguments {
+    AxisArguments {
+        from: 0.into(),
+        relation: 1.into(),
+        domain: 2.into(),
+        direction: Direction::Child,
+        exists: ExistsMark::Unmarked,
+    }
+}
 /// A prepared child traversal can run on any materialized input with these schemas.
 fn materialized_arguments(node: &BoundNode) -> &AxisArguments {
     let OperatorCall::Axis(args) = &node.call else {
         panic!("axis fixture");
     };
-    assert_eq!(
-        *args,
-        AxisArguments {
-            from: 0.into(),
-            relation: 1.into(),
-            direction: Direction::Child,
-            domain: 2.into(),
-            exists: ExistsMark::Unmarked,
-        }
-    );
+    assert_eq!(*args, child_arguments());
     assert_eq!(node.source_shapes, vec![test_operations::schema(); 3]);
     args
 }
@@ -148,9 +151,9 @@ fn check<'scan>(
     let program = &fixture.plan;
     let node = Index::index(program.as_ref(), fixture.node);
     let args = materialized_arguments(node);
-    assert_eq!(walk.walk(program, node, args), Ok(()));
+    assert_eq!(walk.walk(AxisPlan::Filled, node, args), Ok(()));
     assert_eq!(
-        missing_edges.walk(program, node, args),
+        missing_edges.walk(AxisPlan::Filled, node, args),
         Err(OperatorFault::MissingInput)
     );
     assert_eq!(filled.run_filled(args, &node.source_shapes), Ok(()));
@@ -243,7 +246,7 @@ fn direct_and_dispatched_walks_agree_on_materialized_edges() {
         &work.input,
         &mut dispatched,
     )
-    .walk(&work.plan, node, args)
+    .walk(AxisPlan::Filled, node, args)
     .unwrap();
     assert_eq!(dispatched.finish().rows_as_words(), expected);
     let after = kit.snapshot().expect("worker dispatch closed");
@@ -251,4 +254,126 @@ fn direct_and_dispatched_walks_agree_on_materialized_edges() {
     assert_eq!(dispatched_point.calls, 4);
     assert_eq!(dispatched_point.outcomes["Succeeded"], 3);
     assert_eq!(dispatched_point.outcomes["Failed"], 1);
+}
+
+#[test]
+fn native_children_use_the_planned_domain_and_extent() {
+    let roots = Shape::from(vec![ShapeColumn {
+        name: "id".to_owned().into(),
+        kind: CellKind::Node,
+    }]);
+    let edges = Shape::from(
+        ["parent", "child"]
+            .map(|name| ShapeColumn {
+                name: name.to_owned().into(),
+                kind: CellKind::Node,
+            })
+            .to_vec(),
+    );
+    let OperatorCall::Select(mut select) = test_streams::all_selected() else {
+        panic!("select fixture")
+    };
+    select.columns = SelectedColumns::Items(
+        vec![SelectItem {
+            name: "id".to_owned().into(),
+            value: test_streams::column("child"),
+        }]
+        .into(),
+    );
+    let columns = [0.into(), 1.into()];
+    let source = PlanInput::Tree(TreeInput {
+        relation: 1.into(),
+        catalog: Relation::SyntaxChild,
+        slot: 1.into(),
+        form: TreeForm::Edges,
+        columns: &columns,
+    });
+    let args = child_arguments();
+    let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[
+            (&OperatorCall::Select(select), &[source]),
+            (
+                &OperatorCall::Axis(args),
+                &[
+                    PlanInput::Relation(0.into()),
+                    source,
+                    PlanInput::Node(0.into()),
+                ],
+            ),
+        ],
+        &[roots.clone(), edges],
+        vec![TestTable::from_rows(&roots, &[&[0], &[1]])],
+        Off,
+    )
+    .unwrap();
+    let [root, token, branch, leaf] =
+        crate::test_probes::hierarchy(&mut work.input.tree).map(u64::from);
+    assert_eq!([root, branch], [0, 1]);
+    let node = Index::index(work.plan.as_ref(), work.node);
+    let binding = super::factory::new(Off);
+    for (extent, plan) in [
+        (
+            NativeExtent::Own,
+            AxisPlan::Own(TreeDomainCoverage::Universal),
+        ),
+        (
+            NativeExtent::Whole,
+            AxisPlan::Whole(TreeDomainCoverage::Universal),
+        ),
+    ] {
+        work.input.extent = extent;
+        check_native(&binding, &work.input, &work.plan, node, &args, plan);
+        let mut out = TestWriter::new(&node.shape);
+        open(
+            &binding,
+            &work.input.tables[0].reader(),
+            AxisRows::Native,
+            AxisRows::Native,
+            &work.input,
+            &mut out,
+        )
+        .walk(plan, node, &args)
+        .unwrap();
+        assert_eq!(
+            out.finish().rows_as_words(),
+            [[root, token], [root, branch], [branch, leaf]]
+        );
+        let mut rejected = TestWriter::new(&node.shape);
+        let failure = open(
+            &binding,
+            &work.input.tables[0].reader(),
+            AxisRows::Native,
+            AxisRows::Native,
+            &work.input,
+            &mut rejected,
+        )
+        .walk(AxisPlan::Whole(TreeDomainCoverage::Filtered), node, &args);
+        assert_eq!(failure, Err(OperatorFault::MissingInput));
+        assert_eq!(rejected.finish().rows_as_words(), Vec::<Vec<u64>>::new());
+    }
+}
+
+fn check_native<B, P>(
+    binding: &B,
+    inputs: &P,
+    program: &PreparedProgram,
+    node: &BoundNode,
+    args: &AxisArguments,
+    expected: AxisPlan,
+) where
+    B: AxisBindingServicePort,
+    P: PlanInputsServicePort<Store>,
+{
+    let plan = B::Plan::<'_, Store, P>::from((binding, inputs));
+    let extent = plan.extent(program, node).unwrap();
+    assert!(matches!(
+        (extent, expected),
+        (NativeExtent::Own, AxisPlan::Own(_)) | (NativeExtent::Whole, AxisPlan::Whole(_))
+    ));
+    assert_eq!(
+        plan.coverage(program, node, args, extent),
+        TreeDomainCoverage::Universal
+    );
 }
