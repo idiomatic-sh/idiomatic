@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 116 | 17 |
+| [Asset bugs](#asset-bugs) | 117 | 17 |
 | [Asset updates](#asset-updates) | 2 | 9 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **A selected session with a distinct implementation name lost its direct result checks** · Open PR [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126). [Service contract 0.1.19](../../../tastemaker/rules/service-contract-test/0.1.19/rule.toml) follows the selected worker, its associated session and the typed conversion. Compare two fresh resource sets or repeat the first input after the contrasting read on one resource set. A stateful counter returning successive answers passed a two-call test and now fails the rule. The same Operators snapshot lost exactly one finding, the worker recipe output row count, with no additions. The 584 existing scenarios remain intact alongside 60 new ones. Blanket store implementations and indirect result checks remain open.
 - [x] **A shared checker lost a crate-local port when its worker shared a file with another implementation.** · Open PR [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126). The factory return, direct constructor, concrete implementation and first checker argument must agree. A nested bound, a discarded call and a constructor returning another type give no credit. The two production recorder tests in Operators now count without source changes.
 - [x] **A checked read-only slice was invisible to the shared checker** · Open PR [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126). [Service contract 0.1.19](../../../tastemaker/rules/service-contract-test/0.1.19/rule.toml) now follows a named worker's associated reader through its matching conversion and an earlier immutable whole-slice fixture. On the same Operators sources at ab263c8cb the focused scan changed from 439 to 433 findings. Only the six GroupKeys methods changed. The positive scenario failed before the fix. The rule also rejects the wrong worker, a different element type, missing inputs, a reassigned fixture, input derived from the worker and expectations derived from the slice. Focused validation passed fresh and all 328 root asset versions passed with 326 cached. Constructor ownership is a separate check.
 
