@@ -1,8 +1,8 @@
 //! O(1) kind-presence prescreening and lazy rarest-kind anchor evaluation of [`TreePattern`] matchers.
-use super::interface::PrefixPatternEvalServicePort;
+use super::interface::{PatternFileServicePort, PrefixPatternEvalServicePort};
 use super::types::{AnchorBudget, PatternState};
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prefix::types::{MatcherEvalStatus, PrefixHitOffset, SpanEpochs};
+use crate::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixHitOffset, SpanEpochs};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
     AnchorPlan, HopOp, MatcherPlan, PatternAxisSpec, PatternKindDispatch, PrefixMatcherId,
@@ -41,7 +41,8 @@ struct HopExecState<'a> {
 
 /// Record final matcher status (`Hits*`, `Empty*`, or `Fallback`) after running `scan_chosen_anchor`.
 fn commit_pattern_outcome(
-    scratch: &mut PatternState<'_>,
+    states: &mut [MatcherFileState],
+    hits: &mut Vec<Position>,
     mid: PrefixMatcherId,
     hit_start: Count,
     is_own: Presence,
@@ -55,14 +56,14 @@ fn commit_pattern_outcome(
         MatcherEvalStatus::EmptyWhole
     };
     if outcome == WalkOutcome::Fallback {
-        scratch.hit_positions.truncate(start_pos);
-        if let Some(slot) = scratch.states.get_mut(idx) {
+        hits.truncate(start_pos);
+        if let Some(slot) = states.get_mut(idx) {
             slot.status = MatcherEvalStatus::Fallback;
         }
         return;
     }
-    let hit_end = scratch.hit_positions.len();
-    if let Some(slot) = scratch.states.get_mut(idx) {
+    let hit_end = hits.len();
+    if let Some(slot) = states.get_mut(idx) {
         if hit_end == start_pos {
             slot.status = empty_status;
         } else if let (Ok(start), Ok(end)) = (u32::try_from(start_pos), u32::try_from(hit_end)) {
@@ -74,7 +75,7 @@ fn commit_pattern_outcome(
                 MatcherEvalStatus::HitsWhole
             };
         } else {
-            scratch.hit_positions.truncate(start_pos);
+            hits.truncate(start_pos);
             slot.status = MatcherEvalStatus::Fallback;
         }
     }
@@ -105,30 +106,80 @@ where
 }
 
 impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
-    PrefixPatternEvalService<I, M, W>
+    PrefixPatternEvalServicePort for PrefixPatternEvalService<I, M, W>
+{
+    type Kit = I;
+    fn observer(&self) -> &I {
+        &self.instruments
+    }
+    type File<'a, 'file>
+        = PatternFileService<'a, 'file, I, Self>
+    where
+        Self: 'a,
+        'file: 'a;
+}
+
+/// One exclusive loan of the file's matcher outcomes, posting cache and traversal stack.
+pub(super) struct PatternFileService<'a, 'file, I, A> {
+    /// Recorder borrowed from this worker at binding time.
+    instruments: &'a I,
+    /// The worker supplying pattern matching and traversal.
+    owner: &'a A,
+    /// Matcher results owned by the current file.
+    file: &'a mut PatternState<'file>,
+}
+
+impl<'a, 'file, I: Instruments, A: PrefixPatternEvalServicePort<Kit = I>>
+    PatternFileService<'a, 'file, I, A>
+{
+    /// Bind the selected worker and the file for one pass or probe.
+    pub(super) const fn new(
+        instruments: &'a I,
+        owner: &'a A,
+        file: &'a mut PatternState<'file>,
+    ) -> Self {
+        Self {
+            instruments,
+            owner,
+            file,
+        }
+    }
+}
+
+impl<'a, 'file, I: Instruments, A: PrefixPatternEvalServicePort<Kit = I>>
+    From<(&'a A, &'a mut PatternState<'file>)> for PatternFileService<'a, 'file, I, A>
+{
+    fn from((owner, file): (&'a A, &'a mut PatternState<'file>)) -> Self {
+        Self::new(owner.observer(), owner, file)
+    }
+}
+
+impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
+    PatternFileService<'_, '_, I, PrefixPatternEvalService<I, M, W>>
 {
     /// Keep the matcher pending when speculation exceeds its candidate budget.
     fn evaluate_pattern(
-        &self,
+        self,
         program: &SyntaxPrefixProgram,
         mid: PrefixMatcherId,
         input: &PrefixPassInput<'_>,
         budget: AnchorBudget,
-        scratch: &mut PatternState<'_>,
-    ) -> Result<(), OperatorFault> {
+    ) -> Result<Count, OperatorFault> {
+        let scratch = self.file;
+        let previous = scratch.hit_positions.len();
         let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
         let (Some(matcher), Some(&state)) = (program.matchers.get(idx), scratch.states.get(idx))
         else {
-            return Ok(());
+            return Ok(0_usize.into());
         };
         let MatcherPlan::TreePattern(pattern) = &matcher.plan else {
-            return Ok(());
+            return Ok(0_usize.into());
         };
         let Some(extent) = pending_extent(input.tree, state.status) else {
-            return Ok(());
+            return Ok(0_usize.into());
         };
         let ctx = HopEvaluator::new(
-            &self.walk,
+            &self.owner.walk,
             PatternEvalCtx {
                 predicates: &program.predicates,
                 input,
@@ -138,15 +189,17 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                 file_epoch: scratch.file_epoch,
             },
         );
-        let pat_dispatch =
-            self.walk
-                .resolve_pattern_dispatch(program, input.kind_words, scratch.dispatch_cache);
-        let node_codes = |reg| self.walk.pattern_node_codes(pat_dispatch, mid, reg);
+        let pat_dispatch = self.owner.walk.resolve_pattern_dispatch(
+            program,
+            input.kind_words,
+            scratch.dispatch_cache,
+        );
+        let node_codes = |reg| self.owner.walk.pattern_node_codes(pat_dispatch, mid, reg);
         let up_codes = pattern_text_codes(pat_dispatch, mid, Presence::Absent);
         let rhs_codes = pattern_text_codes(pat_dispatch, mid, Presence::Present);
         // Each register contributes at most one count. Reuse it for the emptiness check.
         let postings = ctx.posting_counts(pattern, pat_dispatch, mid);
-        let choice = self.pass.select_rarest_anchor(
+        let choice = self.owner.pass.select_rarest_anchor(
             pattern,
             scratch.states,
             ctx.frame.file_epoch,
@@ -155,7 +208,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
         )?;
         if matches!(budget, AnchorBudget::AtMost(limit) if usize::from(choice.count) > usize::from(limit))
         {
-            return Ok(());
+            return Ok(0_usize.into());
         }
         if (pattern.upstream_all_spans == Presence::Present
             || !up_codes.is_empty()
@@ -187,7 +240,6 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                             .get(reg_idx)
                             .is_some_and(|count| usize::from(*count) == 0))
                 });
-            let hit_start = scratch.hit_positions.len();
             let outcome = if any_empty_reg {
                 WalkOutcome::Done
             } else {
@@ -202,37 +254,36 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                 ctx.scan_chosen_anchor(&mut exec, pattern, &choice, anchor_codes)
             };
             commit_pattern_outcome(
-                scratch,
+                scratch.states,
+                scratch.hit_positions,
                 mid,
-                Count::from(hit_start),
+                Count::from(previous),
                 ctx.frame.is_own,
                 outcome,
             );
         }
-        Ok(())
+        Ok(scratch.hit_positions.len().saturating_sub(previous).into())
     }
 }
 
 impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
-    PrefixPatternEvalServicePort for PrefixPatternEvalService<I, M, W>
+    PatternFileServicePort for PatternFileService<'_, '_, I, PrefixPatternEvalService<I, M, W>>
 {
     fn eval_pending_matcher(
-        &self,
+        self,
         program: &SyntaxPrefixProgram,
         mid: PrefixMatcherId,
         input: &PrefixPassInput<'_>,
         budget: AnchorBudget,
-        scratch: &mut PatternState<'_>,
     ) -> Result<(), OperatorFault> {
-        let kit = &self.instruments;
+        let kit = self.instruments;
         let point = concat!(module_path!(), stringify!(::eval_pending_matcher)).into();
         let start = kit.enter(point);
-        let previous = scratch.hit_positions.len();
-        let result = self.evaluate_pattern(program, mid, input, budget, scratch);
+        let result = self.evaluate_pattern(program, mid, input, budget);
         if result.is_err() {
             kit.outcome(point, stringify!(Failed).into());
         }
-        let added = scratch.hit_positions.len().saturating_sub(previous);
+        let added = result.as_ref().map_or(0, |count| usize::from(*count));
         kit.leave(
             start,
             &[MeasurementCount {
@@ -240,20 +291,20 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                 value: u64::try_from(added).unwrap_or(u64::MAX).into(),
             }],
         );
-        result
+        result.map(|_| ())
     }
 
     /// Fast O(1) per-matcher kind-presence prescreen run at the end of `run_active_pass`.
     /// Immediately settles absent-kind or empty-seed `TreePattern`s to `EmptyOwn`/`EmptyWhole` with
     /// zero tree walks; leaves remaining active patterns `Pending*` for lazy on-demand evaluation.
     fn prescreen_pattern_matchers(
-        &self,
+        self,
         program: &SyntaxPrefixProgram,
         input: &PrefixPassInput<'_>,
         own_end: Position,
         has_embedded: Presence,
-        scratch: &mut PatternState<'_>,
     ) {
+        let scratch = self.file;
         if scratch.pattern_active.is_empty() {
             return;
         }
@@ -275,7 +326,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                 limit: own_end,
                 ..frame
             };
-            let pat_dispatch = self.walk.resolve_pattern_dispatch(
+            let pat_dispatch = self.owner.walk.resolve_pattern_dispatch(
                 program,
                 input.kind_words,
                 scratch.dispatch_cache,
@@ -305,7 +356,10 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                     | MatcherEvalStatus::AllKindsWhole => continue,
                 };
                 if pattern.upstream_all_spans == Presence::Present {
-                    if self.walk.validate_all_spans(extent, scratch.span_epochs)
+                    if self
+                        .owner
+                        .walk
+                        .validate_all_spans(extent, scratch.span_epochs)
                         == WalkOutcome::Fallback
                     {
                         if let Some(slot) = scratch.states.get_mut(idx) {
@@ -320,7 +374,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                 } else {
                     // No upstream span validation required before O(1) emptiness prescreening.
                 }
-                if self.walk.pattern_proved_empty(
+                if self.owner.walk.pattern_proved_empty(
                     extent,
                     pattern,
                     mid,

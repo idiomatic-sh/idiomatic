@@ -22,7 +22,9 @@ use crate::run::concepts::prefix_materialize::interface::{
 use crate::run::concepts::prefix_materialize::types::{
     HitColumns, HitLayout, ProjectedWord, VisiblePostings,
 };
-use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
+use crate::run::concepts::prefix_pattern_eval::interface::{
+    PatternFileServicePort as _, PrefixPatternEvalServicePort,
+};
 use crate::run::concepts::prefix_pattern_eval::types::{AnchorBudget, PatternState};
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::AggregateCount;
@@ -268,12 +270,15 @@ impl<
                 field_words,
                 text_kinds: inputs.text_kinds,
             };
-            self.patterns.eval_pending_matcher(
+            P::File::from((
+                self.patterns,
+                &mut PatternState::from(buffers.prefix.get_or_insert_default().as_mut()),
+            ))
+            .eval_pending_matcher(
                 program,
                 matcher_id,
                 &pass_in,
                 AnchorBudget::Unbounded,
-                &mut PatternState::from(buffers.prefix.get_or_insert_default().as_mut()),
             )?;
             let mid = usize::try_from(matcher_id.0).unwrap_or(usize::MAX);
             let Some(&resolved) = buffers

@@ -14,7 +14,9 @@ use crate::run::concepts::prefix_materialize::interface::{
 use crate::run::concepts::prefix_materialize::types::{
     HitColumns, HitLayout, PendingMatcher, VisiblePostings, WriteSpec,
 };
-use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
+use crate::run::concepts::prefix_pattern_eval::interface::{
+    PatternFileServicePort as _, PrefixPatternEvalServicePort,
+};
 use crate::run::concepts::prefix_pattern_eval::types::{AnchorBudget, PatternState};
 use crate::run::concepts::prefix_union::interface::{
     PrefixExtentServicePort, PrefixUnionServicePort, PrefixUnionWriterServicePort,
@@ -319,12 +321,11 @@ impl<I, P: PrefixPatternEvalServicePort, U> PrefixUnionService<I, P, U> {
         for branch in branches {
             let b_idx = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
             if outcomes.states.get(b_idx).map(|st| st.status) == Some(pending_status) {
-                self.patterns.eval_pending_matcher(
+                P::File::from((&self.patterns, &mut *outcomes)).eval_pending_matcher(
                     program,
                     branch.matcher,
                     input,
                     AnchorBudget::AtMost(budget),
-                    outcomes,
                 )?;
             }
             let Some(&b_state) = outcomes.states.get(b_idx) else {

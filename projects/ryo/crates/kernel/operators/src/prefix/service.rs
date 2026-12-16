@@ -17,7 +17,9 @@ use crate::run::concepts::prefix_materialize::interface::{
     PrefixMaterializeServicePort, PrefixWriterServicePort as _,
 };
 use crate::run::concepts::prefix_materialize::types::{HitColumns, MatchSource};
-use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
+use crate::run::concepts::prefix_pattern_eval::interface::{
+    PatternFileServicePort as _, PrefixPatternEvalServicePort,
+};
 use crate::run::concepts::prefix_pattern_eval::types::{AnchorBudget, PatternState};
 use crate::run::concepts::prefix_union::interface::{
     PrefixExtentServicePort as _, PrefixUnionServicePort, PrefixUnionWriterServicePort as _,
@@ -474,17 +476,15 @@ impl<
                         budget,
                         &mut PatternState::from(buffers.prefix.get_or_insert_default().as_mut()),
                     ),
-                    MatcherPlan::TreePattern(_) | MatcherPlan::SingleNode { .. } => {
-                        self.owner.patterns.eval_pending_matcher(
-                            prefix,
-                            mid,
-                            &pass_in,
-                            AnchorBudget::AtMost(budget),
+                    MatcherPlan::TreePattern(_) | MatcherPlan::SingleNode { .. } => P::File::from(
+                        (
+                            &self.owner.patterns,
                             &mut PatternState::from(
                                 buffers.prefix.get_or_insert_default().as_mut(),
                             ),
-                        )
-                    }
+                        ),
+                    )
+                    .eval_pending_matcher(prefix, mid, &pass_in, AnchorBudget::AtMost(budget)),
                 };
                 // A speculative probe cannot prove emptiness on a fault. The matcher
                 // remains pending so a demanded materialization reports the fault.

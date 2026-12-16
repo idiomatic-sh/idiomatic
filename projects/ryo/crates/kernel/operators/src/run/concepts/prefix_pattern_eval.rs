@@ -6,3 +6,5 @@ mod service;
 #[cfg(test)]
 pub(super) mod service_test;
 pub mod types;
+#[cfg(test)]
+mod types_test;

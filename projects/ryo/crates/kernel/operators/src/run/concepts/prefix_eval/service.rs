@@ -17,7 +17,9 @@ use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::concepts::prefix_match::types::{ConditionInput, SpanBytes};
-use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
+use crate::run::concepts::prefix_pattern_eval::interface::{
+    PatternFileServicePort as _, PrefixPatternEvalServicePort,
+};
 use crate::run::concepts::prefix_pattern_eval::types::PatternState;
 use crate::run::concepts::prefix_union::interface::{
     PrefixExtentServicePort as _, PrefixUnionServicePort,
@@ -280,14 +282,16 @@ impl<
         &self.instruments
     }
     type Active<'a, F>
-        = ActivePassService<'a, Self, F>
+        = ActivePassService<'a, I, Self, F>
     where
         Self: 'a,
         F: FnMut(RelationInput) -> NativeExtent + 'a;
 }
 
 /// Exclusive active matcher state and the relation visibility source for one pass.
-pub(super) struct ActivePassService<'a, A, F> {
+pub(super) struct ActivePassService<'a, I, A, F> {
+    /// Recorder supplied by the chosen scan policy.
+    instruments: &'a I,
     /// Configured scan policy.
     owner: &'a A,
     /// File-local outcomes and cache.
@@ -295,13 +299,27 @@ pub(super) struct ActivePassService<'a, A, F> {
     /// Extent provider shared across every matcher.
     resolve_extent: F,
 }
-impl<'a, A, F> From<(&'a A, &'a mut PrefixScratch, F)> for ActivePassService<'a, A, F> {
-    fn from((owner, file, resolve_extent): (&'a A, &'a mut PrefixScratch, F)) -> Self {
+impl<'a, I: Instruments, A, F> ActivePassService<'a, I, A, F> {
+    /// Bind the scan, recorder and resolver for the active file.
+    pub(super) const fn new(
+        instruments: &'a I,
+        owner: &'a A,
+        file: &'a mut PrefixScratch,
+        resolve_extent: F,
+    ) -> Self {
         Self {
+            instruments,
             owner,
             file,
             resolve_extent,
         }
+    }
+}
+impl<'a, I: Instruments, A: PrefixEvalServicePort<Kit = I>, F>
+    From<(&'a A, &'a mut PrefixScratch, F)> for ActivePassService<'a, I, A, F>
+{
+    fn from((owner, file, resolve_extent): (&'a A, &'a mut PrefixScratch, F)) -> Self {
+        Self::new(owner.observer(), owner, file, resolve_extent)
     }
 }
 impl<
@@ -310,10 +328,10 @@ impl<
     P: PrefixPatternEvalServicePort,
     U: PrefixUnionServicePort,
     F: FnMut(RelationInput) -> NativeExtent,
-> ActivePassServicePort for ActivePassService<'_, PrefixEvalService<I, M, P, U>, F>
+> ActivePassServicePort for ActivePassService<'_, I, PrefixEvalService<I, M, P, U>, F>
 {
     fn run_active_pass(mut self, program: &SyntaxPrefixProgram, input: &PrefixPassInput<'_>) {
-        self.owner.observer().measure(
+        self.instruments.measure(
             concat!(module_path!(), stringify!(::run_active_pass)).into(),
             || {
                 let file_epoch = bump_file_epoch(self.file);
@@ -363,13 +381,8 @@ impl<
                     );
                 }
                 if usize::from(seeded.patterns) > 0 {
-                    self.owner.patterns.prescreen_pattern_matchers(
-                        program,
-                        input,
-                        own_end,
-                        has_embedded,
-                        &mut PatternState::from(&mut *scratch),
-                    );
+                    P::File::from((&self.owner.patterns, &mut PatternState::from(&mut *scratch)))
+                        .prescreen_pattern_matchers(program, input, own_end, has_embedded);
                 }
                 if usize::from(seeded.unions) > 0 {
                     self.owner
@@ -386,7 +399,7 @@ impl<
     P: PrefixPatternEvalServicePort,
     U: PrefixUnionServicePort,
     F: FnMut(RelationInput) -> NativeExtent,
-> ActivePassService<'_, PrefixEvalService<I, M, P, U>, F>
+> ActivePassService<'_, I, PrefixEvalService<I, M, P, U>, F>
 {
     /// Initialize per-matcher states for `scratch.active_list`, partitioning single-node and pattern matchers.
     fn seed_active_states(
