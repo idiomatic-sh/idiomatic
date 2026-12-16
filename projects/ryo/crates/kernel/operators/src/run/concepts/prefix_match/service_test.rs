@@ -56,6 +56,25 @@ fn resolve_text_respects_carriage_and_decoded_override() {
 }
 
 #[test]
+fn only_invalid_spans_can_be_ignored_by_a_text_independent_condition() {
+    for (fault, expected) in [
+        (OperatorFault::InvalidSpan, EvalOutcome::Match),
+        (OperatorFault::WrongBinding, EvalOutcome::Fallback),
+    ] {
+        assert_eq!(
+            EvalOutcome::from(ConditionInput {
+                cond: &PrefixCondition::Always,
+                predicates: &[],
+                kind_word: LiteralWord(1),
+                text: &Err(fault),
+                span: SpanBytes::NoSpan,
+            }),
+            expected
+        );
+    }
+}
+
+#[test]
 fn eval_condition_signals_fallback_on_missing_text_or_invalid_span() {
     let preds = [BytePredicate::Eq(PrefixPatternBytes(Box::from(*b"abc")))];
     let text_cond = PrefixCondition::All(Box::from([PrefixAtom::Text(PrefixPredicateId(0))]));
@@ -64,7 +83,7 @@ fn eval_condition_signals_fallback_on_missing_text_or_invalid_span() {
             cond: &text_cond,
             predicates: &preds,
             kind_word: LiteralWord(1),
-            text: None,
+            text: &Err(OperatorFault::InvalidSpan),
             span: SpanBytes::NoSpan
         }),
         EvalOutcome::Fallback
@@ -75,7 +94,7 @@ fn eval_condition_signals_fallback_on_missing_text_or_invalid_span() {
             cond: &span_cond,
             predicates: &preds,
             kind_word: LiteralWord(1),
-            text: Some(b"abc".as_slice().into()),
+            text: &Ok(b"abc".as_slice().into()),
             span: SpanBytes::Invalid
         }),
         EvalOutcome::Fallback

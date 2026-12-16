@@ -11,7 +11,7 @@ use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::constants::AXIS_ID;
 use crate::operator_catalog::types::{AntijoinArguments, AxisArguments, OperatorCall};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
-use crate::prepare::concepts::prefix::schema::ProjectedColumn;
+use crate::prepare::concepts::prefix::schema::PrefixColumnProjection;
 use crate::prepare::concepts::prefix::schema::TextBucketSink;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, Chains, CompiledExpr, RegState,
@@ -737,13 +737,13 @@ fn try_probed_sibling_check(
             return None;
         };
         let (k_col, p_col, norm_op) = if let (Some(kc), Some(pr)) = (
-            Option::<PrefixOutCol>::from(ProjectedColumn(l_expr.as_ref(), kept.columns)),
-            Option::<PrefixOutCol>::from(ProjectedColumn(r_expr.as_ref(), probed.columns)),
+            Option::<PrefixOutCol>::from(PrefixColumnProjection(l_expr.as_ref(), kept.columns)),
+            Option::<PrefixOutCol>::from(PrefixColumnProjection(r_expr.as_ref(), probed.columns)),
         ) {
             (kc, pr, prefix_patterns::flip_cmp(*op))
         } else if let (Some(pr), Some(kc)) = (
-            Option::<PrefixOutCol>::from(ProjectedColumn(l_expr.as_ref(), probed.columns)),
-            Option::<PrefixOutCol>::from(ProjectedColumn(r_expr.as_ref(), kept.columns)),
+            Option::<PrefixOutCol>::from(PrefixColumnProjection(l_expr.as_ref(), probed.columns)),
+            Option::<PrefixOutCol>::from(PrefixColumnProjection(r_expr.as_ref(), kept.columns)),
         ) {
             (kc, pr, *op)
         } else {

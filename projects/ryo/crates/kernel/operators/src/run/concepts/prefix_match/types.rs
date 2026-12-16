@@ -1,5 +1,6 @@
 //! Syntax anchor choices and observations from the current file.
 use crate::compare::types::{Comparator, LiteralWord};
+use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixHitOffset;
 use crate::prefix::types::{MatcherFileState, PrefixEpoch};
 use crate::prepare::concepts::prefix::types::AnchorPlan;
@@ -102,8 +103,8 @@ pub(crate) struct ConditionInput<'a> {
     pub(crate) predicates: &'a [BytePredicate],
     /// Dictionary entry for the current kind.
     pub(crate) kind_word: LiteralWord,
-    /// Resolved text, absent when its span is invalid.
-    pub(crate) text: Option<TextBytes<'a>>,
+    /// Shared text lookup, including the reason it failed.
+    pub(crate) text: &'a Result<TextBytes<'a>, OperatorFault>,
     /// Span observed independently of the decoded text.
     pub(crate) span: SpanBytes<'a>,
 }

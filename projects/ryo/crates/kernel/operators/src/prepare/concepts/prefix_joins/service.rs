@@ -8,7 +8,7 @@ use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::Connectivity;
-use crate::prepare::concepts::prefix::schema::ProjectedColumn;
+use crate::prepare::concepts::prefix::schema::PrefixColumnProjection;
 use crate::prepare::concepts::prefix::schema::TextBucketSink;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, PrefixColMap, PrefixCompiler, RegState,
@@ -107,8 +107,8 @@ fn extract_cross_id_eq(
         cols: right_cols,
     };
     match (
-        Option::<PrefixOutCol>::from(ProjectedColumn(l_expr, left_map)),
-        Option::<PrefixOutCol>::from(ProjectedColumn(r_expr, right_map)),
+        Option::<PrefixOutCol>::from(PrefixColumnProjection(l_expr, left_map)),
+        Option::<PrefixOutCol>::from(PrefixColumnProjection(r_expr, right_map)),
     ) {
         (
             Some(PrefixOutCol::Tree(lr, PrefixPhysicalCol::Id)),
@@ -118,8 +118,8 @@ fn extract_cross_id_eq(
             right: RawRegIdx(base + usize::from(rr.0)),
         }),
         _ => match (
-            Option::<PrefixOutCol>::from(ProjectedColumn(r_expr, left_map)),
-            Option::<PrefixOutCol>::from(ProjectedColumn(l_expr, right_map)),
+            Option::<PrefixOutCol>::from(PrefixColumnProjection(r_expr, left_map)),
+            Option::<PrefixOutCol>::from(PrefixColumnProjection(l_expr, right_map)),
         ) {
             (
                 Some(PrefixOutCol::Tree(lr, PrefixPhysicalCol::Id)),
@@ -436,7 +436,7 @@ fn project_pair_outputs(
     for value in &selection.values {
         match value {
             Scalar::Column(..) => {
-                output_cols.push(Option::<PrefixOutCol>::from(ProjectedColumn(
+                output_cols.push(Option::<PrefixOutCol>::from(PrefixColumnProjection(
                     value, pair_map,
                 ))?);
             }

@@ -163,6 +163,13 @@ impl From<ConditionInput<'_>> for EvalOutcome {
             text,
             span,
         } = input;
+        // Invalid spans affect only predicates that actually read text. Other
+        // lookup failures require the full evaluator even for a kind-only test.
+        let text = match text {
+            Ok(bytes) => Some(*bytes),
+            Err(OperatorFault::InvalidSpan) => None,
+            Err(_) => return Self::Fallback,
+        };
         match cond {
             PrefixCondition::Always => EvalOutcome::Match,
             PrefixCondition::All(atoms) => {
@@ -590,15 +597,13 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
                 .get(kind_code)
                 .copied()
                 .unwrap_or(TextCarriage::Omitted);
-            let resolved = self
-                .resolve_text(file.tree, file.source, pos, carriage)
-                .ok();
-            if check.reads_base_text == Presence::Present && resolved.is_none() {
+            let resolved = self.resolve_text(file.tree, file.source, pos, carriage);
+            if check.reads_base_text == Presence::Present && resolved.is_err() {
                 return EvalOutcome::Fallback;
             }
             resolved
         } else {
-            Some(TextBytes::from([].as_slice()))
+            Ok(TextBytes::from([].as_slice()))
         };
         let span = if check.needs_span == Presence::Present {
             SpanBytes::from((Element::from((file.tree, pos)).span, file.source))
@@ -609,7 +614,7 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
             cond: &check.condition,
             predicates,
             kind_word,
-            text,
+            text: &text,
             span,
         })
     }

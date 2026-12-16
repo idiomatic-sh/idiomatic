@@ -7,7 +7,7 @@ use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::FilterInput;
-use crate::prepare::concepts::prefix::schema::ProjectedColumn;
+use crate::prepare::concepts::prefix::schema::PrefixColumnProjection;
 use crate::prepare::concepts::prefix::schema::TextBucketSink;
 use crate::prepare::concepts::prefix::schema::{
     ChainState, KindConstraint, PrefixColMap, PrefixCompiler, RegState,
@@ -89,12 +89,14 @@ fn split_probed_conjuncts<'a>(
 
     for conjunct in conjuncts {
         if let Scalar::Compare(Comparator::Equal, l_expr, r_expr) = conjunct {
-            let l_kept = Option::<PrefixOutCol>::from(ProjectedColumn(l_expr.as_ref(), kept_map));
+            let l_kept =
+                Option::<PrefixOutCol>::from(PrefixColumnProjection(l_expr.as_ref(), kept_map));
             let r_probed =
-                Option::<PrefixOutCol>::from(ProjectedColumn(r_expr.as_ref(), probed_map));
-            let r_kept = Option::<PrefixOutCol>::from(ProjectedColumn(r_expr.as_ref(), kept_map));
+                Option::<PrefixOutCol>::from(PrefixColumnProjection(r_expr.as_ref(), probed_map));
+            let r_kept =
+                Option::<PrefixOutCol>::from(PrefixColumnProjection(r_expr.as_ref(), kept_map));
             let l_probed =
-                Option::<PrefixOutCol>::from(ProjectedColumn(l_expr.as_ref(), probed_map));
+                Option::<PrefixOutCol>::from(PrefixColumnProjection(l_expr.as_ref(), probed_map));
             match (l_kept, r_probed, r_kept, l_probed) {
                 (
                     Some(PrefixOutCol::Tree(_, PrefixPhysicalCol::File)),

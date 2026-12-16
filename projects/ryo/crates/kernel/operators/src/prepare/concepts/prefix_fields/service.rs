@@ -2,7 +2,7 @@
 use super::interface::PrefixFieldsServicePort;
 use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar};
 use crate::prepare::concepts::prefix::schema::FieldBinding;
-use crate::prepare::concepts::prefix::schema::ProjectedColumn;
+use crate::prepare::concepts::prefix::schema::PrefixColumnProjection;
 use crate::prepare::concepts::prefix::schema::ResidualFilter;
 use crate::prepare::concepts::prefix::schema::{KindConstraint, PrefixColMap, RegState};
 use crate::prepare::concepts::prefix::types::ConditionNeeds;
@@ -22,7 +22,7 @@ fn resolve_field_col(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<PrefixRe
     let Scalar::Column(_, _, CellKind::Symbol) = scalar else {
         return None;
     };
-    match Option::<PrefixOutCol>::from(ProjectedColumn(scalar, cols))? {
+    match Option::<PrefixOutCol>::from(PrefixColumnProjection(scalar, cols))? {
         PrefixOutCol::Tree(reg, PrefixPhysicalCol::Field) => Some(reg),
         PrefixOutCol::Tree(
             _,

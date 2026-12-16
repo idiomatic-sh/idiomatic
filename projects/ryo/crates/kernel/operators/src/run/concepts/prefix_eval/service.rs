@@ -636,16 +636,14 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
     ) {
         for &pos in slice {
             let text = if self.slice.any_needs_text == Presence::Present {
-                self.pass
-                    .resolve_text(
-                        self.slice.input.tree,
-                        self.slice.input.source,
-                        pos,
-                        self.slice.carriage,
-                    )
-                    .ok()
+                self.pass.resolve_text(
+                    self.slice.input.tree,
+                    self.slice.input.source,
+                    pos,
+                    self.slice.carriage,
+                )
             } else {
-                Some(TextBytes::from([].as_slice()))
+                Ok(TextBytes::from([].as_slice()))
             };
             let span = if self.slice.any_needs_span == Presence::Present {
                 SpanBytes::from((
@@ -683,7 +681,7 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
                 else {
                     continue;
                 };
-                if *reads_base_text == Presence::Present && text.is_none() {
+                if *reads_base_text == Presence::Present && text.is_err() {
                     state.status = MatcherEvalStatus::Fallback;
                     continue;
                 }
@@ -691,7 +689,7 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
                     cond: condition,
                     predicates: &self.slice.program.predicates,
                     kind_word: self.slice.kind_word,
-                    text,
+                    text: &text,
                     span,
                 }) {
                     EvalOutcome::Fallback => state.status = MatcherEvalStatus::Fallback,
@@ -737,18 +735,16 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
         let hit_start = hit_positions.len();
         for &pos in slice {
             let text = if self.slice.any_needs_text == Presence::Present {
-                self.pass
-                    .resolve_text(
-                        self.slice.input.tree,
-                        self.slice.input.source,
-                        pos,
-                        self.slice.carriage,
-                    )
-                    .ok()
+                self.pass.resolve_text(
+                    self.slice.input.tree,
+                    self.slice.input.source,
+                    pos,
+                    self.slice.carriage,
+                )
             } else {
-                Some(TextBytes::from([].as_slice()))
+                Ok(TextBytes::from([].as_slice()))
             };
-            if *reads_base_text == Presence::Present && text.is_none() {
+            if *reads_base_text == Presence::Present && text.is_err() {
                 if direct_hits {
                     hit_positions.truncate(hit_start);
                 }
@@ -767,7 +763,7 @@ impl<'a, M: PrefixMatchServicePort> KindSliceCtx<'a, M> {
                 cond: condition,
                 predicates: &self.slice.program.predicates,
                 kind_word: self.slice.kind_word,
-                text,
+                text: &text,
                 span,
             }) {
                 EvalOutcome::Fallback => {

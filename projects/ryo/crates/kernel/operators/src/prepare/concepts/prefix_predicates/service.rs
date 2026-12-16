@@ -3,7 +3,7 @@ use super::interface::PrefixPredicatesServicePort;
 use crate::compare::types::{
     BoundComparison, BoundPredicate, Comparator, LiteralWord, Membership, Scalar,
 };
-use crate::prepare::concepts::prefix::schema::ProjectedColumn;
+use crate::prepare::concepts::prefix::schema::PrefixColumnProjection;
 use crate::prepare::concepts::prefix::schema::ResidualFilter;
 use crate::prepare::concepts::prefix::schema::{
     CompiledExpr, KindConstraint, PredKey, PrefixColMap, PrefixCompiler,
@@ -19,6 +19,7 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
+use std::ops::BitAnd;
 
 /// Resolve a non-null symbol `LiteralWord` to its owned dictionary bytes.
 fn symbol_bytes(word: LiteralWord, symbols: &Dictionary) -> Option<PrefixPatternBytes> {
@@ -134,7 +135,7 @@ fn and_expr(
     }
 }
 
-impl std::ops::BitAnd for CompiledExpr {
+impl BitAnd for CompiledExpr {
     type Output = Self;
     fn bitand(self, rhs: Self) -> Self {
         and_expr(self, rhs, Presence::Absent)
@@ -185,7 +186,7 @@ fn resolve_any_symbol_col(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<Reg
     let Scalar::Column(_, _, CellKind::Symbol) = scalar else {
         return None;
     };
-    match Option::<PrefixOutCol>::from(ProjectedColumn(scalar, cols))? {
+    match Option::<PrefixOutCol>::from(PrefixColumnProjection(scalar, cols))? {
         PrefixOutCol::Tree(
             reg,
             col @ (PrefixPhysicalCol::Kind | PrefixPhysicalCol::Text | PrefixPhysicalCol::Field),

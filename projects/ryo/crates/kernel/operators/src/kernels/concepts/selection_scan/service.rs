@@ -1,4 +1,4 @@
-//! Apply the selected selection strategy to an open request.
+//! Dispatch a selection over its bound projection paths.
 use super::types::{ScanInputs, SelectSpec};
 use crate::kernels::concepts::band::schema::BandHandled;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
@@ -16,14 +16,18 @@ pub(super) struct SelectionScanService<'a, I, P> {
     paths: P,
 }
 
+impl<'a, I: Instruments, P> SelectionScanService<'a, I, P> {
+    /// Borrow the selected observer for exactly one set of open paths.
+    pub(super) const fn new(kit: &'a I, paths: P) -> Self {
+        Self { kit, paths }
+    }
+}
+
 impl<'a, I: Instruments, B, P> From<(&'a SelectionBindingService<I, B>, P)>
     for SelectionScanService<'a, I, P>
 {
     fn from((binding, paths): (&'a SelectionBindingService<I, B>, P)) -> Self {
-        Self {
-            kit: &binding.kit,
-            paths,
-        }
+        Self::new(&binding.kit, paths)
     }
 }
 

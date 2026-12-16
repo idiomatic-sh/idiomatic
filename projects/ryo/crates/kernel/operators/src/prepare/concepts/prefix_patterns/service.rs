@@ -9,7 +9,7 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::FieldBinding;
 use crate::prepare::concepts::prefix::schema::FilterInput;
-use crate::prepare::concepts::prefix::schema::ProjectedColumn;
+use crate::prepare::concepts::prefix::schema::PrefixColumnProjection;
 use crate::prepare::concepts::prefix::schema::SingleNode;
 use crate::prepare::concepts::prefix::schema::TreeProjection;
 use crate::prepare::concepts::prefix::schema::{
@@ -56,7 +56,7 @@ fn single_referenced_reg(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<Sing
     fn visit(scalar: &Scalar, cols: PrefixColMap<'_>, found: &mut Option<PrefixReg>) -> Presence {
         match scalar {
             Scalar::Column(_, _, CellKind::Symbol) => {
-                match Option::<PrefixOutCol>::from(ProjectedColumn(scalar, cols)) {
+                match Option::<PrefixOutCol>::from(PrefixColumnProjection(scalar, cols)) {
                     Some(PrefixOutCol::Tree(
                         reg,
                         PrefixPhysicalCol::Kind | PrefixPhysicalCol::Text,
@@ -113,8 +113,8 @@ fn apply_structural_compare(
     right: &Scalar,
     cols: PrefixColMap<'_>,
 ) -> Option<()> {
-    let l_col = Option::<PrefixOutCol>::from(ProjectedColumn(left, cols));
-    let r_col = Option::<PrefixOutCol>::from(ProjectedColumn(right, cols));
+    let l_col = Option::<PrefixOutCol>::from(PrefixColumnProjection(left, cols));
+    let r_col = Option::<PrefixOutCol>::from(PrefixColumnProjection(right, cols));
     if let (Some(lc), Some(rc)) = (l_col, r_col) {
         match (lc, rc, op) {
             (
@@ -730,7 +730,9 @@ fn project_values(values: &[Scalar], cols: PrefixColMap<'_>) -> Option<Vec<Prefi
     for value in values {
         match value {
             Scalar::Column(..) => {
-                output_cols.push(Option::<PrefixOutCol>::from(ProjectedColumn(value, cols))?);
+                output_cols.push(Option::<PrefixOutCol>::from(PrefixColumnProjection(
+                    value, cols,
+                ))?);
             }
             Scalar::Value(kind, word) => {
                 output_cols.push(PrefixOutCol::Const(*kind, *word));

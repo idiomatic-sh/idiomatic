@@ -361,9 +361,9 @@ impl From<TreeProjection<'_>> for Option<ChainState> {
     }
 }
 /// Scalar reference in the coordinate system of one projection.
-pub(crate) struct ProjectedColumn<'a>(pub &'a Scalar, pub PrefixColMap<'a>);
-impl From<ProjectedColumn<'_>> for Option<PrefixOutCol> {
-    fn from(ProjectedColumn(scalar, cols): ProjectedColumn<'_>) -> Self {
+pub(crate) struct PrefixColumnProjection<'a>(pub &'a Scalar, pub PrefixColMap<'a>);
+impl From<PrefixColumnProjection<'_>> for Option<PrefixOutCol> {
+    fn from(PrefixColumnProjection(scalar, cols): PrefixColumnProjection<'_>) -> Self {
         let Scalar::Column(source, column, _) = scalar else {
             return None;
         };
