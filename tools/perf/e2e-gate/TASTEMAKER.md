@@ -2,7 +2,7 @@
 
 | Area | Addressed | Still open |
 |---|---:|---:|
-| [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
+| [TM tool bugs](#tm-tool-bugs) | 8 | 0 |
 | [TM tool updates](#tm-tool-updates) | 1 | 14 |
 | [Asset bugs](#asset-bugs) | 132 | 22 |
 | [Asset updates](#asset-updates) | 4 | 10 |
@@ -12,6 +12,9 @@ Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same 
 Use the tool sections for behavior shared across projects. Use the asset sections for rules, specs, templates and the checks that consume them. Label the actual owner where a failure crosses that boundary. Update the existing entry with the smallest reproduction, the result and a delivery link. Linked titles preserve the original evidence, including the [isolated provider reproduction](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#reproduce-the-provider-case). [Ryo’s plan](PLAN.md) tracks the migration.
 
 ## TM tool bugs
+
+- [x] **A path filter defeats report reuse.** [TM #1133](https://github.com/idiomatic-sh/idiomatic/pull/1133) · Verified locally. Save a complete answer even for a scoped check. Recheck template comparisons when their inputs change. A cold run still needs the workspace.
+- [x] **An empty token discards a file’s incremental cache record.** [Ryo #1134](https://github.com/idiomatic-sh/idiomatic/pull/1134) · Verified locally. Preserve the absent-text marker. Real worker symbols still require a fresh read. Changes outside a selected directory can affect findings inside it.
 
 - [x] **A cross-file query can lose its diagnostic rows.** Ryo engine · Released in [Ryo 0.2.3](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-ryo-v0.2.3) and [TM 0.1.8](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.8). [#1002](https://github.com/idiomatic-sh/idiomatic/pull/1002) keeps materialized rows in the project plan. The downloaded Ryo CLI returned the expected 0, 4, 0 and 4 results, matching paths and byte spans. The downloaded TM binary passed both the original query and the control without an unknown result.
 - [x] **[Stale results after restoring a passing checker](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L31)** · Released in Ryo 0.2.3 and TM 0.1.8 via [#943](https://github.com/idiomatic-sh/idiomatic/pull/943) and [#944](https://github.com/idiomatic-sh/idiomatic/pull/944). Removing two assertions and restoring them previously gave 2, 2, 2 findings instead of 2, 0, 0. The same 32 edits and restorations disagreed with clean scans six times on the official 0.1.7 binary and zero times on 0.1.8.

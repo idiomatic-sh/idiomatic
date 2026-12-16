@@ -68,6 +68,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**Incremental checks after edits · 2026-12-16**
+
+- [Ryo #1134](https://github.com/idiomatic-sh/idiomatic/pull/1134) preserves the absent-text marker while still rejecting live symbols. The original cache retained 174 of 1,553 Rust files on an Operators and table interface fixture. The patch retained all 1,553. Keeping these records grew the local analysis store from 33 to 535 MiB. A focused test failed before the fix. All 138 core tests passed locally.
+- [TM #1133](https://github.com/idiomatic-sh/idiomatic/pull/1133) reuses complete reports across filters and tracks each template target’s inputs after an edit. All 95 core and 49 values tests passed locally. Opus reviewed both patches.
+- Local diagnostic builds retained all 150 Rust sources in the reduced reproduction. A reference added in a sibling file removed an unused-function finding on the selected file. Removing the reference restored it. Full and scoped reports matched fresh results.
+- A one-file edit on the reduced fixture analyzed one source and reran 58 of 153 cross-file rules. The separate count and pairing pass ran all three queries. Other source reads still occur for cross-file results. These are engine counters from a local diagnostic build.
+- [TM CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49923635435) passed on 7c7837d95. [Ryo CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49922658356) is running. Publication and stack verification are pending. Keep the migration on the published tools until both releases are verified.
+
 **Scoped checks and replay call resolution · 2026-12-16**
 
 - [Tool PR #1133](https://github.com/idiomatic-sh/idiomatic/pull/1133) passed formatting, architecture, PR Clippy and 95 TM core tests locally. Remote checks started. The new scope regression failed before the fix. The tool can serve different paths from a verified full report, including suppressions. A changed input still invalidates that answer. The migration still uses the released TM 0.1.9.
