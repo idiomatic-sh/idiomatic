@@ -99,7 +99,7 @@ fn check(
         Err(OperatorFault::NotRun)
     );
     assert_eq!(
-        service.execute(plan, producer, first, StepScope::PerFile, None),
+        service.execute_bound_node(plan, producer, first, StepScope::PerFile, None),
         Err(OperatorFault::Fill(
             String::from("relation provider refused").into()
         ))
@@ -121,7 +121,7 @@ fn check(
         assert_eq!(u64::from(rows.cell(1.into(), 0.into())), 31);
     }
     assert_eq!(
-        service.execute(plan, 1.into(), second, StepScope::PerFile, None),
+        service.execute_bound_node(plan, 1.into(), second, StepScope::PerFile, None),
         Ok(())
     );
     // Two direct demands, two explicit gates and the consumer’s implicit gate.

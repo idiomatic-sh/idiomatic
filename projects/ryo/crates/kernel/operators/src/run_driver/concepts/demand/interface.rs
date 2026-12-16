@@ -32,7 +32,7 @@ pub(in crate::run_driver) trait DemandServicePort<Store: WorkerTablesServicePort
     where
         Store: 't;
     /// Execute one admitted physical step.
-    fn execute(
+    fn execute_bound_node(
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,

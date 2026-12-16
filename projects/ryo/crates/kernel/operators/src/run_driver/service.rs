@@ -325,7 +325,7 @@ where
             return Ok(());
         }
 
-        self.execute(program, node, bound, lifetime, excluded)
+        self.execute_bound_node(program, node, bound, lifetime, excluded)
     }
     /// Open the producer in this node's local slot, evaluating it only when no fact can be borrowed.
     fn gate<'t>(
@@ -362,7 +362,7 @@ where
         Ok((usize::from(reader.rows()) != 0).then_some(reader))
     }
     /// Execute the physical step only if its gating input has rows.
-    fn execute(
+    fn execute_bound_node(
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
