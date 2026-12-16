@@ -209,10 +209,11 @@ fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing()
     let mut restrict = |boundary: &PartitionEntry<'_>, rows: &[&[u64]], source: &TestTable| {
         let table = TestTable::from_rows(&key_shape, rows);
         let keys = work.worker.as_ref().each_key(&table, 0.into());
+        let reader = work.worker.as_ref().read(source);
         owner.restrict_source(
             work.worker.frame_mut(),
             boundary,
-            &source.reader(),
+            &reader,
             keys,
             NullKeyPolicy::SkipNull,
         )

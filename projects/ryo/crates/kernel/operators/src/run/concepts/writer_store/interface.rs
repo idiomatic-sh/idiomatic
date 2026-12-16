@@ -6,7 +6,6 @@ use crate::run::types::{PreparedShapeId, WorkerStorage, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::RowCount;
-use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Allocate and finish worker outputs using retained, deduplicated shapes.
@@ -40,12 +39,12 @@ pub(crate) trait WriterStoreServicePort: Tables + Sized {
         writer: WriterSlot,
         shape: &Shape,
     ) -> PreparedShapeId;
-    /// Gather a filtered input in key order, preserving source order within each key.
+    /// Gather from an open reader of this store in key order, preserving source order within each key.
     fn gather_keys(
         &mut self,
         state: &mut WorkerStorage<Self::Table, Self::Prepared>,
         shape: &Shape,
-        read: &impl TableReadServicePort,
+        read: &Self::Reader<'_>,
         column: ColumnNumber,
         keys: Self::DistinctKeys,
     ) -> Result<Self::Table, OperatorFault>;
@@ -54,7 +53,7 @@ pub(crate) trait WriterStoreServicePort: Tables + Sized {
         &mut self,
         state: &mut WorkerStorage<Self::Table, Self::Prepared>,
         shape: &Shape,
-        read: &impl TableReadServicePort,
+        read: &Self::Reader<'_>,
         column: ColumnNumber,
         keys: Self::DistinctKeys,
         policy: NullKeyPolicy,

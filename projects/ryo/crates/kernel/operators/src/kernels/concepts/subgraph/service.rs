@@ -16,7 +16,6 @@ use instrumentation::{Instruments as _, MeasurementCount};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::RowCount;
-use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Check that every node in `nodes` maps to a vacant physical frame slot so no live data is evicted.
@@ -101,7 +100,7 @@ impl<Owner: ObservationServicePort> SubgraphServicePort for Owner {
         &self,
         buffers: &mut FileBuffers<S>,
         entry: &PartitionEntry<'_>,
-        source: &impl TableReadServicePort,
+        source: &S::Reader<'_>,
         keys: S::DistinctKeys,
         policy: NullKeyPolicy,
     ) -> Result<NodeTable<S::Table>, OperatorFault>

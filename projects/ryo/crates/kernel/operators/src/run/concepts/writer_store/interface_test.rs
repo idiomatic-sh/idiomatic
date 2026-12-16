@@ -11,12 +11,12 @@ fn ordered_gather_restores_source_order_and_applies_the_null_policy() {
     let FileBuffers {
         mut store,
         mut scratch,
-    } = FileBuffers::from(Store::<false>::default());
+    } = FileBuffers::from(Store::<true>::default());
     let shape = test_dispatch::numeric_shape(1);
     let source = TestTable::from_rows(&shape, &[&[4], &[u64::MAX], &[2], &[4], &[3]]);
     let probe = TestTable::from_rows(&shape, &[&[u64::MAX], &[2], &[4]]);
     let column = 0.into();
-    let reader = source.reader();
+    let reader = store.read(&source);
     let keys = store.each_key(&probe, column);
     let grouped = store
         .gather_keys(&mut scratch, &shape, &reader, column, keys)
@@ -34,14 +34,14 @@ fn ordered_gather_restores_source_order_and_applies_the_null_policy() {
         )
         .unwrap();
     assert_eq!(kept.rows_as_words(), [[4], [u64::MAX], [2], [4]]);
-    let non_null_keys = store.each_key(&probe, column);
+    let skip_null_probe = store.each_key(&probe, column);
     let skipped = store
         .gather_keys_ordered(
             &mut scratch,
             &shape,
             &reader,
             column,
-            non_null_keys,
+            skip_null_probe,
             NullKeyPolicy::SkipNull,
         )
         .unwrap();

@@ -10,11 +10,12 @@ use crate::run::concepts::writers::schema::LazyWriter;
 use crate::run::types::{PreparedShapeId, WorkerStorage, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellWord, RowCount, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_fill::interface::TableFillServicePort;
-use ryo_table::table_read::interface::TableReadServicePort;
+use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -181,7 +182,7 @@ impl<S: Tables> WriterStoreServicePort for S {
         &mut self,
         state: &mut WorkerStorage<Self::Table, Self::Prepared>,
         shape: &Shape,
-        read: &impl TableReadServicePort,
+        read: &Self::Reader<'_>,
         column: ColumnNumber,
         keys: Self::DistinctKeys,
     ) -> Result<Self::Table, OperatorFault> {
@@ -203,7 +204,7 @@ impl<S: Tables> WriterStoreServicePort for S {
         &mut self,
         state: &mut WorkerStorage<Self::Table, Self::Prepared>,
         shape: &Shape,
-        read: &impl TableReadServicePort,
+        read: &Self::Reader<'_>,
         column: ColumnNumber,
         keys: Self::DistinctKeys,
         policy: NullKeyPolicy,
