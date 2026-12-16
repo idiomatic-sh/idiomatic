@@ -613,7 +613,9 @@ fn restricted_select_recycles_its_gather_when_preparation_fails() {
         .iter()
         .filter_map(|call| match call {
             PortCall::Release(id) => Some(*id),
-            _ => None,
+            PortCall::Read(_) | PortCall::Cell(_) | PortCall::Column(..) | PortCall::Prepare => {
+                None
+            }
         })
         .collect::<Vec<_>>();
     assert_eq!(
