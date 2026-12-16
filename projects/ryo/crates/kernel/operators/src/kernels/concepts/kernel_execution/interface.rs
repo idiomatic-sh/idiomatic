@@ -34,10 +34,14 @@ pub(crate) trait KernelExecutionServicePort<'scope, 'frame> {
     fn frame(
         &mut self,
     ) -> &mut Evaluation<'frame, Self::Driver, Self::Store, Self::Inputs, Self::File>;
+    /// Session selected by the execution worker for the active frame borrow.
+    type OrderedSets<'active>: OrderedSetsServicePort<'active, 'frame, Self::Store>
+    where
+        Self: 'active,
+        'scope: 'active,
+        'frame: 'active;
     /// Bind the worker-selected set operations to this frame without replacing its state.
-    fn ordered_sets<'active>(
-        &'active mut self,
-    ) -> impl OrderedSetsServicePort<'active, 'frame, Self::Store>
+    fn ordered_sets<'active>(&'active mut self) -> Self::OrderedSets<'active>
     where
         'scope: 'active,
         'frame: 'active;

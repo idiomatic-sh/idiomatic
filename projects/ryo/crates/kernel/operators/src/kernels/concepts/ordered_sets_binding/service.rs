@@ -7,7 +7,9 @@ use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::difference_kernel::interface::DifferenceKernelServicePort as _;
 use crate::kernels::concepts::intersection_kernel::interface::IntersectionKernelServicePort as _;
 use crate::kernels::concepts::ordered_match_kernel::interface::OrderedMatchKernelServicePort as _;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
+use crate::kernels::concepts::ordered_sets::interface::{
+    OrderedSetsServicePort, OrderedUnionServicePort,
+};
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -166,6 +168,19 @@ where
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
+    type Union<'inputs, 'table>
+        = OrderedSetsBindingService<
+        &'scan OrderedSetPolicies<I, B, W, O>,
+        (
+            &'inputs mut Evaluation<'frame, D, S, P, R>,
+            &'inputs [UnionSource<S::Reader<'table>>],
+        ),
+    >
+    where
+        Self: 'inputs,
+        'table: 'inputs,
+        S: 'table;
+
     /// Execute `AsOf` or `OrderedMatch` over paired frame-slot readers sharing lifetime `'a`.
     fn run_paired<'a>(
         &mut self,
@@ -350,33 +365,6 @@ where
         Ok(())
     }
 
-    /// Combine two or more non-empty inputs with aligned column names in a single deduplicating pass.
-    fn union_many(
-        &mut self,
-        node: &BoundNode,
-        step: &PreparedStep,
-        sources: &[UnionSource<S::Reader<'_>>],
-    ) -> Result<(), OperatorFault> {
-        let worker = &self.policy.outputs;
-        let run = &mut *self.frame;
-        let BoundOperation::Columns(columns) = &step.as_ref().data else {
-            return Err(OperatorFault::Unbound);
-        };
-        let width = Count::from(node.shape.as_ref().len());
-        let state = &mut run.buffers.scratch;
-        let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
-        let Some(prepared) = state.prepared_shapes.get(slot.0) else {
-            return Err(OperatorFault::NotRun);
-        };
-        let result = O::Union::from((worker.output_policy(), &mut run.buffers.store, sources))
-            .union(
-                prepared,
-                UnionColumns::Authored { width, columns },
-                &mut state.numbers,
-            )?;
-        run.output = run.buffers.store.publish_output(Some(result));
-        Ok(())
-    }
     /// Finish an antijoin once both left and right readers are available.
     fn finish_antijoin(
         &mut self,
@@ -455,5 +443,59 @@ where
         };
         self.frame.buffers.store.release(owned);
         outcome
+    }
+}
+
+/// Retain the chosen policy and reborrow the frame only while the readers are live.
+impl<'inputs, Policy, Frame, Reader>
+    From<(
+        &'inputs mut OrderedSetsBindingService<Policy, &mut Frame>,
+        &'inputs [UnionSource<Reader>],
+    )> for OrderedSetsBindingService<Policy, (&'inputs mut Frame, &'inputs [UnionSource<Reader>])>
+where
+    Policy: Copy,
+{
+    fn from(
+        (session, sources): (
+            &'inputs mut OrderedSetsBindingService<Policy, &mut Frame>,
+            &'inputs [UnionSource<Reader>],
+        ),
+    ) -> Self {
+        Self {
+            policy: session.policy,
+            frame: (&mut *session.frame, sources),
+        }
+    }
+}
+
+impl<I, B, W, O: OutputBindingServicePort, D, S: Tables, P, R> OrderedUnionServicePort
+    for OrderedSetsBindingService<
+        &OrderedSetPolicies<I, B, W, O>,
+        (
+            &mut Evaluation<'_, D, S, P, R>,
+            &[UnionSource<S::Reader<'_>>],
+        ),
+    >
+{
+    fn union_many(self, node: &BoundNode, step: &PreparedStep) -> Result<(), OperatorFault> {
+        let worker = &self.policy.outputs;
+        let (run, sources) = self.frame;
+        let BoundOperation::Columns(columns) = &step.as_ref().data else {
+            return Err(OperatorFault::Unbound);
+        };
+        let width = Count::from(node.shape.as_ref().len());
+        let state = &mut run.buffers.scratch;
+        let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
+        let Some(prepared) = state.prepared_shapes.get(slot.0) else {
+            return Err(OperatorFault::NotRun);
+        };
+        let result = O::Union::from((worker.output_policy(), &mut run.buffers.store, sources))
+            .union(
+                prepared,
+                UnionColumns::Authored { width, columns },
+                &mut state.numbers,
+            )?;
+        run.output = run.buffers.store.publish_output(Some(result));
+        Ok(())
     }
 }

@@ -1,23 +1,20 @@
 //! Replay active kernel entry and the policy loans used to dispatch captured operations.
-use super::run_driver::DirectKernel;
-use super::run_driver::PartitionCase;
+use super::run_driver::{DirectKernel, PartitionCase};
 use super::stops;
 use super::worker::{self, Scan};
-use crate::builder;
-use crate::builder::Work;
+use crate::builder::{self, Work};
 use crate::fixtures::{self, Oracle, PartitionGraph, Services};
-use crate::tables::Store;
-use crate::tables::TestTable;
-use instrumentation::Instruments;
-use instrumentation::Off;
+use crate::tables::{Store, TestTable};
+use instrumentation::{Instruments, Off};
 use op::compare::concepts::binding::interface::BindingServicePort;
 use op::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use op::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use op::file_resources::interface::FileResourcesServicePort;
-use op::kernel_prepare::interface::KernelPrepareServicePort;
-use op::kernel_prepare::types::PreparedStep;
+use op::kernel_prepare::{interface::KernelPrepareServicePort, types::PreparedStep};
 use op::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
-use op::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
+use op::kernels::concepts::ordered_sets::interface::{
+    OrderedSetsServicePort, OrderedUnionServicePort,
+};
 use op::kernels::concepts::ordered_sets::types::RightAccess;
 use op::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use op::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
@@ -36,42 +33,33 @@ use op::kernels::concepts::selection_access::types::{
 };
 use op::kernels::interface::KernelsServicePort;
 use op::kernels::types::{BoundCondition, Evaluation};
-use op::operands::types::NullKeyPolicy;
-use op::operands::types::ProbeMark;
+use op::operands::types::{NullKeyPolicy, ProbeMark};
 use op::operator_catalog::collections::operators::union::types::UnionSource;
 use op::operator_catalog::errors::OperatorFault;
-use op::operator_catalog::types::AntijoinArguments;
-use op::operator_catalog::types::AsOfArguments;
-use op::operator_catalog::types::OrderedMatchArguments;
+use op::operator_catalog::types::{AntijoinArguments, AsOfArguments, OrderedMatchArguments};
 use op::plan_inputs::interface::PlanInputsServicePort;
 use op::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
-use op::prepare::types::BoundNode;
-use op::prepare::types::PreparedProgram;
+use op::prepare::types::{BoundNode, PreparedProgram};
 use op::run::concepts::input_reader::interface::InputReaderServicePort;
-use op::run::concepts::inputs::interface::InputsServicePort;
-use op::run::concepts::inputs::types::ResolvedInput;
+use op::run::concepts::inputs::{interface::InputsServicePort, types::ResolvedInput};
 use op::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use op::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use op::run::concepts::native_probe::interface::NativeProbeServicePort;
 use op::run::interface::RunServicePort;
-use op::run::types::NodeTable;
-use op::run::types::{FileBuffers, RunPhase};
+use op::run::types::{FileBuffers, NodeTable, RunPhase};
 use op::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use op::scalar_selection::interface::ScalarSelectionServicePort;
-use op::steps::types::PlanNodeId;
-use op::steps::types::{RelationInput, SourceOrdinal};
+use op::steps::types::{PlanNodeId, RelationInput, SourceOrdinal};
 use rustc_hash::FxHashSet;
 use ryo_operators as op;
 use ryo_operators::operator_catalog::concepts::operator_bindings;
-use ryo_replay::ComponentKit;
-use ryo_replay::RecordingKit;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_symbols::intern::interface::InternServicePort;
-use ryo_symbols::intern::types::Dictionary;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowHit;
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+use ryo_symbols::intern::{interface::InternServicePort, types::Dictionary};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{RowCount, RowHit};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
@@ -321,28 +309,17 @@ impl<P: ExecutionPoliciesServicePort> OrderedSetsBindingServicePort for Trace<P>
         PIn: PlanInputsServicePort<S> + 'frame,
         R: FileResourcesServicePort + 'frame;
 }
-impl<
-    'scan,
-    'frame: 'scan,
-    P: ExecutionPoliciesServicePort + 'scan,
-    D: 'frame,
-    S: Tables + 'frame,
-    PIn: PlanInputsServicePort<S> + 'frame,
-    R: FileResourcesServicePort + 'frame,
-> From<(&'scan Trace<P>, &'scan mut Evaluation<'frame, D, S, PIn, R>)>
-    for SetTrace<<Sets<P> as OrderedSetsBindingServicePort>::Session<'scan, 'frame, D, S, PIn, R>>
+/// Borrow the same worker policy when opening each session.
+type SetPolicy<P> = <Sets<P> as OrderedSetsBindingServicePort>::Policy;
+impl<'a, P: ExecutionPoliciesServicePort + 'a, F, T> From<(&'a Trace<P>, &'a mut F)> for SetTrace<T>
+where
+    T: From<(&'a SetPolicy<P>, &'a mut F)>,
 {
-    fn from(
-        (worker, frame): (&'scan Trace<P>, &'scan mut Evaluation<'frame, D, S, PIn, R>),
-    ) -> Self {
-        let inner = worker.kit.measure("operators.policy.bind_sets".into(), || {
-            <Sets<P> as OrderedSetsBindingServicePort>::Session::from((
-                worker.inner.scans().sets().set_policy(),
-                frame,
-            ))
-        });
+    fn from((worker, frame): (&'a Trace<P>, &'a mut F)) -> Self {
         Self {
-            inner,
+            inner: worker.kit.measure("operators.policy.bind_sets".into(), || {
+                T::from((worker.inner.scans().sets().set_policy(), frame))
+            }),
             kit: worker.kit.clone(),
         }
     }
@@ -351,17 +328,13 @@ impl<
 impl<'scope, 'frame, S: Tables, T: OrderedSetsServicePort<'scope, 'frame, S>>
     OrderedSetsServicePort<'scope, 'frame, S> for SetTrace<T>
 {
-    fn union_many(
-        &mut self,
-        node: &BoundNode,
-        step: &PreparedStep,
-        sources: &[UnionSource<S::Reader<'_>>],
-    ) -> Result<(), OperatorFault> {
-        self.kit
-            .measure_result("operators.policy.union_many".into(), || {
-                self.inner.union_many(node, step, sources)
-            })
-    }
+    type Union<'inputs, 'table>
+        = UnionTrace<'inputs, T::Union<'inputs, 'table>>
+    where
+        Self: 'inputs,
+        'table: 'inputs,
+        S: 'table;
+
     fn finish_antijoin(
         &mut self,
         node: &BoundNode,
@@ -795,6 +768,33 @@ impl<'p, S: Tables, T: InputReaderServicePort<'p, S>> InputReaderServicePort<'p,
         self.kit
             .measure_result("operators.policy.open_node_input".into(), || {
                 self.inner.open_node_input(owner, ordinal, producer, slot)
+            })
+    }
+}
+
+/// Keep the replay observer alongside the union chosen by the wrapped session.
+struct UnionTrace<'a, U> {
+    /// Union selected by the traced session.
+    inner: U,
+    /// Recorder retained for this publication.
+    kit: &'a RecordingKit,
+}
+impl<'a, T, R, U> From<(&'a mut SetTrace<T>, &'a [UnionSource<R>])> for UnionTrace<'a, U>
+where
+    U: From<(&'a mut T, &'a [UnionSource<R>])>,
+{
+    fn from((sets, sources): (&'a mut SetTrace<T>, &'a [UnionSource<R>])) -> Self {
+        Self {
+            inner: U::from((&mut sets.inner, sources)),
+            kit: &sets.kit,
+        }
+    }
+}
+impl<U: OrderedUnionServicePort> OrderedUnionServicePort for UnionTrace<'_, U> {
+    fn union_many(self, node: &BoundNode, step: &PreparedStep) -> Result<(), OperatorFault> {
+        self.kit
+            .measure_result("operators.policy.union_many".into(), || {
+                self.inner.union_many(node, step)
             })
     }
 }

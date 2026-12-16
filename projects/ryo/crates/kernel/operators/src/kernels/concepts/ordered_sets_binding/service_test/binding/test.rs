@@ -7,13 +7,14 @@ use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::concepts::output_binding::interface_test as outputs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
-use crate::run::service_test::ScanRecorder;
+use crate::run::service_test::{Calls, ScanRecorder};
 use crate::run::types::TestFrame;
 use crate::run::types::{NodeTable, TableHandle, WriterSlot};
 use crate::test_operations;
@@ -125,4 +126,71 @@ where
     R: FileResourcesServicePort,
 {
     B::Session::from((binding.set_policy(), frame)).rows(step)
+}
+
+/// Exercise the same recovery contract with separately selected binding and output observers.
+#[test]
+fn binding_and_publication_use_their_own_observers() {
+    let mut work = test_operations::workload(OperatorName::Rows, 4, Off).unwrap();
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let step = worker
+        .prepare(
+            &work.plan,
+            work.node,
+            &[],
+            &[],
+            &mut work.context.dictionary,
+        )
+        .unwrap();
+    let slots = [const { OnceCell::new() }; 2];
+    let mut frame = super::super::prepared_frame(&mut work, &slots);
+    let mark = frame.buffers.scratch.temporaries.len();
+    check_worker(
+        &super::super::super::factory::new(
+            ScanRecorder {
+                scope: "binding",
+                events: Recorder::default(),
+            },
+            builder::paired_columns(Off),
+            crate::run::concepts::writers::factory::new(Off),
+            crate::operator_catalog::concepts::output_binding::factory::new(ScanRecorder {
+                scope: "publication",
+                events: Recorder::default(),
+            }),
+        ),
+        &mut frame,
+        &step,
+    );
+    let NodeTable::Materialized(TableHandle::Owned(output)) = &frame.output else {
+        panic!("missing literal output")
+    };
+    assert_eq!(output.rows_as_words(), [[1], [2], [3], [4]]);
+    super::super::release_output(&mut frame, mark);
+}
+
+fn check_worker<B, D, P, R>(
+    service: &B,
+    frame: &mut Evaluation<'_, D, Store, P, R>,
+    rows: &PreparedStep,
+) where
+    B: OrderedSetsBindingServicePort<
+            Outputs: OutputBindingServicePort<OutputPolicy = ScanRecorder>,
+        > + ObservationServicePort<Kit = ScanRecorder>,
+    P: PlanInputsServicePort<Store>,
+    R: FileResourcesServicePort,
+{
+    let literal = &frame.program.as_ref()[frame.node];
+    super::super::check_session(
+        &mut B::Session::from((service.set_policy(), frame)),
+        literal,
+        rows,
+    );
+    assert_eq!(service.operation_observer().scope, "binding");
+    assert_eq!(service.outputs().output_policy().scope, "publication");
+    let bind = "ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets";
+    let publish = "ryo_operators::operator_catalog::collections::operators::rows::item::run";
+    assert_eq!(service.operation_observer().events, Calls(bind, 1));
+    assert_eq!(service.outputs().output_policy().events, Calls(publish, 1));
+    assert_eq!(service.operation_observer().events, Calls(publish, 0));
+    assert_eq!(service.outputs().output_policy().events, Calls(bind, 0));
 }

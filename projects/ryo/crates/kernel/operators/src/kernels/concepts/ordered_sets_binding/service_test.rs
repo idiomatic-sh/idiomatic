@@ -5,7 +5,9 @@ use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
+use crate::kernels::concepts::ordered_sets::interface::{
+    OrderedSetsServicePort, OrderedUnionServicePort as _,
+};
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::types::Evaluation;
 use crate::operands::types::{OutputColumn, Side};
@@ -41,7 +43,7 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowHit;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
 use std::ops::Index;
@@ -246,10 +248,12 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let mark = frame.buffers.scratch.temporaries.len();
     assert_eq!(
-        worker
-            .execution(&mut frame)
-            .ordered_sets()
-            .union_many(node, step, &sources),
+        union(
+            &mut worker.execution(&mut frame).ordered_sets(),
+            node,
+            step,
+            &sources
+        ),
         Err(OperatorFault::NotRun)
     );
     assert!(matches!(frame.output, NodeTable::Absent));
@@ -260,10 +264,12 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
         &node.shape,
     );
     assert_eq!(
-        worker
-            .execution(&mut frame)
-            .ordered_sets()
-            .union_many(node, step, &sources),
+        union(
+            &mut worker.execution(&mut frame).ordered_sets(),
+            node,
+            step,
+            &sources
+        ),
         Ok(())
     );
     let NodeTable::Materialized(TableHandle::Owned(output)) = &frame.output else {
@@ -421,7 +427,7 @@ fn check_output_slot<'scope, 'frame>(
             },
         ];
         assert_eq!(
-            execution.ordered_sets().union_many(node, step, &sources),
+            union(&mut execution.ordered_sets(), node, step, &sources),
             *expected
         );
         verify_output(execution.frame(), mark, expected);
@@ -621,11 +627,13 @@ fn compatible_text_operations_recover_on_one_prepared_slot() {
     release_output(&mut frame, mark);
 }
 
-fn check_session<'scope, 'frame>(
-    service: &mut impl OrderedSetsServicePort<'scope, 'frame, Store>,
+fn check_session<'scope, 'frame, Session>(
+    service: &mut Session,
     literal: &BoundNode,
     rows: &PreparedStep,
-) {
+) where
+    Session: OrderedSetsServicePort<'scope, 'frame, Store>,
+{
     let shape = &literal.shape;
     let union = text_binding(OperatorName::Union, shape);
     let intersection = text_binding(OperatorName::Intersection, shape);
@@ -658,10 +666,13 @@ fn check_session<'scope, 'frame>(
         reader: text.reader(),
     });
     assert_eq!(
-        service.union_many(combined, rows, &sources),
+        Session::Union::from((&mut *service, sources.as_slice())).union_many(combined, rows),
         Err(OperatorFault::Unbound)
     );
-    assert_eq!(service.union_many(combined, merged, &sources), Ok(()));
+    assert_eq!(
+        Session::Union::from((&mut *service, sources.as_slice())).union_many(combined, merged),
+        Ok(())
+    );
     assert_eq!(
         service.membership(rows, &reader, &reader, RowHit::Hit),
         Err(OperatorFault::Unbound)
@@ -706,6 +717,18 @@ fn check_session<'scope, 'frame>(
     assert_eq!(service.run_paired(pair, &source, &source), Ok(()));
     assert_eq!(service.rows(merged), Err(OperatorFault::Unbound));
     assert_eq!(service.rows(rows), Ok(()));
+}
+
+fn union<'scope, 'frame, Session>(
+    session: &mut Session,
+    node: &BoundNode,
+    step: &PreparedStep,
+    sources: &[UnionSource<<Store as WorkerTablesServicePort>::Reader<'_>>],
+) -> Result<(), OperatorFault>
+where
+    Session: OrderedSetsServicePort<'scope, 'frame, Store>,
+{
+    Session::Union::from((session, sources)).union_many(node, step)
 }
 
 #[test]

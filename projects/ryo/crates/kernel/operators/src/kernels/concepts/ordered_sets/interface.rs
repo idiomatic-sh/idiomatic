@@ -11,16 +11,13 @@ use ryo_table::table::types::RowHit;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Run set operators against the current row store.
 pub trait OrderedSetsServicePort<'scope, 'frame, S: Tables> {
-    /// Combine two or more non-empty inputs with aligned column names in a single deduplicating pass.
-    ///
-    /// # Errors
-    /// Returns a fault if the recipe or prepared output does not match the union.
-    fn union_many(
-        &mut self,
-        node: &BoundNode,
-        step: &PreparedStep,
-        sources: &[UnionSource<S::Reader<'_>>],
-    ) -> Result<(), OperatorFault>;
+    /// Bind the already-opened readers to this session until the union is published.
+    type Union<'inputs, 'table>: OrderedUnionServicePort
+        + From<(&'inputs mut Self, &'inputs [UnionSource<S::Reader<'table>>])>
+    where
+        Self: 'inputs,
+        'table: 'inputs,
+        S: 'table;
     /// Finish an antijoin once both left and right readers are available.
     ///
     /// # Errors
@@ -92,4 +89,13 @@ pub trait OrderedSetsServicePort<'scope, 'frame, S: Tables> {
         left: &S::Reader<'_>,
         owned: S::Table,
     ) -> Result<(), OperatorFault>;
+}
+
+/// A union retains the authored ordinals and readers chosen by the executing worker.
+pub trait OrderedUnionServicePort {
+    /// Publish the first occurrence of each aligned row in input order.
+    ///
+    /// # Errors
+    /// Returns a fault if the recipe or prepared output does not match the union.
+    fn union_many(self, node: &BoundNode, step: &PreparedStep) -> Result<(), OperatorFault>;
 }
