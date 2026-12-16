@@ -1,15 +1,14 @@
 //! Schema and execution point for the catalog worklist operator.
+use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::schema::{NamedField, SelectedFields, StepShape};
+use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::WorklistArguments;
+use crate::steps::types::SourceOrdinal;
+use instrumentation::Instruments as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
-
-impl WorklistArguments {
-    /// Historical item timing covers validation, binding and the complete traversal.
-    pub(crate) const RUN: &'static str = concat!(module_path!(), stringify!(::run));
-}
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &WorklistArguments) -> StepInputs {
@@ -81,3 +80,23 @@ fn shape(arguments: &WorklistArguments, shapes: &[&Shape]) -> Result<Shape, Oper
 }
 
 item!(WorklistItem, Worklist, WorklistArguments);
+
+impl<'scan, Kernel: WorklistKernelServicePort<'scan>> WorklistExecutionServicePort for Kernel {
+    fn run_worklist(
+        &mut self,
+        arguments: &WorklistArguments,
+        shapes: &[Shape],
+        positions: [SourceOrdinal; 3],
+    ) -> Result<(), OperatorFault> {
+        self.recorder()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                let [roots, edges, lattice] = positions;
+                let source = |position: SourceOrdinal| {
+                    shapes
+                        .get(usize::from(position))
+                        .ok_or(OperatorFault::ShapeMismatch)
+                };
+                self.write_worklist(arguments, source(roots)?, source(edges)?, source(lattice)?)
+            })
+    }
+}

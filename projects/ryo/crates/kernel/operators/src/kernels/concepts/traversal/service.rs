@@ -15,7 +15,6 @@ use crate::kernels::concepts::storage::schema::{
 };
 use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort as _;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
-use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort as _;
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{
@@ -24,6 +23,7 @@ use crate::operator_catalog::concepts::columns::interface::{
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort as _;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
+use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::operator_catalog::types::SubtreeClassArguments;
@@ -125,7 +125,6 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         let worker = self.worker();
         let run = self.frame();
         let shapes = &node.source_shapes;
-        let [roots_position, edges_position, lattice_position] = positions;
         let [roots, edges, lattice] = readers;
         let result = {
             let mut out =
@@ -139,26 +138,17 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 lattice,
                 &mut queue.lattice,
             );
+            let frontier = crate::operator_catalog::concepts::worklist_traversal::factory::new(
+                columns.recorder(),
+                &mut queue.traversal,
+            );
             crate::kernels::concepts::worklist_kernel::factory::new(
-                columns,
+                crate::operator_catalog::concepts::worklist_columns::factory::new(columns),
                 order,
-                crate::operator_catalog::concepts::worklist_traversal::factory::new(
-                    &mut queue.traversal,
-                ),
+                frontier,
                 &mut queue.walk,
             )
-            .write_worklist(
-                arguments,
-                shapes
-                    .get(usize::from(roots_position))
-                    .ok_or(OperatorFault::ShapeMismatch)?,
-                shapes
-                    .get(usize::from(edges_position))
-                    .ok_or(OperatorFault::ShapeMismatch)?,
-                shapes
-                    .get(usize::from(lattice_position))
-                    .ok_or(OperatorFault::ShapeMismatch)?,
-            )?;
+            .run_worklist(arguments, shapes, positions)?;
             out.finish()
         };
         execution::publish(run, result);

@@ -2,8 +2,8 @@
 use super::types::WorkQueue;
 use crate::cases::Recipe;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
-use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort as _;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
+use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
 use crate::operator_catalog::types::WorklistArguments;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{
@@ -91,12 +91,24 @@ fn execute(
         &mut queue.lattice,
     );
     crate::kernels::concepts::worklist_kernel::factory::new(
-        worker.paired(&root_table.reader(), &edge_table.reader(), [], &mut out),
+        crate::operator_catalog::concepts::worklist_columns::factory::new(worker.paired(
+            &root_table.reader(),
+            &edge_table.reader(),
+            [],
+            &mut out,
+        )),
         order,
-        crate::operator_catalog::concepts::worklist_traversal::factory::new(&mut queue.traversal),
+        crate::operator_catalog::concepts::worklist_traversal::factory::new(
+            &Off,
+            &mut queue.traversal,
+        ),
         &mut queue.walk,
     )
-    .write_worklist(&declaration, &root_shape, &edge_shape, &lattice_shape)?;
+    .run_worklist(
+        &declaration,
+        &[root_shape, edge_shape, lattice_shape],
+        [0.into(), 1.into(), 2.into()],
+    )?;
     Ok(out.finish().rows_as_words())
 }
 

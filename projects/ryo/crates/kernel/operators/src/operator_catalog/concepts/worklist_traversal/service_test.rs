@@ -2,6 +2,7 @@
 use super::interface::WorklistTraversalServicePort;
 use super::schema::{Scheduled, Traversal};
 use crate::operator_catalog::concepts::worklist_lattice::schema::StateId;
+use instrumentation::Off;
 
 fn check(traversal: &mut impl WorklistTraversalServicePort) {
     let bottom = StateId(0);
@@ -26,5 +27,5 @@ fn check(traversal: &mut impl WorklistTraversalServicePort) {
 }
 #[test]
 fn schedules_increasing_states_and_deduplicates_transitions() {
-    check(&mut super::factory::new(&mut Traversal::default()));
+    check(&mut super::factory::new(&Off, &mut Traversal::default()));
 }

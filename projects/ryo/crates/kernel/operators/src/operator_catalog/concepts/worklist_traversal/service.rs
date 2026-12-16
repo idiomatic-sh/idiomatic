@@ -2,27 +2,33 @@
 use super::interface::WorklistTraversalServicePort;
 use super::schema::{Scheduled, Transition, Traversal};
 use crate::operator_catalog::concepts::worklist_lattice::schema::StateId;
+use instrumentation::Instruments;
 use ryo_table::table::types::{CellWord, RowNumber};
 
 /// First-in, first-out traversal over the worker's reusable frontier.
-pub(super) struct WorklistTraversalService<'a> {
+pub(super) struct WorklistTraversalService<'a, I> {
+    /// Measure each fresh root without timing individual queue operations.
+    kit: &'a I,
     /// Per-root state retained until the next root begins.
     frontier: &'a mut Traversal,
 }
-impl<'a> WorklistTraversalService<'a> {
+impl<'a, I: Instruments> WorklistTraversalService<'a, I> {
     /// Borrow the caller's existing storage.
-    pub(super) const fn new(frontier: &'a mut Traversal) -> Self {
-        Self { frontier }
+    pub(super) const fn new(kit: &'a I, frontier: &'a mut Traversal) -> Self {
+        Self { kit, frontier }
     }
 }
 
-impl WorklistTraversalServicePort for WorklistTraversalService<'_> {
+impl<I: Instruments> WorklistTraversalServicePort for WorklistTraversalService<'_, I> {
     fn start(&mut self, first: RowNumber, origin: CellWord, state: StateId) {
-        self.frontier.held.clear();
-        let _: Option<StateId> = self.frontier.held.insert(origin, state);
-        self.frontier.queue.clear();
-        self.frontier.queue.push_back(Scheduled::Root(first));
-        self.frontier.emitted.clear();
+        self.kit
+            .measure_leaf(concat!(module_path!(), stringify!(::start)).into(), || {
+                self.frontier.held.clear();
+                let _: Option<StateId> = self.frontier.held.insert(origin, state);
+                self.frontier.queue.clear();
+                self.frontier.queue.push_back(Scheduled::Root(first));
+                self.frontier.emitted.clear();
+            });
     }
     fn next(&mut self) -> Option<Scheduled> {
         self.frontier.queue.pop_front()

@@ -206,6 +206,8 @@ pub(crate) trait WorkerCase {
     const KIND: OperatorName;
     /// Select a named service span when replaying an enclosing worker service.
     const POINT: Option<&'static str> = None;
+    /// Repeated calls to a single measured leaf within the worker invocation.
+    const BATCH: Option<(&'static str, u64)> = None;
 }
 
 /// Inputs read from the pre-instrumentation worker.
@@ -260,8 +262,10 @@ impl<
         kit: (RecordingKit, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, (file, bind)) = kit;
-        if capture.operation_count(T::OPERATION)? != 1 {
-            return Err(fixtures::err("expected one historical worker invocation"));
+        if capture.operation_count(T::OPERATION)? != T::BATCH.map_or(1, |(_, calls)| calls) {
+            return Err(fixtures::err(
+                "unexpected operation count for the captured worker invocation",
+            ));
         }
         let input: WorkerInput =
             serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
@@ -316,7 +320,10 @@ impl<
         let sources = (0..count)
             .map(|id| PlanInput::Relation(id.into()))
             .collect::<Vec<_>>();
-        let observer = T::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point));
+        let observer = match T::BATCH {
+            Some((point, _)) => kit.at_batch_point(point),
+            None => T::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point)),
+        };
         let services = bind(observer.clone(), &file, dictionaries.clone());
         let file_tree = (file, services);
         let mut prepared = fixtures::restore_dictionary(
@@ -501,8 +508,29 @@ pub(crate) fn historical_worker_replays(
     graph_worker_replays(suite, directory)
 }
 
+/// All six distinct roots of the historical worklist seed an independent frontier.
+struct WorklistFrontierReplay;
+impl WorkerCase for WorklistFrontierReplay {
+    const OPERATION: OperationId = OperationId::new("kernel.worklist-frontier");
+    const KIND: OperatorName = OperatorName::Worklist;
+    const BATCH: Option<(&'static str, u64)> = Some((
+        "ryo_operators::operator_catalog::concepts::worklist_traversal::service::start",
+        6,
+    ));
+}
+
 /// Replay graph traversal and syntax tree operations on their captured inputs.
 fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    suite.run_with::<HistoricalWorkerReplay<WorklistFrontierReplay>, _>(
+        &Capture::manifest(&directory.join("worklist")),
+        |kit| {
+            fixtures::bind_scan(
+                builder::empty_tree(),
+                fixtures::bind_words(kit),
+                fixtures::services,
+            )
+        },
+    )?;
     worker_case!(suite, directory;
         (ClosureReplay, Closure, "closure"),
         (CyclesReplay, Cycles, "cycles"),
@@ -530,7 +558,8 @@ fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), Repla
             "ryo_operators::operator_catalog::concepts::worklist_lattice::service::read_lattice"
         ),
         // The item spans the full kernel run, including early lattice failures.
-        (WorklistReplay, Worklist, "worklist"),
+        (WorklistReplay, Worklist, "worklist", "item.worklist","ryo_operators::operator_catalog::collections::operators::worklist::item::run"),
+        (WorklistFieldsReplay, Worklist, "worklist", "kernel.worklist-columns","ryo_operators::operator_catalog::concepts::worklist_columns::service::bind_worklist"),
         (SubtreeClassReplay, SubtreeClass, "subtree-class"),
         (BaseReplay, Base, "base"),
         (RenderSyntaxReplay, RenderSyntax, "render-syntax"),

@@ -11,5 +11,6 @@ pub(crate) mod partition_keys;
 pub(crate) mod row_output;
 pub(crate) mod select_execution;
 pub(crate) mod worklist_columns;
+pub(crate) mod worklist_execution;
 pub(crate) mod worklist_lattice;
 pub(crate) mod worklist_traversal;

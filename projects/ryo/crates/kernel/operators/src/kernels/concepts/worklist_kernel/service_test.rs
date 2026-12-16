@@ -3,12 +3,13 @@ use super::interface::WorklistKernelServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operator_catalog::collections::operators::worklist::item_test;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
+use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
 use crate::operator_catalog::concepts::worklist_lattice::interface::WorklistLatticeServicePort;
 use crate::operator_catalog::concepts::worklist_lattice::schema::StateId;
 use crate::operator_catalog::concepts::worklist_traversal::interface::WorklistTraversalServicePort;
 use crate::operator_catalog::concepts::worklist_traversal::schema::Scheduled;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
-use crate::test_tables::{Store, TestTable};
+use crate::test_tables::{Store, TestTable, TestWriter};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -16,7 +17,7 @@ use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
-fn check(kernel: &mut impl WorklistKernelServicePort, shapes: [&Shape; 3]) {
+fn check<'scan>(kernel: &mut impl WorklistKernelServicePort<'scan>, shapes: [&Shape; 3]) {
     let [roots, edges, bounds] = shapes;
     let missing = Shape::from(Vec::new());
     let args = item_test::declaration();
@@ -103,9 +104,15 @@ fn schedules_increasing_states_and_emits_transition_row() {
         let left = input.reader();
         let right = transitions.reader();
         let mut kernel = super::factory::new(
-            worker.paired(&left, &right, [], &mut writer),
+            crate::operator_catalog::concepts::worklist_columns::factory::new(worker.paired(
+                &left,
+                &right,
+                [],
+                &mut writer,
+            )),
             lattice,
             crate::operator_catalog::concepts::worklist_traversal::factory::new(
+                &Off,
                 &mut queue.traversal,
             ),
             &mut queue.walk,
@@ -120,10 +127,16 @@ fn schedules_increasing_states_and_emits_transition_row() {
     let mut schedule = Vec::new();
     check(
         &mut super::factory::new(
-            worker.paired(&input.reader(), &transitions.reader(), [], &mut alternate),
+            crate::operator_catalog::concepts::worklist_columns::factory::new(worker.paired(
+                &input.reader(),
+                &transitions.reader(),
+                [],
+                &mut alternate,
+            )),
             Alternate,
             RecordVisits {
                 inner: crate::operator_catalog::concepts::worklist_traversal::factory::new(
+                    &Off,
                     &mut queue.traversal,
                 ),
                 schedule: &mut schedule,
@@ -196,7 +209,7 @@ fn empty_lattice_precedes_source_binding_and_the_item_records_early_returns() {
     let roots = root_table.reader();
     let transitions = edges.reader();
     let mut queue = WorkQueue::default();
-    let mut output = crate::test_tables::TestWriter::new(&crate::test_dispatch::numeric_shape(7));
+    let mut output = TestWriter::new(&crate::test_dispatch::numeric_shape(7));
     let args = item_test::declaration();
     let missing = Shape::from(Vec::new());
     {
@@ -206,24 +219,38 @@ fn empty_lattice_precedes_source_binding_and_the_item_records_early_returns() {
             &mut queue.lattice,
         );
         let frontier = crate::operator_catalog::concepts::worklist_traversal::factory::new(
+            &kit,
             &mut queue.traversal,
         );
         let mut kernel = super::factory::new(
-            worker.paired(&roots, &transitions, [], &mut output),
+            crate::operator_catalog::concepts::worklist_columns::factory::new(worker.paired(
+                &roots,
+                &transitions,
+                [],
+                &mut output,
+            )),
             lattice,
             frontier,
             &mut queue.walk,
         );
         assert_eq!(
-            kernel.write_worklist(&args, &root_shape, &edge_shape, &bounds),
+            kernel.run_worklist(
+                &args,
+                &[edge_shape, root_shape, bounds.clone()],
+                [1.into(), 0.into(), 2.into()]
+            ),
             Err(OperatorFault::NotALattice)
         );
         assert_eq!(
-            kernel.write_worklist(&args, &missing, &missing, &bounds),
+            kernel.run_worklist(
+                &args,
+                &[missing.clone(), bounds],
+                [0.into(), 0.into(), 1.into()]
+            ),
             Err(OperatorFault::NotALattice)
         );
         assert_eq!(
-            kernel.write_worklist(&args, &missing, &missing, &missing),
+            kernel.run_worklist(&args, std::slice::from_ref(&missing), [0.into(); 3]),
             Err(OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
                 name: args.lower,
                 shape: missing
