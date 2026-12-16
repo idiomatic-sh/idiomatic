@@ -28,10 +28,10 @@ fn inputs(arguments: &GroupCountArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupCountArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let mut output = Vec::try_from(SelectedFields(
+    let mut output = Vec::from(SelectedFields::try_from((
         <&Shape>::try_from(InputShapes(shapes))?,
-        &arguments.keys,
-    ))?;
+        arguments.keys.as_slice(),
+    ))?);
     output.push(ShapeColumn {
         name: arguments.count.clone(),
         kind: CellKind::Number,
@@ -58,7 +58,7 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let columns = Vec::try_from(DeclaredFieldIndices(shape, &arguments.keys))?;
+                let columns = Vec::from(DeclaredFieldIndices::try_from((shape, arguments.keys.as_slice()))?);
                 let keys = source.cursors(&columns);
                 let shape_cols = shape.as_ref();
                 let non_file_columns: Vec<ColumnNumber> =
@@ -84,7 +84,7 @@ where
                 let distinct = match &arguments.distinct {
                     CountedRows::Every => None,
                     CountedRows::Distinct(name) => Some(
-                        source.column(ColumnNumber::try_from(DeclaredFieldIndex(shape, name))?),
+                        source.column(ColumnNumber::from(DeclaredFieldIndex::try_from((shape, name))?)),
                     ),
                 };
                 let mut groups = Groups::<usize>::default();

@@ -64,7 +64,10 @@ where
     ) -> Result<(), OperatorFault> {
         let grouping = self.worker().row_groups();
         let UnaryIo { source, writer, .. } = self.active_io();
-        let key_ords = Vec::try_from(DeclaredFieldIndices(shape, &arguments.keys))?;
+        let key_ords = Vec::from(DeclaredFieldIndices::try_from((
+            shape,
+            arguments.keys.as_slice(),
+        ))?);
         let shape_cols = shape.as_ref();
         let non_file: Vec<ColumnNumber> =
             if file_domain == FileDomain::SingleFileClean && key_ords.len() >= 2 {
@@ -93,10 +96,10 @@ where
                     .map_err(|_overflow| OperatorFault::ShapeMismatch)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let order = source.column(ColumnNumber::try_from(DeclaredFieldIndex(
+        let order = source.column(ColumnNumber::from(DeclaredFieldIndex::try_from((
             shape,
             &arguments.order,
-        ))?);
+        ))?));
         let projected = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &keys));
         let mut groups = Groups::<Option<i64>>::default();
         let mut selected = Vec::new();

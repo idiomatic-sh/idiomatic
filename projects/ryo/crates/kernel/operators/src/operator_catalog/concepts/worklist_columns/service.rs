@@ -49,34 +49,26 @@ impl<'scan, I: Instruments, C: ColumnsServicePort<'scan, 0>> WorklistColumnsServ
                     (OpenedColumns::default(), OpenedColumns::default());
                 let root_fields = roots.bind_columns(&mut root_opened, root_keys);
                 let edge_fields = edges.bind_columns(&mut edge_opened, edge_keys);
-                let root_column =
-                    ColumnNumber::try_from(DeclaredFieldIndex(root_shape, &arguments.root))?;
-                let state_column =
-                    ColumnNumber::try_from(DeclaredFieldIndex(root_shape, &arguments.state))?;
+                let root_column = ColumnNumber::from(DeclaredFieldIndex::try_from((
+                    root_shape,
+                    &arguments.root,
+                ))?);
+                let state_column = ColumnNumber::from(DeclaredFieldIndex::try_from((
+                    root_shape,
+                    &arguments.state,
+                ))?);
                 let [entity, initial] =
                     [root_column, state_column].map(|col| roots.open_column(&mut root_opened, col));
                 let output_kinds = [root_column, state_column].map(|column| roots.kind(column));
 
-                let source = edges.open_column(
-                    &mut edge_opened,
-                    ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.source))?,
-                );
-                let target = edges.open_column(
-                    &mut edge_opened,
-                    ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.destination))?,
-                );
-                let before = edges.open_column(
-                    &mut edge_opened,
-                    ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.before))?,
-                );
-                let after = edges.open_column(
-                    &mut edge_opened,
-                    ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.after))?,
-                );
-                let rank = edges.open_column(
-                    &mut edge_opened,
-                    ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.order))?,
-                );
+                let edge_column =
+                    |name| DeclaredFieldIndex::try_from((edge_shape, name)).map(ColumnNumber::from);
+                let source = edges.open_column(&mut edge_opened, edge_column(&arguments.source)?);
+                let target =
+                    edges.open_column(&mut edge_opened, edge_column(&arguments.destination)?);
+                let before = edges.open_column(&mut edge_opened, edge_column(&arguments.before)?);
+                let after = edges.open_column(&mut edge_opened, edge_column(&arguments.after)?);
+                let rank = edges.open_column(&mut edge_opened, edge_column(&arguments.order)?);
 
                 Ok(WorklistColumns {
                     root_keys: root_fields,

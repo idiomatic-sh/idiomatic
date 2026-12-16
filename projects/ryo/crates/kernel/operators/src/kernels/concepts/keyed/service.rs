@@ -168,14 +168,15 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServicePort<S
         {
             return Ok(None);
         }
-        let column = ColumnNumber::try_from(DeclaredFieldIndex(&producer.shape, right_name))?;
+        let column =
+            ColumnNumber::from(DeclaredFieldIndex::try_from((&producer.shape, right_name))?);
         let Some(form) = form(program, producer, column) else {
             return Ok(None);
         };
         let Some(left_shape) = parent.source_shapes.first() else {
             return Err(OperatorFault::MissingInput);
         };
-        let key = ColumnNumber::try_from(DeclaredFieldIndex(left_shape, left_name))?;
+        let key = ColumnNumber::from(DeclaredFieldIndex::try_from((left_shape, left_name))?);
         let keys = self.buffers.store.each_key(left, key);
         Ok(Some(ProbeTarget {
             id: *id,

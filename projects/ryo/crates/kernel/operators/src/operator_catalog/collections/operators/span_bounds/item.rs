@@ -56,10 +56,10 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                self.append_endpoints(ColumnNumber::try_from(DeclaredFieldIndex(
+                self.append_endpoints(ColumnNumber::from(DeclaredFieldIndex::try_from((
                     shape,
                     &arguments.span,
-                ))?)
+                ))?))
             },
         )
     }

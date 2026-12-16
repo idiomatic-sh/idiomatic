@@ -21,7 +21,7 @@ fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, Operator
     let source = <&Shape>::try_from(InputShapes(shapes))?;
     let mut output = match &arguments.keys {
         EdgeKeys::Unwritten => Vec::new(),
-        EdgeKeys::Written(keys) => Vec::try_from(SelectedFields(source, keys))?,
+        EdgeKeys::Written(keys) => Vec::from(SelectedFields::try_from((source, keys.as_slice()))?),
     };
     output.extend([
         <&ShapeColumn>::try_from(NamedField(source, &arguments.source))?.clone(),

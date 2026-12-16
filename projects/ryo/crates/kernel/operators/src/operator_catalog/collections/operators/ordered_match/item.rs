@@ -3,7 +3,7 @@ use super::types::{FileScope, Input, Pairing};
 use crate::kernels::concepts::ordered_match_kernel::interface::OrderedMatchKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
-use crate::operator_catalog::concepts::columns::schema::SidedOutput;
+use crate::operator_catalog::concepts::columns::schema::{OutputShape, SidedOutput};
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -19,10 +19,11 @@ fn inputs(arguments: &OrderedMatchArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &OrderedMatchArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Shape::try_from(SidedOutput {
+    OutputShape::try_from(SidedOutput {
         inputs: shapes,
         output: &arguments.output,
     })
+    .map(Shape::from)
 }
 
 item!(OrderedMatchItem, OrderedMatch, OrderedMatchArguments);

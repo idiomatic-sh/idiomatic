@@ -29,7 +29,10 @@ fn shape(arguments: &WorklistArguments, shapes: &[&Shape]) -> Result<Shape, Oper
     if arguments.root_keys.len() != arguments.edge_keys.len() {
         return Err(OperatorFault::ShapeMismatch);
     }
-    let mut output = Vec::try_from(SelectedFields(source, &arguments.root_keys))?;
+    let mut output = Vec::from(SelectedFields::try_from((
+        source,
+        arguments.root_keys.as_slice(),
+    ))?);
     for (key, other) in output.iter().zip(&arguments.edge_keys) {
         if key.kind != <&ShapeColumn>::try_from(NamedField(edges, other))?.kind {
             return Err(OperatorFault::ShapeMismatch);

@@ -55,9 +55,9 @@ fn bind_recipe(
     let mut mappings = Vec::with_capacity(rest.len().saturating_mul(left_cols.len()));
     for &other in rest {
         for col in left_cols {
-            mappings.push(ColumnNumber::try_from(DeclaredFieldIndex(
+            mappings.push(ColumnNumber::from(DeclaredFieldIndex::try_from((
                 other, &col.name,
-            ))?);
+            ))?));
         }
     }
     Ok(BoundOperation::Columns(mappings.into()))

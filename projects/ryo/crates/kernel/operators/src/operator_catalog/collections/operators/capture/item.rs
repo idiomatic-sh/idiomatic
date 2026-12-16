@@ -231,7 +231,7 @@ where
                 };
                 let project = matches!(phase, RunPhase::AfterLastFile(_));
                 let path_column =
-                    ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.path))?;
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.path))?);
                 let kind = source.kind(path_column);
                 let path = source.column(path_column);
 

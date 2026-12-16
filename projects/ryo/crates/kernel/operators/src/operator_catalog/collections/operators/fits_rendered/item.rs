@@ -69,14 +69,14 @@ where
                 }
 
                 let output_columns = input.all_columns()?;
-                let texts = input.cursors(&Vec::try_from(DeclaredFieldIndices(
+                let texts = input.cursors(&Vec::from(DeclaredFieldIndices::try_from((
                     shape,
-                    &arguments.texts,
-                ))?);
-                let span = input.column(ColumnNumber::try_from(DeclaredFieldIndex(
+                    arguments.texts.as_slice(),
+                ))?));
+                let span = input.column(ColumnNumber::from(DeclaredFieldIndex::try_from((
                     shape,
                     &arguments.span,
-                ))?);
+                ))?));
                 let mut rendered = String::new();
                 for at in RowNumbers::try_from(input.rows())? {
                     rendered.clear();

@@ -12,8 +12,8 @@ use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{Direction, ExistsMark, ProbeMark, RowCondition};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::BorrowedIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
+use crate::operator_catalog::concepts::columns::schema::{BorrowedIndex, DeclaredFieldIndex};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
@@ -350,7 +350,7 @@ impl<S: Tables, P: PlanInputsServicePort<S>, I, R, W> AxisPlanServicePort<S>
         let Some(dom_shape) = node.source_shapes.get(2) else {
             return TreeDomainCoverage::Filtered;
         };
-        if ColumnNumber::try_from(BorrowedIndex(dom_shape, AXIS_ID)).is_err() {
+        if DeclaredFieldIndex::try_from(BorrowedIndex(dom_shape, AXIS_ID)).is_err() {
             return TreeDomainCoverage::Filtered;
         }
         let Some(Producer::Node(dom_id)) = node.producers.get(2) else {
@@ -378,7 +378,9 @@ impl<S: Tables, P: PlanInputsServicePort<S>, I, R, W> AxisPlanServicePort<S>
         let BoundOperation::Select(selection) = &step.as_ref().data else {
             return TreeDomainCoverage::Filtered;
         };
-        let Ok(id_pos) = ColumnNumber::try_from(BorrowedIndex(&dom_node.shape, AXIS_ID)) else {
+        let Ok(id_pos) = DeclaredFieldIndex::try_from(BorrowedIndex(&dom_node.shape, AXIS_ID))
+            .map(ColumnNumber::from)
+        else {
             return TreeDomainCoverage::Filtered;
         };
         let Some(Scalar::Column(src, logical_col, CellKind::Node)) = selection
@@ -450,11 +452,13 @@ where
     /// Resolve both column ordinals on the supplied edge reader.
     fn row_links(shape: &Shape) -> Result<Links, OperatorFault> {
         Ok(Links::Rows {
-            parent: ColumnNumber::try_from(BorrowedIndex(
+            parent: ColumnNumber::from(DeclaredFieldIndex::try_from(BorrowedIndex(
                 shape,
                 <&str>::from(NameRef::PARENT).into(),
-            ))?,
-            child: ColumnNumber::try_from(BorrowedIndex(shape, AXIS_CHILD))?,
+            ))?),
+            child: ColumnNumber::from(DeclaredFieldIndex::try_from(BorrowedIndex(
+                shape, AXIS_CHILD,
+            ))?),
         })
     }
 
@@ -600,7 +604,10 @@ where
             return self.traverse(args, shape, links, Domain::Universal);
         };
         let source = self.readers.domain.ok_or(OperatorFault::MissingInput)?;
-        let column = ColumnNumber::try_from(BorrowedIndex(domain_shape, AXIS_ID))?;
+        let column = ColumnNumber::from(DeclaredFieldIndex::try_from(BorrowedIndex(
+            domain_shape,
+            AXIS_ID,
+        ))?);
         let count = usize::from(source.rows());
         if count > SMALL_DOMAIN_SCAN_LIMIT {
             return self.traverse(args, shape, links, Domain::Indexed(column));
@@ -633,7 +640,9 @@ where
             readers: self.readers,
             writer: (),
         };
-        let src = input.column(ColumnNumber::try_from(BorrowedIndex(shape, AXIS_ID))?);
+        let src = input.column(ColumnNumber::from(DeclaredFieldIndex::try_from(
+            BorrowedIndex(shape, AXIS_ID),
+        )?));
 
         let output_columns = input.all_columns()?;
         let mut seen = VisitedNodes::default();

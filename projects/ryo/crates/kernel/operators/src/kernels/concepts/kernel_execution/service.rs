@@ -756,8 +756,10 @@ where
             target_node.producers.get(1),
             target_node.source_shapes.get(1),
         ) {
-            let left_on = ColumnNumber::try_from(DeclaredFieldIndex(left_shape, left_name))?;
-            let right_on = ColumnNumber::try_from(DeclaredFieldIndex(right_shape, right_name))?;
+            let left_on =
+                ColumnNumber::from(DeclaredFieldIndex::try_from((left_shape, left_name))?);
+            let right_on =
+                ColumnNumber::from(DeclaredFieldIndex::try_from((right_shape, right_name))?);
             (keyed::new(
                 self.kit,
                 self.run.buffers,

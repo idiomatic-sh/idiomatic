@@ -36,7 +36,10 @@ fn inputs(arguments: &GroupDigestArguments) -> StepInputs {
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupDigestArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let source = <&Shape>::try_from(InputShapes(shapes))?;
-    let mut output = Vec::try_from(SelectedFields(source, &arguments.keys))?;
+    let mut output = Vec::from(SelectedFields::try_from((
+        source,
+        arguments.keys.as_slice(),
+    ))?);
     let _distinct_column = <&ShapeColumn>::try_from(NamedField(source, &arguments.distinct))?;
     output.extend([
         ShapeColumn {
@@ -78,9 +81,9 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let columns = Vec::try_from(DeclaredFieldIndices(shape, &arguments.keys))?;
+                let columns = Vec::from(DeclaredFieldIndices::try_from((shape, arguments.keys.as_slice()))?);
                 let keys = source.cursors(&columns);
-                let at = ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.distinct))?;
+                let at = ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.distinct))?);
                 let distinct = source.column(at);
                 let kind = source.kind(at);
                 let projected = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &keys));

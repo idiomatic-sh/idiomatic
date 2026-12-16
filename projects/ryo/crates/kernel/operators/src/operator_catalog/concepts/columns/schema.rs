@@ -74,7 +74,7 @@ impl TryFrom<(&SetArguments, &[&Shape])> for SetAlignment {
         let right_fields = right.as_ref();
         let order = left_fields
             .iter()
-            .map(|field| ColumnNumber::try_from(DeclaredFieldIndex(right, &field.name)))
+            .map(|field| DeclaredFieldIndex::try_from((right, &field.name)).map(ColumnNumber::from))
             .collect::<Result<Vec<_>, _>>()?;
         if order.len() != right_fields.len()
             || left_fields.iter().zip(&order).any(|(field, &index)| {
@@ -110,7 +110,16 @@ pub(crate) struct SidedOutput<'a> {
     pub output: &'a [OutputColumn],
 }
 
-impl TryFrom<SidedOutput<'_>> for Shape {
+/// Ordered fields with each kind resolved against the requested side.
+pub(crate) struct OutputShape(Shape);
+
+impl From<OutputShape> for Shape {
+    fn from(OutputShape(shape): OutputShape) -> Self {
+        shape
+    }
+}
+
+impl TryFrom<SidedOutput<'_>> for OutputShape {
     type Error = OperatorFault;
     fn try_from(SidedOutput { inputs, output }: SidedOutput<'_>) -> Result<Self, Self::Error> {
         let [left, right] = inputs else {
@@ -129,7 +138,7 @@ impl TryFrom<SidedOutput<'_>> for Shape {
                 })
             })
             .collect::<Result<Vec<_>, _>>()
-            .map(Self::from)
+            .map(|fields| Self(Shape::from(fields)))
     }
 }
 
@@ -190,52 +199,74 @@ impl<'a> TryFrom<NamedField<'a, '_>> for &'a ShapeColumn {
 
 /// A field position requested by a borrowed spelling.
 pub(crate) struct BorrowedIndex<'a>(pub &'a Shape, pub NameText<'a>);
-impl TryFrom<BorrowedIndex<'_>> for ColumnNumber {
-    type Error = OperatorFault;
-    fn try_from(BorrowedIndex(shape, name): BorrowedIndex<'_>) -> Result<Self, Self::Error> {
-        Self::try_from((shape, name)).map_err(|_cause| {
-            OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
-                name: <&str>::from(name).to_owned().into(),
-                shape: shape.clone(),
-            }))
-        })
+
+/// Ordinal of the first matching field in a supplied schema.
+pub(crate) struct DeclaredFieldIndex(ColumnNumber);
+
+impl From<DeclaredFieldIndex> for ColumnNumber {
+    fn from(DeclaredFieldIndex(index): DeclaredFieldIndex) -> Self {
+        index
     }
 }
 
-/// The ordinal of the first field with this name.
-pub(crate) struct DeclaredFieldIndex<'a>(pub &'a Shape, pub &'a ColumnName);
-impl TryFrom<DeclaredFieldIndex<'_>> for ColumnNumber {
+impl TryFrom<BorrowedIndex<'_>> for DeclaredFieldIndex {
     type Error = OperatorFault;
-    fn try_from(
-        DeclaredFieldIndex(shape, name): DeclaredFieldIndex<'_>,
-    ) -> Result<Self, Self::Error> {
+    fn try_from(BorrowedIndex(shape, name): BorrowedIndex<'_>) -> Result<Self, Self::Error> {
+        ColumnNumber::try_from((shape, name))
+            .map(Self)
+            .map_err(|_cause| {
+                OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+                    name: <&str>::from(name).to_owned().into(),
+                    shape: shape.clone(),
+                }))
+            })
+    }
+}
+
+impl TryFrom<(&Shape, &ColumnName)> for DeclaredFieldIndex {
+    type Error = OperatorFault;
+    fn try_from((shape, name): (&Shape, &ColumnName)) -> Result<Self, Self::Error> {
         Self::try_from(BorrowedIndex(shape, name.as_ref().into()))
     }
 }
 
-/// Input ordinals in the authored order.
-pub(crate) struct DeclaredFieldIndices<'a>(pub &'a Shape, pub &'a [ColumnName]);
-impl TryFrom<DeclaredFieldIndices<'_>> for Vec<ColumnNumber> {
+/// Input ordinals in the authored order, including repeated requests.
+pub(crate) struct DeclaredFieldIndices(Vec<ColumnNumber>);
+
+impl From<DeclaredFieldIndices> for Vec<ColumnNumber> {
+    fn from(DeclaredFieldIndices(indices): DeclaredFieldIndices) -> Self {
+        indices
+    }
+}
+
+impl TryFrom<(&Shape, &[ColumnName])> for DeclaredFieldIndices {
     type Error = OperatorFault;
-    fn try_from(
-        DeclaredFieldIndices(shape, names): DeclaredFieldIndices<'_>,
-    ) -> Result<Self, Self::Error> {
+    fn try_from((shape, names): (&Shape, &[ColumnName])) -> Result<Self, Self::Error> {
         names
             .iter()
-            .map(|name| ColumnNumber::try_from(DeclaredFieldIndex(shape, name)))
-            .collect()
+            .map(|name| DeclaredFieldIndex::try_from((shape, name)).map(ColumnNumber::from))
+            .collect::<Result<_, _>>()
+            .map(Self)
     }
 }
 
 /// Projection preserving duplicate fields.
-pub(crate) struct SelectedFields<'a>(pub &'a Shape, pub &'a [ColumnName]);
-impl TryFrom<SelectedFields<'_>> for Vec<ShapeColumn> {
+pub(crate) struct SelectedFields(Vec<ShapeColumn>);
+
+impl From<SelectedFields> for Vec<ShapeColumn> {
+    fn from(SelectedFields(fields): SelectedFields) -> Self {
+        fields
+    }
+}
+
+impl TryFrom<(&Shape, &[ColumnName])> for SelectedFields {
     type Error = OperatorFault;
-    fn try_from(SelectedFields(shape, names): SelectedFields<'_>) -> Result<Self, Self::Error> {
+    fn try_from((shape, names): (&Shape, &[ColumnName])) -> Result<Self, Self::Error> {
         names
             .iter()
             .map(|name| <&ShapeColumn>::try_from(NamedField(shape, name)).cloned())
-            .collect()
+            .collect::<Result<_, _>>()
+            .map(Self)
     }
 }
 

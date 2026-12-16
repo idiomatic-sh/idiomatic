@@ -58,7 +58,8 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let output_columns = input.all_columns()?;
-                let id = ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.text))?;
+                let id =
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.text))?);
                 let column = input.column(id);
                 let kind = input.kind(id);
                 let mut text = Vec::new();

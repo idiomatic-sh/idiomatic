@@ -370,7 +370,9 @@ where
         }
         let right_reaches: Vec<KeyReach> = if phase == PairPhase::CrossFile
             && let RightAccess::Table(tbl) = access
-            && let Ok(ords) = Vec::try_from(DeclaredFieldIndices(right_shape, &arguments.right_on))
+            && let Ok(ords) =
+                DeclaredFieldIndices::try_from((right_shape, arguments.right_on.as_slice()))
+                    .map(Vec::from)
         {
             let store = &run.buffers.store;
             ords.into_iter().map(|col| store.reach(tbl, col)).collect()

@@ -4,7 +4,7 @@ use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePor
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, SelectedFields};
+use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndices, SelectedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -25,11 +25,9 @@ fn inputs(arguments: &ProjectArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &ProjectArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(Vec::try_from(SelectedFields(
-        <&Shape>::try_from(InputShapes(shapes))?,
-        &arguments.columns,
-    ))?
-    .into())
+    let source = <&Shape>::try_from(InputShapes(shapes))?;
+    let fields = SelectedFields::try_from((source, arguments.columns.as_slice()))?;
+    Ok(Vec::from(fields).into())
 }
 
 item!(ProjectItem, Project, ProjectArguments, bind_recipe);
@@ -39,18 +37,11 @@ fn bind_recipe(
     arguments: &ProjectArguments,
     inputs: &[&Shape],
 ) -> Result<BoundOperation, OperatorFault> {
-    Ok({
-        let [input] = inputs else {
-            return Err(OperatorFault::MissingInput);
-        };
-        BoundOperation::Columns(
-            arguments
-                .columns
-                .iter()
-                .map(|name| ColumnNumber::try_from(DeclaredFieldIndex(input, name)))
-                .collect::<Result<_, _>>()?,
-        )
-    })
+    let [input] = inputs else {
+        return Err(OperatorFault::MissingInput);
+    };
+    let indices = DeclaredFieldIndices::try_from((*input, arguments.columns.as_slice()))?;
+    Ok(BoundOperation::Columns(Vec::from(indices).into()))
 }
 
 impl<Owner, Source, Writer> ProjectKernelServicePort for (&Owner, &Source, &mut Writer)

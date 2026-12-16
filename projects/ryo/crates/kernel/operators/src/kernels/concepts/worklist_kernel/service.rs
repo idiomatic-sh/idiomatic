@@ -30,7 +30,9 @@ fn select_keys(
 ) -> Result<(), OperatorFault> {
     target.clear();
     for name in names {
-        target.push(ColumnNumber::try_from(DeclaredFieldIndex(shape, name))?);
+        target.push(ColumnNumber::from(DeclaredFieldIndex::try_from((
+            shape, name,
+        ))?));
     }
     Ok(())
 }
@@ -198,8 +200,14 @@ where
                 let scratch = &mut *self.rows;
                 let lattice = &mut self.lattice;
                 let Some(bottom) = lattice.read_lattice(
-                    ColumnNumber::try_from(DeclaredFieldIndex(lattice_shape, &arguments.lower))?,
-                    ColumnNumber::try_from(DeclaredFieldIndex(lattice_shape, &arguments.upper))?,
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((
+                        lattice_shape,
+                        &arguments.lower,
+                    ))?),
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((
+                        lattice_shape,
+                        &arguments.upper,
+                    ))?),
                 )?
                 else {
                     let pair = self.columns.pair().active_pair();

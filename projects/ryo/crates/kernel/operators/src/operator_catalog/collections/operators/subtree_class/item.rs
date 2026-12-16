@@ -250,32 +250,36 @@ where
                 let [source_shape, edges_shape, nodes_shape, leaves_shape, ..] = shapes else {
                     return Err(OperatorFault::MissingInput);
                 };
-                let id = input.column(ColumnNumber::try_from(DeclaredFieldIndex(
+                let id = input.column(ColumnNumber::from(DeclaredFieldIndex::try_from((
                     source_shape,
                     &arguments.id,
+                ))?));
+                let parent = ColumnNumber::from(DeclaredFieldIndex::try_from((
+                    edges_shape,
+                    &arguments.parent,
                 ))?);
-                let parent =
-                    ColumnNumber::try_from(DeclaredFieldIndex(edges_shape, &arguments.parent))?;
-                let child = edges.column(ColumnNumber::try_from(DeclaredFieldIndex(
+                let child = edges.column(ColumnNumber::from(DeclaredFieldIndex::try_from((
                     edges_shape,
                     &arguments.child,
-                ))?);
-                let steps = edges.cursors(&Vec::try_from(DeclaredFieldIndices(
+                ))?));
+                let steps = edges.cursors(&Vec::from(DeclaredFieldIndices::try_from((
                     edges_shape,
-                    &arguments.step,
-                ))?);
+                    arguments.step.as_slice(),
+                ))?));
                 let node_id =
-                    ColumnNumber::try_from(DeclaredFieldIndex(nodes_shape, &arguments.id))?;
-                let node_labels = nodes.cursors(&Vec::try_from(DeclaredFieldIndices(
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((nodes_shape, &arguments.id))?);
+                let node_labels = nodes.cursors(&Vec::from(DeclaredFieldIndices::try_from((
                     nodes_shape,
-                    &arguments.label,
-                ))?);
-                let leaf_id =
-                    ColumnNumber::try_from(DeclaredFieldIndex(leaves_shape, &arguments.id))?;
-                let leaf_labels = leaves.cursors(&Vec::try_from(DeclaredFieldIndices(
+                    arguments.label.as_slice(),
+                ))?));
+                let leaf_id = ColumnNumber::from(DeclaredFieldIndex::try_from((
                     leaves_shape,
-                    &arguments.leaf_label,
+                    &arguments.id,
                 ))?);
+                let leaf_labels = leaves.cursors(&Vec::from(DeclaredFieldIndices::try_from((
+                    leaves_shape,
+                    arguments.leaf_label.as_slice(),
+                ))?));
                 let mut frontier = Vec::new();
                 for at in RowNumbers::try_from(input.rows())? {
                     frontier.push(NodeId::from(u64::from(id.at(at))));

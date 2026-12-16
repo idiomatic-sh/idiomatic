@@ -30,7 +30,8 @@ fn opens_columns_once_and_projects_selected_row() {
     let table = TestTable::from_rows(&shape, &[&[4, 9], &[7, 12]]);
     let reader = table.reader();
     assert_eq!(
-        ColumnNumber::try_from(DeclaredFieldIndex(&shape, &String::from("b").into()))
+        DeclaredFieldIndex::try_from((&shape, &String::from("b").into()))
+            .map(ColumnNumber::from)
             .expect("b ordinal"),
         1.into()
     );

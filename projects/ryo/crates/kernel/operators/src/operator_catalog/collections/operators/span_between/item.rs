@@ -53,8 +53,8 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 self.append_interval([
-                    ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.start))?,
-                    ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.end))?,
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.start))?),
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.end))?),
                 ])
             },
         )

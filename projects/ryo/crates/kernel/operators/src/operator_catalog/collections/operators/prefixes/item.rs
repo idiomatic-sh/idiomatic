@@ -61,10 +61,9 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let output_columns = input.all_columns()?;
-                let text_column = input.column(ColumnNumber::try_from(DeclaredFieldIndex(
-                    shape,
-                    &arguments.text,
-                ))?);
+                let text_column = input.column(ColumnNumber::from(DeclaredFieldIndex::try_from(
+                    (shape, &arguments.text),
+                )?));
                 let sep = arguments.separator.as_ref().as_bytes();
                 if sep.is_empty() {
                     return Err(OperatorFault::WrongBinding);

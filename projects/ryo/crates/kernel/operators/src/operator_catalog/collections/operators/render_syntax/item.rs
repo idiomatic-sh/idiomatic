@@ -62,10 +62,10 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let output_columns = input.all_columns()?;
-                let nodes = input.column(ColumnNumber::try_from(DeclaredFieldIndex(
+                let nodes = input.column(ColumnNumber::from(DeclaredFieldIndex::try_from((
                     shape,
                     &arguments.node,
-                ))?);
+                ))?));
                 if usize::from(input.rows()) == 0 {
                     return Ok(());
                 }

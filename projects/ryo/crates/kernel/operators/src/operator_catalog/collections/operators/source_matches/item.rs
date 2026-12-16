@@ -104,12 +104,12 @@ where
                     validate_outputs(arguments)?;
                 }
                 let span_column =
-                    ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.span))?;
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.span))?);
                 let span = source.column(span_column);
                 let base_line = match &arguments.base_line {
-                    Written(name) => Some(
-                        source.column(ColumnNumber::try_from(DeclaredFieldIndex(shape, name))?),
-                    ),
+                    Written(name) => Some(source.column(ColumnNumber::from(
+                        DeclaredFieldIndex::try_from((shape, name))?,
+                    ))),
                     Unwritten => None,
                 };
 

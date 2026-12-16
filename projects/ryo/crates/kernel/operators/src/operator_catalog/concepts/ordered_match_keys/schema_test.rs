@@ -4,7 +4,7 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::SidedOutput;
+use crate::operator_catalog::concepts::columns::schema::{OutputShape, SidedOutput};
 use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
@@ -86,10 +86,11 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
         side,
         column: column.to_owned().into(),
     });
-    let output_shape = Shape::try_from(SidedOutput {
+    let output_shape = OutputShape::try_from(SidedOutput {
         inputs: &[&shape, &shape],
         output: &output,
     })
+    .map(Shape::from)
     .expect("valid projection");
     let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let store = Store::<true>::default();
@@ -206,10 +207,11 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
             side: Side::Right,
             column: order.clone(),
         });
-        let output_shape = Shape::try_from(SidedOutput {
+        let output_shape = OutputShape::try_from(SidedOutput {
             inputs: &[&shape, &shape],
             output: &output,
         })
+        .map(Shape::from)
         .expect("valid projection");
         let mut writer = TestWriter::new(&output_shape);
         let bindings = crate::builder::paired_columns(Off);
@@ -304,10 +306,11 @@ fn as_of_with_excluded_files_binds_each_column_once() {
             column: order.clone(),
         },
     ];
-    let output_shape = Shape::try_from(SidedOutput {
+    let output_shape = OutputShape::try_from(SidedOutput {
         inputs: &[&file_shape, &file_shape],
         output: &output,
     })
+    .map(Shape::from)
     .expect("valid shape");
     let store = Store::<true>::default();
     let excluded = [CellWord::from(1)];
@@ -362,10 +365,11 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
         side: Side::Right,
         column: order.clone(),
     }];
-    let n_out_shape = Shape::try_from(SidedOutput {
+    let n_out_shape = OutputShape::try_from(SidedOutput {
         inputs: &[&numeric_shape, &numeric_shape],
         output: &n_output,
     })
+    .map(Shape::from)
     .expect("valid numeric shape");
     let store = Store::<true>::default();
     let excluded = [CellWord::from(1)];

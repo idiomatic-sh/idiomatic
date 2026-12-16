@@ -276,10 +276,14 @@ where
                 if arguments.left_on.len() != arguments.right_on.len() {
                     return Err(OperatorFault::ShapeMismatch);
                 }
-                let left_ords =
-                    Vec::try_from(DeclaredFieldIndices(shapes.left, &arguments.left_on))?;
-                let right_ords =
-                    Vec::try_from(DeclaredFieldIndices(shapes.right, &arguments.right_on))?;
+                let left_ords = Vec::from(DeclaredFieldIndices::try_from((
+                    shapes.left,
+                    arguments.left_on.as_slice(),
+                ))?);
+                let right_ords = Vec::from(DeclaredFieldIndices::try_from((
+                    shapes.right,
+                    arguments.right_on.as_slice(),
+                ))?);
                 if usize::from(left.rows()) == 0 {
                     return Ok(());
                 }

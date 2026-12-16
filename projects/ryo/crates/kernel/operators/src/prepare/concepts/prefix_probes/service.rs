@@ -235,7 +235,9 @@ fn resolve_axis_edges_rel(graph: &BoundGraph, bound: &BoundNode) -> Option<Relat
 
 /// Read the column named by the axis contract from a shape-aligned projection.
 fn axis_id<'a, T>(shape: &Shape, values: &'a [T]) -> Option<&'a T> {
-    let Ok(ordinal) = ColumnNumber::try_from(BorrowedIndex(shape, AXIS_ID)) else {
+    let Ok(ordinal) =
+        DeclaredFieldIndex::try_from(BorrowedIndex(shape, AXIS_ID)).map(ColumnNumber::from)
+    else {
         return None;
     };
     let Ok(index) = usize::try_from(u32::from(ordinal)) else {
@@ -498,8 +500,8 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
             let mut id_pairs: Vec<AntijoinRegPair> = Vec::new();
             for (l_name, r_name) in args.left_on.iter().zip(&args.right_on) {
                 let (Ok(l_ord), Ok(r_ord)) = (
-                    ColumnNumber::try_from(DeclaredFieldIndex(left_shape, l_name)),
-                    ColumnNumber::try_from(DeclaredFieldIndex(right_shape, r_name)),
+                    DeclaredFieldIndex::try_from((left_shape, l_name)).map(ColumnNumber::from),
+                    DeclaredFieldIndex::try_from((right_shape, r_name)).map(ColumnNumber::from),
                 ) else {
                     return None;
                 };

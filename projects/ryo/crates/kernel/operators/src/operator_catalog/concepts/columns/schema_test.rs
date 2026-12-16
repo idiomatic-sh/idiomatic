@@ -1,8 +1,11 @@
 //! Checked producer and set-alignment conversions.
-use super::schema::{LowOrdinal, RowNumbers, SetAlignment, StepShape, WrittenStep};
+use super::schema::{
+    DeclaredFieldIndices, LowOrdinal, OutputShape, RowNumbers, SelectedFields, SetAlignment,
+    SidedOutput, StepShape, WrittenStep,
+};
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operands::types::StepInputs;
-use crate::operator_catalog::errors::OperatorFault;
+use crate::operands::types::{OutputColumn, Side, StepInputs};
+use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::SetArguments;
 use crate::steps::types::SourceOrdinal;
 use ryo_table::table::types::{CellWord, RowCount};
@@ -105,5 +108,74 @@ fn the_maximal_row_number_is_addressable_but_the_next_row_is_rejected() {
     assert_eq!(
         RowNumbers::try_from(RowCount::from(last + 2)).unwrap_err(),
         OperatorFault::ShapeMismatch
+    );
+}
+
+#[test]
+fn projection_preserves_requested_order_and_repeated_first_matches() {
+    let column = |name: &str, kind| ShapeColumn {
+        name: name.to_owned().into(),
+        kind,
+    };
+    let id = column("id", CellKind::Node);
+    let flag = column("ok", CellKind::Flag);
+    let shape = Shape::from(vec![
+        id.clone(),
+        column("id", CellKind::Number),
+        flag.clone(),
+    ]);
+    let names = [flag.name.clone(), id.name.clone(), flag.name.clone()];
+    assert_eq!(
+        DeclaredFieldIndices::try_from((&shape, names.as_slice())).map(Vec::from),
+        Ok(vec![2.into(), 0.into(), 2.into()])
+    );
+    assert_eq!(
+        SelectedFields::try_from((&shape, names.as_slice())).map(Vec::from),
+        Ok(vec![flag.clone(), id, flag])
+    );
+}
+
+#[test]
+fn side_selects_the_kind_and_the_schema_reported_on_failure() {
+    let field = |name: &str, kind| ShapeColumn {
+        name: name.to_owned().into(),
+        kind,
+    };
+    let left = Shape::from(vec![field("id", CellKind::Node)]);
+    let right = Shape::from(vec![field("id", CellKind::Number)]);
+    let mut output = [
+        OutputColumn {
+            name: "rhs".to_owned().into(),
+            column: "id".to_owned().into(),
+            side: Side::Right,
+        },
+        OutputColumn {
+            name: "lhs".to_owned().into(),
+            column: "id".to_owned().into(),
+            side: Side::Left,
+        },
+    ];
+    let bind = |inputs: &[&Shape], output: &[OutputColumn]| {
+        OutputShape::try_from(SidedOutput { inputs, output }).map(Shape::from)
+    };
+    assert_eq!(
+        bind(&[&left, &right], &output),
+        Ok(Shape::from(vec![
+            field("rhs", CellKind::Number),
+            field("lhs", CellKind::Node)
+        ]))
+    );
+    assert_eq!(bind(&[&left], &output), Err(OperatorFault::MissingInput));
+    assert_eq!(
+        bind(&[&left, &right, &left], &output),
+        Err(OperatorFault::MissingInput)
+    );
+    output[0].column = "absent".to_owned().into();
+    assert_eq!(
+        bind(&[&left, &right], &output),
+        Err(OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+            name: "absent".to_owned().into(),
+            shape: right
+        })))
     );
 }

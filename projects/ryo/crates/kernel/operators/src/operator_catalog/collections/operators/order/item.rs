@@ -212,13 +212,13 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let projection = DeclaredFieldIndices(shape, &arguments.keys);
-                let keys = source.cursors(&Vec::try_from(projection)?);
-                let position_field = DeclaredFieldIndex(shape, &arguments.position);
-                let position = source.column(ColumnNumber::try_from(position_field)?);
+                let projection = DeclaredFieldIndices::try_from((shape, arguments.keys.as_slice()))?;
+                let keys = source.cursors(&Vec::from(projection));
+                let position_field = DeclaredFieldIndex::try_from((shape, &arguments.position))?;
+                let position = source.column(ColumnNumber::from(position_field));
                 let mut comparisons = Vec::with_capacity(arguments.by.len());
                 for comparison in &arguments.by {
-                    let id = ColumnNumber::try_from(DeclaredFieldIndex(shape, &comparison.column))?;
+                    let id = ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &comparison.column))?);
                     comparisons.push((
                         source.column(id),
                         source.kind(id),

@@ -175,14 +175,15 @@ fn bind_partitions(
     root_columns.clear();
     edge_columns.clear();
     for name in &arguments.keys {
-        root_columns.push(ColumnNumber::try_from(DeclaredFieldIndex(
+        root_columns.push(ColumnNumber::from(DeclaredFieldIndex::try_from((
             root_shape, name,
-        ))?);
-        edge_columns.push(ColumnNumber::try_from(DeclaredFieldIndex(
+        ))?));
+        edge_columns.push(ColumnNumber::from(DeclaredFieldIndex::try_from((
             edge_shape, name,
-        ))?);
+        ))?));
     }
-    let root_number = ColumnNumber::try_from(DeclaredFieldIndex(root_shape, &arguments.root))?;
+    let root_number =
+        ColumnNumber::from(DeclaredFieldIndex::try_from((root_shape, &arguments.root))?);
     root_columns.push(root_number);
     Ok(())
 }
@@ -192,9 +193,15 @@ fn edge_fields(
     edge_shape: &Shape,
 ) -> Result<[ColumnNumber; 3], OperatorFault> {
     Ok([
-        ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.source))?,
-        ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.destination))?,
-        ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.edge))?,
+        ColumnNumber::from(DeclaredFieldIndex::try_from((
+            edge_shape,
+            &arguments.source,
+        ))?),
+        ColumnNumber::from(DeclaredFieldIndex::try_from((
+            edge_shape,
+            &arguments.destination,
+        ))?),
+        ColumnNumber::from(DeclaredFieldIndex::try_from((edge_shape, &arguments.edge))?),
     ])
 }
 /// Skip exhausted ranges and resume the parent frame in place.
@@ -273,7 +280,10 @@ where
                     edge_outputs.map(|number| edges.open_column(&mut edge_opened, number));
                 let order = edges.open_column(
                     &mut edge_opened,
-                    ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.order))?,
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((
+                        edge_shape,
+                        &arguments.order,
+                    ))?),
                 );
                 let bound_edges = edges.bind_columns(&mut edge_opened, &walk.edge_columns);
                 let partitions = bound_edges.as_ref();

@@ -73,7 +73,8 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let column = ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.text))?;
+                let column =
+                    ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.text))?);
                 let text = input.column(column);
 
                 let input_words = u64::from(TextCount::from(&*symbols));

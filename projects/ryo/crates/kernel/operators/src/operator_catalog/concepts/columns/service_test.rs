@@ -11,7 +11,7 @@ use crate::operator_catalog::concepts::columns::schema::{
     BorrowedIndex, DeclaredFieldIndex, DeclaredFieldIndices, ExtendedFields, NamedField,
     SelectedFields,
 };
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, SidedOutput};
+use crate::operator_catalog::concepts::columns::schema::{InputShapes, OutputShape, SidedOutput};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
@@ -128,7 +128,8 @@ fn resolves_named_picked_and_sided_columns() {
         CellKind::Node
     );
     assert_eq!(
-        Vec::try_from(SelectedFields(&left, &[String::from("a").into()]))
+        SelectedFields::try_from((&left, [String::from("a").into()].as_slice()))
+            .map(Vec::from)
             .expect("pick")
             .len(),
         1
@@ -141,7 +142,7 @@ fn resolves_named_picked_and_sided_columns() {
         }],
     ));
     assert_eq!(combined.as_ref().len(), 2);
-    let out = Shape::try_from(SidedOutput {
+    let out = OutputShape::try_from(SidedOutput {
         inputs: &[&left, &right],
         output: &[OutputColumn {
             name: String::from("x").into(),
@@ -149,6 +150,7 @@ fn resolves_named_picked_and_sided_columns() {
             column: String::from("b").into(),
         }],
     })
+    .map(Shape::from)
     .expect("sided");
     assert_eq!(out.as_ref()[0].kind, CellKind::Number);
 }
@@ -472,36 +474,40 @@ fn check_resolution(first: &ShapeColumn, source: &Shape) {
         Err(fault.clone())
     );
     assert_eq!(
-        ColumnNumber::try_from(DeclaredFieldIndex(source, &first.name)),
+        DeclaredFieldIndex::try_from((source, &first.name)).map(ColumnNumber::from),
         Ok(0.into())
     );
     assert_eq!(
-        ColumnNumber::try_from(DeclaredFieldIndex(source, &missing)),
+        DeclaredFieldIndex::try_from((source, &missing)).map(ColumnNumber::from),
         Err(fault.clone())
     );
     assert_eq!(
-        ColumnNumber::try_from(BorrowedIndex(source, "id".into())),
+        DeclaredFieldIndex::try_from(BorrowedIndex(source, "id".into())).map(ColumnNumber::from),
         Ok(0.into())
     );
     assert_eq!(
-        ColumnNumber::try_from(BorrowedIndex(source, "missing".into())),
+        DeclaredFieldIndex::try_from(BorrowedIndex(source, "missing".into()))
+            .map(ColumnNumber::from),
         Err(fault.clone())
     );
     let names = [first.name.clone(), first.name.clone()];
     assert_eq!(
-        Vec::try_from(DeclaredFieldIndices(source, &names)),
+        DeclaredFieldIndices::try_from((source, names.as_slice())).map(Vec::from),
         Ok(vec![0.into(), 0.into()])
     );
     assert_eq!(
-        Vec::try_from(SelectedFields(source, &names)),
+        SelectedFields::try_from((source, names.as_slice())).map(Vec::from),
         Ok(vec![first.clone(), first.clone()])
     );
     let bad = [first.name.clone(), missing];
     assert_eq!(
-        Vec::try_from(DeclaredFieldIndices(source, &bad)),
+        DeclaredFieldIndices::try_from((source, bad.as_slice())).map(Vec::from),
         Err(fault.clone())
     );
-    assert_eq!(Vec::try_from(SelectedFields(source, &bad)), Err(fault));
+    assert_eq!(
+        SelectedFields::try_from((source, bad.as_slice())).map(Vec::from),
+        Err(fault)
+    );
     let extra = ShapeColumn {
         name: "more".to_owned().into(),
         kind: CellKind::Flag,

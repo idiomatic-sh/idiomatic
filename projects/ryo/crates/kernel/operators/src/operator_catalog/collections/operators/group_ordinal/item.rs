@@ -59,14 +59,14 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let whole = source.all_columns()?;
-                let key = source.cursors(&Vec::try_from(DeclaredFieldIndices(
+                let key = source.cursors(&Vec::from(DeclaredFieldIndices::try_from((
                     shape,
-                    &arguments.keys,
-                ))?);
-                let order = source.column(ColumnNumber::try_from(DeclaredFieldIndex(
+                    arguments.keys.as_slice(),
+                ))?));
+                let order = source.column(ColumnNumber::from(DeclaredFieldIndex::try_from((
                     shape,
                     &arguments.order,
-                ))?);
+                ))?));
                 let mut distinct = Groups::<()>::default();
                 let mut groups = Groups::<Vec<i64>>::default();
                 let mut emitted = Vec::new();

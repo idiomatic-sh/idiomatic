@@ -62,8 +62,10 @@ impl<'a, 'scan, R: TableColumns> OrderedSource<'a, 'scan, R> {
     }
     /// Validate the order column before reading the first point.
     fn points(self) -> Result<impl Iterator<Item = OrderedRow> + use<'scan, R>, OperatorFault> {
-        let position =
-            ColumnNumber::try_from(DeclaredFieldIndex(self.input.shape, self.input.order))?;
+        let position = ColumnNumber::from(DeclaredFieldIndex::try_from((
+            self.input.shape,
+            self.input.order,
+        ))?);
         if self.rows.kind(position) != CellKind::Number {
             return Err(OperatorFault::ShapeMismatch);
         }
@@ -394,10 +396,10 @@ where
                         Side::Left => &mut lhs,
                         Side::Right => &mut rhs,
                     };
-                    let at = ColumnNumber::try_from(DeclaredFieldIndex(
+                    let at = ColumnNumber::from(DeclaredFieldIndex::try_from((
                         selected.input.shape,
                         &column.column,
-                    ))?;
+                    ))?);
                     let kind = selected.rows.kind(at);
                     let cursor = selected.rows.open_column(selected.opened, at);
                     let source = match column.side {
@@ -419,8 +421,10 @@ where
                     if kinds != key_kinds(right.shape, right.keys)? {
                         return Err(OperatorFault::ShapeMismatch);
                     }
-                    let left_ids = Vec::try_from(DeclaredFieldIndices(left.shape, left.keys))?;
-                    let right_ids = Vec::try_from(DeclaredFieldIndices(right.shape, right.keys))?;
+                    let left_ids =
+                        Vec::from(DeclaredFieldIndices::try_from((left.shape, left.keys))?);
+                    let right_ids =
+                        Vec::from(DeclaredFieldIndices::try_from((right.shape, right.keys))?);
                     match (left_ids.as_slice(), right_ids.as_slice(), kinds.as_slice()) {
                         ([left_key], [right_key], [CellKind::Symbol]) => {
                             let mut groups = FxHashMap::default();
@@ -457,10 +461,11 @@ where
                 },
             )?,
             Pairing::Nearest(bound) => {
-                let left_ids = Vec::try_from(DeclaredFieldIndices(left.shape, left.keys))?;
+                let left_ids = Vec::from(DeclaredFieldIndices::try_from((left.shape, left.keys))?);
                 let left_keys = lhs.rows.bind_columns(lhs.opened, &left_ids);
                 let left_groups = lhs.groups(&left_ids, left_keys.as_ref(), FileScope::All)?;
-                let right_ids = Vec::try_from(DeclaredFieldIndices(right.shape, right.keys))?;
+                let right_ids =
+                    Vec::from(DeclaredFieldIndices::try_from((right.shape, right.keys))?);
                 let right_keys = rhs.rows.bind_columns(rhs.opened, &right_ids);
                 let mut right_groups = rhs.groups(&right_ids, right_keys.as_ref(), excluded)?;
                 let matched = left_groups
