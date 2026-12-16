@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 1 | 14 |
-| [Asset bugs](#asset-bugs) | 123 | 20 |
+| [Asset bugs](#asset-bugs) | 124 | 20 |
 | [Asset updates](#asset-updates) | 4 | 10 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -41,6 +41,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **Worker and session share one generic implementation** · Verified with TM 0.1.9. The selected associated type, conversion and port implementation must match the ordered observer and resource borrows. Reversed, extra, mismatched and unchecked cases fail. A second port retains its own obligation. Operators gains one verified contract without changing the worker.
 - [x] **Borrowed slice readers were classified as operations** · [Operation parameters 0.1.7](../../../tastemaker/rules/no-operation-dependency-params/0.1.7/rule.toml) recognizes a conversion from a worker with explicit unit state to a reader that borrows the same field and the supplied slice. Native scenarios reject a substituted slice, a previously bound reader, unspecified state and a port supplied per call. Verified on the published TM 0.1.9 binary.
 - [x] **Borrowed implementations escaped factory ownership** · Open PR [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126). [Construction 0.3.12](../../../tastemaker/rules/role-construction-at-root/0.3.12/rule.toml) follows references and parentheses to the implementing type, stopping before its generic arguments. In Operators the check now reaches the [internal frame selection](https://github.com/idiomatic-sh/idiomatic/blob/37d6aed0b/projects/ryo/crates/kernel/operators/src/run/service.rs#L543).
 - [x] **Shared interface parameters escaped dependency checks** · Open PR [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126). [Operation parameters 0.1.7](../../../tastemaker/rules/no-operation-dependency-params/0.1.7/rule.toml) resolves local interface traits with receiver methods in generic bounds, where clauses and opaque parameters. The same engine sources add 62 findings. Constructors and marker traits remain valid.

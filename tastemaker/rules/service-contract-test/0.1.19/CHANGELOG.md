@@ -4,6 +4,7 @@ Limit shared checker obligations to production operations. A unit-only extension
 Verify consuming checks in declared child test modules against the unique implementation of the owning factory return port. Reject redirected modules and mismatched factory, port and error paths.
 Recognize an associated reader created from its selected worker and a local read-only slice. Require consistent element types, a prior immutable array fixture and independent probe arguments and answers.
 Trace a worker-selected session across a typed conversion with one or two mutable resources. Require distinct typed inputs and independent answers. Reused resources must reproduce the first answer after the contrasting query.
+Verify checks on a borrowed specialization of the worker type. The selected associated type, conversion and port implementation must agree on the ordered shared observer and mutable resource.
 
 ## 0.1.18
 
