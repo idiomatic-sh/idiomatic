@@ -1,5 +1,5 @@
 //! Run the real dispatch boundary with one swapped operation.
-use super::service::KernelsService;
+use super::service::{KernelExecutionService, KernelsService};
 use crate::active_kernel::interface::{ActiveKernelFactory, ActiveKernelServicePort};
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
@@ -14,6 +14,8 @@ use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
+use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort as _;
+use crate::kernels::concepts::keyed::schema::{SelectProbe, SelectedKey};
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
@@ -24,6 +26,7 @@ use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::kernels::types::PreparedStep;
 use crate::kernels::types::{Evaluation, KernelOutcome};
+use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorItems;
@@ -45,8 +48,9 @@ use crate::run::types::NodeTable;
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
-use crate::test_tables::{Store, TestTable};
+use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker;
+use crate::test_worker::Inputs;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
@@ -54,6 +58,7 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::cell::OnceCell;
 use std::ops::Index;
 
@@ -528,6 +533,98 @@ impl<W: InternServicePort> BindingServicePort for RejectSelect<W> {
         assert_eq!(shapes.len(), 1);
         Err(OperatorFault::SourceNotText)
     }
+}
+
+/// The probe has already selected an input key when a worker-local recipe is missing.
+#[test]
+fn restricted_select_recycles_its_gather_when_preparation_fails() {
+    let mut work = crate::test_operations::workload(OperatorName::Select, 3, Off).unwrap();
+    work.plan.0.nodes.last_mut().unwrap().binding = None;
+    let node = Index::index(work.plan.as_ref(), work.node);
+    let OperatorCall::Select(arguments) = &node.call else {
+        panic!("expected a select")
+    };
+    let words = ryo_symbols::factory::new(Off);
+    let policies = crate::builder::execution(Off, words.clone());
+    let owner = KernelsService::new(
+        &crate::builder::operator_catalog(Off),
+        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+        RejectSelect(words),
+        Off,
+        crate::kernels::concepts::select::factory::new(Off),
+        crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        policies.clone(),
+    );
+    let mut traced = crate::test_dispatch::traced(&work.worker, Off);
+    let (driver, buffers) = traced.split_frame();
+    let source = work.input.tables[0].clone();
+    let reader = buffers.store.read(&source);
+    let keys = buffers.store.each_key(
+        &TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[1]]),
+        0.into(),
+    );
+    let probe = SelectProbe {
+        id: work.node,
+        node,
+        selection_key: SelectedKey {
+            arguments,
+            term: ProjectedColumn {
+                source: 0.into(),
+                column: 0.into(),
+            },
+        },
+        keys,
+    };
+    let mut inputs = Inputs::<_, true>::from(work.input);
+    let mut frame = Evaluation {
+        driver,
+        program: &work.plan,
+        node: work.node,
+        buffers,
+        inputs: &mut inputs,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &[const { OnceCell::new() }; 2],
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let mut execution = KernelExecutionService::new(
+        &Off,
+        &owner,
+        policies.evaluator(),
+        policies.resolver(),
+        policies.native(),
+        policies.order(),
+        &mut frame,
+    );
+    let _prior = PORTS.replace(Some(Vec::new()));
+    let result = execution.finish_restricted_select(probe, &[reader], &[OnceCell::new()]);
+    let calls = PORTS.take().expect("traced gather");
+    assert_eq!(result.unwrap_err(), OperatorFault::SourceNotText);
+    assert!(matches!(frame.output, NodeTable::Absent));
+    assert!(
+        calls
+            .iter()
+            .any(|call| matches!(call, PortCall::Column(_, _))),
+        "no gathered columns: {calls:?}"
+    );
+    let recycled = calls
+        .iter()
+        .filter_map(|call| match call {
+            PortCall::Release(id) => Some(*id),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        recycled.len(),
+        1,
+        "expected one private gather release: {calls:?}"
+    );
+    assert_eq!(
+        frame.buffers.store.pooled_addresses().collect::<Vec<_>>(),
+        recycled
+    );
 }
 
 #[test]
