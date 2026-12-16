@@ -7,7 +7,7 @@ use super::schema::{
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{Direction, ProbeMark, RowCondition};
-use crate::operator_catalog::concepts::columns::schema::{BorrowedIndex, FieldIndex};
+use crate::operator_catalog::concepts::columns::schema::{BorrowedIndex, DeclaredFieldIndex};
 use crate::operator_catalog::constants::AXIS_ID;
 use crate::operator_catalog::types::{AntijoinArguments, AxisArguments, OperatorCall};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
@@ -512,8 +512,8 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
             let mut id_pairs: Vec<AntijoinRegPair> = Vec::new();
             for (l_name, r_name) in args.left_on.iter().zip(&args.right_on) {
                 let (Ok(l_ord), Ok(r_ord)) = (
-                    ColumnNumber::try_from(FieldIndex(left_shape, l_name)),
-                    ColumnNumber::try_from(FieldIndex(right_shape, r_name)),
+                    ColumnNumber::try_from(DeclaredFieldIndex(left_shape, l_name)),
+                    ColumnNumber::try_from(DeclaredFieldIndex(right_shape, r_name)),
                 ) else {
                     return None;
                 };

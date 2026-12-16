@@ -10,7 +10,9 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort as Paired, RowWriteServicePort,
 };
-use crate::operator_catalog::concepts::columns::schema::{FieldIndex, FieldIndices, NamedField};
+use crate::operator_catalog::concepts::columns::schema::{
+    DeclaredFieldIndex, FieldIndices, NamedField,
+};
 use crate::operator_catalog::concepts::columns::schema::{LowOrdinal, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort as _;
@@ -49,7 +51,8 @@ impl<'scan, R: TableColumns> OrderedSource<'_, 'scan, R> {
     fn points(
         &mut self,
     ) -> Result<impl Iterator<Item = OrderedRow> + use<'scan, R>, OperatorFault> {
-        let position = ColumnNumber::try_from(FieldIndex(self.input.shape, self.input.order))?;
+        let position =
+            ColumnNumber::try_from(DeclaredFieldIndex(self.input.shape, self.input.order))?;
         if self.rows.kind(position) != CellKind::Number {
             return Err(OperatorFault::ShapeMismatch);
         }

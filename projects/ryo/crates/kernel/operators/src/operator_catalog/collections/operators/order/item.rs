@@ -9,7 +9,7 @@ use crate::operands::types::{OrderKind, SortDirection, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::schema::{
-    ExtendedFields, FieldIndex, FieldIndices,
+    DeclaredFieldIndex, ExtendedFields, FieldIndices,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
@@ -175,13 +175,13 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let keys = source.cursors(&Vec::try_from(FieldIndices(shape, &arguments.keys))?);
-                let position = source.column(ColumnNumber::try_from(FieldIndex(
+                let position = source.column(ColumnNumber::try_from(DeclaredFieldIndex(
                     shape,
                     &arguments.position,
                 ))?);
                 let mut comparisons = Vec::with_capacity(arguments.by.len());
                 for comparison in &arguments.by {
-                    let id = ColumnNumber::try_from(FieldIndex(shape, &comparison.column))?;
+                    let id = ColumnNumber::try_from(DeclaredFieldIndex(shape, &comparison.column))?;
                     comparisons.push((
                         source.column(id),
                         source.kind(id),

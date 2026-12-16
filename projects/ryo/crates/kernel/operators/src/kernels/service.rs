@@ -51,7 +51,7 @@ use crate::kernels::concepts::select_uniqueness::{
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use crate::kernels::concepts::selection_paths::service::SelectionPathsService;
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-use crate::operator_catalog::concepts::columns::schema::FieldIndex;
+use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -1203,8 +1203,8 @@ where
             target_node.producers.get(1),
             target_node.source_shapes.get(1),
         ) {
-            let left_on = ColumnNumber::try_from(FieldIndex(left_shape, left_name))?;
-            let right_on = ColumnNumber::try_from(FieldIndex(right_shape, right_name))?;
+            let left_on = ColumnNumber::try_from(DeclaredFieldIndex(left_shape, left_name))?;
+            let right_on = ColumnNumber::try_from(DeclaredFieldIndex(right_shape, right_name))?;
             (keyed::new(self.kit, self.run.buffers).pair_probe_eligibility(
                 self.run.program,
                 &self.run.inputs.phase(),

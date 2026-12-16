@@ -1,7 +1,7 @@
 //! Scan bound linear, indexed, piece-routed and Cartesian candidates.
 use super::interface::CandidateCursorServicePort;
-use super::schema::{BoundScan, Member, Path};
-use super::types::{Join, KeyRows, Partner};
+use super::schema::{BoundScan, MembershipCandidates, Path};
+use super::types::{JoinCandidates, KeyRows, Partner};
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operator_catalog::concepts::select_execution::schema::{
@@ -87,7 +87,7 @@ impl<C: ColumnReadServicePort> KeyRows<C> {
     }
 }
 
-impl<'a, S: TableRead> Member<'a, '_, S> {
+impl<'a, S: TableRead> MembershipCandidates<'a, '_, S> {
     /// Scan tiny tables or merge index postings, borrowing when only one list is nonempty.
     fn postings(self) -> Cow<'a, [RowNumber]> {
         let Self {
@@ -227,7 +227,7 @@ impl<S: TableRead> Partner<'_, S> {
     }
 }
 
-impl<S: TableRead> Join<'_, S> {
+impl<S: TableRead> JoinCandidates<'_, S> {
     /// Return the next matching pair in authored source order.
     #[inline]
     fn next_pair(&mut self, mode: ProbeMode, previous_hit: RowHit) -> Option<[RowNumber; 2]> {
@@ -272,7 +272,7 @@ enum Scan<'a, S: TableRead> {
         key: CellWord,
     },
     /// Two-source equijoin in chosen driving order.
-    Pair(Join<'a, S>),
+    Pair(JoinCandidates<'a, S>),
     /// Cartesian scan over all sources.
     All {
         /// Input readers in source order.
@@ -350,7 +350,7 @@ impl<'a, S: TableRead> CandidateCursorService<'a, S> {
                 key,
                 partner,
                 driving,
-            } => Scan::Pair(Join {
+            } => Scan::Pair(JoinCandidates {
                 driver: KeyRows {
                     column: source.column(key),
                     row: 0.into(),

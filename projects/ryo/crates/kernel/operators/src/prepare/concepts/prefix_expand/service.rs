@@ -3,7 +3,7 @@ use super::interface::PrefixExpandServicePort;
 use crate::compare::types::{Comparator, LiteralWord, PlanConstant, PlanNumber};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountedRows, OptionalColumn};
-use crate::operator_catalog::concepts::columns::schema::FieldIndex;
+use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::types::{ExtendArguments, OperatorCall};
 use crate::prepare::concepts::prefix::schema::BuiltPattern;
 use crate::prepare::concepts::prefix::schema::FilterInput;
@@ -59,7 +59,7 @@ fn collect_group_count_keys(
     let mut output_cols = Vec::with_capacity(keys.len() + 1);
     let mut has_parent_id = false;
     for key_name in keys {
-        let Ok(ord) = ColumnNumber::try_from(FieldIndex(source_shape, key_name)) else {
+        let Ok(ord) = ColumnNumber::try_from(DeclaredFieldIndex(source_shape, key_name)) else {
             return None;
         };
         let Ok(idx) = usize::try_from(u32::from(ord)) else {
@@ -139,7 +139,7 @@ fn compile_group_count(prev: &ChainState, bound: &BoundNode) -> Option<ChainStat
     let (parent_reg, child_reg) = (*parent, *child);
     let source_shape = bound.source_shapes.first()?;
     if let CountedRows::Distinct(name) = &args.distinct {
-        let Ok(ord) = ColumnNumber::try_from(FieldIndex(source_shape, name)) else {
+        let Ok(ord) = ColumnNumber::try_from(DeclaredFieldIndex(source_shape, name)) else {
             return None;
         };
         let Ok(idx) = usize::try_from(u32::from(ord)) else {
@@ -302,7 +302,8 @@ impl<
             return None;
         };
         let source_shape = bound.source_shapes.first()?;
-        let Ok(span_ord) = ColumnNumber::try_from(FieldIndex(source_shape, &args.span)) else {
+        let Ok(span_ord) = ColumnNumber::try_from(DeclaredFieldIndex(source_shape, &args.span))
+        else {
             return None;
         };
         let Ok(span_idx) = usize::try_from(u32::from(span_ord)) else {
@@ -323,7 +324,8 @@ impl<
             if !matches!(args.line_output, OptionalColumn::Unwritten) {
                 return None;
             }
-            let Ok(_ord) = ColumnNumber::try_from(FieldIndex(source_shape, base_line)) else {
+            let Ok(_ord) = ColumnNumber::try_from(DeclaredFieldIndex(source_shape, base_line))
+            else {
                 return None;
             };
         }

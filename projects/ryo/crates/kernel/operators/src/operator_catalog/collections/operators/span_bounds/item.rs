@@ -3,7 +3,7 @@ use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelSer
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{ExtendedFields, FieldIndex};
+use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, ExtendedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -61,7 +61,7 @@ where
             || {
                 write(
                     input,
-                    ColumnNumber::try_from(FieldIndex(shape, &arguments.span))?,
+                    ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.span))?,
                     writer,
                 )
             },

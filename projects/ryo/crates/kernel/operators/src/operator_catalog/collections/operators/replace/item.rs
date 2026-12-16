@@ -5,7 +5,7 @@ use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::replace_kernel::interface::ReplaceKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::schema::{ExtendedFields, FieldIndex};
+use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, ExtendedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -72,7 +72,7 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let column = ColumnNumber::try_from(FieldIndex(shape, &arguments.text))?;
+                let column = ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.text))?;
                 let text = input.column(column);
 
                 let input_words = u64::from(TextCount::from(&*symbols));

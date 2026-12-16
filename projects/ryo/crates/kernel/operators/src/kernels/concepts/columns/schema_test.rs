@@ -2,7 +2,7 @@
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::schema::FieldIndex;
+use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_tables::{Store, TestTable, TestWriter};
@@ -29,7 +29,8 @@ fn opens_columns_once_and_projects_selected_row() {
     let table = TestTable::from_rows(&shape, &[&[4, 9], &[7, 12]]);
     let reader = table.reader();
     assert_eq!(
-        ColumnNumber::try_from(FieldIndex(&shape, &String::from("b").into())).expect("b ordinal"),
+        ColumnNumber::try_from(DeclaredFieldIndex(&shape, &String::from("b").into()))
+            .expect("b ordinal"),
         1.into()
     );
     assert_eq!(

@@ -45,7 +45,7 @@ pub(super) enum Partner<'a, S: TableRead> {
 }
 
 /// The driver and partner retained for a two-source equality predicate.
-pub(super) struct Join<'a, S: TableRead> {
+pub(super) struct JoinCandidates<'a, S: TableRead> {
     /// Driver skips null keys.
     pub(super) driver: KeyRows<S::Cursor<'a>>,
     /// Bound index or linear search on the other side.

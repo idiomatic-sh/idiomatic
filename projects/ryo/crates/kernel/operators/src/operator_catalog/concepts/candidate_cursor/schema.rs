@@ -32,7 +32,7 @@ pub(crate) struct Request<'a, 'q, S> {
 }
 
 /// Single column whose keys may be merged from multiple posting lists.
-pub(super) struct Member<'a, 'q, S> {
+pub(super) struct MembershipCandidates<'a, 'q, S> {
     /// The one matching reader.
     pub(super) source: &'a S,
     /// Key field.
@@ -61,7 +61,7 @@ pub(super) enum Path<'a, 'q, S: TableRead> {
         phase: PairPhase,
     },
     /// A set of words on one reader.
-    Member(Member<'a, 'q, S>),
+    Member(MembershipCandidates<'a, 'q, S>),
     /// Two inputs, with a representable driver and optional linear partner.
     Pair {
         /// Driver selected by size or probe direction.
@@ -112,7 +112,7 @@ impl<'a, 'q, S: TableRead> TryFrom<Request<'a, 'q, S>> for BoundScan<'a, 'q, S> 
                 let [source] = inputs else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
-                Path::Member(Member {
+                Path::Member(MembershipCandidates {
                     source,
                     column: *column,
                     keys,

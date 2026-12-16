@@ -5,7 +5,7 @@ use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::Input;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as Paired;
-use crate::operator_catalog::concepts::columns::schema::FieldIndex;
+use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
@@ -84,16 +84,20 @@ where
                 for column in output {
                     let (kind, source) = match column.side {
                         Side::Left => {
-                            let at =
-                                ColumnNumber::try_from(FieldIndex(left.shape, &column.column))?;
+                            let at = ColumnNumber::try_from(DeclaredFieldIndex(
+                                left.shape,
+                                &column.column,
+                            ))?;
                             (
                                 pair.left.kind(at),
                                 Pick::Left(pair.left.open_column(left_opened, at)),
                             )
                         }
                         Side::Right => {
-                            let at =
-                                ColumnNumber::try_from(FieldIndex(right.shape, &column.column))?;
+                            let at = ColumnNumber::try_from(DeclaredFieldIndex(
+                                right.shape,
+                                &column.column,
+                            ))?;
                             (
                                 pair.right.kind(at),
                                 Pick::Right(pair.right.open_column(right_opened, at)),

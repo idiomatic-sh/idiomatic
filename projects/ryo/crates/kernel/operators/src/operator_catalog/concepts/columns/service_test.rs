@@ -10,7 +10,7 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
 use crate::operator_catalog::concepts::columns::schema::{
-    BorrowedIndex, ExtendedFields, FieldIndex, FieldIndices, NamedField, SelectedFields,
+    BorrowedIndex, DeclaredFieldIndex, ExtendedFields, FieldIndices, NamedField, SelectedFields,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, SidedOutput};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -402,11 +402,11 @@ fn check_resolution(first: &ShapeColumn, source: &Shape) {
         Err(fault.clone())
     );
     assert_eq!(
-        ColumnNumber::try_from(FieldIndex(source, &first.name)),
+        ColumnNumber::try_from(DeclaredFieldIndex(source, &first.name)),
         Ok(0.into())
     );
     assert_eq!(
-        ColumnNumber::try_from(FieldIndex(source, &missing)),
+        ColumnNumber::try_from(DeclaredFieldIndex(source, &missing)),
         Err(fault.clone())
     );
     assert_eq!(

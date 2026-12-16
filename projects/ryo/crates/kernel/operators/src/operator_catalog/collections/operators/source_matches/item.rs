@@ -7,7 +7,7 @@ use crate::operands::types::OptionalColumn::{Unwritten, Written};
 use crate::operands::types::{OptionalColumn, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::FieldIndex;
+use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -85,12 +85,13 @@ where
                 if usize::from(source.rows()) > 0 {
                     validate_outputs(arguments)?;
                 }
-                let span_column = ColumnNumber::try_from(FieldIndex(shape, &arguments.span))?;
+                let span_column =
+                    ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.span))?;
                 let span = source.column(span_column);
                 let base_line = match &arguments.base_line {
-                    Written(name) => {
-                        Some(source.column(ColumnNumber::try_from(FieldIndex(shape, name))?))
-                    }
+                    Written(name) => Some(
+                        source.column(ColumnNumber::try_from(DeclaredFieldIndex(shape, name))?),
+                    ),
                     Unwritten => None,
                 };
                 let output_columns = source.all_columns()?;

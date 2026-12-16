@@ -6,7 +6,7 @@ use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{
-    ExtendedFields, FieldIndex, FieldIndices,
+    DeclaredFieldIndex, ExtendedFields, FieldIndices,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
@@ -58,8 +58,10 @@ where
             || {
                 let whole = source.all_columns()?;
                 let key = source.cursors(&Vec::try_from(FieldIndices(shape, &arguments.keys))?);
-                let order =
-                    source.column(ColumnNumber::try_from(FieldIndex(shape, &arguments.order))?);
+                let order = source.column(ColumnNumber::try_from(DeclaredFieldIndex(
+                    shape,
+                    &arguments.order,
+                ))?);
                 let mut distinct = Groups::<()>::default();
                 let mut groups = Groups::<Vec<i64>>::default();
                 let mut emitted = Vec::new();

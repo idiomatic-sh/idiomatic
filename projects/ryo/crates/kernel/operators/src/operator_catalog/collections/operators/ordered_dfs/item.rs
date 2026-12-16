@@ -6,7 +6,9 @@ use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
-use crate::operator_catalog::concepts::columns::schema::{FieldIndex, NamedField, SelectedFields};
+use crate::operator_catalog::concepts::columns::schema::{
+    DeclaredFieldIndex, NamedField, SelectedFields,
+};
 use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort as _;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -157,11 +159,15 @@ fn bind_partitions(
     walk.edge_columns.clear();
     for name in &arguments.keys {
         walk.root_columns
-            .push(ColumnNumber::try_from(FieldIndex(root_shape, name))?);
+            .push(ColumnNumber::try_from(DeclaredFieldIndex(
+                root_shape, name,
+            ))?);
         walk.edge_columns
-            .push(ColumnNumber::try_from(FieldIndex(edge_shape, name))?);
+            .push(ColumnNumber::try_from(DeclaredFieldIndex(
+                edge_shape, name,
+            ))?);
     }
-    let root_number = ColumnNumber::try_from(FieldIndex(root_shape, &arguments.root))?;
+    let root_number = ColumnNumber::try_from(DeclaredFieldIndex(root_shape, &arguments.root))?;
     walk.root_columns.push(root_number);
     Ok(())
 }
@@ -277,16 +283,16 @@ where
                     return Err(OperatorFault::ShapeMismatch);
                 };
                 let edge_outputs = [
-                    ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.source))?,
-                    ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.destination))?,
-                    ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.edge))?,
+                    ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.source))?,
+                    ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.destination))?,
+                    ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.edge))?,
                 ];
                 let mut edge_opened = OpenedColumns::default();
                 let [source, destination, edge] =
                     edge_outputs.map(|number| edges.open_column(&mut edge_opened, number));
                 let order = edges.open_column(
                     &mut edge_opened,
-                    ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.order))?,
+                    ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.order))?,
                 );
                 let bound_edges = edges.bind_columns(&mut edge_opened, &walk.edge_columns);
                 let partitions = bound_edges.as_ref();

@@ -2,7 +2,7 @@
 use super::interface::WorklistKernelServicePort;
 use crate::operator_catalog::collections::operators::worklist::types::WorklistRows;
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
-use crate::operator_catalog::concepts::columns::schema::FieldIndex;
+use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::operator_catalog::concepts::worklist_columns::interface::WorklistColumnsServicePort as _;
@@ -29,7 +29,7 @@ fn select_keys(
 ) -> Result<(), OperatorFault> {
     target.clear();
     for name in names {
-        target.push(ColumnNumber::try_from(FieldIndex(shape, name))?);
+        target.push(ColumnNumber::try_from(DeclaredFieldIndex(shape, name))?);
     }
     Ok(())
 }
@@ -194,8 +194,14 @@ where
                     let scratch = &mut *self.rows;
                     let lattice = &mut self.lattice;
                     let Some(bottom) = lattice.read_lattice(
-                        ColumnNumber::try_from(FieldIndex(lattice_shape, &arguments.lower))?,
-                        ColumnNumber::try_from(FieldIndex(lattice_shape, &arguments.upper))?,
+                        ColumnNumber::try_from(DeclaredFieldIndex(
+                            lattice_shape,
+                            &arguments.lower,
+                        ))?,
+                        ColumnNumber::try_from(DeclaredFieldIndex(
+                            lattice_shape,
+                            &arguments.upper,
+                        ))?,
                     )?
                     else {
                         let pair = self.columns.active_pair();

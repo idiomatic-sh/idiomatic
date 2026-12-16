@@ -5,7 +5,7 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::schema::{FieldIndex, SelectedFields};
+use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, SelectedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -46,7 +46,7 @@ fn bind_recipe(
             arguments
                 .columns
                 .iter()
-                .map(|name| ColumnNumber::try_from(FieldIndex(input, name)))
+                .map(|name| ColumnNumber::try_from(DeclaredFieldIndex(input, name)))
                 .collect::<Result<_, _>>()?,
         )
     })

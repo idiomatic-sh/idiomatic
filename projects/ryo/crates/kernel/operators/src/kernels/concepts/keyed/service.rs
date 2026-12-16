@@ -8,7 +8,7 @@ use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 
-use crate::operator_catalog::concepts::columns::schema::FieldIndex;
+use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::select_execution::schema::ProjectionKey;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall};
@@ -160,14 +160,14 @@ impl<I: Instruments, S: Tables> KeyedServicePort<S> for KeyedService<'_, I, S> {
         {
             return Ok(None);
         }
-        let column = ColumnNumber::try_from(FieldIndex(&producer.shape, right_name))?;
+        let column = ColumnNumber::try_from(DeclaredFieldIndex(&producer.shape, right_name))?;
         let Some(form) = form(program, producer, column) else {
             return Ok(None);
         };
         let Some(left_shape) = parent.source_shapes.first() else {
             return Err(OperatorFault::MissingInput);
         };
-        let key = ColumnNumber::try_from(FieldIndex(left_shape, left_name))?;
+        let key = ColumnNumber::try_from(DeclaredFieldIndex(left_shape, left_name))?;
         let keys = self.buffers.store.each_key(left, key);
         Ok(Some(ProbeTarget {
             id: *id,

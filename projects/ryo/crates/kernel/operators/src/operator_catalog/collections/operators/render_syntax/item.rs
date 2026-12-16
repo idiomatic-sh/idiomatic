@@ -5,7 +5,7 @@ use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::schema::{ExtendedFields, FieldIndex};
+use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, ExtendedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, LowOrdinal, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::{OperatorFault, RenderContext, UnsupportedRenderFault};
@@ -61,8 +61,10 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let output_columns = input.all_columns()?;
-                let nodes =
-                    input.column(ColumnNumber::try_from(FieldIndex(shape, &arguments.node))?);
+                let nodes = input.column(ColumnNumber::try_from(DeclaredFieldIndex(
+                    shape,
+                    &arguments.node,
+                ))?);
                 if usize::from(input.rows()) == 0 {
                     return Ok(());
                 }

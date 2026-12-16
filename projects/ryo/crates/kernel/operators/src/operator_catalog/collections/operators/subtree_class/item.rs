@@ -6,7 +6,7 @@ use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort, PairIo, RowWriteServicePort,
 };
 use crate::operator_catalog::concepts::columns::schema::{
-    ExtendedFields, FieldIndex, FieldIndices,
+    DeclaredFieldIndex, ExtendedFields, FieldIndices,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::errors::OperatorFault;
@@ -262,21 +262,24 @@ where
                 let [source_shape, edges_shape, nodes_shape, leaves_shape, ..] = shapes else {
                     return Err(OperatorFault::MissingInput);
                 };
-                let id = input.column(ColumnNumber::try_from(FieldIndex(
+                let id = input.column(ColumnNumber::try_from(DeclaredFieldIndex(
                     source_shape,
                     &arguments.id,
                 ))?);
-                let parent = ColumnNumber::try_from(FieldIndex(edges_shape, &arguments.parent))?;
-                let child = edges.column(ColumnNumber::try_from(FieldIndex(
+                let parent =
+                    ColumnNumber::try_from(DeclaredFieldIndex(edges_shape, &arguments.parent))?;
+                let child = edges.column(ColumnNumber::try_from(DeclaredFieldIndex(
                     edges_shape,
                     &arguments.child,
                 ))?);
                 let steps =
                     edges.cursors(&Vec::try_from(FieldIndices(edges_shape, &arguments.step))?);
-                let node_id = ColumnNumber::try_from(FieldIndex(nodes_shape, &arguments.id))?;
+                let node_id =
+                    ColumnNumber::try_from(DeclaredFieldIndex(nodes_shape, &arguments.id))?;
                 let node_labels =
                     nodes.cursors(&Vec::try_from(FieldIndices(nodes_shape, &arguments.label))?);
-                let leaf_id = ColumnNumber::try_from(FieldIndex(leaves_shape, &arguments.id))?;
+                let leaf_id =
+                    ColumnNumber::try_from(DeclaredFieldIndex(leaves_shape, &arguments.id))?;
                 let leaf_labels = leaves.cursors(&Vec::try_from(FieldIndices(
                     leaves_shape,
                     &arguments.leaf_label,

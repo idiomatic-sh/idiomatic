@@ -6,7 +6,7 @@ use crate::operands::types::{CountedRows, FileDomain, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::{
-    FieldIndex, FieldIndices, SelectedFields,
+    DeclaredFieldIndex, FieldIndices, SelectedFields,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
@@ -82,9 +82,9 @@ where
                     };
                 let distinct = match &arguments.distinct {
                     CountedRows::Every => None,
-                    CountedRows::Distinct(name) => {
-                        Some(source.column(ColumnNumber::try_from(FieldIndex(shape, name))?))
-                    }
+                    CountedRows::Distinct(name) => Some(
+                        source.column(ColumnNumber::try_from(DeclaredFieldIndex(shape, name))?),
+                    ),
                 };
                 let mut groups = Groups::<usize>::default();
                 let mut distinct_rows = Groups::<()>::default();

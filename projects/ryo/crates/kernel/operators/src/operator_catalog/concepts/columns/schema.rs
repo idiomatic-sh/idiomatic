@@ -74,7 +74,7 @@ impl TryFrom<(&SetArguments, &[&Shape])> for SetAlignment {
         let right_fields = right.as_ref();
         let order = left_fields
             .iter()
-            .map(|field| ColumnNumber::try_from(FieldIndex(right, &field.name)))
+            .map(|field| ColumnNumber::try_from(DeclaredFieldIndex(right, &field.name)))
             .collect::<Result<Vec<_>, _>>()?;
         if order.len() != right_fields.len()
             || left_fields.iter().zip(&order).any(|(field, &index)| {
@@ -201,10 +201,12 @@ impl TryFrom<BorrowedIndex<'_>> for ColumnNumber {
 }
 
 /// The ordinal of the first field with this name.
-pub(crate) struct FieldIndex<'a>(pub &'a Shape, pub &'a ColumnName);
-impl TryFrom<FieldIndex<'_>> for ColumnNumber {
+pub(crate) struct DeclaredFieldIndex<'a>(pub &'a Shape, pub &'a ColumnName);
+impl TryFrom<DeclaredFieldIndex<'_>> for ColumnNumber {
     type Error = OperatorFault;
-    fn try_from(FieldIndex(shape, name): FieldIndex<'_>) -> Result<Self, Self::Error> {
+    fn try_from(
+        DeclaredFieldIndex(shape, name): DeclaredFieldIndex<'_>,
+    ) -> Result<Self, Self::Error> {
         Self::try_from(BorrowedIndex(shape, name.as_ref().into()))
     }
 }
@@ -216,7 +218,7 @@ impl TryFrom<FieldIndices<'_>> for Vec<ColumnNumber> {
     fn try_from(FieldIndices(shape, names): FieldIndices<'_>) -> Result<Self, Self::Error> {
         names
             .iter()
-            .map(|name| ColumnNumber::try_from(FieldIndex(shape, name)))
+            .map(|name| ColumnNumber::try_from(DeclaredFieldIndex(shape, name)))
             .collect()
     }
 }

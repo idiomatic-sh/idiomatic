@@ -6,7 +6,7 @@ use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{ExtendedFields, FieldIndex};
+use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, ExtendedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, LowOrdinal, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -60,8 +60,10 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let output_columns = input.all_columns()?;
-                let text_column =
-                    input.column(ColumnNumber::try_from(FieldIndex(shape, &arguments.text))?);
+                let text_column = input.column(ColumnNumber::try_from(DeclaredFieldIndex(
+                    shape,
+                    &arguments.text,
+                ))?);
                 let sep = arguments.separator.as_ref().as_bytes();
                 if sep.is_empty() {
                     return Err(OperatorFault::WrongBinding);

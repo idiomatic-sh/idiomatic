@@ -5,7 +5,7 @@ use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{FileDomain, SortDirection, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{FieldIndex, FieldIndices};
+use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, FieldIndices};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -90,7 +90,10 @@ where
                     .map_err(|_overflow| OperatorFault::ShapeMismatch)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let order = source.column(ColumnNumber::try_from(FieldIndex(shape, &arguments.order))?);
+        let order = source.column(ColumnNumber::try_from(DeclaredFieldIndex(
+            shape,
+            &arguments.order,
+        ))?);
         let mut groups = Groups::<Option<i64>>::default();
         let mut selected = Vec::new();
         for number in RowNumbers::try_from(source.rows())? {
