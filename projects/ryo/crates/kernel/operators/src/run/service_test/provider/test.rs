@@ -269,3 +269,43 @@ fn provider_writes_through_the_scoped_port_and_recomputes_empty_fills() -> Resul
     );
     Ok(())
 }
+
+#[test]
+fn empty_loan_after_refusal_invalidates_the_file_memo_without_refilling()
+-> Result<(), OperatorFault> {
+    let relation = 0.into();
+    let shape = declared(&[("file", CellKind::File)]);
+    let empty = TestTable::from_rows(&shape, &[]);
+    let mut work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[(
+            &test_streams::project(&["file"]),
+            &[PlanInput::Relation(relation)],
+        )],
+        &[shape],
+        vec![empty],
+        Off,
+    )?;
+    let mut observed = Observed {
+        input: &mut work.input,
+        reads: RefCell::default(),
+        fills: Vec::new(),
+        supply: Supply::Refuse(relation),
+        external: Cell::default(),
+    };
+    assert_eq!(
+        file_run::new(&mut work.worker, &mut observed, &mut work.context)
+            .run(&work.plan, work.node)
+            .unwrap_err(),
+        OperatorFault::NotRun
+    );
+    assert_eq!(work.worker.frame().scratch.empty_fills_mask.0, 0);
+    assert_eq!(work.worker.frame().scratch.pending_loans, [relation]);
+    observed.supply = Supply::All;
+    file_run::new(&mut work.worker, &mut observed, &mut work.context).run(&work.plan, work.node)?;
+    assert_eq!(observed.fills, [0]);
+    assert_eq!(work.worker.frame().scratch.pending_loans.len(), 0);
+    assert_eq!(work.worker.frame().scratch.empty_fills_mask.0, 1);
+    Ok(())
+}

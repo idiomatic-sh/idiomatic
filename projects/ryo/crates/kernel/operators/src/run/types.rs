@@ -298,6 +298,8 @@ pub struct WorkerStorage<T, P> {
     pub(crate) empty_fills_overflow: OverflowEpoch,
     /// Relations populated for this file.
     pub(crate) fills: FxHashSet<RelationInput>,
+    /// Successful fills whose first table loan failed. Allocated only on the error path.
+    pub(crate) pending_loans: Vec<RelationInput>,
     /// Request-lifetime results kept across file transitions (sparse deterministic map).
     pub(crate) constants: BTreeMap<PlanNodeId, NodeTable<TableHandle<T>>>,
     /// Nodes whose consumers require a full materialized result (sparse set).

@@ -53,6 +53,7 @@ impl<S: Tables> From<S> for FileBuffers<S> {
             #[cfg(debug_assertions)]
             released_nodes: FxHashSet::default(),
             fills: FxHashSet::default(),
+            pending_loans: Vec::new(),
             known: Vec::new(),
             known_epoch: StopEpoch(1),
             empty_fills_mask: EmptyRelationMask(0),
@@ -220,6 +221,7 @@ where
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         state.fills.clear();
+        state.pending_loans.clear();
         state.empty_fills_mask = RunEmptyRelationMask(0);
         state.empty_fills_overflow = RunOverflowEpoch(0);
         state.lines.clear();
@@ -252,6 +254,7 @@ where
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         state.fills.clear();
+        state.pending_loans.clear();
         state.empty_fills_mask = RunEmptyRelationMask(0);
         state.empty_fills_overflow = RunOverflowEpoch(0);
         frame.store.clear_known(state);

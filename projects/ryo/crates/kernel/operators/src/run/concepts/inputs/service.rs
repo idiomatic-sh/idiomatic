@@ -292,8 +292,26 @@ impl<S: Tables> InputStoreServicePort for S {
         Self: 't,
     {
         let newly_filled = state.fills.insert(source.relation);
-        let reader = self.read_filled_fact(source, slot, facts)?;
-        if newly_filled && usize::from(reader.rows()) == 0 {
+        // A successful provider fill survives a refused loan. Only the first
+        // validated table can establish emptiness for the stop memo.
+        let reader = self
+            .read_filled_fact(source, slot, facts)
+            .inspect_err(|_| {
+                if newly_filled {
+                    state.pending_loans.push(source.relation);
+                }
+            })?;
+        if !newly_filled {
+            let Some(index) = state
+                .pending_loans
+                .iter()
+                .position(|&relation| relation == source.relation)
+            else {
+                return Ok(reader);
+            };
+            state.pending_loans.swap_remove(index);
+        }
+        if usize::from(reader.rows()) == 0 {
             let rel_ord = u32::from(source.relation);
             if rel_ord < u64::BITS {
                 state.empty_fills_mask.0 |= 1_u64 << rel_ord;
@@ -366,10 +384,16 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>, R: FileResourcesSer
     {
         let relation = source.relation;
         if self.buffers.scratch.fills.contains(&relation) {
-            return self
-                .buffers
-                .store
-                .read_filled_fact(source, slot, self.inputs.facts(relation));
+            let facts = self.inputs.facts(relation);
+            if self.buffers.scratch.pending_loans.contains(&relation) {
+                return self.buffers.store.read_new_fact(
+                    &mut self.buffers.scratch,
+                    source,
+                    slot,
+                    facts,
+                );
+            }
+            return self.buffers.store.read_filled_fact(source, slot, facts);
         }
         let start = self.instruments.enter(crate::run::constants::FILL.into());
         let filled = P::Fill::from((

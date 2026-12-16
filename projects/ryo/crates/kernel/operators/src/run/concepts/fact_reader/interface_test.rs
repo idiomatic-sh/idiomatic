@@ -50,6 +50,7 @@ fn refused_fill_keeps_the_slot_open_and_a_successful_retry_is_cached() {
     .read_fact(source, &slot)
     .unwrap();
     assert_eq!(usize::from(retry.rows()), 2);
+    assert!(slot.get().is_some());
     assert!(buffers.scratch.fills.contains(&relation));
     work.input.fail_next_fill = true;
     let fresh = OnceCell::new();
