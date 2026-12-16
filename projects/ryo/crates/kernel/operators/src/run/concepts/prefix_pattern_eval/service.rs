@@ -159,24 +159,24 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
 {
     /// Keep the matcher pending when speculation exceeds its candidate budget.
     fn evaluate_pattern(
-        self,
+        &mut self,
         program: &SyntaxPrefixProgram,
         mid: PrefixMatcherId,
         input: &PrefixPassInput<'_>,
         budget: AnchorBudget,
-    ) -> Result<Count, OperatorFault> {
-        let scratch = self.file;
+    ) -> Result<(), OperatorFault> {
+        let scratch = &mut *self.file;
         let previous = scratch.hit_positions.len();
         let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
         let (Some(matcher), Some(&state)) = (program.matchers.get(idx), scratch.states.get(idx))
         else {
-            return Ok(0_usize.into());
+            return Ok(());
         };
         let MatcherPlan::TreePattern(pattern) = &matcher.plan else {
-            return Ok(0_usize.into());
+            return Ok(());
         };
         let Some(extent) = pending_extent(input.tree, state.status) else {
-            return Ok(0_usize.into());
+            return Ok(());
         };
         let ctx = HopEvaluator::new(
             &self.owner.walk,
@@ -208,7 +208,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
         )?;
         if matches!(budget, AnchorBudget::AtMost(limit) if usize::from(choice.count) > usize::from(limit))
         {
-            return Ok(0_usize.into());
+            return Ok(());
         }
         if (pattern.upstream_all_spans == Presence::Present
             || !up_codes.is_empty()
@@ -262,7 +262,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                 outcome,
             );
         }
-        Ok(scratch.hit_positions.len().saturating_sub(previous).into())
+        Ok(())
     }
 }
 
@@ -270,7 +270,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
     PatternFileServicePort for PatternFileService<'_, '_, I, PrefixPatternEvalService<I, M, W>>
 {
     fn eval_pending_matcher(
-        self,
+        mut self,
         program: &SyntaxPrefixProgram,
         mid: PrefixMatcherId,
         input: &PrefixPassInput<'_>,
@@ -279,11 +279,12 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
         let kit = self.instruments;
         let point = concat!(module_path!(), stringify!(::eval_pending_matcher)).into();
         let start = kit.enter(point);
+        let before = self.file.hit_positions.len();
         let result = self.evaluate_pattern(program, mid, input, budget);
         if result.is_err() {
             kit.outcome(point, stringify!(Failed).into());
         }
-        let added = result.as_ref().map_or(0, |count| usize::from(*count));
+        let added = self.file.hit_positions.len().saturating_sub(before);
         kit.leave(
             start,
             &[MeasurementCount {
@@ -291,7 +292,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                 value: u64::try_from(added).unwrap_or(u64::MAX).into(),
             }],
         );
-        result.map(|_| ())
+        result
     }
 
     /// Fast O(1) per-matcher kind-presence prescreen run at the end of `run_active_pass`.

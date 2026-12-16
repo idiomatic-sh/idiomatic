@@ -258,6 +258,14 @@ fn check<W>(
         Ok(())
     );
     assert_eq!(state.hit_positions.len(), 2);
+    let observed = owner
+        .observer()
+        .snapshot()
+        .expect("worker recording closed");
+    let point = &observed.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_pattern_eval::service::eval_pending_matcher"];
+    assert_eq!(point.calls, 4);
+    assert_eq!(point.outcomes["Failed"], 1);
+    assert_eq!(point.counts["positions_out"], 2);
 }
 
 #[test]
