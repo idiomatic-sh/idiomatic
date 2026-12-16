@@ -416,6 +416,15 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
     S: Tables + 'frame,
     P: PlanInputsServicePort<S>+'frame,
     R: FileResourcesServicePort+'frame;
+    type UnionSession<'scan,'frame,'table,D,S,P,R>=<<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::UnionSession<'scan,'frame,'table,D,S,P,R>
+    where
+    Self:'scan,
+    'frame:'scan,
+    'table:'scan,
+    D:'frame,
+    S: Tables + 'frame + 'table,
+    P: PlanInputsServicePort<S>+'frame,
+    R: FileResourcesServicePort+'frame;
 }
 impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
     SelectionWorkerServicePort

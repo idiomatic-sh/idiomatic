@@ -66,14 +66,22 @@ fn reuses_the_open_pair_after_a_missing_root() {
     let edge_table = TestTable::from_rows(&edges, &[&[9, 8, 7, 1]]);
     let left = root_table.reader();
     let right = edge_table.reader();
+    let mut walk = Walk {
+        ordered: Vec::with_capacity(1),
+        ..Walk::default()
+    };
+    let storage = walk.ordered.as_ptr();
     let pair = pairs::open(&worker, &left, &right, [], &mut writer);
     let selected = pair.recorder();
     check(
-        &mut super::factory::new(pair, &mut Walk::default()),
+        &mut super::factory::new(pair, &mut walk),
         selected,
         &roots,
         &edges,
     );
+    assert_eq!(walk.ordered.len(), 1);
+    assert_eq!(walk.ordered.as_ptr(), storage);
+    assert_eq!(walk.outgoing.len(), 1);
     let snapshot = kit.snapshot().unwrap();
     let points = &snapshot.threads[&std::thread::current().id()].points;
     let write =

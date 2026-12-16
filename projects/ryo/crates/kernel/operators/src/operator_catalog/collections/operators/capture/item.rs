@@ -2,12 +2,17 @@
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::kernels::concepts::unary_binding::interface::{
+    CaptureDictionary, UnaryBindingServicePort,
+};
 use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::{CaptureSeparator, StepInputs};
 use crate::operator_catalog::concepts::capture_dictionary::interface::{
-    CaptureDictionaryService, CaptureDictionaryServicePort,
+    CaptureDictionaryService, CaptureDictionaryServicePort, CaptureTraversal, DictionaryScan,
 };
-use crate::operator_catalog::concepts::capture_dictionary::types::{CapturedGroups, SlotOrdinal};
+use crate::operator_catalog::concepts::capture_dictionary::types::{
+    CaptureLookup, CapturedGroups, SlotOrdinal,
+};
 use crate::operator_catalog::concepts::capture_walk::interface::{
     CaptureWalkService, CaptureWalkServicePort,
 };
@@ -51,7 +56,15 @@ fn shape(arguments: &CaptureArguments, shapes: &[&Shape]) -> Result<Shape, Opera
     )))
 }
 
-impl<Visit: FnMut(&[SlotRange])> CaptureWalkServicePort for CaptureWalkService<'_, Visit> {
+impl CaptureTraversal for CaptureWalkService {
+    type Walk<'a, Visit>
+        = CaptureWalkService<PathFragment<'a>, &'a mut Vec<SlotRange>, Visit>
+    where
+        Visit: FnMut(&[SlotRange]);
+}
+impl<Visit: FnMut(&[SlotRange])> CaptureWalkServicePort
+    for CaptureWalkService<PathFragment<'_>, &mut Vec<SlotRange>, Visit>
+{
     fn walk(&mut self, pattern: PatternFragment<'_>, position: Count) {
         let (pattern, sep, whole) = (pattern.0, self.separators.0, self.path.0);
         let Some(tail) = whole.get(usize::from(position)..) else {
@@ -143,62 +156,67 @@ fn columns(arguments: &CaptureArguments) -> Vec<Option<SlotOrdinal>> {
         .collect()
 }
 
-impl<File: FileResourcesServicePort> CaptureDictionaryServicePort
-    for CaptureDictionaryService<'_, File>
-{
-    type Walk<'a, Visit>
-        = CaptureWalkService<'a, Visit>
+impl<T: CaptureTraversal> CaptureDictionary for CaptureDictionaryService<T> {
+    type Session<'a, File: FileResourcesServicePort + 'a>
+        = CaptureDictionaryService<DictionaryScan<'a, Self, File>>
     where
-        Visit: FnMut(&[SlotRange]);
+        Self: 'a;
+}
+impl<T: CaptureTraversal, File: FileResourcesServicePort> CaptureDictionaryServicePort
+    for CaptureDictionaryService<DictionaryScan<'_, CaptureDictionaryService<T>, File>>
+{
+    type Traversal = T;
     fn match_groups(
         &mut self,
         key: CellWord,
         kind: CellKind,
-    ) -> Result<Option<CapturedGroups>, OperatorFault> {
-        self.spelling.0.clear();
+    ) -> Result<CaptureLookup, OperatorFault> {
+        let scan = &mut self.0;
+        scan.spelling.0.clear();
         if kind == CellKind::File {
-            let frozen = self.resources.capture_path(key)?;
-            self.spelling
+            let frozen = scan.resources.capture_path(key)?;
+            scan.spelling
                 .0
                 .extend_from_slice(TextBytes::from(&frozen).into());
         } else {
             let identifier = u32::try_from(u64::from(key))
                 .map_err(|_cause| OperatorFault::UnboundCaptureText)?;
-            if identifier == u32::from(self.resources.absent_word()) {
-                return Ok(None);
+            if identifier == u32::from(scan.resources.absent_word()) {
+                return Ok(CaptureLookup::Unavailable);
             }
-            let symbols = self.resources.symbols();
+            let symbols = scan.resources.symbols();
             if u64::from(identifier) >= u64::from(TextCount::from(&*symbols)) {
                 return Err(OperatorFault::UnboundCaptureText);
             }
-            self.spelling
+            scan.spelling
                 .0
                 .extend_from_slice(TextBytes::from(&symbols[identifier.into()]).into());
         }
-        let Ok(text) = std::str::from_utf8(&self.spelling.0) else {
-            return Ok(None);
+        let Ok(text) = std::str::from_utf8(&scan.spelling.0) else {
+            return Ok(CaptureLookup::Unavailable);
         };
         let text = PathFragment(text);
         let mut ids = Vec::new();
         let mut count = 0;
-        Self::Walk::from((
+        <Self::Traversal as CaptureTraversal>::Walk::from((
+            &scan.policy.0,
             text,
-            self.separators,
-            &mut self.slots,
+            scan.separators,
+            &mut scan.slots,
             |spans: &[SlotRange]| {
                 count += 1;
-                for capture in self.captures {
+                for capture in scan.captures {
                     // A requested name absent from this match contributes an empty symbol.
                     let bytes = capture
                         .and_then(|slot| spans.get(slot.0))
                         .and_then(|range| text.0.as_bytes().get(range.0.clone()))
                         .unwrap_or(super::constants::EMPTY_CAPTURE.as_bytes());
-                    ids.push(self.resources.intern_word(bytes.into()));
+                    ids.push(scan.resources.intern_word(bytes.into()));
                 }
             },
         ))
-        .walk(self.pattern, 0.into());
-        Ok(Some(CapturedGroups {
+        .walk(scan.pattern, 0.into());
+        Ok(CaptureLookup::Examined(CapturedGroups {
             matches: count.into(),
             ids,
         }))
@@ -240,12 +258,15 @@ where
                 let output_columns = source.all_columns()?;
                 let mut cache = FxHashMap::<CellWord, CapturedGroups>::default();
                 let mut recent = VecDeque::with_capacity(2);
-                let mut dictionary = Session::Captures::from((
+                let scan = (
+                    owner.capture_dictionary(),
                     io.resources,
                     PatternFragment(arguments.pattern.as_ref()),
                     sep,
                     captures.as_slice(),
-                ));
+                );
+                let mut dictionary =
+                    <<Session::Worker as UnaryBindingServicePort>::Dictionary as CaptureDictionary>::Session::from(scan);
                 for at in RowNumbers::try_from(source.rows())? {
                     let key = path.at(at);
                     if u64::from(key) == u64::MAX {
@@ -255,7 +276,7 @@ where
                         recent.swap(0, 1);
                     }
                     if !cache.contains_key(&key) {
-                        let Some(groups) = dictionary.match_groups(key, kind)? else {
+                        let CaptureLookup::Examined(groups) = dictionary.match_groups(key, kind)? else {
                             continue;
                         };
                         if !project {

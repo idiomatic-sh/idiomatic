@@ -1,5 +1,5 @@
 //! Retain the caller's symbols and instruments across active table loans.
-use super::interface::UnaryBindingServicePort;
+use super::interface::{CaptureDictionary, OccurrenceSink, UnaryBindingServicePort};
 use super::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -25,7 +25,7 @@ use ryo_table::table_write::interface::TableWriteServicePort;
 
 /// Immutable inputs reused by all unary calls.
 #[derive(Clone)]
-pub(super) struct Policies<I, W, G, Graph> {
+pub(super) struct Policies<I, W, G, Graph, D, O> {
     /// Record operations on the caller's observer.
     instruments: I,
     /// Resolve and intern literals through the selected vocabulary.
@@ -34,6 +34,10 @@ pub(super) struct Policies<I, W, G, Graph> {
     groups: G,
     /// Graph loans selected by the caller.
     graph: Graph,
+    /// File-local capture strategy.
+    dictionary: D,
+    /// Source range matching strategy.
+    occurrences: O,
 }
 
 /// Exclusive inputs held until a dispatch mode is chosen.
@@ -48,25 +52,34 @@ pub(super) struct UnaryBindingService<Owner, Scan = ()> {
     scan: Scan,
 }
 
-impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph>
-    UnaryBindingService<Policies<I, W, G, Graph>>
+impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph, D, O>
+    UnaryBindingService<Policies<I, W, G, Graph, D, O>>
 {
     /// Keep the observer and dictionary selected by this worker.
-    pub(super) const fn new(instruments: I, words: W, groups: G, graph: Graph) -> Self {
+    pub(super) const fn new(
+        instruments: I,
+        words: W,
+        groups: G,
+        graph: Graph,
+        dictionary: D,
+        occurrences: O,
+    ) -> Self {
         Self {
             owner: Policies {
                 instruments,
                 words,
                 groups,
                 graph,
+                dictionary,
+                occurrences,
             },
             scan: (),
         }
     }
 }
 
-impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph> ObservationServicePort
-    for UnaryBindingService<Policies<I, W, G, Graph>>
+impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph, D, O>
+    ObservationServicePort for UnaryBindingService<Policies<I, W, G, Graph, D, O>>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
@@ -74,8 +87,8 @@ impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph> Obser
     }
 }
 
-impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph> BindingWordsServicePort
-    for UnaryBindingService<Policies<I, W, G, Graph>>
+impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort, Graph, D, O>
+    BindingWordsServicePort for UnaryBindingService<Policies<I, W, G, Graph, D, O>>
 {
     type Words = W;
     fn literals(&self) -> &W {
@@ -88,8 +101,18 @@ impl<
     W: InternServicePort,
     G: RowGroupsServicePort + ProjectionBindingServicePort,
     Graph: GraphIndexBindingServicePort,
-> UnaryBindingServicePort for UnaryBindingService<Policies<I, W, G, Graph>>
+    D: CaptureDictionary,
+    O: OccurrenceSink,
+> UnaryBindingServicePort for UnaryBindingService<Policies<I, W, G, Graph, D, O>>
 {
+    type Dictionary = D;
+    type Occurrences = O;
+    fn capture_dictionary(&self) -> &D {
+        &self.owner.dictionary
+    }
+    fn occurrence_sink(&self) -> &O {
+        &self.owner.occurrences
+    }
     type Graph = Graph;
     fn graph_reads(&self) -> &Self::Graph {
         &self.owner.graph
@@ -104,8 +127,8 @@ impl<
         Writer: RowWriteServicePort + 'scan;
 }
 
-impl<I: Instruments, W, G: RowGroupsServicePort, Graph> GroupWorkerServicePort
-    for UnaryBindingService<Policies<I, W, G, Graph>>
+impl<I: Instruments, W, G: RowGroupsServicePort, Graph, D, O> GroupWorkerServicePort
+    for UnaryBindingService<Policies<I, W, G, Graph, D, O>>
 {
     type Groups = G;
     fn row_groups(&self) -> &Self::Groups {

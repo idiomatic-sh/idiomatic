@@ -6,7 +6,7 @@ use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsS
 use ryo_table::table_write::interface::TableWriteServicePort;
 
 /// Borrow the worker's existing traversal storage for the lifetime of the pair.
-pub(crate) fn new<'a, S>(
+pub fn new<'a, S>(
     session: S,
     walk: &'a mut Walk,
 ) -> impl OrderedDfsKernelServicePort<'a, Kit = S::Kit> + 'a

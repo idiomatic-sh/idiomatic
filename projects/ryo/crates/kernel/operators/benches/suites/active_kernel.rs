@@ -12,11 +12,11 @@ use op::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use op::file_resources::interface::FileResourcesServicePort;
 use op::kernel_prepare::{interface::KernelPrepareServicePort, types::PreparedStep};
 use op::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
-use op::kernels::concepts::ordered_sets::interface::{
-    OrderedSetsServicePort, OrderedUnionServicePort,
-};
+use op::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use op::kernels::concepts::ordered_sets::types::RightAccess;
-use op::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
+use op::kernels::concepts::ordered_sets_binding::interface::{
+    OrderedSetsBindingServicePort, OrderedUnionServicePort,
+};
 use op::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
 use op::kernels::concepts::partition_binding::schema::{
     PartitionEntry, PartitionLookup, SlotAvailability,
@@ -34,19 +34,17 @@ use op::kernels::concepts::selection_access::types::{
 use op::kernels::interface::KernelsServicePort;
 use op::kernels::types::{BoundCondition, Evaluation};
 use op::operands::types::{NullKeyPolicy, ProbeMark};
-use op::operator_catalog::collections::operators::project::types::ProjectWriter;
-use op::operator_catalog::collections::operators::union::types::UnionSource;
 use op::operator_catalog::concepts::operator_bindings;
 use op::operator_catalog::errors::OperatorFault;
 use op::operator_catalog::types::{AntijoinArguments, AsOfArguments, OrderedMatchArguments};
 use op::plan_inputs::interface::PlanInputsServicePort;
 use op::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use op::prepare::types::{BoundNode, PreparedProgram};
+use op::run::concepts::input_reader::interface::InputReaderServicePort;
 use op::run::concepts::inputs::{interface::InputsServicePort, types::ResolvedInput};
 use op::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use op::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use op::run::concepts::native_probe::interface::NativeProbeServicePort;
-use op::run::concepts::{input_reader::interface::InputReaderServicePort, row_groups};
 use op::run::interface::RunServicePort;
 use op::run::types::{FileBuffers, NodeTable, RunPhase};
 use op::scalar_bindings::interface::ScalarBindingsServicePort as _;
@@ -85,18 +83,7 @@ fn kernels(
     );
     let policies = builder::execution_with_scans(
         services.clone(),
-        Scan(
-            op::kernels::concepts::unary_binding::factory::new(
-                services.clone(),
-                words.clone(),
-                row_groups::factory::new(services.clone(), ProjectWriter::default()),
-                op::kernels::concepts::graph_index_binding::factory::new(
-                    services.clone(),
-                    op::kernels::concepts::graph_read_binding::factory::new(services.clone()),
-                ),
-            ),
-            kit.clone(),
-        ),
+        Scan(builder::unary(services.clone(), words.clone()), kit.clone()),
         Scan(
             op::run::concepts::writers::factory::new(services.clone()),
             kit.clone(),
@@ -308,14 +295,34 @@ impl<P: ExecutionPoliciesServicePort> OrderedSetsBindingServicePort for Trace<P>
         S: Tables + 'frame,
         PIn: PlanInputsServicePort<S> + 'frame,
         R: FileResourcesServicePort + 'frame;
+    type UnionSession<'scan, 'frame, 'table, D, S, PIn, R>
+        = SetTrace<
+        <Sets<P> as OrderedSetsBindingServicePort>::UnionSession<
+            'scan,
+            'frame,
+            'table,
+            D,
+            S,
+            PIn,
+            R,
+        >,
+    >
+    where
+        Self: 'scan,
+        'table: 'scan,
+        'frame: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'table,
+        PIn: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
 }
 /// Borrow the same worker policy when opening each session.
 type SetPolicy<P> = <Sets<P> as OrderedSetsBindingServicePort>::Policy;
-impl<'a, P: ExecutionPoliciesServicePort + 'a, F, T> From<(&'a Trace<P>, &'a mut F)> for SetTrace<T>
+impl<'a, P: ExecutionPoliciesServicePort + 'a, F, T> From<(&'a Trace<P>, F)> for SetTrace<T>
 where
-    T: From<(&'a SetPolicy<P>, &'a mut F)>,
+    T: From<(&'a SetPolicy<P>, F)>,
 {
-    fn from((worker, frame): (&'a Trace<P>, &'a mut F)) -> Self {
+    fn from((worker, frame): (&'a Trace<P>, F)) -> Self {
         Self {
             inner: worker.kit.measure("operators.policy.bind_sets".into(), || {
                 T::from((worker.inner.scans().sets().set_policy(), frame))
@@ -328,13 +335,6 @@ where
 impl<'scope, 'frame, S: Tables, T: OrderedSetsServicePort<'scope, 'frame, S>>
     OrderedSetsServicePort<'scope, 'frame, S> for SetTrace<T>
 {
-    type Union<'inputs, 'table>
-        = UnionTrace<'inputs, T::Union<'inputs, 'table>>
-    where
-        Self: 'inputs,
-        'table: 'inputs,
-        S: 'table;
-
     fn finish_antijoin(
         &mut self,
         node: &BoundNode,
@@ -772,25 +772,7 @@ impl<'p, S: Tables, T: InputReaderServicePort<'p, S>> InputReaderServicePort<'p,
     }
 }
 
-/// Keep the replay observer alongside the union chosen by the wrapped session.
-struct UnionTrace<'a, U> {
-    /// Union selected by the traced session.
-    inner: U,
-    /// Recorder retained for this publication.
-    kit: &'a RecordingKit,
-}
-impl<'a, T, R, U> From<(&'a mut SetTrace<T>, &'a [UnionSource<R>])> for UnionTrace<'a, U>
-where
-    U: From<(&'a mut T, &'a [UnionSource<R>])>,
-{
-    fn from((sets, sources): (&'a mut SetTrace<T>, &'a [UnionSource<R>])) -> Self {
-        Self {
-            inner: U::from((&mut sets.inner, sources)),
-            kit: &sets.kit,
-        }
-    }
-}
-impl<U: OrderedUnionServicePort> OrderedUnionServicePort for UnionTrace<'_, U> {
+impl<U: OrderedUnionServicePort> OrderedUnionServicePort for SetTrace<U> {
     fn union_many(self, node: &BoundNode, step: &PreparedStep) -> Result<(), OperatorFault> {
         self.kit
             .measure_result("operators.policy.union_many".into(), || {

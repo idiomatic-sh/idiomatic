@@ -951,7 +951,8 @@ fn check(service: &mut impl RunServicePort<Store>) {
     // Starting a selection alone must not allocate scratch for a matcher-free plan.
     assert!(service.frame().scratch.prefix.is_none());
     {
-        let _selection = service.selection();
+        let _selection =
+            service.selection()(|_| panic!("an unopened pass cannot request an extent"));
     }
     assert!(service.frame().scratch.prefix.is_none());
     let scratch = service.frame_mut().scratch.prefix.get_or_insert_default();
@@ -960,7 +961,8 @@ fn check(service: &mut impl RunServicePort<Store>) {
     scratch.active_list.push(PrefixMatcherId(0));
     scratch.file_epoch = PrefixEpoch(12);
     {
-        let _selection = service.selection();
+        let _selection =
+            service.selection()(|_| panic!("an unopened pass cannot request an extent"));
     }
     let selected = service.frame().scratch.prefix.as_ref().unwrap();
     assert_eq!(selected.active_epoch, PrefixEpoch(4));

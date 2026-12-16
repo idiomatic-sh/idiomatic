@@ -56,10 +56,10 @@ use crate::kernels::concepts::keyed::schema::{
     Form, PairProbePhase, PendingPairFrame, ProbeEligibility, ProbeTarget, RestrictedTarget,
     SelectProbe, SelectedKey,
 };
-use crate::kernels::concepts::ordered_sets::interface::{
-    OrderedSetsServicePort, OrderedUnionServicePort as _,
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::ordered_sets_binding::interface::{
+    OrderedSetsBindingServicePort, OrderedUnionServicePort as _,
 };
-use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
 use crate::kernels::concepts::partition_binding::schema::{
@@ -113,11 +113,6 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{KeyReach, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
-
-/// A worker-selected union bound to a short borrow of one ordered-set session.
-type BoundUnion<'inputs, 'table, 'scan, 'frame, O, D, S, P, R> =
-    <<O as OrderedSetsBindingServicePort>::Session<'scan, 'frame, D, S, P, R>
-        as OrderedSetsServicePort<'scan, 'frame, S>>::Union<'inputs, 'table>;
 
 /// The same policy checks a candidate and gathers its boundary rows.
 type Partitions<O> =
@@ -2052,9 +2047,11 @@ where
                 self.run.output = NodeTable::Empty;
                 return Ok(KernelProgress::Done);
             }
-            let mut sets = self.ordered_sets();
-            BoundUnion::<O, D, Store, P, R>::from((&mut sets, non_empty.as_slice()))
-                .union_many(node, step)?;
+            O::UnionSession::from((
+                self.owner.set_policy(),
+                (&mut *self.run, non_empty.as_slice()),
+            ))
+            .union_many(node, step)?;
             return Ok(KernelProgress::Done);
         }
         for ord in state.union_next..count {
@@ -2097,9 +2094,11 @@ where
             self.run.output = NodeTable::Empty;
             return Ok(KernelProgress::Done);
         }
-        let mut sets = self.ordered_sets();
-        BoundUnion::<O, D, Store, P, R>::from((&mut sets, non_empty.as_slice()))
-            .union_many(node, step)?;
+        O::UnionSession::from((
+            self.owner.set_policy(),
+            (&mut *self.run, non_empty.as_slice()),
+        ))
+        .union_many(node, step)?;
         Ok(KernelProgress::Done)
     }
 

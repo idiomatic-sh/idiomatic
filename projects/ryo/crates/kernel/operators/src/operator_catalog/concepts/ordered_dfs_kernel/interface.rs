@@ -5,13 +5,16 @@ use instrumentation::Instruments;
 use ryo_table::table::schema::Shape;
 
 /// Visit roots and edges in the requested depth-first order.
-pub(crate) trait OrderedDfsKernelServicePort<'a> {
+pub trait OrderedDfsKernelServicePort<'a> {
     /// Worker-selected measurement implementation.
     type Kit: Instruments + 'a;
     /// Observe the complete catalog operation on this worker.
     fn recorder(&self) -> &'a Self::Kit;
 
     /// Visit roots and edges in the requested depth-first order.
+    ///
+    /// # Errors
+    /// Returns a fault for incompatible columns or an invalid traversal order.
     fn write_ordered_dfs(
         &mut self,
         arguments: &OrderedDfsArguments,

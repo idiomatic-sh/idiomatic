@@ -3,8 +3,8 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{CellWord, Count};
 
 /// Whether the next byte continues a carriage-return/line-feed pair outside the searched interval.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) enum FollowingByte {
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum FollowingByte {
     /// The next byte completes a CRLF pair.
     LineFeed,
     /// The interval ends at EOF or before a different byte.
@@ -12,8 +12,8 @@ pub(crate) enum FollowingByte {
 }
 
 /// A validated source interval with its encounter-order line annotation.
-#[derive(Clone, Copy)]
-pub(crate) struct SourceInterval<'a> {
+#[derive(Debug, Clone, Copy)]
+pub struct SourceInterval<'a> {
     /// Absolute byte offset of the first searched byte.
     pub start: Count,
     /// Source bytes in the checked interval.
@@ -25,7 +25,8 @@ pub(crate) struct SourceInterval<'a> {
 }
 
 /// The writer's complete reusable row. Only its suffix changes between matches of one input.
-pub(crate) struct OccurrenceRow<'a> {
+#[derive(Debug)]
+pub struct OccurrenceRow<'a> {
     /// Complete destination row including the input columns.
     pub fields: &'a mut [CellWord],
     /// Number of occupied input columns.

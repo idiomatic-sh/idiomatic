@@ -23,6 +23,9 @@ use crate::operator_catalog::collections::operators::base::types::BaseWriter;
 use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
 use crate::operator_catalog::collections::operators::union::types::UnionWriter;
+use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryService;
+use crate::operator_catalog::concepts::capture_walk::interface::CaptureWalkService;
+use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -343,6 +346,8 @@ fn execute(
                 Off,
                 crate::kernels::concepts::graph_read_binding::factory::new(Off),
             ),
+            CaptureDictionaryService(CaptureWalkService::default()),
+            OccurrenceSinkService::default(),
         ),
     )
 }
@@ -413,6 +418,8 @@ fn execute_with_bindings(
             Off,
             crate::kernels::concepts::graph_read_binding::factory::new(Off),
         ),
+        CaptureDictionaryService(CaptureWalkService::default()),
+        OccurrenceSinkService::default(),
     );
     run_configured(
         kind,
@@ -547,6 +554,8 @@ fn policies(
                     Off,
                     crate::kernels::concepts::graph_read_binding::factory::new(Off),
                 ),
+                CaptureDictionaryService(CaptureWalkService::default()),
+                OccurrenceSinkService::default(),
             ),
             paired.clone(),
             crate::kernels::concepts::ordered_sets_binding::factory::new(
@@ -1020,6 +1029,16 @@ impl<B: OrderedSetsBindingServicePort> OrderedSetsBindingServicePort for TracePo
         'frame: 'scan,
         D: 'frame,
         S: Tables + 'frame,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type UnionSession<'scan, 'frame, 'table, D, S, P, R>
+        = B::UnionSession<'scan, 'frame, 'table, D, S, P, R>
+    where
+        Self: 'scan,
+        'table: 'scan,
+        'frame: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'table,
         P: PlanInputsServicePort<S> + 'frame,
         R: FileResourcesServicePort + 'frame;
 }

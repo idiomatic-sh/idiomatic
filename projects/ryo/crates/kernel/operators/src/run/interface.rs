@@ -5,14 +5,15 @@ use crate::file_run::types::FileLoan;
 #[cfg(test)]
 use crate::frame_owner::interface::FrameOwnerServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::prefix::interface::PrefixSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
 #[cfg(test)]
 use crate::run::types::FileBuffers;
+use crate::run::types::NativeExtent;
 #[cfg(test)]
 use crate::run::types::TestFrame;
 #[cfg(test)]
 use crate::run_driver::interface::RunDriverServicePort;
+use crate::steps::types::RelationInput;
 use crate::worker_frame::interface::WorkerFrameServicePort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
@@ -113,10 +114,20 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
         S: 'a,
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
-    /// Open an empty selection on this worker without allocating matcher storage.
-    fn selection<'a>(&'a mut self) -> impl PrefixSelectionServicePort + 'a
+    /// Bind the current file’s extent resolver before selecting any matcher roots.
+    fn selection<'a, Resolve>(
+        &'a mut self,
+    ) -> impl FnOnce(
+        Resolve,
+    ) -> <Self::Prefix as PrefixServicePort>::Selection<
+        'a,
+        S::Table,
+        S::Prepared,
+        Resolve,
+    > + 'a
     where
         S: 'a,
+        Resolve: FnMut(RelationInput) -> NativeExtent + 'a,
         Self::Prefix: 'a;
     /// Inspect the active frame from unit tests within this crate.
     #[cfg(test)]

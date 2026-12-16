@@ -6,6 +6,9 @@ use crate::kernels::concepts::traversal_binding::types::QueueLoan;
 use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::collections::operators::worklist::item_test;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
+use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryService;
+use crate::operator_catalog::concepts::capture_walk::interface::CaptureWalkService;
+use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
@@ -359,6 +362,8 @@ fn worker_routes_the_entire_worklist_to_the_supplied_frontier() {
                 Off,
                 crate::kernels::concepts::graph_read_binding::factory::new(Off),
             ),
+            CaptureDictionaryService(CaptureWalkService::default()),
+            OccurrenceSinkService::default(),
         ),
         selected,
     )

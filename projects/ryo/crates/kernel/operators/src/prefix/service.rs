@@ -248,10 +248,11 @@ impl<
         )
     }
 
-    type Selection<'a, T: 'a, Prepared: 'a>
-        = PrefixSelectionService<'a, I, A, T, Prepared, ()>
+    type Selection<'a, T: 'a, Prepared: 'a, F>
+        = PrefixSelectionService<'a, I, Self, T, Prepared, F>
     where
-        Self: 'a;
+        Self: 'a,
+        F: FnMut(RelationInput) -> NativeExtent + 'a;
     type File<'a, S, D, R>
         = PrefixFileService<'a, I, Self, S, D, R>
     where
@@ -261,60 +262,50 @@ impl<
         R: FileResourcesServicePort + 'a;
 }
 
-/// The scanner and matcher state belong to the same worker for an entire selection.
-pub(super) struct PrefixSelectionService<'a, I, A, T, P, F> {
-    /// The observer and scan are both borrowed from the selected worker.
+/// The active roots and the scan share one worker loan until the pass finishes.
+pub(super) struct PrefixSelectionService<'a, I, W, T, P, F> {
+    /// Recorder supplied by the worker.
     instruments: &'a I,
-    /// Worker-specific prefix evaluator.
-    scan: &'a A,
+    /// Worker retaining the scanner selected at construction.
+    owner: &'a W,
     /// Lazy matcher state in the worker frame.
     buffers: &'a mut WorkerStorage<T, P>,
-    /// Set only when entering a pass.
+    /// Relation visibility for the lifetime of this selection.
     resolve: F,
 }
-impl<'a, I: Instruments, A, T, P, F> PrefixSelectionService<'a, I, A, T, P, F> {
+impl<'a, I: Instruments, W, T, P, F> PrefixSelectionService<'a, I, W, T, P, F> {
     /// Lend the worker's observer, evaluator and exclusive buffers together.
     pub(super) const fn new(
         instruments: &'a I,
-        scan: &'a A,
+        owner: &'a W,
         buffers: &'a mut WorkerStorage<T, P>,
         resolve: F,
     ) -> Self {
         Self {
             instruments,
-            scan,
+            owner,
             buffers,
             resolve,
         }
     }
 }
-impl<I, A: PrefixEvalServicePort, P, U, B> AsRef<A> for PrefixService<I, A, P, U, B> {
-    fn as_ref(&self) -> &A {
-        &self.scan
-    }
-}
-impl<'a, I: Instruments, A: PrefixEvalServicePort, W, T, Prepared>
-    From<(&'a W, &'a mut WorkerStorage<T, Prepared>)>
-    for PrefixSelectionService<'a, I, A, T, Prepared, ()>
+impl<'a, I: Instruments, W: ObservationServicePort<Kit = I>, T, Prepared, F>
+    From<(&'a W, &'a mut WorkerStorage<T, Prepared>, F)>
+    for PrefixSelectionService<'a, I, W, T, Prepared, F>
 where
-    W: ObservationServicePort<Kit = I> + AsRef<A>,
+    Self: PrefixPassServicePort,
 {
-    fn from((owner, buffers): (&'a W, &'a mut WorkerStorage<T, Prepared>)) -> Self {
-        let mut selection = Self::new(owner.operation_observer(), owner.as_ref(), buffers, ());
+    fn from((owner, buffers, resolve): (&'a W, &'a mut WorkerStorage<T, Prepared>, F)) -> Self {
+        let mut selection = Self::new(owner.operation_observer(), owner, buffers, resolve);
         // Clear the old matcher IDs even when the caller supplies no roots.
         // Keep the program cache and any results until the next pass runs.
         selection.begin_active_selection();
         selection
     }
 }
-impl<'a, I: Instruments, A: PrefixEvalServicePort, T, Prepared> PrefixSelectionServicePort
-    for PrefixSelectionService<'a, I, A, T, Prepared, ()>
+impl<I: Instruments, W, T, Prepared, F> PrefixSelectionServicePort
+    for PrefixSelectionService<'_, I, W, T, Prepared, F>
 {
-    type Pass<'pass, F>
-        = PrefixSelectionService<'a, I, A, T, Prepared, F>
-    where
-        Self: 'pass,
-        F: FnMut(RelationInput) -> NativeExtent + 'pass;
     /// Advance `active_epoch` and reset `active_list` in O(1) before collecting surviving rule roots.
     fn begin_active_selection(&mut self) {
         let Some(scratch) = self.buffers.prefix.as_deref_mut() else {
@@ -410,21 +401,17 @@ impl<'a, I: Instruments, A: PrefixEvalServicePort, T, Prepared> PrefixSelectionS
         );
     }
 }
-impl<'a, I: Instruments, A, T, P, F: FnMut(RelationInput) -> NativeExtent>
-    From<(PrefixSelectionService<'a, I, A, T, P, ()>, F)>
-    for PrefixSelectionService<'a, I, A, T, P, F>
-{
-    fn from((selection, resolve): (PrefixSelectionService<'a, I, A, T, P, ()>, F)) -> Self {
-        Self::new(
-            selection.instruments,
-            selection.scan,
-            selection.buffers,
-            resolve,
-        )
-    }
-}
-impl<I: Instruments, A: PrefixEvalServicePort, T, Prepared, F: FnMut(RelationInput) -> NativeExtent>
-    PrefixPassServicePort for PrefixSelectionService<'_, I, A, T, Prepared, F>
+impl<
+    I: Instruments,
+    A: PrefixEvalServicePort,
+    P,
+    U,
+    B,
+    T,
+    Prepared,
+    F: FnMut(RelationInput) -> NativeExtent,
+> PrefixPassServicePort
+    for PrefixSelectionService<'_, I, PrefixService<I, A, P, U, B>, T, Prepared, F>
 {
     fn execute_active_pass(self, program: &PreparedProgram, input: &PrefixPassInput<'_>) {
         // Even a matcher-free pass must retire an existing file epoch. A
@@ -436,7 +423,7 @@ impl<I: Instruments, A: PrefixEvalServicePort, T, Prepared, F: FnMut(RelationInp
             concat!(module_path!(), stringify!(::execute_active_pass)).into(),
             || {
                 A::Active::from((
-                    self.scan,
+                    &self.owner.scan,
                     self.buffers.prefix.get_or_insert_default().as_mut(),
                     self.resolve,
                 ))

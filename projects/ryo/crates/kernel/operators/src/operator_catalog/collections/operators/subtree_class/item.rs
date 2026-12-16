@@ -1,6 +1,8 @@
 //! Catalog and execution behavior for the subtree-class operator.
 use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort;
-use crate::kernels::concepts::subtree_signatures::interface::SubtreeSignaturesServicePort;
+use crate::kernels::concepts::subtree_signatures::interface::{
+    SignatureFields, SubtreeSignaturesServicePort,
+};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::interface::{
@@ -50,7 +52,7 @@ fn shape(arguments: &SubtreeClassArguments, shapes: &[&Shape]) -> Result<Shape, 
 }
 
 /// Labels and edges remain stored in their original columns until a reachable node needs them.
-enum Member {
+pub(crate) enum Member {
     /// No corresponding label row.
     Unknown,
     /// The first matching leaf row shadows a node label and all outgoing edges.
@@ -59,23 +61,12 @@ enum Member {
     Inner(RowNumber, Vec<RowNumber>),
 }
 
-/// The labels and sorted edge fields are read where the table stores them.
-struct SignatureReader<'a, C> {
-    /// Selected label columns in the leaf relation.
-    leaf: &'a [C],
-    /// Selected label columns in the node relation.
-    node: &'a [C],
-    /// Edge fields that establish the order and identity of a child.
-    steps: &'a [C],
-    /// Endpoint identifying the child at an edge row.
-    child: C,
-}
 /// Hash of the full structural signature. Equal hashes still require comparing the input columns.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct SignatureHash(u64);
 
 /// The first occurrence of a complete structural class.
-struct Representative<'a> {
+pub(crate) struct Representative<'a> {
     /// Complete signature hash for bucket relocation.
     hash: SignatureHash,
     /// First member with this signature, kept in its input tables.
@@ -92,25 +83,29 @@ enum Visit<'a> {
     Children(NodeId, &'a [RowNumber]),
 }
 
-impl<C: ColumnRead> SubtreeSignaturesServicePort for SignatureReader<'_, C> {
+// The worker already opened the child cursor. Read every descendant through that same
+// cursor while the remaining projected fields stay borrowed from this paired scan.
+impl<C: ColumnRead> SubtreeSignaturesServicePort for C {
     type Member = Member;
     type Representatives<'a> = HashTable<Representative<'a>>;
     /// Enumerate the original class signature lazily. Within each family the label and edge widths
     /// are fixed by the schema. A missing child class makes the entire signature incomplete.
     fn signature<'a>(
         &'a self,
+        fields: &'a SignatureFields<'_, Self>,
         member: &'a Member,
         classes: &'a FxHashMap<NodeId, Option<CellWord>>,
     ) -> Option<impl Iterator<Item = Option<CellWord>> + Clone + 'a> {
         let (family, labels, at, children) = match member {
-            Member::Inner(at, rows) => (0_u64, self.node, *at, rows.as_slice()),
-            Member::Leaf(at) => (1_u64, self.leaf, *at, &[][..]),
+            Member::Inner(at, rows) => (0_u64, fields.node, *at, rows.as_slice()),
+            Member::Leaf(at) => (1_u64, fields.leaf, *at, &[][..]),
             Member::Unknown => return None,
         };
         let label = labels.iter().map(move |cursor| Some(cursor.at(at)));
         let edges = children.iter().flat_map(move |&row| {
-            let id = NodeId::from(u64::from(self.child.at(row)));
-            self.steps
+            let id = NodeId::from(u64::from(self.at(row)));
+            fields
+                .steps
                 .iter()
                 .map(move |column| Some(column.at(row)))
                 .chain(std::iter::once(classes.get(&id).copied().flatten()))
@@ -126,11 +121,12 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for SignatureReader<'_, C> {
     /// always compares both member signatures, including every edge field and child class.
     fn intern<'a>(
         &self,
+        fields: &SignatureFields<'_, Self>,
         member: &'a Member,
         classes: &FxHashMap<NodeId, Option<CellWord>>,
         index: &mut HashTable<Representative<'a>>,
     ) -> Result<Option<CellWord>, OperatorFault> {
-        let Some(words) = self.signature(member, classes) else {
+        let Some(words) = self.signature(fields, member, classes) else {
             return Ok(None);
         };
         let mut hash = FxHasher::default();
@@ -150,7 +146,7 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for SignatureReader<'_, C> {
                 |known| {
                     known.hash == hash
                         && self
-                            .signature(known.member, classes)
+                            .signature(fields, known.member, classes)
                             .is_some_and(|candidate| candidate.eq(words.clone()))
                 },
                 |known| known.hash.0,
@@ -169,6 +165,7 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for SignatureReader<'_, C> {
     /// ordinary hash collision cannot identify different subtrees as equivalent.
     fn classify(
         &self,
+        fields: &SignatureFields<'_, Self>,
         order: &[NodeId],
         members: &FxHashMap<NodeId, Member>,
     ) -> Result<FxHashMap<NodeId, Option<CellWord>>, OperatorFault> {
@@ -208,7 +205,7 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for SignatureReader<'_, C> {
                     Visit::Children(_, remaining) => {
                         if let Some((&last, previous)) = remaining.split_last() {
                             stack.push(Visit::Children(node, previous));
-                            let child = NodeId::from(u64::from(self.child.at(last)));
+                            let child = NodeId::from(u64::from(self.at(last)));
                             if !classes.contains_key(&child) {
                                 stack.push(Visit::Open(child));
                             }
@@ -217,7 +214,7 @@ impl<C: ColumnRead> SubtreeSignaturesServicePort for SignatureReader<'_, C> {
                     }
                 }
                 let _was_visiting = visiting.remove(&node);
-                let class = self.intern(member, &classes, &mut index)?;
+                let class = self.intern(fields, member, &classes, &mut index)?;
                 let _previous = classes.insert(node, class);
             }
         }
@@ -323,13 +320,12 @@ where
                     }
                     std::mem::swap(&mut next, &mut frontier);
                 }
-                let reader = SignatureReader {
+                let fields = SignatureFields {
                     leaf: &leaf_labels,
                     node: &node_labels,
                     steps: &steps,
-                    child,
                 };
-                let classes = reader.classify(&order, &members)?;
+                let classes = child.classify(&fields, &order, &members)?;
 
                 let output_columns = input.all_columns()?;
                 for at in RowNumbers::try_from(input.rows())? {

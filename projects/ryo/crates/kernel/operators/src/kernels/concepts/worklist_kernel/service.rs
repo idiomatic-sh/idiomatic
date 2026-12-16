@@ -144,7 +144,16 @@ impl<R: ColumnRead, E: ColumnRead, RK: AsRef<[R]>, EK: AsRef<[E]>> WorklistColum
 
 /// Retain the selected worker policies and lend them the physical inputs per scan.
 #[derive(Clone)]
-pub(super) struct WorklistKernelService<I, C, L, F, R> {
+pub(super) struct WorklistKernelService<P, R> {
+    /// Worker choices or their active scan sessions.
+    policy: P,
+    /// Reusable sorted row indices while a scan is active.
+    rows: R,
+}
+
+/// Bind each propagation stage once and open its session on the same queue loan.
+#[derive(Clone)]
+pub(super) struct WorklistPolicies<I, C, L, F> {
     /// Observer for complete kernel dispatch.
     kit: I,
     /// Root and edge projection.
@@ -153,23 +162,23 @@ pub(super) struct WorklistKernelService<I, C, L, F, R> {
     lattice: L,
     /// Propagation strategy.
     traversal: F,
-    /// Reusable sorted row indices while a scan is active.
-    rows: R,
 }
 impl<
     I: Instruments,
     B: WorklistColumnsServicePort,
     L: WorklistLatticeServicePort,
     F: WorklistTraversalServicePort,
-> WorklistKernelService<I, B, L, F, ()>
+> WorklistKernelService<WorklistPolicies<I, B, L, F>, ()>
 {
     /// Select the worker's algorithms before opening any inputs.
     pub(super) const fn new(kit: I, columns: B, lattice: L, traversal: F) -> Self {
         Self {
-            kit,
-            columns,
-            lattice,
-            traversal,
+            policy: WorklistPolicies {
+                kit,
+                columns,
+                lattice,
+                traversal,
+            },
             rows: (),
         }
     }
@@ -179,18 +188,15 @@ impl<
     B: WorklistColumnsServicePort,
     L: WorklistLatticeServicePort,
     F: WorklistTraversalServicePort,
-> WorklistKernelServicePort for WorklistKernelService<I, B, L, F, ()>
+> WorklistKernelServicePort for WorklistKernelService<WorklistPolicies<I, B, L, F>, ()>
 {
-    type Policy = Self;
-    fn propagation_policy(&self) -> &Self {
-        self
+    type Policy = WorklistPolicies<I, B, L, F>;
+    fn propagation_policy(&self) -> &Self::Policy {
+        &self.policy
     }
     type Session<'a, C, K>
         = WorklistKernelService<
-        &'a I,
-        B::Session<'a, C>,
-        L::Session<'a, K>,
-        F::Session<'a>,
+        WorklistPolicies<&'a I, B::Session<'a, C>, L::Session<'a, K>, F::Session<'a>>,
         &'a mut WorklistRows,
     >
     where
@@ -199,15 +205,9 @@ impl<
         K: TableColumns + 'a;
 }
 impl<'a, I: Instruments, B, L, F, C, K>
-    From<(
-        &'a WorklistKernelService<I, B, L, F, ()>,
-        QueueLoan<'a, C, K>,
-    )>
+    From<(&'a WorklistPolicies<I, B, L, F>, QueueLoan<'a, C, K>)>
     for WorklistKernelService<
-        &'a I,
-        B::Session<'a, C>,
-        L::Session<'a, K>,
-        F::Session<'a>,
+        WorklistPolicies<&'a I, B::Session<'a, C>, L::Session<'a, K>, F::Session<'a>>,
         &'a mut WorklistRows,
     >
 where
@@ -225,29 +225,28 @@ where
                 lattice,
                 queue,
             },
-        ): (
-            &'a WorklistKernelService<I, B, L, F, ()>,
-            QueueLoan<'a, C, K>,
-        ),
+        ): (&'a WorklistPolicies<I, B, L, F>, QueueLoan<'a, C, K>),
     ) -> Self {
         Self {
-            kit: &worker.kit,
-            columns: B::Session::from((worker.columns.columns_policy(), columns)),
-            lattice: L::Session::from((
-                worker.lattice.lattice_policy(),
-                lattice,
-                &mut queue.lattice,
-            )),
-            traversal: F::Session::from((
-                worker.traversal.traversal_policy(),
-                &mut queue.traversal,
-            )),
+            policy: WorklistPolicies {
+                kit: &worker.kit,
+                columns: B::Session::from((worker.columns.columns_policy(), columns)),
+                lattice: L::Session::from((
+                    worker.lattice.lattice_policy(),
+                    lattice,
+                    &mut queue.lattice,
+                )),
+                traversal: F::Session::from((
+                    worker.traversal.traversal_policy(),
+                    &mut queue.traversal,
+                )),
+            },
             rows: &mut queue.walk,
         }
     }
 }
 impl<'a, I, C, L, F> WorklistKernelSessionServicePort<'a>
-    for WorklistKernelService<&'a I, C, L, F, &'a mut WorklistRows>
+    for WorklistKernelService<WorklistPolicies<&'a I, C, L, F>, &'a mut WorklistRows>
 where
     I: Instruments,
     C: WorklistColumnsSessionServicePort<'a>,
@@ -257,7 +256,7 @@ where
 {
     type Kit = I;
     fn recorder(&self) -> &'a I {
-        self.kit
+        self.policy.kit
     }
     fn write_worklist(
         &mut self,
@@ -266,22 +265,22 @@ where
         edge_shape: &Shape,
         lattice_shape: &Shape,
     ) -> Result<(), OperatorFault> {
-        self.kit.measure_result(
+        self.policy.kit.measure_result(
             concat!(module_path!(), stringify!(::write_worklist)).into(),
             || {
                 let scratch = &mut *self.rows;
-                let lattice = &mut self.lattice;
+                let lattice = &mut self.policy.lattice;
                 let lower = DeclaredFieldIndex::try_from((lattice_shape, &arguments.lower))?;
                 let upper = DeclaredFieldIndex::try_from((lattice_shape, &arguments.upper))?;
                 let LatticeOrder::Bottom(bottom) =
                     lattice.read_lattice(lower.into(), upper.into())?
                 else {
-                    let pair = self.columns.pair().active_pair();
+                    let pair = self.policy.columns.pair().active_pair();
                     return empty_lattice(pair.left.rows(), pair.right.rows());
                 };
                 select_keys(&mut scratch.root_keys, root_shape, &arguments.root_keys)?;
                 select_keys(&mut scratch.edge_keys, edge_shape, &arguments.edge_keys)?;
-                let fields = self.columns.bind_worklist(
+                let fields = self.policy.columns.bind_worklist(
                     arguments,
                     root_shape,
                     edge_shape,
@@ -293,7 +292,7 @@ where
                     right: edges,
                     related: [],
                     writer: output,
-                } = self.columns.pair().active_pair();
+                } = self.policy.columns.pair().active_pair();
                 scratch.root_kinds.clear();
                 scratch
                     .root_kinds
@@ -316,28 +315,30 @@ where
                     let root_state = group.iter().try_fold(bottom, |previous, &row| {
                         lattice.join_states(previous, lattice.state_id(initial.at(row))?)
                     })?;
-                    self.traversal.start(first, origin, root_state);
+                    self.policy.traversal.start(first, origin, root_state);
                     loop {
-                        let from = match self.traversal.next() {
+                        let from = match self.policy.traversal.next() {
                             Scheduled::Complete => break,
                             Scheduled::Root(row) => entity.at(row),
                             Scheduled::Target(row) => target.at(row),
                         };
-                        let HeldState::Known(current) = self.traversal.state(from) else {
+                        let HeldState::Known(current) = self.policy.traversal.state(from) else {
                             return Err(OperatorFault::NotALattice);
                         };
                         let active = lattice.state_word(current)?;
                         for edge in fields.matching_edges(&scratch.edges, first, from, active) {
                             let to = target.at(edge);
 
-                            let held = match self.traversal.state(to) {
+                            let held = match self.policy.traversal.state(to) {
                                 HeldState::Unvisited => bottom,
                                 HeldState::Known(previous) => previous,
                             };
                             let joined =
                                 lattice.join_states(held, lattice.state_id(after.at(edge))?)?;
-                            if let Emission::Emit(reached) =
-                                self.traversal.record_transition(edge, to, bottom, joined)
+                            if let Emission::Emit(reached) = self
+                                .policy
+                                .traversal
+                                .record_transition(edge, to, bottom, joined)
                             {
                                 let reached_word = lattice.state_word(reached)?;
                                 let prefix = ProjectedRow {

@@ -236,9 +236,9 @@ where
 pub(super) fn activate_prefix(
     work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) {
-    let mut selection = work.worker.selection();
+    let mut selection = work.worker.selection()(|_| NativeExtent::Own);
     selection.activate_root(&work.plan, work.node);
-    crate::file_loans::prefix_pass(selection, |_| NativeExtent::Own).execute_active_pass(
+    selection.execute_active_pass(
         &work.plan,
         &PrefixPassInput {
             tree: work.input.tree.as_ref(),
@@ -406,19 +406,18 @@ impl<
                     "expected one matcher bound to the single selection",
                 ));
             }
-            let mut active_selection = work.worker.selection();
+            let mut active_selection = work.worker.selection()(|_| NativeExtent::Own);
             active_selection.activate_nodes(&work.plan, &[work.node]);
-            crate::file_loans::prefix_pass(active_selection, |_| NativeExtent::Own)
-                .execute_active_pass(
-                    &work.plan,
-                    &PrefixPassInput {
-                        tree: work.input.tree.as_ref(),
-                        source: work.context.bytes.as_slice().into(),
-                        kind_words: work.input.grammar_kinds.vocabulary_words(),
-                        field_words: work.input.grammar_fields.vocabulary_words(),
-                        text_kinds: &work.input.text_policy,
-                    },
-                );
+            active_selection.execute_active_pass(
+                &work.plan,
+                &PrefixPassInput {
+                    tree: work.input.tree.as_ref(),
+                    source: work.context.bytes.as_slice().into(),
+                    kind_words: work.input.grammar_kinds.vocabulary_words(),
+                    field_words: work.input.grammar_fields.vocabulary_words(),
+                    text_kinds: &work.input.text_policy,
+                },
+            );
             if file_run::new(&mut work.worker, &mut work.input, &mut work.context)
                 .is_known_empty(&work.plan, work.node)
                 == Presence::Present

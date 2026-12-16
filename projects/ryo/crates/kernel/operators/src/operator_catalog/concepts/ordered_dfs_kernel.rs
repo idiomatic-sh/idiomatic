@@ -1,6 +1,6 @@
 //! Traverse ordered outgoing edges with reusable worker storage.
-pub(crate) mod factory;
-pub(crate) mod interface;
+pub mod factory;
+pub mod interface;
 mod schema;
 #[cfg(test)]
 mod schema_test;

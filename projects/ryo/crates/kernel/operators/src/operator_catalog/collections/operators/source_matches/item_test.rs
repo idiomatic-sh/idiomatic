@@ -140,10 +140,15 @@ fn domain_source_matches_service_test_refuses() {
     };
     let mut deliveries = 0_usize;
     let mut fields = vec![0.into(); 5];
-    let failed = OccurrenceSinkService::from((&regex, &mut resources, |_: &[CellWord]| {
-        deliveries += 1;
-        Err(OperatorFault::Interrupted)
-    }))
+    let failed = OccurrenceSinkService::from((
+        &OccurrenceSinkService::default(),
+        &regex,
+        &mut resources,
+        |_: &[CellWord]| {
+            deliveries += 1;
+            Err(OperatorFault::Interrupted)
+        },
+    ))
     .occurrences(
         &args,
         SourceInterval {
@@ -172,9 +177,12 @@ fn domain_source_matches_service_test_refuses() {
         &Err(OperatorFault::Interrupted),
         &failed,
     );
-    let overflow = OccurrenceSinkService::from((&regex, &mut resources, |_: &[CellWord]| {
-        panic!("overflow must precede delivery")
-    }))
+    let overflow = OccurrenceSinkService::from((
+        &OccurrenceSinkService::default(),
+        &regex,
+        &mut resources,
+        |_: &[CellWord]| panic!("overflow must precede delivery"),
+    ))
     .occurrences(
         &args,
         SourceInterval {
@@ -242,14 +250,19 @@ fn matched(
     let mut rows = Vec::new();
     let mut visits = 0;
     let mut fields = vec![0.into(); if capture.is_some() { 2 } else { 1 }];
-    let outcome = OccurrenceSinkService::from((&regex, &mut resources, |row: &[CellWord]| {
-        visits += 1;
-        if Some(visits) == stop_on {
-            return Err(OperatorFault::Interrupted);
-        }
-        rows.push(row.iter().copied().map(u64::from).collect());
-        Ok(())
-    }))
+    let outcome = OccurrenceSinkService::from((
+        &OccurrenceSinkService::default(),
+        &regex,
+        &mut resources,
+        |row: &[CellWord]| {
+            visits += 1;
+            if Some(visits) == stop_on {
+                return Err(OperatorFault::Interrupted);
+            }
+            rows.push(row.iter().copied().map(u64::from).collect());
+            Ok(())
+        },
+    ))
     .occurrences(
         &args,
         SourceInterval {

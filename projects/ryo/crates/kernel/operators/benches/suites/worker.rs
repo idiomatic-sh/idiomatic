@@ -573,6 +573,14 @@ impl<B: UnaryBindingServicePort> ObservationServicePort for Scan<B> {
 }
 
 impl<B: UnaryBindingServicePort> UnaryBindingServicePort for Scan<B> {
+    type Dictionary = B::Dictionary;
+    type Occurrences = B::Occurrences;
+    fn capture_dictionary(&self) -> &Self::Dictionary {
+        self.0.capture_dictionary()
+    }
+    fn occurrence_sink(&self) -> &Self::Occurrences {
+        self.0.occurrence_sink()
+    }
     type Graph = B::Graph;
     fn graph_reads(&self) -> &Self::Graph {
         self.0.graph_reads()

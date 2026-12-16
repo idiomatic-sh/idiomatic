@@ -5,18 +5,21 @@ use crate::operator_catalog::types::SourceMatchesArguments;
 use regex::bytes::Regex;
 
 /// Borrowed pattern, dictionary and destination for one source interval.
-pub(crate) struct OccurrenceSinkService<'a, File, Emit> {
+#[derive(Clone, Copy, Debug)]
+pub struct OccurrenceSinkService<Pattern = (), File = (), Emit = ()> {
     /// The already-compiled pattern in the prepared step.
-    pub(crate) regex: &'a Regex,
+    pub(crate) regex: Pattern,
     /// The active file's dictionary.
-    pub(crate) resources: &'a mut File,
+    pub(crate) resources: File,
     /// The consumer of the matching output row.
     pub(crate) emit: Emit,
 }
 
 /// Visit matching source ranges using the current file dictionary and row sink.
-pub(crate) trait OccurrenceSinkServicePort {
+pub trait OccurrenceSinkServicePort {
     /// Deliver in match order, stopping immediately if the sink rejects the row.
+    /// # Errors
+    /// Returns invalid source, capture and writer failures.
     fn occurrences(
         self,
         arguments: &SourceMatchesArguments,
@@ -25,10 +28,22 @@ pub(crate) trait OccurrenceSinkServicePort {
     ) -> Result<(), OperatorFault>;
 }
 
-impl<'a, File, Emit> From<(&'a Regex, &'a mut File, Emit)>
-    for OccurrenceSinkService<'a, File, Emit>
+impl Default for OccurrenceSinkService {
+    fn default() -> Self {
+        Self {
+            regex: (),
+            resources: (),
+            emit: (),
+        }
+    }
+}
+
+// The worker selects this stateless implementation via its associated session.
+// Only the live inputs need storage, regardless of which policy issued the loan.
+impl<'a, Policy, File, Emit> From<(&Policy, &'a Regex, &'a mut File, Emit)>
+    for OccurrenceSinkService<&'a Regex, &'a mut File, Emit>
 {
-    fn from((regex, resources, emit): (&'a Regex, &'a mut File, Emit)) -> Self {
+    fn from((_, regex, resources, emit): (&Policy, &'a Regex, &'a mut File, Emit)) -> Self {
         Self {
             regex,
             resources,

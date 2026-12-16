@@ -29,11 +29,13 @@ pub trait PrefixServicePort: Clone + Send + Sync {
     fn compiled_node_count(&self, program: &PreparedProgram) -> Count;
 
     /// Start with no active roots, retaining the worker's per-program matcher cache.
-    type Selection<'a, T: 'a, P: 'a>: PrefixSelectionServicePort
-        + From<(&'a Self, &'a mut WorkerStorage<T, P>)>
+    type Selection<'a, T: 'a, P: 'a, F>: PrefixSelectionServicePort
+        + PrefixPassServicePort
+        + From<(&'a Self, &'a mut WorkerStorage<T, P>, F)>
         + 'a
     where
-        Self: 'a;
+        Self: 'a,
+        F: FnMut(RelationInput) -> NativeExtent + 'a;
 
     /// Select the file implementation before probing or publishing any node.
     type File<'a, S, D, R>: PrefixFileServicePort<Table = S::Table>
@@ -54,9 +56,4 @@ pub trait PrefixSelectionServicePort: Sized {
     fn activate_root(&mut self, program: &PreparedProgram, root: PlanNodeId);
     /// Replace the current selection with exactly the supplied nodes, including an empty list.
     fn activate_nodes(&mut self, program: &PreparedProgram, active_nodes: &[PlanNodeId]);
-    /// The pass holds both the worker loan and its resolver until the scan finishes.
-    type Pass<'pass, F>: PrefixPassServicePort + From<(Self, F)> + 'pass
-    where
-        Self: 'pass,
-        F: FnMut(RelationInput) -> NativeExtent + 'pass;
 }

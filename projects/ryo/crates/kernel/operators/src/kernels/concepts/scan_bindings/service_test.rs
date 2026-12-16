@@ -30,6 +30,9 @@ use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
 use crate::operator_catalog::collections::operators::union::types::UnionWriter;
+use crate::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryService;
+use crate::operator_catalog::concepts::capture_walk::interface::CaptureWalkService;
+use crate::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
 use crate::operator_catalog::concepts::output_binding::factory as outputs;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::service_test as pairs;
@@ -120,6 +123,8 @@ fn scans_reach_the_independently_selected_policies() {
                 Off,
                 crate::kernels::concepts::graph_read_binding::factory::new(Off),
             ),
+            CaptureDictionaryService(CaptureWalkService::default()),
+            OccurrenceSinkService::default(),
         ),
         TracePolicy {
             inner: crate::operator_catalog::concepts::paired_columns::factory::new(

@@ -7,9 +7,7 @@ use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::difference_kernel::interface::DifferenceKernelServicePort as _;
 use crate::kernels::concepts::intersection_kernel::interface::IntersectionKernelServicePort as _;
 use crate::kernels::concepts::ordered_match_kernel::interface::OrderedMatchKernelServicePort as _;
-use crate::kernels::concepts::ordered_sets::interface::{
-    OrderedSetsServicePort, OrderedUnionServicePort,
-};
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -47,7 +45,7 @@ use ryo_table::{
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 
-use super::interface::OrderedSetsBindingServicePort;
+use super::interface::{OrderedSetsBindingServicePort, OrderedUnionServicePort};
 
 /// Share one observer between set membership, projection and publication.
 #[derive(Clone)]
@@ -124,35 +122,29 @@ impl<
         S: Tables + 'frame,
         P: PlanInputsServicePort<S> + 'frame,
         R: FileResourcesServicePort + 'frame;
+    type UnionSession<'scan, 'frame, 'table, D, S, P, R>
+        = OrderedSetsBindingService<
+        &'scan OrderedSetPolicies<I, B, W, O>,
+        (
+            &'scan mut Evaluation<'frame, D, S, P, R>,
+            &'scan [UnionSource<S::Reader<'table>>],
+        ),
+    >
+    where
+        Self: 'scan,
+        'table: 'scan,
+        'frame: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'table,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
 }
 
-impl<
-    'scan,
-    'frame,
-    I: Instruments,
-    B: PairedBindingServicePort,
-    W: WritersServicePort,
-    O: OutputBindingServicePort,
-    D,
-    S: Tables,
-    P,
-    R,
->
-    From<(
-        &'scan OrderedSetPolicies<I, B, W, O>,
-        &'scan mut Evaluation<'frame, D, S, P, R>,
-    )>
-    for OrderedSetsBindingService<
-        &'scan OrderedSetPolicies<I, B, W, O>,
-        &'scan mut Evaluation<'frame, D, S, P, R>,
-    >
+/// Both session kinds retain the same policy and account for a single frame binding.
+impl<'scan, I: Instruments, B, W, O, Frame> From<(&'scan OrderedSetPolicies<I, B, W, O>, Frame)>
+    for OrderedSetsBindingService<&'scan OrderedSetPolicies<I, B, W, O>, Frame>
 {
-    fn from(
-        (policy, frame): (
-            &'scan OrderedSetPolicies<I, B, W, O>,
-            &'scan mut Evaluation<'frame, D, S, P, R>,
-        ),
-    ) -> Self {
+    fn from((policy, frame): (&'scan OrderedSetPolicies<I, B, W, O>, Frame)) -> Self {
         policy.kit.measure_leaf(
             concat!(module_path!(), stringify!(::bind_sets)).into(),
             || Self { policy, frame },
@@ -172,19 +164,6 @@ where
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
-    type Union<'inputs, 'table>
-        = OrderedSetsBindingService<
-        &'scan OrderedSetPolicies<I, B, W, O>,
-        (
-            &'inputs mut Evaluation<'frame, D, S, P, R>,
-            &'inputs [UnionSource<S::Reader<'table>>],
-        ),
-    >
-    where
-        Self: 'inputs,
-        'table: 'inputs,
-        S: 'table;
-
     /// Execute `AsOf` or `OrderedMatch` over paired frame-slot readers sharing lifetime `'a`.
     fn run_paired<'a>(
         &mut self,
@@ -446,28 +425,6 @@ where
         };
         self.frame.buffers.store.release(owned);
         outcome
-    }
-}
-
-/// Retain the chosen policy and reborrow the frame only while the readers are live.
-impl<'inputs, Policy, Frame, Reader>
-    From<(
-        &'inputs mut OrderedSetsBindingService<Policy, &mut Frame>,
-        &'inputs [UnionSource<Reader>],
-    )> for OrderedSetsBindingService<Policy, (&'inputs mut Frame, &'inputs [UnionSource<Reader>])>
-where
-    Policy: Copy,
-{
-    fn from(
-        (session, sources): (
-            &'inputs mut OrderedSetsBindingService<Policy, &mut Frame>,
-            &'inputs [UnionSource<Reader>],
-        ),
-    ) -> Self {
-        Self {
-            policy: session.policy,
-            frame: (&mut *session.frame, sources),
-        }
     }
 }
 

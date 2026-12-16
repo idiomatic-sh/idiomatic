@@ -17,6 +17,9 @@ use ops::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePor
 use ops::operator_catalog::collections::operators::base::types::BaseWriter;
 use ops::operator_catalog::collections::operators::rows::types::RowsWriter;
 use ops::operator_catalog::collections::operators::union::types::UnionWriter;
+use ops::operator_catalog::concepts::capture_dictionary::interface::CaptureDictionaryService;
+use ops::operator_catalog::concepts::capture_walk::interface::CaptureWalkService;
+use ops::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkService;
 use ops::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
 use ops::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
 use ops::operator_catalog::interface::OperatorCatalogServicePort;
@@ -123,6 +126,23 @@ pub(crate) fn paired_columns(
     )
 }
 
+/// Configure native unary operations before instrumenting a dispatch.
+pub(crate) fn unary(
+    kit: impl Instruments,
+    words: impl InternServicePort,
+) -> impl UnaryBindingServicePort + Clone + Send + Sync {
+    ops::kernels::concepts::unary_binding::factory::new(
+        kit.clone(),
+        words,
+        ops::run::concepts::row_groups::factory::new(kit.clone(), ProjectWriter::default()),
+        ops::kernels::concepts::graph_index_binding::factory::new(
+            kit.clone(),
+            ops::kernels::concepts::graph_read_binding::factory::new(kit),
+        ),
+        CaptureDictionaryService(CaptureWalkService::default()),
+        OccurrenceSinkService::default(),
+    )
+}
 /// Select each execution collaborator before binding the worker.
 pub(crate) fn execution(
     kit: impl Instruments,
@@ -130,15 +150,7 @@ pub(crate) fn execution(
 ) -> impl ExecutionPoliciesServicePort {
     execution_with_scans(
         kit.clone(),
-        ops::kernels::concepts::unary_binding::factory::new(
-            kit.clone(),
-            words,
-            ops::run::concepts::row_groups::factory::new(kit.clone(), ProjectWriter::default()),
-            ops::kernels::concepts::graph_index_binding::factory::new(
-                kit.clone(),
-                ops::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
-            ),
-        ),
+        unary(kit.clone(), words),
         ops::run::concepts::writers::factory::new(kit.clone()),
         paired_columns(kit.clone()),
         ops::kernels::concepts::axis::factory::new(kit.clone()),

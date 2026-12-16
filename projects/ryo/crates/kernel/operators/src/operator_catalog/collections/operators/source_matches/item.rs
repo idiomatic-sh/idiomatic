@@ -4,6 +4,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::recipe_binding::schema::ByteMatcher;
 use crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::kernels::concepts::unary_binding::interface::{OccurrenceSink, UnaryBindingServicePort};
 use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::OptionalColumn::{Unwritten, Written};
 use crate::operands::types::StepInputs;
@@ -156,7 +157,8 @@ where
                         },
                         line: line.into(),
                     };
-                    Session::Matches::from((
+                    let sink_inputs = (
+                        owner.occurrence_sink(),
                         pattern.as_ref().map_err(Clone::clone)?,
                         &mut *io.resources,
                         |matched: &[CellWord]| {
@@ -172,7 +174,8 @@ where
                             )));
                             Ok(())
                         },
-                    ))
+                    );
+                    <<Session::Worker as UnaryBindingServicePort>::Occurrences as OccurrenceSink>::Session::from(sink_inputs)
                     .occurrences(
                         arguments,
                         search,
@@ -201,8 +204,14 @@ fn validate_outputs(arguments: &SourceMatchesArguments) -> Result<(), OperatorFa
     Ok(())
 }
 
+impl OccurrenceSink for OccurrenceSinkService {
+    type Session<'a, File: FileResourcesServicePort + 'a, Emit>
+        = OccurrenceSinkService<&'a Regex, &'a mut File, Emit>
+    where
+        Emit: FnMut(&[CellWord]) -> Result<(), OperatorFault>;
+}
 impl<File: FileResourcesServicePort, Emit: FnMut(&[CellWord]) -> Result<(), OperatorFault>>
-    OccurrenceSinkServicePort for OccurrenceSinkService<'_, File, Emit>
+    OccurrenceSinkServicePort for OccurrenceSinkService<&Regex, &mut File, Emit>
 {
     fn occurrences(
         mut self,

@@ -27,6 +27,7 @@ fn domain_capture_service_test_succeeds() {
         let mut slots = Vec::new();
         let mut matches = Vec::new();
         CaptureWalkService::from((
+            &CaptureWalkService::default(),
             PathFragment(text),
             PathFragment("/"),
             &mut slots,
@@ -58,6 +59,7 @@ fn domain_capture_service_test_succeeds() {
 fn open_ended_slot_consumes_the_remainder() {
     let mut matches = Vec::new();
     CaptureWalkService::from((
+        &CaptureWalkService::default(),
         PathFragment("éab"),
         PathFragment("/"),
         &mut Vec::new(),
@@ -74,6 +76,7 @@ fn an_offset_inside_a_character_leaves_the_next_walk_at_a_valid_boundary() {
     let mut assignments = Vec::new();
     {
         let mut walk = CaptureWalkService::from((
+            &CaptureWalkService::default(),
             PathFragment("éab"),
             PathFragment("/"),
             &mut slots,

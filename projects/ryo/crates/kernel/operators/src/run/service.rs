@@ -13,7 +13,6 @@ use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
-use crate::prefix::interface::PrefixSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::PrefixFingerprint;
@@ -21,6 +20,7 @@ use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort;
 use crate::run::concepts::row_groups::schema::DistinctRows;
+use crate::run::types::NativeExtent;
 #[cfg(test)]
 use crate::run::types::TestFrame;
 use crate::run::types::{
@@ -28,6 +28,7 @@ use crate::run::types::{
 };
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
+use crate::steps::types::RelationInput;
 use crate::worker_frame::interface::WorkerFrameServicePort;
 use crate::worker_write::interface::WorkerWriteServicePort;
 use instrumentation::Instruments;
@@ -347,15 +348,24 @@ where
             FileLoan::from((observer, demand))
         }
     }
-    fn selection<'a>(&'a mut self) -> impl PrefixSelectionServicePort + 'a
+    fn selection<'a, Resolve>(
+        &'a mut self,
+    ) -> impl FnOnce(
+        Resolve,
+    ) -> <Self::Prefix as PrefixServicePort>::Selection<
+        'a,
+        S::Table,
+        S::Prepared,
+        Resolve,
+    > + 'a
     where
         S: 'a,
+        Resolve: FnMut(RelationInput) -> NativeExtent + 'a,
         Self::Prefix: 'a,
     {
-        <D::Prefix as PrefixServicePort>::Selection::from((
-            self.driver.prefix(),
-            &mut self.frame.lend().0.scratch,
-        ))
+        let owner = self.driver.prefix();
+        let buffers = &mut self.frame.lend().0.scratch;
+        move |resolve| <D::Prefix as PrefixServicePort>::Selection::from((owner, buffers, resolve))
     }
     #[cfg(test)]
     fn frame(&self) -> &FileBuffers<S> {

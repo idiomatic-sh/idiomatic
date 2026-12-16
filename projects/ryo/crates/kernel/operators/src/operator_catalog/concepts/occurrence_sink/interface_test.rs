@@ -26,10 +26,15 @@ fn the_same_row_prefix_survives_multiple_matches_at_nonzero_offsets() {
     let pattern = Regex::new(args.pattern.as_ref()).unwrap();
     let mut observed = Vec::new();
     let mut fields = [73.into(), CellWord::default()];
-    OccurrenceSinkService::from((&pattern, &mut work.context, |row: &[CellWord]| {
-        observed.push(row.iter().copied().map(u64::from).collect::<Vec<_>>());
-        Ok(())
-    }))
+    OccurrenceSinkService::from((
+        &OccurrenceSinkService::default(),
+        &pattern,
+        &mut work.context,
+        |row: &[CellWord]| {
+            observed.push(row.iter().copied().map(u64::from).collect::<Vec<_>>());
+            Ok(())
+        },
+    ))
     .occurrences(
         &args,
         SourceInterval {

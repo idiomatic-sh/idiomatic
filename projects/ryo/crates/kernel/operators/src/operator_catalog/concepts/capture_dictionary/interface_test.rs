@@ -1,7 +1,8 @@
 //! Exercise the file loan and its reusable buffers across successive lookups.
 use super::interface::{CaptureDictionaryService, CaptureDictionaryServicePort as _};
-use super::types::SlotOrdinal;
+use super::types::{CaptureLookup, SlotOrdinal};
 use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::operator_catalog::concepts::capture_walk::interface::CaptureWalkService;
 use crate::operator_catalog::concepts::capture_walk::types::{PathFragment, PatternFragment};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
@@ -19,7 +20,9 @@ fn capture_dictionary_recovers_after_invalid_keys_and_a_non_utf8_spelling() {
     assert_ne!(first_missing, absent);
     let order = [Some(SlotOrdinal(1)), None, Some(SlotOrdinal(0))];
     let (result, path) = {
+        let strategy = CaptureDictionaryService(CaptureWalkService::default());
         let mut dictionary = CaptureDictionaryService::from((
+            &strategy,
             file,
             PatternFragment("{head}/{tail}"),
             PathFragment("/"),
@@ -33,26 +36,30 @@ fn capture_dictionary_recovers_after_invalid_keys_and_a_non_utf8_spelling() {
             dictionary.match_groups(u64::from(first_missing).into(), CellKind::Symbol),
             Err(OperatorFault::UnboundCaptureText)
         ));
-        assert!(
+        assert!(matches!(
             dictionary
                 .match_groups(u64::from(u32::from(malformed)).into(), CellKind::Symbol)
-                .unwrap()
-                .is_none()
-        );
-        assert!(
+                .unwrap(),
+            CaptureLookup::Unavailable
+        ));
+        assert!(matches!(
             dictionary
                 .match_groups(u64::from(absent).into(), CellKind::Symbol)
-                .unwrap()
-                .is_none()
-        );
-        let symbol = dictionary
+                .unwrap(),
+            CaptureLookup::Unavailable
+        ));
+        let CaptureLookup::Examined(symbol) = dictionary
             .match_groups(u64::from(u32::from(valid)).into(), CellKind::Symbol)
             .unwrap()
-            .unwrap();
-        let path_groups = dictionary
+        else {
+            panic!("valid path should be examined")
+        };
+        let CaptureLookup::Examined(path_groups) = dictionary
             .match_groups(0_u64.into(), CellKind::File)
             .unwrap()
-            .unwrap();
+        else {
+            panic!("valid path should be examined")
+        };
         (symbol, path_groups)
     };
     assert_eq!(usize::from(result.matches), 1);

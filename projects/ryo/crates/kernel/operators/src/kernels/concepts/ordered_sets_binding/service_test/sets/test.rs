@@ -55,12 +55,12 @@ fn check<'scope, 'frame>(
         reader: tables[index].reader(),
     });
     assert_eq!(
-        super::super::union(&mut execution.ordered_sets(), node, invalid, &sources),
+        super::super::union(execution, node, invalid, &sources),
         Err(OperatorFault::Unbound)
     );
     super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::Unbound));
     assert_eq!(
-        super::super::union(&mut execution.ordered_sets(), node, union, &sources),
+        super::super::union(execution, node, union, &sources),
         Ok(())
     );
     super::super::verify_output(execution.frame(), mark, &Ok(()));
