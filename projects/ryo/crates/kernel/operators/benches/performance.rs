@@ -32,8 +32,8 @@ use suites::prepare::{
     Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
 };
 use suites::run::{
-    BoundItemReplay, KindReplay, PartitionReplay, PlacesReplay, UnionReplay, WorkerFrameReplay,
-    WorkerWriteReplay,
+    BoundItemReplay, KindReplay, NestedAnti, PartitionReplay, PlacesReplay, Probe, Restrict,
+    UnionReplay, WorkerFrameReplay, WorkerWriteReplay,
 };
 use suites::run_driver::RunDriverReplay;
 use suites::snapshot::SnapshotReplay;
@@ -108,8 +108,12 @@ fn replay() -> Result<(), ReplayError> {
         )
     };
     let partition = Capture::manifest(&kernels_dir.join("heavy-partition"));
-    suite.run_with::<PartitionReplay<false>, _>(&partition, bind_scan)?;
-    suite.run_with::<PartitionReplay<true>, _>(&partition, bind_scan)?;
+    suite.run_with::<PartitionReplay<Probe>, _>(&partition, bind_scan)?;
+    suite.run_with::<PartitionReplay<Restrict>, _>(&partition, bind_scan)?;
+    suite.run_with::<PartitionReplay<NestedAnti>, _>(
+        &Capture::manifest(&kernels_dir.join("nested-antijoin")),
+        bind_scan,
+    )?;
     syntax_replays(&mut suite, &kernels_dir)?;
     let native_kind = Capture::manifest(&kernels_dir.join("native-kind"));
     suite.run_with::<KindReplay<false>, _>(&native_kind, bind_scan)?;

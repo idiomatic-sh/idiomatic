@@ -785,11 +785,40 @@ fn partition_steps(
     steps
 }
 
+/// Select the production graph associated with the recorded inputs.
+#[derive(Clone, Copy)]
+pub(crate) enum PartitionGraph {
+    /// An ordered partner behind a long filter chain.
+    Ordered,
+    /// A driver probes the result of a second difference.
+    Nested,
+}
+
+fn nested_steps(
+    data: PlanInput<'static>,
+    driver: PlanInput<'static>,
+) -> Vec<(OperatorCall, Vec<PlanInput<'static>>)> {
+    let anti = || {
+        OperatorCall::Antijoin(AntijoinArguments {
+            left: 0.into(),
+            right: 1.into(),
+            left_on: vec!["grp".to_owned().into()],
+            right_on: vec!["grp".to_owned().into()],
+        })
+    };
+    vec![
+        (partition_filter("val", Comparator::Equal, 4), vec![data]),
+        (anti(), vec![data, Node(0.into())]),
+        (anti(), vec![driver, Node(1.into())]),
+    ]
+}
+
 /// Restore and bind all supplied relations before the measured probe.
 pub(crate) fn partition_work<Tree, Words, K, D, G>(
     file_tree: (Tree, Services<K, D, G>),
     dictionaries: Words,
     input: PartitionInput,
+    graph: PartitionGraph,
     kit: ComponentKit,
 ) -> Result<Work<Tree, Words, D>, ReplayError>
 where
@@ -808,7 +837,10 @@ where
     };
     let data_input = catalog(0, 0);
     let driver_input = catalog(2, 2);
-    let steps = partition_steps(data_input, driver_input);
+    let steps = match graph {
+        PartitionGraph::Ordered => partition_steps(data_input, driver_input),
+        PartitionGraph::Nested => nested_steps(data_input, driver_input),
+    };
     let builder = &file_tree.1.builder;
     let mut graph = LogicalProgram::default();
     builder.input(&mut graph, data_input, data_shape.clone());
@@ -826,7 +858,7 @@ where
             )
         })
         .last()
-        .ok_or_else(|| err("missing partition join"))?;
+        .ok_or_else(|| err("missing partition output"))?;
     builder.emit(&mut graph, 0.into(), node, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     for symbol in input.symbols {

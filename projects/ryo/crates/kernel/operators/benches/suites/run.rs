@@ -788,8 +788,35 @@ impl<
     }
 }
 
-/// Observe whether the small driver can restrict its ordered partner.
-pub(crate) struct PartitionReplay<const RESTRICT: bool>;
+/// Select an exact production point and the graph that exercises it.
+pub(crate) trait PartitionCase {
+    const OPERATION: OperationId;
+    const POINT: &'static str;
+    const GRAPH: fixtures::PartitionGraph;
+}
+pub(crate) struct Probe;
+impl PartitionCase for Probe {
+    const OPERATION: OperationId = OperationId::new("kernel.partition-probe");
+    const POINT: &'static str =
+        "ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility";
+    const GRAPH: fixtures::PartitionGraph = fixtures::PartitionGraph::Ordered;
+}
+pub(crate) struct Restrict;
+impl PartitionCase for Restrict {
+    const OPERATION: OperationId = OperationId::new("kernel.restrict-partition");
+    const POINT: &'static str =
+        "ryo_operators::kernels::concepts::subgraph::service::restrict_source";
+    const GRAPH: fixtures::PartitionGraph = fixtures::PartitionGraph::Ordered;
+}
+pub(crate) struct NestedAnti;
+impl PartitionCase for NestedAnti {
+    const OPERATION: OperationId = OperationId::new("kernel.restricted-anti");
+    const POINT: &'static str =
+        "ryo_operators::kernels::concepts::restricted::service::finish_restricted_anti";
+    const GRAPH: fixtures::PartitionGraph = fixtures::PartitionGraph::Nested;
+}
+/// Rebuild the selected graph outside the measured call.
+pub(crate) struct PartitionReplay<P>(PhantomData<P>);
 impl<
     Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
@@ -797,14 +824,10 @@ impl<
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
-    const RESTRICT: bool,
-> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for PartitionReplay<RESTRICT>
+    P: PartitionCase,
+> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for PartitionReplay<P>
 {
-    const OPERATION: OperationId = OperationId::new(if RESTRICT {
-        "kernel.restrict-partition"
-    } else {
-        "kernel.partition-probe"
-    });
+    const OPERATION: OperationId = P::OPERATION;
     type Prepared = Work<Tree, Words, D>;
     type Expected = Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, OperatorFault>;
@@ -824,14 +847,11 @@ impl<
         let expected = fixtures::validate_oracle(
             serde_json::from_slice(capture.file("expected.capture")?).map_err(fixtures::err)?,
         )?;
-        let observer = kit.at_point(if RESTRICT {
-            "ryo_operators::kernels::concepts::subgraph::service::restrict_source"
-        } else {
-            "ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility"
-        });
+        let observer = kit.at_point(P::POINT);
         let services = bind(observer.clone(), &file, dictionaries.clone());
         let file_tree = (file, services);
-        let prepared = fixtures::partition_work(file_tree, dictionaries.clone(), input, observer)?;
+        let prepared =
+            fixtures::partition_work(file_tree, dictionaries.clone(), input, P::GRAPH, observer)?;
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
