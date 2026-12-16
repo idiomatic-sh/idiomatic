@@ -1,6 +1,6 @@
 //! Projection resolves columns from the provided input schema.
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
-use crate::compare::types::FunctionItems;
+
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
@@ -37,7 +37,13 @@ fn projection_binds_and_reads_the_named_source_column() {
         _,
     >(
         &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(
+            crate::builder::evaluation(
+                crate::compare::concepts::scalar_selection::factory::new(Off),
+                &Off,
+            ),
+            Off,
+        ),
         crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
         SelectionPolicies {

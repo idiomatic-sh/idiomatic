@@ -9,7 +9,7 @@ use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, Se
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
-use crate::compare::types::FunctionItems;
+use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
@@ -86,8 +86,8 @@ pub(crate) fn recipe_worker(
 pub(crate) fn worker<I, Words>(
     dictionaries: Words,
     kit: I,
-) -> impl KernelsServicePort<Store, Selection = FunctionItems>
-+ KernelsServicePort<Store<true>, Selection = FunctionItems>
+) -> impl KernelsServicePort<Store>
++ KernelsServicePort<Store<true>>
 + RecipeServicePort<OperatorCall>
 + SelectionCompilerServicePort
 + PairedBindingServicePort
@@ -96,7 +96,7 @@ pub(crate) fn worker<I, Words>(
 + KernelBindingServicePort
 + BindingWordsServicePort<Words = Words>
 + SelectionWorkerServicePort<Kit = I>
-+ ScalarBindingsServicePort<Selection = FunctionItems>
++ ScalarBindingsServicePort<Selection: ScalarSelectionServicePort + Clone + Send + Sync>
 where
     I: Instruments,
     Words: InternServicePort,
@@ -106,7 +106,13 @@ where
             operator_bindings::factory::new(kit.clone()),
             kit.clone(),
         ),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &kit), kit.clone()),
+        crate::compare::factory::new(
+            crate::builder::evaluation(
+                crate::compare::concepts::scalar_selection::factory::new(kit.clone()),
+                &kit,
+            ),
+            kit.clone(),
+        ),
         crate::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
         SelectionPolicies {
@@ -136,21 +142,27 @@ pub(crate) fn unary() -> (Shape, OperatorCall, OperatorCall) {
 }
 
 #[derive(Clone)]
-enum ProjectOverride {
+struct ProjectOverride<K> {
+    primary: K,
+    outcome: ProjectOutcome,
+}
+
+#[derive(Clone, Copy)]
+enum ProjectOutcome {
     Refuse,
     RefuseAfterWriting,
     RefuseAfterBorrowing,
     Publish,
 }
-impl OperatorShapeServicePort<OperatorCall> for ProjectOverride {
+impl<K: KernelsServicePort<Store>> OperatorShapeServicePort<OperatorCall> for ProjectOverride<K> {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         if inputs.is_empty() {
             return Err(OperatorFault::WrongBinding);
         }
-        worker(ryo_symbols::factory::new(Off), Off).shape_of(call, inputs)
+        self.primary.shape_of(call, inputs)
     }
 }
-impl KernelPrepareServicePort for ProjectOverride {
+impl<K: KernelsServicePort<Store>> KernelPrepareServicePort for ProjectOverride<K> {
     fn prepare(
         &self,
         program: &PreparedProgram,
@@ -159,14 +171,21 @@ impl KernelPrepareServicePort for ProjectOverride {
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
-        worker(ryo_symbols::factory::new(Off), Off)
+        self.primary
             .prepare(program, node, inputs, kind_words, symbols)
     }
 }
-impl KernelsServicePort<Store> for ProjectOverride {
-    type Selection = FunctionItems;
+impl<K: ScalarBindingsServicePort> ScalarBindingsServicePort for ProjectOverride<K> {
+    type Selection = K::Selection;
+
+    fn selected_functions(&self) -> &Self::Selection {
+        self.primary.selected_functions()
+    }
+}
+
+impl<K: KernelsServicePort<Store>> KernelsServicePort<Store> for ProjectOverride<K> {
     type Active<'a, D, P, R>
-        = Self
+        = ProjectOutcome
     where
         Self: 'a,
         Store: 'a,
@@ -174,20 +193,20 @@ impl KernelsServicePort<Store> for ProjectOverride {
         P: PlanInputsServicePort<Store> + 'a,
         R: FileResourcesServicePort + 'a;
 }
-impl<'a, D, P, R>
+impl<'a, K, D, P, R>
     From<(
-        &'a Self,
+        &'a ProjectOverride<K>,
         &'a D,
         &'a mut P,
         &'a mut R,
         &'a mut FileBuffers<Store>,
         Option<TestReader<'a>>,
         KernelRun<'a, Store>,
-    )> for ProjectOverride
+    )> for ProjectOutcome
 {
     fn from(
         (selected, _, _, _, _, _, _): (
-            &'a Self,
+            &'a ProjectOverride<K>,
             &'a D,
             &'a mut P,
             &'a mut R,
@@ -196,10 +215,10 @@ impl<'a, D, P, R>
             KernelRun<'a, Store>,
         ),
     ) -> Self {
-        selected.clone()
+        selected.outcome
     }
 }
-impl ActiveKernelServicePort<'_, Store> for ProjectOverride {
+impl ActiveKernelServicePort<'_, Store> for ProjectOutcome {
     fn kernel(self, step: &PreparedStep) -> KernelOutcome<TestTable> {
         assert_eq!(step.as_ref().name, OperatorName::Project);
         match self {
@@ -238,9 +257,12 @@ fn swapped_shape_routes_only_the_selected_operator() {
     let normal_union = primary.shape_of(&union, &[]);
     assert!(!matches!(normal_union, Err(OperatorFault::WrongBinding)));
     let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
-        primary,
+        primary.clone(),
         OperatorName::Project,
-        ProjectOverride::Refuse,
+        ProjectOverride {
+            primary,
+            outcome: ProjectOutcome::Refuse,
+        },
         Off,
     );
     assert!(matches!(
@@ -280,16 +302,20 @@ fn swapped_kernel_answers_its_operator() {
             },
         )
     });
+    let primary = worker(ryo_symbols::factory::new(Off), Off);
     let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
-        worker(ryo_symbols::factory::new(Off), Off),
+        primary.clone(),
         OperatorName::Project,
-        ProjectOverride::Refuse,
+        ProjectOverride {
+            primary: primary.clone(),
+            outcome: ProjectOutcome::Refuse,
+        },
         Off,
     );
     let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
         swapped,
         OperatorName::Rows,
-        worker(ryo_symbols::factory::new(Off), Off),
+        primary,
         Off,
     );
     let plan = crate::builder::planner(
@@ -301,12 +327,13 @@ fn swapped_kernel_answers_its_operator() {
     )
     .prepare(&logical, &[], work.context.symbols())
     .unwrap();
+    let functions = swapped.selected_functions().clone();
     let mut driver = crate::run::factory::new(
         crate::run_driver::factory::new(
             swapped,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    crate::builder::evaluation(FunctionItems, &Off),
+                    crate::builder::evaluation(functions, &Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),
@@ -336,22 +363,27 @@ fn swapped_kernel_answers_its_operator() {
 #[test]
 fn refused_kernel_returns_only_its_owned_output_to_the_pool() {
     for (replacement, pooled) in [
-        (ProjectOverride::RefuseAfterBorrowing, 0),
-        (ProjectOverride::RefuseAfterWriting, 1),
+        (ProjectOutcome::RefuseAfterBorrowing, 0),
+        (ProjectOutcome::RefuseAfterWriting, 1),
     ] {
         let mut work = crate::test_operations::workload(OperatorName::Project, 3, Off).unwrap();
+        let primary = worker(ryo_symbols::factory::new(Off), Off);
         let selected = crate::kernel_prepare::factory::new::<Store, _, _>(
-            worker(ryo_symbols::factory::new(Off), Off),
+            primary.clone(),
             OperatorName::Project,
-            replacement,
+            ProjectOverride {
+                primary,
+                outcome: replacement,
+            },
             Off,
         );
+        let functions = selected.selected_functions().clone();
         let mut driver = crate::run::factory::new(
             crate::run_driver::factory::new(
                 selected,
                 crate::stops::factory::new(
                     crate::stops::concepts::decision::factory::new(
-                        crate::builder::evaluation(FunctionItems, &Off),
+                        crate::builder::evaluation(functions, &Off),
                         crate::stops::concepts::sets::factory::new(Off),
                         Off,
                     ),
@@ -388,18 +420,23 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
         Off,
     )
     .unwrap();
+    let primary = worker(ryo_symbols::factory::new(Off), Off);
     let selected = crate::kernel_prepare::factory::new::<Store, _, _>(
-        worker(ryo_symbols::factory::new(Off), Off),
+        primary.clone(),
         OperatorName::Project,
-        ProjectOverride::Publish,
+        ProjectOverride {
+            primary,
+            outcome: ProjectOutcome::Publish,
+        },
         Off,
     );
+    let functions = selected.selected_functions().clone();
     let mut driver = crate::run::factory::new(
         crate::run_driver::factory::new(
             selected,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    crate::builder::evaluation(FunctionItems, &Off),
+                    crate::builder::evaluation(functions, &Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),
@@ -614,7 +651,13 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
     let policies = crate::builder::execution(Off, words.clone());
     let owner = KernelsService::new(
         &crate::builder::operator_catalog(Off),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(
+            crate::builder::evaluation(
+                crate::compare::concepts::scalar_selection::factory::new(Off),
+                &Off,
+            ),
+            Off,
+        ),
         RejectSelect(words),
         Off,
         SelectionPolicies {
@@ -744,7 +787,13 @@ fn bind(
     let words = binder.literals().clone();
     let kernels = super::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
         &crate::builder::operator_catalog(Off),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(
+            crate::builder::evaluation(
+                crate::compare::concepts::scalar_selection::factory::new(Off),
+                &Off,
+            ),
+            Off,
+        ),
         binder,
         Off,
         SelectionPolicies {
