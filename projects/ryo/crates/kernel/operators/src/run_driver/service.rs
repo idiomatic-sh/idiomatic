@@ -131,7 +131,7 @@ impl<
 > DemandService<'a, D, S, P, R>
 {
     /// Retain the worker's observer and file borrows for this demand chain.
-    pub(super) fn new<I>(
+    fn new<I>(
         instruments: &'a I,
         driver: &'a D,
         buffers: &'a mut FileBuffers<S>,

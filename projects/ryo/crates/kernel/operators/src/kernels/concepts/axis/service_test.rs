@@ -167,7 +167,7 @@ where
     let root = Index::index(native.plan.as_ref(), native.node);
     let tree = B::Plan::<'_, Store, _>::from((binding, &native.input));
     assert_eq!(
-        tree.coverage(&native.plan, root, args, NativeExtent::Whole),
+        tree.coverage(&native.plan, root, &child_arguments(), NativeExtent::Whole),
         TreeDomainCoverage::Universal
     );
 

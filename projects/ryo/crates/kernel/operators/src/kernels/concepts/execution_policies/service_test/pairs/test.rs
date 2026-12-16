@@ -19,10 +19,12 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 /// Track reader sessions through the installed implementation.
 #[derive(Clone)]
@@ -49,12 +51,26 @@ impl<B: PairedBindingServicePort> PairedBindingServicePort for TracePairs<B> {
         W: RowWriteServicePort + 'a;
 }
 
-/// Track frame bindings independently of the implementation selected for columns.
+/// Count completed loans on the set worker's own recorder, separately from policy selection.
+fn bindings(kit: &Recorder) -> u64 {
+    let snapshot = kit.snapshot().expect("all set sessions returned");
+    snapshot
+        .threads
+        .get(&thread::current().id())
+        .and_then(|thread| {
+            thread
+                .points
+                .get("ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets")
+        })
+        .map_or(0, |point| point.calls)
+}
+
+/// Track policy selection separately from the lifetime of the session.
 #[derive(Clone)]
 struct TraceSets<B> {
     /// Actual worker used to publish the result.
     inner: B,
-    /// Number of borrowed frames.
+    /// Number of times the caller requested the policy.
     calls: Arc<AtomicUsize>,
 }
 impl<B: OrderedSetsBindingServicePort> OrderedSetsBindingServicePort for TraceSets<B> {
@@ -106,9 +122,10 @@ fn traversal_and_membership_use_their_own_selected_readers() {
         inner: builder::paired_columns(Off),
         calls: Arc::clone(&membership),
     };
+    let loans = Recorder::default();
     let sets = TraceSets {
         inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
-            Off,
+            loans.clone(),
             nested,
             CountingOutputs {
                 inner: crate::run::concepts::writers::factory::new(Off),
@@ -122,6 +139,7 @@ fn traversal_and_membership_use_their_own_selected_readers() {
     assert_eq!(traversal.load(Ordering::Relaxed), 1);
     assert_eq!(membership.load(Ordering::Relaxed), 0);
     assert_eq!(frames.load(Ordering::Relaxed), 0);
+    assert_eq!(bindings(&loans), 0);
     assert_eq!(outputs.load(Ordering::Relaxed), 0);
 
     let NodeTable::Materialized(common) = run(OperatorName::Intersection, direct, sets).unwrap()
@@ -132,6 +150,7 @@ fn traversal_and_membership_use_their_own_selected_readers() {
     assert_eq!(traversal.load(Ordering::Relaxed), 1);
     assert_eq!(membership.load(Ordering::Relaxed), 1);
     assert_eq!(frames.load(Ordering::Relaxed), 1);
+    assert_eq!(bindings(&loans), 1);
     assert_eq!(outputs.load(Ordering::Relaxed), 1);
 }
 
@@ -196,9 +215,10 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
         crate::run::concepts::row_groups::factory::new(Off),
     );
     let calls = Arc::new(AtomicUsize::default());
+    let loans = Recorder::default();
     let replacement = TraceSets {
         inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
-            Off,
+            loans.clone(),
             rejected,
             crate::run::concepts::writers::factory::new(Off),
         ),
@@ -209,4 +229,5 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
         Err(OperatorFault::WrongBinding)
     ));
     assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(bindings(&loans), 1);
 }
