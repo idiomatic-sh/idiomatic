@@ -23,6 +23,7 @@ use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::AsOfArguments;
 use crate::test_observed::ScanRecorder;
 use crate::test_tables::{TestCursor, TestTable, TestWriter};
+use instrumentation::Instruments as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
