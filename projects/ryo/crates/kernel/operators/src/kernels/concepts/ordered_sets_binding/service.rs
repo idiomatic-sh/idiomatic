@@ -44,7 +44,7 @@ use super::interface::OrderedSetsBindingServicePort;
 
 /// Share one observer between set membership, projection and publication.
 #[derive(Clone)]
-pub(super) struct OrderedSetsBindingService<I, B, W, O> {
+pub(super) struct OrderedSetPolicies<I, B, W, O> {
     /// Instrument the complete operation.
     kit: I,
     /// Select columns for this factory's reader pairs.
@@ -54,27 +54,40 @@ pub(super) struct OrderedSetsBindingService<I, B, W, O> {
     /// Composition-root choice of base, literal and union operations.
     outputs: O,
 }
+/// Own the worker policies between runs and borrow them together during evaluation.
+#[derive(Clone)]
+pub(super) struct OrderedSetsBindingService<Policy, Frame = ()> {
+    /// All collaborators chosen before opening the inputs.
+    policy: Policy,
+    /// A session borrows an exclusive frame for the duration of publication.
+    frame: Frame,
+}
 impl<
     I: Instruments,
     B: PairedBindingServicePort,
     W: WritersServicePort,
     O: OutputBindingServicePort,
-> OrderedSetsBindingService<I, B, W, O>
+> OrderedSetsBindingService<OrderedSetPolicies<I, B, W, O>>
 {
     /// Keep the caller's set observer and paired-column operations.
     pub(super) const fn new(kit: I, paired: B, writers: W, outputs: O) -> Self {
         Self {
-            kit,
-            paired,
-            writers,
-            outputs,
+            policy: OrderedSetPolicies {
+                kit,
+                paired,
+                writers,
+                outputs,
+            },
+            frame: (),
         }
     }
 }
-impl<I: Instruments, B, W, O> ObservationServicePort for OrderedSetsBindingService<I, B, W, O> {
+impl<I: Instruments, B, W, O> ObservationServicePort
+    for OrderedSetsBindingService<OrderedSetPolicies<I, B, W, O>>
+{
     type Kit = I;
     fn operation_observer(&self) -> &I {
-        &self.kit
+        &self.policy.kit
     }
 }
 impl<
@@ -82,18 +95,21 @@ impl<
     B: PairedBindingServicePort,
     W: WritersServicePort,
     O: OutputBindingServicePort,
-> OrderedSetsBindingServicePort for OrderedSetsBindingService<I, B, W, O>
+> OrderedSetsBindingServicePort for OrderedSetsBindingService<OrderedSetPolicies<I, B, W, O>>
 {
     type Outputs = O;
     fn outputs(&self) -> &O {
-        &self.outputs
+        &self.policy.outputs
     }
-    type Policy = Self;
+    type Policy = OrderedSetPolicies<I, B, W, O>;
     fn set_policy(&self) -> &Self::Policy {
-        self
+        &self.policy
     }
     type Session<'scan, 'frame, D, S, P, R>
-        = OrderedSetsService<'scan, 'frame, I, O, B, W, D, S, P, R>
+        = OrderedSetsBindingService<
+        &'scan OrderedSetPolicies<I, B, W, O>,
+        &'scan mut Evaluation<'frame, D, S, P, R>,
+    >
     where
         Self: 'scan,
         'frame: 'scan,
@@ -116,66 +132,31 @@ impl<
     R,
 >
     From<(
-        &'scan OrderedSetsBindingService<I, B, W, O>,
+        &'scan OrderedSetPolicies<I, B, W, O>,
         &'scan mut Evaluation<'frame, D, S, P, R>,
-    )> for OrderedSetsService<'scan, 'frame, I, O, B, W, D, S, P, R>
+    )>
+    for OrderedSetsBindingService<
+        &'scan OrderedSetPolicies<I, B, W, O>,
+        &'scan mut Evaluation<'frame, D, S, P, R>,
+    >
 {
     fn from(
-        (binding, frame): (
-            &'scan OrderedSetsBindingService<I, B, W, O>,
+        (policy, frame): (
+            &'scan OrderedSetPolicies<I, B, W, O>,
             &'scan mut Evaluation<'frame, D, S, P, R>,
         ),
     ) -> Self {
-        let kit = binding.operation_observer();
-        kit.measure_leaf(
+        policy.kit.measure_leaf(
             concat!(module_path!(), stringify!(::bind_sets)).into(),
-            || {
-                Self::new(
-                    kit,
-                    &binding.outputs,
-                    &binding.paired,
-                    &binding.writers,
-                    frame,
-                )
-            },
+            || Self { policy, frame },
         )
     }
 }
-/// Borrow the selected collaborators and the exclusive frame for one operation.
-pub(super) struct OrderedSetsService<'scan, 'frame, I, O, B, W, D, S: Tables, P, R> {
-    /// Instrument the complete paired operation on the worker's recorder.
-    kit: &'scan I,
-    /// Selected output operations for literals and unions.
-    owner: &'scan O,
-    /// Paired implementation chosen with this set binder.
-    paired: &'scan B,
-    /// Output policy supplied by the ordered-set binder.
-    writers: &'scan W,
-    /// The frame entered by the caller.
-    frame: &'scan mut Evaluation<'frame, D, S, P, R>,
-}
-impl<'scan, 'frame, I: Instruments, O, B, W, D, S: Tables, P, R>
-    OrderedSetsService<'scan, 'frame, I, O, B, W, D, S, P, R>
-{
-    /// Retain the active frame until publication completes.
-    pub(super) const fn new(
-        kit: &'scan I,
-        owner: &'scan O,
-        paired: &'scan B,
-        writers: &'scan W,
-        frame: &'scan mut Evaluation<'frame, D, S, P, R>,
-    ) -> Self {
-        Self {
-            kit,
-            owner,
-            paired,
-            writers,
-            frame,
-        }
-    }
-}
 impl<'scan, 'frame, I: Instruments, O, B, W, D, S, P, R> OrderedSetsServicePort<'scan, 'frame, S>
-    for OrderedSetsService<'scan, 'frame, I, O, B, W, D, S, P, R>
+    for OrderedSetsBindingService<
+        &'scan OrderedSetPolicies<I, B, W, O>,
+        &'scan mut Evaluation<'frame, D, S, P, R>,
+    >
 where
     O: OutputBindingServicePort,
     B: PairedBindingServicePort,
@@ -238,7 +219,8 @@ where
         right: &S::Reader<'a>,
     ) -> Result<(), OperatorFault> {
         let run = &mut *self.frame;
-        self.kit
+        self.policy
+            .kit
             .measure_result(concat!(module_path!(), stringify!(::as_of)).into(), || {
                 let [left_shape, right_shape] = node.source_shapes.as_slice() else {
                     return Err(OperatorFault::ShapeMismatch);
@@ -248,11 +230,25 @@ where
                         .buffers
                         .store
                         .prepared_shape(&run.buffers.scratch, run.node)?;
-                    let mut out =
-                        W::Writer::from((self.writers, &mut run.buffers.store, prepared, 0.into()));
-                    let outcome =
-                        B::Pair::from((self.paired.pair_policy(), left, right, [], &mut out))
-                            .write_as_of(arguments, left_shape, right_shape, run.excluded);
+                    let mut out = W::Writer::from((
+                        &self.policy.writers,
+                        &mut run.buffers.store,
+                        prepared,
+                        0.into(),
+                    ));
+                    let outcome = B::Pair::from((
+                        self.policy.paired.pair_policy(),
+                        left,
+                        right,
+                        [],
+                        &mut out,
+                    ))
+                    .write_as_of(
+                        arguments,
+                        left_shape,
+                        right_shape,
+                        run.excluded,
+                    );
                     out.finish_lazy(outcome)?.into()
                 };
                 run.output = run.buffers.store.publish_output(result);
@@ -277,10 +273,20 @@ where
                 .buffers
                 .store
                 .prepared_shape(&run.buffers.scratch, run.node)?;
-            let mut out =
-                W::Writer::from((self.writers, &mut run.buffers.store, prepared, 0.into()));
-            let outcome = B::Pair::from((self.paired.pair_policy(), left, right, [], &mut out))
-                .write_ordered_match(arguments, left_shape, right_shape, run.resources.symbols());
+            let mut out = W::Writer::from((
+                &self.policy.writers,
+                &mut run.buffers.store,
+                prepared,
+                0.into(),
+            ));
+            let outcome =
+                B::Pair::from((self.policy.paired.pair_policy(), left, right, [], &mut out))
+                    .write_ordered_match(
+                        arguments,
+                        left_shape,
+                        right_shape,
+                        run.resources.symbols(),
+                    );
             out.finish_lazy(outcome)?.into()
         };
         run.output = run.buffers.store.publish_output(result);
@@ -289,7 +295,7 @@ where
 
     /// Write the rows encoded in the shared literal recipe.
     fn rows(&mut self, step: &PreparedStep) -> Result<(), OperatorFault> {
-        let worker = self.owner;
+        let worker = &self.policy.outputs;
         let run = &mut *self.frame;
         let result = {
             let BoundOperation::Rows(rows) = &step.as_ref().data else {
@@ -323,11 +329,15 @@ where
                 .buffers
                 .store
                 .prepared_shape(&run.buffers.scratch, run.node)?;
-            let mut out =
-                W::Writer::from((self.writers, &mut run.buffers.store, prepared, 0.into()));
+            let mut out = W::Writer::from((
+                &self.policy.writers,
+                &mut run.buffers.store,
+                prepared,
+                0.into(),
+            ));
             let outcome = {
                 let mut pair =
-                    B::Pair::from((self.paired.pair_policy(), left, right, [], &mut out));
+                    B::Pair::from((self.policy.paired.pair_policy(), left, right, [], &mut out));
                 match expected {
                     RowHit::Miss => pair.difference(order),
                     RowHit::Hit => pair.intersection(order),
@@ -346,7 +356,7 @@ where
         step: &PreparedStep,
         sources: &[UnionSource<S::Reader<'_>>],
     ) -> Result<(), OperatorFault> {
-        let worker = self.owner;
+        let worker = &self.policy.outputs;
         let run = &mut *self.frame;
         let BoundOperation::Columns(columns) = &step.as_ref().data else {
             return Err(OperatorFault::Unbound);
@@ -407,8 +417,13 @@ where
             .buffers
             .store
             .prepared_shape(&run.buffers.scratch, run.node)?;
-        let mut out = W::Writer::from((self.writers, &mut run.buffers.store, prepared, 0.into()));
-        let answer = B::Pair::from((self.paired.pair_policy(), left, right, [], &mut out))
+        let mut out = W::Writer::from((
+            &self.policy.writers,
+            &mut run.buffers.store,
+            prepared,
+            0.into(),
+        ));
+        let answer = B::Pair::from((self.policy.paired.pair_policy(), left, right, [], &mut out))
             .antijoin(
                 arguments,
                 AntijoinShapes {

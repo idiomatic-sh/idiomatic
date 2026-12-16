@@ -679,9 +679,13 @@ impl<G: GraphReadBindingServicePort, C: ColumnReadServicePort, W: RowWriteServic
                         &columns.destination,
                         |word, _position| {
                             writer.emit_partitioned(
-                                columns,
+                                columns
+                                    .keys
+                                    .as_ref()
+                                    .iter()
+                                    .map(|cursor| cursor.at(partition)),
                                 &scratch.partition_kinds,
-                                partition,
+                                columns.endpoints,
                                 origin.0,
                                 word,
                             );
@@ -698,31 +702,25 @@ impl<W: RowWriteServicePort> GraphOutputServicePort for W {
     /// Write a graph edge with its partition prefix from the representative row.
     fn emit_partitioned(
         &mut self,
-        columns: &GraphColumns<impl ColumnReadServicePort>,
+        prefix: impl ExactSizeIterator<Item = CellWord>,
         kinds: &[CellKind],
-        partition: RowNumber,
+        endpoints: [CellKind; 2],
         origin: CellWord,
         word: CellWord,
     ) {
-        let keys = columns.keys.as_ref();
-        if keys.is_empty() {
+        if prefix.len() == 0 {
             self.row(&[origin, word]);
         } else {
-            self.project_row(ProjectedRow {
-                kinds: (0..keys.len() + 2).map(|i| {
-                    kinds.get(i).copied().unwrap_or(if i == keys.len() {
-                        columns.endpoints[0]
-                    } else {
-                        columns.endpoints[1]
-                    })
-                }),
-                values: (0..keys.len() + 2).map(|i| {
-                    keys.get(i).map_or_else(
-                        || if i == keys.len() { origin } else { word },
-                        |cursor| cursor.at(partition),
-                    )
-                }),
-            });
+            self.project_row(ProjectedRow::from((
+                ProjectedRow {
+                    kinds: kinds.iter().copied(),
+                    values: prefix,
+                },
+                ProjectedRow {
+                    kinds: endpoints.into_iter(),
+                    values: [origin, word].into_iter(),
+                },
+            )));
         }
     }
     /// Emit each vertex in a nontrivial component or with a self-edge exactly once.

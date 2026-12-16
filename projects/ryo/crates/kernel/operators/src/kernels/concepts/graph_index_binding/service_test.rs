@@ -4,6 +4,7 @@ use super::interface::{
     GraphPublishServicePort, SeededWalkServicePort,
 };
 use crate::compare::types::Scalar;
+use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::seeded_projection::{
@@ -358,4 +359,22 @@ where
     worker
         .observer()
         .measure("graph.index.observer".into(), || ());
+}
+
+#[test]
+fn emits_partition_values_in_declared_order_before_the_endpoints() {
+    let endpoints = [CellKind::Number; 2];
+    let mut writer = TestWriter::new(&test_dispatch::numeric_shape(4));
+    writer.emit_partitioned(
+        [31.into(), 17.into()].into_iter(),
+        &[CellKind::Number; 2],
+        endpoints,
+        5.into(),
+        11.into(),
+    );
+    assert_eq!(writer.finish().rows_as_words(), [[31, 17, 5, 11]]);
+
+    let mut unpartitioned = TestWriter::new(&test_dispatch::numeric_shape(2));
+    unpartitioned.emit_partitioned([].into_iter(), &[], endpoints, 5.into(), 11.into());
+    assert_eq!(unpartitioned.finish().rows_as_words(), [[5, 11]]);
 }

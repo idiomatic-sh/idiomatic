@@ -23,15 +23,17 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Worker-owned partition policy.
 #[derive(Clone)]
-pub(super) struct PartitionBindingService<I> {
+pub(super) struct PartitionBindingService<I, Buffers = ()> {
     /// Recorder supplied by the caller.
     kit: I,
+    /// Shared for probes and exclusive for filters on a live file.
+    buffers: Buffers,
 }
 
 impl<I: Instruments> PartitionBindingService<I> {
     /// Retain the recorder across files.
     pub(super) const fn new(kit: I) -> Self {
-        Self { kit }
+        Self { kit, buffers: () }
     }
 }
 
@@ -41,65 +43,40 @@ impl<I: Instruments> PartitionBindingServicePort for PartitionBindingService<I> 
         &self.kit
     }
     type Probe<'a, S>
-        = PartitionProbeService<'a, Self, S>
+        = PartitionBindingService<&'a I, &'a FileBuffers<S>>
     where
         Self: 'a,
         S: Tables + 'a;
     type Filter<'a, S>
-        = PartitionFilterService<'a, Self, S>
+        = PartitionBindingService<&'a I, &'a mut FileBuffers<S>>
     where
         Self: 'a,
         S: Tables + 'a;
 }
 
-/// The probe stage borrows only the current frame and recorder.
-pub(super) struct PartitionProbeService<'a, W: PartitionBindingServicePort, S: Tables> {
-    /// Recorder shared by both stages.
-    kit: &'a W::Kit,
-    /// Frame borrowed for one operation.
-    buffers: &'a FileBuffers<S>,
-}
-impl<'a, I: Instruments, W: PartitionBindingServicePort<Kit = I>, S: Tables>
-    PartitionProbeService<'a, W, S>
-{
-    /// Borrow the selected worker state.
-    pub(super) const fn new(kit: &'a I, buffers: &'a FileBuffers<S>) -> Self {
-        Self { kit, buffers }
-    }
-}
 impl<'a, W: PartitionBindingServicePort, S: Tables> From<(&'a W, &'a FileBuffers<S>)>
-    for PartitionProbeService<'a, W, S>
+    for PartitionBindingService<&'a W::Kit, &'a FileBuffers<S>>
 {
     fn from((owner, buffers): (&'a W, &'a FileBuffers<S>)) -> Self {
-        Self::new(owner.observer(), buffers)
-    }
-}
-
-/// The filter stage borrows only the current frame and recorder.
-pub(super) struct PartitionFilterService<'a, W: PartitionBindingServicePort, S: Tables> {
-    /// Recorder shared by both stages.
-    kit: &'a W::Kit,
-    /// Frame borrowed for one operation.
-    buffers: &'a mut FileBuffers<S>,
-}
-impl<'a, I: Instruments, W: PartitionBindingServicePort<Kit = I>, S: Tables>
-    PartitionFilterService<'a, W, S>
-{
-    /// Borrow the selected worker state.
-    pub(super) const fn new(kit: &'a I, buffers: &'a mut FileBuffers<S>) -> Self {
-        Self { kit, buffers }
+        Self {
+            kit: owner.observer(),
+            buffers,
+        }
     }
 }
 impl<'a, W: PartitionBindingServicePort, S: Tables> From<(&'a W, &'a mut FileBuffers<S>)>
-    for PartitionFilterService<'a, W, S>
+    for PartitionBindingService<&'a W::Kit, &'a mut FileBuffers<S>>
 {
     fn from((owner, buffers): (&'a W, &'a mut FileBuffers<S>)) -> Self {
-        Self::new(owner.observer(), buffers)
+        Self {
+            kit: owner.observer(),
+            buffers,
+        }
     }
 }
 
-impl<W: PartitionBindingServicePort, S: Tables> PartitionProbeServicePort
-    for PartitionProbeService<'_, W, S>
+impl<I: Instruments, S: Tables> PartitionProbeServicePort
+    for PartitionBindingService<&I, &FileBuffers<S>>
 {
     fn slots(&self, nodes: &[PlanNodeId]) -> SlotAvailability {
         self.kit
@@ -179,8 +156,8 @@ impl<W: PartitionBindingServicePort, S: Tables> PartitionProbeServicePort
     }
 }
 
-impl<W: PartitionBindingServicePort, S: Tables> PartitionFilterServicePort<S>
-    for PartitionFilterService<'_, W, S>
+impl<I: Instruments, S: Tables> PartitionFilterServicePort<S>
+    for PartitionBindingService<&I, &mut FileBuffers<S>>
 {
     fn restrict_source(
         &mut self,

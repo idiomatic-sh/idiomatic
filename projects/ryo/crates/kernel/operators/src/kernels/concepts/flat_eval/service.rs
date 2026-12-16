@@ -67,14 +67,16 @@ impl<C: ColumnRead> FlatCol<'_, C> {
 
 /// Native flat compilation policy for one worker.
 #[derive(Clone)]
-pub(super) struct FlatEvalService<I> {
+pub(super) struct FlatEvalService<I, Columns = ()> {
     /// Observer supplied by the composing worker.
     kit: I,
+    /// Open readers in source order, borrowed only during compilation.
+    columns: Columns,
 }
 impl<I: Instruments> FlatEvalService<I> {
     /// Bind the observer before opening the source columns.
     pub(super) const fn new(kit: I) -> Self {
-        Self { kit }
+        Self { kit, columns: () }
     }
 }
 impl<I: Instruments> FlatEvalServicePort for FlatEvalService<I> {
@@ -83,35 +85,22 @@ impl<I: Instruments> FlatEvalServicePort for FlatEvalService<I> {
         &self.kit
     }
     type Compiler<'a, C: ColumnRead + 'a>
-        = FlatCompilerService<'a, Self, C>
+        = FlatEvalService<&'a I, &'a [Vec<C>]>
     where
         Self: 'a;
 }
 impl<'a, W: FlatEvalServicePort, C: ColumnRead> From<(&'a W, &'a [Vec<C>])>
-    for FlatCompilerService<'a, W, C>
+    for FlatEvalService<&'a W::Kit, &'a [Vec<C>]>
 {
     fn from((worker, columns): (&'a W, &'a [Vec<C>])) -> Self {
-        Self::new(worker.observer(), columns)
+        Self {
+            kit: worker.observer(),
+            columns,
+        }
     }
 }
 
-/// Predicate and projection compiler scoped to the current set of readers.
-pub(super) struct FlatCompilerService<'a, W: FlatEvalServicePort, C> {
-    /// Recorder chosen for the executing worker.
-    kit: &'a W::Kit,
-    /// All readers in source ordinal order.
-    columns: &'a [Vec<C>],
-}
-impl<'a, W: FlatEvalServicePort, C: ColumnRead> FlatCompilerService<'a, W, C> {
-    /// Retain the chosen observer alongside this scan's open columns.
-    pub(super) const fn new<I>(kit: &'a I, columns: &'a [Vec<C>]) -> Self
-    where
-        I: Instruments,
-        W: FlatEvalServicePort<Kit = I>,
-    {
-        Self { kit, columns }
-    }
-
+impl<'a, I: Instruments, C: ColumnRead> FlatEvalService<&'a I, &'a [Vec<C>]> {
     /// Resolve a pre-bound column accessor from `columns[source][col]`, hoisting contiguous slices.
     fn cursor(&self, source: SourceOrdinal, col: ColumnNumber) -> Option<FlatCol<'a, C>> {
         let Ok(col_idx) = usize::try_from(u32::from(col)) else {
@@ -275,8 +264,8 @@ impl<'a, W: FlatEvalServicePort, C: ColumnRead> FlatCompilerService<'a, W, C> {
             .unwrap_or(Check::Fallback(original))
     }
 }
-impl<'a, W: FlatEvalServicePort, C: ColumnRead> FlatCompilerServicePort<'a, C>
-    for FlatCompilerService<'a, W, C>
+impl<'a, I: Instruments, C: ColumnRead> FlatCompilerServicePort<'a, C>
+    for FlatEvalService<&'a I, &'a [Vec<C>]>
 {
     /// Select a conjunction loan over the compiled readers and the active evaluator.
     fn predicate<'row, E>(

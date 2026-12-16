@@ -91,7 +91,13 @@ fn check(reader: &impl ColumnAccessServicePort, output: &mut impl RowWriteServic
         keys: GraphKeys::from(keys),
         endpoints: [CellKind::Number; 2],
     };
-    output.emit_partitioned(&graph, &[CellKind::Number], 1.into(), 42.into(), 47.into());
+    output.emit_partitioned(
+        graph.keys.as_ref().iter().map(|cursor| cursor.at(1.into())),
+        &[CellKind::Number],
+        graph.endpoints,
+        42.into(),
+        47.into(),
+    );
 }
 
 fn check_words(

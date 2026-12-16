@@ -1,5 +1,5 @@
 //! Configure selection dispatch.
-use super::service::SelectionBindingService;
+use super::service::SelectionScanService;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
@@ -19,5 +19,5 @@ where
     C: CandidateCursorServicePort + Clone + Send + Sync,
     F: FlatEvalServicePort + Clone + Send + Sync,
 {
-    SelectionBindingService::new(kit, bands, candidates, flat)
+    SelectionScanService::new(kit, bands, candidates, flat)
 }

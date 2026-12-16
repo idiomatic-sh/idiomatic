@@ -11,32 +11,29 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
 
-/// A selection strategy over one set of opened paths.
-pub(super) struct SelectionScanService<'a, W: ObservationServicePort, P> {
-    /// Recorder selected before the scan opened.
-    kit: &'a W::Kit,
-    /// Paths with shared state and file-local projection.
-    paths: P,
+/// The worker retains path policies and each scan takes its opened paths.
+#[derive(Clone)]
+pub(super) struct SelectionScanService<I, Paths> {
+    /// Observer selected by the composition root and borrowed during scans.
+    kit: I,
+    /// The worker's policies or their file-local paths.
+    paths: Paths,
 }
 
-impl<'a, I: Instruments, W: ObservationServicePort<Kit = I>, P> SelectionScanService<'a, W, P> {
-    /// Borrow the selected observer for exactly one set of open paths.
-    pub(super) const fn new(kit: &'a I, paths: P) -> Self {
-        Self { kit, paths }
-    }
-}
-
-impl<'a, W: ObservationServicePort, P> From<(&'a W, P)> for SelectionScanService<'a, W, P> {
+impl<'a, W: ObservationServicePort, P> From<(&'a W, P)> for SelectionScanService<&'a W::Kit, P> {
     fn from((binding, paths): (&'a W, P)) -> Self {
-        Self::new(binding.operation_observer(), paths)
+        Self {
+            kit: binding.operation_observer(),
+            paths,
+        }
     }
 }
 
-impl<'scan, W: ObservationServicePort, P: SelectionPathsServicePort> SelectionScanServicePort<'scan>
-    for SelectionScanService<'scan, W, P>
+impl<'scan, I: Instruments + 'scan, P: SelectionPathsServicePort> SelectionScanServicePort<'scan>
+    for SelectionScanService<&'scan I, P>
 {
-    type Kit = W::Kit;
-    fn observer(&self) -> &'scan W::Kit {
+    type Kit = I;
+    fn observer(&self) -> &'scan I {
         self.kit
     }
     fn empty_input(&self) -> ScanReadiness {
@@ -53,11 +50,9 @@ impl<'scan, W: ObservationServicePort, P: SelectionPathsServicePort> SelectionSc
     }
 }
 
-/// A selection strategy shares its recorder and pair policy across requests.
+/// Path policies shared across selection requests.
 #[derive(Clone)]
-pub(super) struct SelectionBindingService<I, B, C, F> {
-    /// Observer selected by the composition root.
-    kit: I,
+pub(super) struct PathPolicies<B, C, F> {
     /// Chosen dispatch for two source readers.
     bands: B,
     /// Reader paths selected by the caller.
@@ -71,20 +66,24 @@ impl<
     B: BandBindingServicePort,
     C: CandidateCursorServicePort,
     F: FlatEvalServicePort,
-> SelectionBindingService<I, B, C, F>
+> SelectionScanService<I, PathPolicies<B, C, F>>
 {
     /// Retain the worker dependencies selected by the caller.
     pub(super) const fn new(kit: I, bands: B, candidates: C, flat: F) -> Self {
         Self {
             kit,
-            bands,
-            candidates,
-            flat,
+            paths: PathPolicies {
+                bands,
+                candidates,
+                flat,
+            },
         }
     }
 }
 
-impl<I: Instruments, B, C, F> ObservationServicePort for SelectionBindingService<I, B, C, F> {
+impl<I: Instruments, B, C, F> ObservationServicePort
+    for SelectionScanService<I, PathPolicies<B, C, F>>
+{
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.kit
@@ -96,22 +95,22 @@ impl<
     B: BandBindingServicePort,
     C: CandidateCursorServicePort,
     F: FlatEvalServicePort,
-> SelectionBindingServicePort for SelectionBindingService<I, B, C, F>
+> SelectionBindingServicePort for SelectionScanService<I, PathPolicies<B, C, F>>
 {
     type Band = B;
     fn bands(&self) -> &B {
-        &self.bands
+        &self.paths.bands
     }
     type Candidates = C;
     fn candidates(&self) -> &Self::Candidates {
-        &self.candidates
+        &self.paths.candidates
     }
     type Flat = F;
     fn flat(&self) -> &Self::Flat {
-        &self.flat
+        &self.paths.flat
     }
     type Scan<'scan, P>
-        = SelectionScanService<'scan, Self, P>
+        = SelectionScanService<&'scan I, P>
     where
         Self: 'scan,
         P: SelectionPathsServicePort + 'scan;

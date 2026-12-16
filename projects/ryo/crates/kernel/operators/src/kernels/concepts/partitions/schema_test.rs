@@ -6,6 +6,7 @@ use crate::kernels::concepts::graph_read_binding::types::GraphKeys;
 use crate::kernels::concepts::partitions::schema::{PartitionProbe, PartitionRow};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::test_tables::{Store, TestTable};
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowNumber;
 use ryo_table::table::types::{CellKind, ShapeColumn};
@@ -83,7 +84,17 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&out_shape);
     let mut writer = store.write(&prepared, 1.into());
-    writer.emit_partitioned(&columns, &[CellKind::Number], 0.into(), 5.into(), 8.into());
+    writer.emit_partitioned(
+        columns
+            .keys
+            .as_ref()
+            .iter()
+            .map(|cursor| cursor.at(0.into())),
+        &[CellKind::Number],
+        columns.endpoints,
+        5.into(),
+        8.into(),
+    );
     assert_eq!(
         ryo_table::table_write::interface::TableWriteServicePort::finish(writer).rows_as_words(),
         vec![vec![10, 5, 8]]
