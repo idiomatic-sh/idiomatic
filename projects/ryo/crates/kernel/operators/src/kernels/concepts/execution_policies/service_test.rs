@@ -15,7 +15,8 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
-use crate::run::concepts::native_keyed::schema::BucketedScan;
+use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
+use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::steps::types::SourceOrdinal;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -43,17 +44,39 @@ mod pairs;
 struct EmptyNative(Arc<AtomicUsize>);
 
 impl NativeKeyedServicePort for EmptyNative {
-    fn select_bucket<'t, D, S, P, R>(
-        &self,
-        _run: &mut Evaluation<'_, D, S, P, R>,
+    fn bind<'a, D, S, P, R>(
+        &'a self,
+        _run: &'a mut Evaluation<'_, D, S, P, R>,
+    ) -> impl NativeProbeServicePort<S> + 'a
+    where
+        S: Tables,
+        P: PlanInputsServicePort<S>,
+        R: FileResourcesServicePort,
+    {
+        self
+    }
+}
+impl<S: Tables> NativeProbeServicePort<S> for &EmptyNative {
+    fn partner<'t>(
+        self,
+        _condition: BoundCondition<'_>,
+        _partner: SourceOrdinal,
+        _driving: &S::Reader<'_>,
+        _slot: &'t OnceCell<S::Table>,
+    ) -> Result<NativePartner<S::Reader<'t>>, OperatorFault>
+    where
+        S: 't,
+    {
+        Ok(NativePartner::Declined)
+    }
+    fn select_bucket<'t>(
+        self,
         ordinal: SourceOrdinal,
         _condition: BoundCondition<'_>,
         slot: &'t OnceCell<S::Table>,
     ) -> Result<BucketedScan<S::Reader<'t>>, OperatorFault>
     where
-        S: Tables + 't,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
+        S: 't,
     {
         assert_eq!(ordinal, 0.into());
         assert!(slot.get().is_none());
@@ -64,7 +87,10 @@ impl NativeKeyedServicePort for EmptyNative {
 
 #[test]
 fn injected_native_probe_can_short_circuit_a_nonempty_select() {
-    let baseline = select_using(crate::run::concepts::native_keyed::factory::new(Off));
+    let baseline = select_using(crate::run::concepts::native_keyed::factory::new(
+        Off,
+        crate::run::concepts::native_tables::factory::new(Off),
+    ));
     assert!(matches!(baseline, NodeTable::Materialized(_)));
     let calls = Arc::new(AtomicUsize::default());
     let replacement = select_using(EmptyNative(Arc::clone(&calls)));
@@ -122,7 +148,10 @@ fn the_selected_hierarchy_controls_axis_dispatch() {
     let normal = execute(
         OperatorName::Axis,
         4,
-        crate::run::concepts::native_keyed::factory::new(Off),
+        crate::run::concepts::native_keyed::factory::new(
+            Off,
+            crate::run::concepts::native_tables::factory::new(Off),
+        ),
         crate::kernels::concepts::axis::factory::new(Off),
     );
     assert!(matches!(normal, Ok(NodeTable::Materialized(_))));
@@ -130,7 +159,10 @@ fn the_selected_hierarchy_controls_axis_dispatch() {
     let rejected = execute(
         OperatorName::Axis,
         4,
-        crate::run::concepts::native_keyed::factory::new(Off),
+        crate::run::concepts::native_keyed::factory::new(
+            Off,
+            crate::run::concepts::native_tables::factory::new(Off),
+        ),
         RejectAxis {
             kit: Off,
             calls: Arc::clone(&calls),
@@ -362,7 +394,10 @@ fn projection_and_selection_use_the_injected_output_policy() {
         let NodeTable::Materialized(actual) = run_configured(
             kind,
             3,
-            crate::run::concepts::native_keyed::factory::new(Off),
+            crate::run::concepts::native_keyed::factory::new(
+                Off,
+                crate::run::concepts::native_tables::factory::new(Off),
+            ),
             policies.scans().clone(),
             writers.clone(),
         )

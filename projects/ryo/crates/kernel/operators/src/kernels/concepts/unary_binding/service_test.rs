@@ -94,7 +94,10 @@ fn run(
     service_test::configured(
         kind,
         4,
-        crate::run::concepts::native_keyed::factory::new(Off),
+        crate::run::concepts::native_keyed::factory::new(
+            Off,
+            crate::run::concepts::native_tables::factory::new(Off),
+        ),
         crate::kernels::concepts::axis::factory::new(Off),
         unary,
     )

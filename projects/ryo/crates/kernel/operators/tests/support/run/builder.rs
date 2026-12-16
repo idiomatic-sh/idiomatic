@@ -110,8 +110,8 @@ pub(crate) fn execution(
     let writers = ops::run::concepts::writers::factory::new(kit.clone());
     ops::kernels::concepts::execution_policies::factory::new(
         ops::run::concepts::evaluate::factory::new(kit.clone()),
-        ops::run::concepts::inputs::factory::new(kit.clone(), tables),
-        ops::run::concepts::native_keyed::factory::new(kit.clone()),
+        ops::run::concepts::inputs::factory::new(kit.clone(), tables.clone()),
+        ops::run::concepts::native_keyed::factory::new(kit.clone(), tables),
         ops::kernels::concepts::select_order::factory::new(kit.clone()),
         ops::kernels::concepts::scan_bindings::factory::new(
             ops::kernels::concepts::axis::factory::new(kit.clone()),

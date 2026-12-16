@@ -1,7 +1,9 @@
 //! Verify native tree relation materialization for base tree scans.
 use super::interface::NativeTablesServicePort as _;
-use super::schema::Projection;
+use super::schema::{BucketBudget, BucketMaterialize, BucketScan, NativeProjection};
+use crate::compare::types::{Comparator, Scalar};
 use crate::prepare::types::TreeForm as PrepareTreeForm;
+use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::{PreparedShapeId, WriterSlot};
 use crate::test_tables::TestTable;
@@ -13,7 +15,7 @@ use crate::{
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::ByteSpan;
+use ryo_table::table::types::{ByteSpan, CellKind};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText};
@@ -21,7 +23,7 @@ use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText};
 #[test]
 fn materializes_base_relation_tables() {
     let shape = Shape::from(Vec::new());
-    let projection = Projection {
+    let projection = NativeProjection {
         writer: WriterSlot::Output(0.into()),
         shape: &shape,
         form: PrepareTreeForm::Elements,
@@ -97,19 +99,18 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
             OperatorFault::NotRun,
         ),
     ] {
-        let actual = native_tables.materialize(
-            work.worker.frame_mut(),
-            &work.input,
-            &mut work.context,
-            Projection {
-                writer,
-                shape: &shape,
-                form,
-                columns: &[column.into()],
-            },
-            extent,
-            0.into(),
-        );
+        let actual = native_tables
+            .bind(work.worker.frame_mut(), &work.input, &mut work.context)
+            .materialize(
+                NativeProjection {
+                    writer,
+                    shape: &shape,
+                    form,
+                    columns: &[column.into()],
+                },
+                extent,
+                0.into(),
+            );
         assert_eq!(actual.err(), Some(fault));
         assert!(work.worker.frame().scratch.temporaries.is_empty());
     }
@@ -177,11 +178,9 @@ fn places_skip_unlocated_nodes_and_properties_before_projection() {
         ),
     ] {
         let table = native_tables
+            .bind(work.worker.frame_mut(), &work.input, &mut work.context)
             .materialize(
-                work.worker.frame_mut(),
-                &work.input,
-                &mut work.context,
-                Projection {
+                NativeProjection {
                     writer: WriterSlot::Source,
                     shape: &crate::test_dispatch::numeric_shape(columns.len()),
                     form: TreeForm::Places,
@@ -193,4 +192,65 @@ fn places_skip_unlocated_nodes_and_properties_before_projection() {
             .expect("located rows");
         assert_eq!(table.rows_as_words(), expected);
     }
+}
+
+#[test]
+fn indexed_reads_preserve_position_order_and_release_invalid_projections() {
+    let tables = super::factory::new(Off);
+    let mut work = test_operations::workload(OperatorName::Base, 1, Off).unwrap();
+    let writer = work.input.tree.writer(2.into());
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.leave_node(1.into());
+    writer.leave_node(1.into());
+    let _root = writer.finished();
+    work.input.grammar_kinds = TestTable::vocabulary([17.into()]);
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let projection = NativeProjection {
+        writer: WriterSlot::Source,
+        shape: &shape,
+        form: TreeForm::Elements,
+        columns: &[1.into(), 0.into()],
+    };
+    let rows = tables
+        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
+        .project(projection, 0.into(), &[1.into(), 0.into(), 1.into()])
+        .unwrap();
+    assert_eq!(rows.rows_as_words(), [[17, 1], [17, 0], [17, 1]]);
+    let invalid = tables
+        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
+        .project(projection, 0.into(), &[0.into(), 2.into()]);
+    assert_eq!(invalid.err(), Some(OperatorFault::ShapeMismatch));
+    assert_eq!(work.worker.frame().scratch.temporaries.len(), 1);
+
+    let condition = Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
+        Box::new(Scalar::Value(CellKind::Symbol, 17.into())),
+    );
+    let mut scan = BucketScan {
+        projection,
+        extent: NativeExtent::Whole,
+        file: 0.into(),
+        source_ordinal: 0.into(),
+        condition: &condition,
+        max_bucket_rows: BucketBudget::Below(2.into()),
+    };
+    let declined = tables
+        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
+        .materialize_bucket(scan)
+        .unwrap();
+    assert!(matches!(declined, BucketMaterialize::Declined));
+    assert_eq!(work.worker.frame().scratch.temporaries.len(), 1);
+    scan.max_bucket_rows = BucketBudget::Below(3.into());
+    let BucketMaterialize::Matched(bucket) = tables
+        .bind(work.worker.frame_mut(), &work.input, &mut work.context)
+        .materialize_bucket(scan)
+        .unwrap()
+    else {
+        panic!("bucket fits the larger row budget")
+    };
+    assert_eq!(bucket.column, 0.into());
+    assert_eq!(bucket.table.rows_as_words(), [[17, 0], [17, 1]]);
+    assert_eq!(work.worker.frame().scratch.temporaries.len(), 2);
 }

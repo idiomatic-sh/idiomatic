@@ -9,6 +9,7 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram, TreeForm};
 use crate::prepare::types::{BoundSource, Producer};
 use crate::run::concepts::inputs::types::FactSource;
+use crate::run::concepts::native_keyed::schema::TreeSource;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent};
 use crate::steps::types::SourceOrdinal;
 use crate::stops::types::StopAnswer;
@@ -70,12 +71,9 @@ impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsService<'a,
         column: ColumnNumber,
         word: CellWord,
     ) -> StopAnswer {
-        let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
-            program,
-            self.buffers,
-            bound,
-            source,
-        ) else {
+        let TreeSource::Resolved(resolved) =
+            TreeSource::from((program, &self.buffers.scratch, bound, source))
+        else {
             return StopAnswer::Proceed;
         };
         if resolved.form != TreeForm::Elements
@@ -115,12 +113,9 @@ impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsService<'a,
         if set.words.is_empty() {
             return StopAnswer::Empty;
         }
-        let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
-            program,
-            self.buffers,
-            bound,
-            source,
-        ) else {
+        let TreeSource::Resolved(resolved) =
+            TreeSource::from((program, &self.buffers.scratch, bound, source))
+        else {
             return StopAnswer::Proceed;
         };
         if resolved.form != TreeForm::Elements
@@ -168,12 +163,9 @@ impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsService<'a,
         {
             return StopAnswer::Proceed;
         }
-        let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
-            program,
-            self.buffers,
-            bound,
-            source,
-        ) else {
+        let TreeSource::Resolved(resolved) =
+            TreeSource::from((program, &self.buffers.scratch, bound, source))
+        else {
             return StopAnswer::Proceed;
         };
         if resolved.form != TreeForm::Elements
@@ -324,12 +316,12 @@ impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsService<'a,
 
     /// Probe one source column for a literal symbol against its native field or already-filled relation.
     fn missing_fact_word(&self, probe: FactProbe<'_>, empty_word: Option<CellWord>) -> StopAnswer {
-        if let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
+        if let TreeSource::Resolved(resolved) = TreeSource::from((
             probe.program,
-            self.buffers,
+            &self.buffers.scratch,
             probe.bound,
             probe.source,
-        ) && !matches!(
+        )) && !matches!(
             self.inputs.native_extent(resolved.relation),
             NativeExtent::Filled
         ) {
@@ -375,12 +367,12 @@ impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsService<'a,
         if set.words.is_empty() {
             return StopAnswer::Empty;
         }
-        if let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
+        if let TreeSource::Resolved(resolved) = TreeSource::from((
             probe.program,
-            self.buffers,
+            &self.buffers.scratch,
             probe.bound,
             probe.source,
-        ) && !matches!(
+        )) && !matches!(
             self.inputs.native_extent(resolved.relation),
             NativeExtent::Filled
         ) {
@@ -437,12 +429,12 @@ impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsService<'a,
         {
             return StopAnswer::Proceed;
         }
-        if let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
+        if let TreeSource::Resolved(resolved) = TreeSource::from((
             probe.program,
-            self.buffers,
+            &self.buffers.scratch,
             probe.bound,
             probe.source,
-        ) && !matches!(
+        )) && !matches!(
             self.inputs.native_extent(resolved.relation),
             NativeExtent::Filled
         ) {

@@ -4,6 +4,8 @@ pub(crate) mod frame_accounting;
 pub(in crate::run) mod frame_storage;
 pub mod inputs;
 pub mod native_keyed;
+pub mod native_probe;
+pub mod native_rows;
 pub mod native_tables;
 /// Run an active prefix scan.
 pub mod prefix_eval;

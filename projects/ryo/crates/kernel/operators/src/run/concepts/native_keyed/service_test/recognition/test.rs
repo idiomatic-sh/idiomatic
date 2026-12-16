@@ -2,12 +2,18 @@
 #![cfg(test)]
 use super::super::TREE_PROBE;
 use crate::compare::types::Scalar;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::types::Evaluation;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort as _;
-use crate::run::concepts::native_keyed::schema::BucketedScan;
-use crate::run::concepts::native_keyed::service as native_keyed;
+use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use crate::run::concepts::native_keyed::service::Probe;
+use crate::run::concepts::native_keyed::service::ProbeQuery;
+use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
+use crate::run::concepts::native_rows::interface::NativeRowsServicePort;
+use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
 use crate::run::interface::RunServicePort;
+use crate::run::types::FileBuffers;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
@@ -22,9 +28,14 @@ use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::types::CellKind;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 const OWNER: &str = "crates/ryo/crates/derived/src/domain/native/service_test.rs";
 
@@ -46,7 +57,7 @@ fn domain_native_service_test_succeeds() {
             span: 2.into(),
             file: None,
         }),
-        &native_keyed::lookup(TreeForm::Elements, &span, 1_usize.into(), &[]),
+        &Option::<Probe>::from(ProbeQuery(TreeForm::Elements, &span, 1_usize.into(), &[])),
     );
     cases::check(
         TREE_PROBE,
@@ -55,14 +66,14 @@ fn domain_native_service_test_succeeds() {
             span: 2.into(),
             file: None,
         }),
-        &native_keyed::lookup(TreeForm::Elements, &span, 1_usize.into(), &[]),
+        &Option::<Probe>::from(ProbeQuery(TreeForm::Elements, &span, 1_usize.into(), &[])),
     );
     let node = equal(2, 0, CellKind::Node);
     cases::check(
         OWNER,
         "the_node_column_is_a_node_lookup",
         &Some(Probe::Parent(2.into())),
-        &native_keyed::lookup(TreeForm::Edges, &node, 1_usize.into(), &[]),
+        &Option::<Probe>::from(ProbeQuery(TreeForm::Edges, &node, 1_usize.into(), &[])),
     );
     let file_span = Scalar::And(
         Box::new(equal(0, 3, CellKind::File)),
@@ -75,7 +86,12 @@ fn domain_native_service_test_succeeds() {
             file: Some(0.into()),
             span: 1.into(),
         }),
-        &native_keyed::lookup(TreeForm::Elements, &file_span, 1_usize.into(), &[]),
+        &Option::<Probe>::from(ProbeQuery(
+            TreeForm::Elements,
+            &file_span,
+            1_usize.into(),
+            &[],
+        )),
     );
     let span_file = Scalar::And(
         Box::new(equal(0, 4, CellKind::Span)),
@@ -88,7 +104,12 @@ fn domain_native_service_test_succeeds() {
             file: Some(1.into()),
             span: 0.into(),
         }),
-        &native_keyed::lookup(TreeForm::Elements, &span_file, 1_usize.into(), &[]),
+        &Option::<Probe>::from(ProbeQuery(
+            TreeForm::Elements,
+            &span_file,
+            1_usize.into(),
+            &[],
+        )),
     );
     let ordinary = Scalar::And(
         Box::new(equal(0, 0, CellKind::Node)),
@@ -98,7 +119,7 @@ fn domain_native_service_test_succeeds() {
         OWNER,
         "an_unsupported_shape_declines_without_a_fault",
         &Some(Probe::Element(1.into())),
-        &native_keyed::lookup(TreeForm::Edges, &ordinary, 1_usize.into(), &[]),
+        &Option::<Probe>::from(ProbeQuery(TreeForm::Edges, &ordinary, 1_usize.into(), &[])),
     );
 }
 
@@ -111,7 +132,7 @@ fn original_unsupported_compound_edge_key() {
     );
     let control = equal(0, 0, CellKind::Node);
     assert_eq!(
-        native_keyed::lookup(TreeForm::Edges, &control, 1_usize.into(), &[]),
+        Option::<Probe>::from(ProbeQuery(TreeForm::Edges, &control, 1_usize.into(), &[])),
         Some(Probe::Parent(0.into()))
     );
     for (label, tail, expected) in [
@@ -141,7 +162,7 @@ fn original_unsupported_compound_edge_key() {
             TREE_PROBE,
             label,
             &expected,
-            &native_keyed::lookup(TreeForm::Edges, &condition, 1_usize.into(), &[]),
+            &Option::<Probe>::from(ProbeQuery(TreeForm::Edges, &condition, 1_usize.into(), &[])),
         );
     }
     for origin in [
@@ -152,7 +173,7 @@ fn original_unsupported_compound_edge_key() {
             origin,
             "an_unsupported_native_shape_declines",
             &None,
-            &native_keyed::lookup(TreeForm::Edges, &both, 1_usize.into(), &[]),
+            &Option::<Probe>::from(ProbeQuery(TreeForm::Edges, &both, 1_usize.into(), &[])),
         );
     }
     let span = equal(0, 4, CellKind::Span);
@@ -163,7 +184,7 @@ fn original_unsupported_compound_edge_key() {
             span: 0.into(),
             file: None,
         }),
-        &native_keyed::lookup(TreeForm::Elements, &span, 1_usize.into(), &[]),
+        &Option::<Probe>::from(ProbeQuery(TreeForm::Elements, &span, 1_usize.into(), &[])),
     );
 }
 
@@ -191,7 +212,10 @@ fn bucket_worker()
 #[test]
 fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_failures() {
     let kit = Recorder::default();
-    let native_keyed = crate::run::concepts::native_keyed::factory::new(kit.clone());
+    let native_keyed = crate::run::concepts::native_keyed::factory::new(
+        kit.clone(),
+        crate::run::concepts::native_tables::factory::new(kit.clone()),
+    );
     let mut work = bucket_worker();
     {
         let tree = work.input.tree.writer(1.into());
@@ -224,37 +248,46 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
     run.node = u32::MAX.into();
     assert_eq!(
         native_keyed
-            .select_bucket(&mut run, 0.into(), (&kind(1)).into(), &slot)
+            .bind(&mut run)
+            .select_bucket(0.into(), (&kind(1)).into(), &slot)
             .err(),
         Some(OperatorFault::NotRun)
     );
     run.node = work.node;
     run.inputs.extent = NativeExtent::Filled;
     assert!(matches!(
-        native_keyed.select_bucket(&mut run, 0.into(), (&kind(1)).into(), &slot),
+        native_keyed
+            .bind(&mut run)
+            .select_bucket(0.into(), (&kind(1)).into(), &slot),
         Ok(BucketedScan::Declined)
     ));
     run.inputs.extent = NativeExtent::Whole;
     run.inputs.grammar_kinds = TestTable::vocabulary([]);
     assert_eq!(
         native_keyed
-            .select_bucket(&mut run, 0.into(), (&kind(1)).into(), &slot)
+            .bind(&mut run)
+            .select_bucket(0.into(), (&kind(1)).into(), &slot)
             .err(),
         Some(OperatorFault::Unbound)
     );
     run.inputs.grammar_kinds = TestTable::vocabulary([1.into()]);
     assert!(matches!(
-        native_keyed.select_bucket(&mut run, 0.into(), (&kind(2)).into(), &slot),
+        native_keyed
+            .bind(&mut run)
+            .select_bucket(0.into(), (&kind(2)).into(), &slot),
         Ok(BucketedScan::Empty)
     ));
     assert!(slot.get().is_none());
     assert!(matches!(
-        native_keyed.select_bucket(&mut run, 0.into(), (&kind(1)).into(), &slot),
+        native_keyed
+            .bind(&mut run)
+            .select_bucket(0.into(), (&kind(1)).into(), &slot),
         Ok(BucketedScan::Matched(_))
     ));
     assert_eq!(
         native_keyed
-            .select_bucket(&mut run, 0.into(), (&kind(1)).into(), &slot)
+            .bind(&mut run)
+            .select_bucket(0.into(), (&kind(1)).into(), &slot)
             .err(),
         Some(OperatorFault::WrongBinding)
     );
@@ -264,7 +297,8 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
     run.program = &damaged;
     assert_eq!(
         native_keyed
-            .select_bucket(&mut run, 0.into(), (&kind(1)).into(), &slot)
+            .bind(&mut run)
+            .select_bucket(0.into(), (&kind(1)).into(), &slot)
             .err(),
         Some(OperatorFault::ShapeMismatch)
     );
@@ -275,4 +309,86 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
         assert_eq!(measured.outcomes[name], 1);
     }
     assert_eq!(measured.outcomes["Failed"], 4);
+}
+
+#[derive(Clone)]
+struct CountedTables<T> {
+    calls: Arc<AtomicUsize>,
+    inner: T,
+}
+impl<T: NativeTablesServicePort> NativeTablesServicePort for CountedTables<T> {
+    fn bind<'a, S, P, R>(
+        &'a self,
+        buffers: &'a mut FileBuffers<S>,
+        inputs: &'a P,
+        resources: &'a mut R,
+    ) -> impl NativeRowsServicePort<Table = S::Table> + 'a
+    where
+        S: Tables,
+        P: PlanInputsServicePort<S>,
+        R: FileResourcesServicePort,
+    {
+        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
+        self.inner.bind(buffers, inputs, resources)
+    }
+}
+
+#[test]
+fn bucket_and_partner_share_the_selected_materializer() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let native = crate::run::concepts::native_keyed::factory::new(
+        Off,
+        CountedTables {
+            calls: Arc::clone(&calls),
+            inner: crate::run::concepts::native_tables::factory::new(Off),
+        },
+    );
+    let mut work = bucket_worker();
+    let tree = work.input.tree.writer(1.into());
+    tree.enter_node(0.into(), 0.into(), 0.into());
+    tree.leave_node(1.into());
+    let _root = tree.finished();
+    work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
+    work.input.extent = NativeExtent::Whole;
+    let (driver, buffers) = work.worker.split_frame();
+    let mut run = Evaluation {
+        driver,
+        program: &work.plan,
+        node: work.node,
+        buffers,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &[const { OnceCell::new() }; 2],
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let bucket = OnceCell::new();
+    let condition = Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
+        Box::new(Scalar::Value(CellKind::Symbol, 7.into())),
+    );
+    assert!(matches!(
+        native
+            .bind(&mut run)
+            .select_bucket(0.into(), (&condition).into(), &bucket),
+        Ok(BucketedScan::Matched(_))
+    ));
+    assert_eq!(bucket.get().unwrap().rows_as_words(), [[0, 7]]);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+    let partner = OnceCell::new();
+    let keys = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[0], &[0]]);
+    let join = equal(0, 0, CellKind::Node);
+    assert!(matches!(
+        native
+            .bind(&mut run)
+            .partner((&join).into(), 0.into(), &keys.reader(), &partner),
+        Ok(NativePartner::Matched(_))
+    ));
+    assert_eq!(partner.get().unwrap().rows_as_words(), [[0, 7]]);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    assert_eq!(u64::from(run.rows_in), 2);
 }

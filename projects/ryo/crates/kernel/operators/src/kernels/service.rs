@@ -123,7 +123,8 @@ use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::native_keyed::schema::BucketedScan;
-use crate::run::concepts::native_keyed::service::NativePartner;
+use crate::run::concepts::native_keyed::schema::NativePartner;
+use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::service as run;
@@ -1954,13 +1955,9 @@ where
         let condition = &select.condition;
         let partner_slot = &self.run.frame_slots[1];
         let native = if state.pair_probe.is_none() {
-            crate::run::concepts::native_keyed::service::partner(
-                self.run,
-                condition,
-                partner,
-                kept,
-                partner_slot,
-            )?
+            self.native
+                .bind(self.run)
+                .partner(condition.into(), partner, kept, partner_slot)?
         } else {
             NativePartner::Declined
         };
@@ -1979,7 +1976,8 @@ where
         }
         let bucket = if state.pair_probe.is_none() {
             self.native
-                .select_bucket(self.run, partner, condition.into(), partner_slot)?
+                .bind(self.run)
+                .select_bucket(partner, condition.into(), partner_slot)?
         } else {
             BucketedScan::Declined
         };
@@ -2079,11 +2077,11 @@ where
         );
         let kept_ord = self.order.kept_ordinal(partner);
         if self.run.primary_reader.is_none() {
-            match self.native.select_bucket(
-                self.run,
+            let primary_slot = &self.run.frame_slots[0];
+            match self.native.bind(self.run).select_bucket(
                 kept_ord,
                 condition.into(),
-                &self.run.frame_slots[0],
+                primary_slot,
             )? {
                 BucketedScan::Matched(bucketed) => {
                     self.run.primary_reader = Some(bucketed.reader);
@@ -2188,8 +2186,7 @@ where
         }
         if node.source_shapes.len() == 1 {
             let slot = OnceCell::new();
-            let (source, bucket_col) = match self.native.select_bucket(
-                self.run,
+            let (source, bucket_col) = match self.native.bind(self.run).select_bucket(
                 0.into(),
                 (&select.condition).into(),
                 &slot,

@@ -1,29 +1,21 @@
-//! Materialize visible positions of a native tree.
-use super::schema::Projection;
+//! Borrow one active worker and its file for a native read.
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::types::{FileBuffers, NativeExtent};
-use ryo_table::{
-    table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use crate::run::concepts::native_rows::interface::NativeRowsServicePort;
+use crate::run::types::FileBuffers;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Project native file input into worker-owned storage.
+/// Select the materializer before opening native input.
 pub trait NativeTablesServicePort {
-    /// Project only the requested physical columns. Text interning can borrow a decoded spelling from
-    /// the tree. A source spelling crosses the two different borrows of `FileResourcesServicePort` in reusable scratch.
-    ///
-    /// # Errors
-    /// Returns the materialization fault for unavailable tree data or invalid projection columns.
-    fn materialize<S>(
-        &self,
-        buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputsServicePort<S>,
-        resources: &mut impl FileResourcesServicePort,
-        projection: Projection<'_>,
-        extent: NativeExtent,
-        file: CellWord,
-    ) -> Result<S::Table, OperatorFault>
+    /// Bind the active file and the store that will own the resulting temporary.
+    fn bind<'a, S, P, R>(
+        &'a self,
+        buffers: &'a mut FileBuffers<S>,
+        inputs: &'a P,
+        resources: &'a mut R,
+    ) -> impl NativeRowsServicePort<Table = S::Table> + 'a
     where
-        S: Tables;
+        S: Tables,
+        P: PlanInputsServicePort<S>,
+        R: FileResourcesServicePort;
 }

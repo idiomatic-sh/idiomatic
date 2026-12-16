@@ -9,8 +9,9 @@ use crate::prepare::types::PreparedOverview;
 use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, TreeForm};
 use crate::relation_fill::interface::RelationFillServicePort as _;
 use crate::run::concepts::inputs::types::{FactSource, ResolvedInput};
+use crate::run::concepts::native_rows::interface::NativeRowsServicePort as _;
 use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
-use crate::run::concepts::native_tables::schema::Projection;
+use crate::run::concepts::native_tables::schema::NativeProjection;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::FrameSlotEntry;
 use crate::run::types::WorkerStorage;
@@ -295,23 +296,22 @@ impl<I: Instruments, T: NativeTablesServicePort> InputsServicePort for InputsSer
                             let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
                                 return Err(OperatorFault::MissingInput);
                             };
-                            self.tables.materialize(
-                                run.buffers,
-                                run.inputs,
-                                run.resources,
-                                Projection {
-                                    writer: if matches!(bound.call, OperatorCall::Base(_)) {
-                                        WriterSlot::Output(owner)
-                                    } else {
-                                        WriterSlot::Source
+                            self.tables
+                                .bind(run.buffers, run.inputs, run.resources)
+                                .materialize(
+                                    NativeProjection {
+                                        writer: if matches!(bound.call, OperatorCall::Base(_)) {
+                                            WriterSlot::Output(owner)
+                                        } else {
+                                            WriterSlot::Source
+                                        },
+                                        shape,
+                                        form: *form,
+                                        columns,
                                     },
-                                    shape,
-                                    form: *form,
-                                    columns,
-                                },
-                                extent,
-                                file,
-                            )?
+                                    extent,
+                                    file,
+                                )?
                         }
                         _ => {
                             let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
