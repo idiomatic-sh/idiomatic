@@ -142,17 +142,19 @@ fn check_inputs<S>(inputs: &(impl CandidateInputsServicePort<S> + ?Sized))
 where
     S: TableReadServicePort,
 {
-    let mut scan = inputs
+    let pair = Candidates::Pair {
+        left: 0.into(),
+        right: 0.into(),
+    };
+    let bound = inputs
         .open_candidates_with_reach(
-            &Candidates::Pair {
-                left: 0.into(),
-                right: 0.into(),
-            },
+            &pair,
             &ProbeMark::Unmarked,
             [KeyReach::EveryPiece; 2],
             PairPhase::SingleFile,
         )
         .expect("open scan");
+    let mut scan = crate::operator_catalog::concepts::candidate_cursor::factory::new(&Off, bound);
     assert_eq!(visited_rows(&mut scan), vec![vec![1.into(), 0.into()]]);
 }
 
@@ -262,7 +264,7 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
         left: 0.into(),
         right: 0.into(),
     };
-    let mut unmarked = inputs
+    let bound = inputs
         .open_candidates_with_reach(
             &pair,
             &ProbeMark::Unmarked,
@@ -270,11 +272,13 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
             PairPhase::SingleFile,
         )
         .expect("unmarked scan");
+    let mut unmarked =
+        crate::operator_catalog::concepts::candidate_cursor::factory::new(&Off, bound);
     assert_eq!(
         visited_rows(&mut unmarked),
         vec![vec![2.into(), 0.into()], vec![0.into(), 1.into()]]
     );
-    let mut probed = inputs
+    let probe_bound = inputs
         .open_candidates_with_reach(
             &pair,
             &ProbeMark::Probed(1.into()),
@@ -282,6 +286,8 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
             PairPhase::SingleFile,
         )
         .expect("probed scan");
+    let mut probed =
+        crate::operator_catalog::concepts::candidate_cursor::factory::new(&Off, probe_bound);
     assert_eq!(
         visited_rows(&mut probed),
         vec![vec![0.into(), 1.into()], vec![2.into(), 0.into()]]

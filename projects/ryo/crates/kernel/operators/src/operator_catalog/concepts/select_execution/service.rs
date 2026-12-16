@@ -14,7 +14,7 @@ use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, Selection,
 };
-use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
+use crate::operator_catalog::concepts::candidate_cursor::schema::BoundScan;
 use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -310,13 +310,13 @@ fn candidates(condition: &Scalar, sources: Count) -> Candidates {
 }
 
 impl<S: TableRead> CandidateInputsServicePort<S> for [S] {
-    fn open_candidates_with_reach(
+    fn open_candidates_with_reach<'q>(
         &self,
-        candidates: &Candidates,
+        candidates: &'q Candidates,
         probe: &ProbeMark,
         reaches: [KeyReach; 2],
         phase: PairPhase,
-    ) -> Result<impl CandidateCursorServicePort + '_, OperatorFault> {
+    ) -> Result<BoundScan<'_, 'q, S>, OperatorFault> {
         let (probe_mode, direction) = if self.len() == 2
             && let ProbeMark::Probed(index) = probe
         {
@@ -328,8 +328,15 @@ impl<S: TableRead> CandidateInputsServicePort<S> for [S] {
         } else {
             (ProbeMode::Exhaustive, PairDirection::Forward)
         };
-        crate::operator_catalog::concepts::candidate_cursor::factory::new(
-            self, candidates, probe_mode, direction, reaches, phase,
+        BoundScan::try_from(
+            crate::operator_catalog::concepts::candidate_cursor::schema::Request {
+                inputs: self,
+                candidates,
+                mode: probe_mode,
+                direction,
+                reaches,
+                phase,
+            },
         )
     }
 }

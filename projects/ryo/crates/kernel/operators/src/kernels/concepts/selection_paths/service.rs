@@ -433,17 +433,16 @@ where
         let (mut projections, mut fields, mut active_dedup_cols) = (None, Vec::new(), None);
         let (mut seen_state, mut empty_emit, mut last_hit) =
             (SeenState::Dirty, EmptyEmit::NoneYet, RowHit::Miss);
-        let plan = flat_compiler::new(self.kit, &columns).plan_select_scan(
-            select,
-            inputs.len().into(),
-            spec.bucketed[0],
-        );
-        let mut scan = inputs.open_candidates_with_reach(
+        let compiler = flat_compiler::new(self.kit, &columns);
+        let plan = compiler.plan_select_scan(select, inputs.len().into(), spec.bucketed[0]);
+        let bound = inputs.open_candidates_with_reach(
             plan.candidates,
             &spec.args.probe,
             spec.reaches,
             spec.phase,
         )?;
+        let mut scan =
+            crate::operator_catalog::concepts::candidate_cursor::factory::new(self.kit, bound);
         let mut evaluator = self.owner.evaluation(resources);
         let mut eval = |term: &Scalar, rows: &[RowNumber]| {
             evaluator.evaluate_row(term, &columns, rows, scratch.answers)
@@ -474,9 +473,8 @@ where
                     }
                     continue;
                 }
-                let projs = projections.get_or_insert_with(|| {
-                    flat_compiler::new(self.kit, &columns).compile_projections(&select.values)
-                });
+                let projs =
+                    projections.get_or_insert_with(|| compiler.compile_projections(&select.values));
                 if fields.is_empty() {
                     let out = writer.projection();
                     fields.extend(

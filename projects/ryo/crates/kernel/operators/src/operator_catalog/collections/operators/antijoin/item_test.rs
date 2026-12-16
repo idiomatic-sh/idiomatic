@@ -506,15 +506,17 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
 
     // Select equijoin LinearPair: u64::MAX == u64::MAX is FALSE (must NOT match!).
     let inputs = [left, right];
-    let mut scan = inputs.open_candidates_with_reach(
-        &Candidates::Pair {
-            left: 0.into(),
-            right: 0.into(),
-        },
+    let predicate = Candidates::Pair {
+        left: 0.into(),
+        right: 0.into(),
+    };
+    let bound = inputs.open_candidates_with_reach(
+        &predicate,
         &ProbeMark::Unmarked,
         [KeyReach::EveryPiece; 2],
         PairPhase::SingleFile,
     )?;
+    let mut scan = crate::operator_catalog::concepts::candidate_cursor::factory::new(&Off, bound);
     let mut pairs = Vec::new();
     while let Some(pair) = scan.next_candidate(RowHit::Miss)? {
         assert!(pair.len() > 1);

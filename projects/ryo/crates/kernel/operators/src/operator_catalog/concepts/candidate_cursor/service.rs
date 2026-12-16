@@ -1,38 +1,21 @@
 //! Scan bound linear, indexed, piece-routed and Cartesian candidates.
 use super::interface::CandidateCursorServicePort;
+use super::schema::{BoundScan, Member, Path};
+use super::types::{Join, KeyRows, Partner};
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::band::schema::PairPhase;
-use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::schema::{
     PairDirection, ProbeMode, ScanPhase,
 };
 use crate::operator_catalog::errors::OperatorFault;
+use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{
-    CellWord, Count, DirectSlice, KeyReach, RowCount, RowHit, RowNumber,
-};
+use ryo_table::table::types::{CellWord, Count, DirectSlice, KeyReach, RowHit, RowNumber};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use std::borrow::Cow;
 
 /// Maximum contiguous single-source row count scanned linearly before `rows_of`.
 const SMALL_SINGLE_SCAN_LIMIT: usize = 16;
-
-/// Maximum contiguous partner row count scanned linearly in `Partner::Linear`.
-const SMALL_PAIR_PARTNER_LIMIT: usize = 4;
-
-/// Maximum `driver_rows * partner_rows` product scanned linearly in `Partner::Linear`.
-const SMALL_PAIR_PRODUCT_LIMIT: usize = 64;
-
-/// Current position and bound column for a sequential key scan.
-struct KeyRows<C> {
-    /// Opened once when selecting this scan.
-    column: C,
-    /// First unread row.
-    row: RowNumber,
-    /// Number of rows in the source.
-    len: RowCount,
-}
 
 impl<C: ColumnReadServicePort> KeyRows<C> {
     /// Find the next matching row in a linear literal column scan.
@@ -104,118 +87,85 @@ impl<C: ColumnReadServicePort> KeyRows<C> {
     }
 }
 
-/// Open a single-source multi-key postings scan, scanning linearly on tiny tables, routing through
-/// `find` for `FilePieces` columns, or borrowing directly via `rows_of`.
-fn open_member<'a, S>(
-    source: &'a S,
-    column: ColumnNumber,
-    keys: &[LiteralWord],
-    reach: KeyReach,
-    phase: PairPhase,
-) -> Cow<'a, [RowNumber]>
-where
-    S: TableRead,
-{
-    let total = usize::from(source.rows());
-    if total <= SMALL_SINGLE_SCAN_LIMIT {
-        let cursor = source.column(column);
-        match cursor.direct_slice() {
-            DirectSlice::Contiguous(slice) => {
-                let mut matched = Vec::new();
-                for (idx, &cell) in slice.iter().take(total).enumerate() {
-                    let word = u64::from(cell);
-                    if word != u64::MAX
-                        && keys.contains(&LiteralWord(word))
-                        && let Ok(row_u32) = u32::try_from(idx)
-                    {
-                        matched.push(RowNumber::from(row_u32));
-                    }
-                }
-                return Cow::Owned(matched);
-            }
-            DirectSlice::Translated if phase == PairPhase::CrossFile => {
-                let mut matched = Vec::new();
-                for idx in 0..total {
-                    if let Ok(row_u32) = u32::try_from(idx) {
-                        let row = RowNumber::from(row_u32);
-                        let word = u64::from(cursor.at(row));
-                        if word != u64::MAX && keys.contains(&LiteralWord(word)) {
-                            matched.push(row);
+impl<'a, S: TableRead> Member<'a, '_, S> {
+    /// Scan tiny tables or merge index postings, borrowing when only one list is nonempty.
+    fn postings(self) -> Cow<'a, [RowNumber]> {
+        let Self {
+            source,
+            column,
+            keys,
+            reach,
+            phase,
+        } = self;
+        let total = usize::from(source.rows());
+        if total <= SMALL_SINGLE_SCAN_LIMIT {
+            let cursor = source.column(column);
+            match cursor.direct_slice() {
+                DirectSlice::Contiguous(slice) => {
+                    let mut matched = Vec::new();
+                    for (idx, &cell) in slice.iter().take(total).enumerate() {
+                        let word = u64::from(cell);
+                        if word != u64::MAX
+                            && keys.contains(&LiteralWord(word))
+                            && let Ok(row_u32) = u32::try_from(idx)
+                        {
+                            matched.push(RowNumber::from(row_u32));
                         }
                     }
+                    return Cow::Owned(matched);
                 }
-                return Cow::Owned(matched);
+                DirectSlice::Translated if phase == PairPhase::CrossFile => {
+                    let mut matched = Vec::new();
+                    for idx in 0..total {
+                        if let Ok(row_u32) = u32::try_from(idx) {
+                            let row = RowNumber::from(row_u32);
+                            let word = u64::from(cursor.at(row));
+                            if word != u64::MAX && keys.contains(&LiteralWord(word)) {
+                                matched.push(row);
+                            }
+                        }
+                    }
+                    return Cow::Owned(matched);
+                }
+                DirectSlice::Translated => {}
             }
-            DirectSlice::Translated => {}
         }
-    }
-    if reach == KeyReach::FilePieces {
-        let mut rows = Vec::new();
+        if reach == KeyReach::FilePieces {
+            let mut rows = Vec::new();
+            for &key in keys {
+                rows.extend(source.find(column, key.0.into()));
+            }
+            rows.sort_unstable();
+            rows.dedup();
+            return Cow::Owned(rows);
+        }
+        let mut single: Option<&'a [RowNumber]> = None;
+        let mut merged: Option<Vec<RowNumber>> = None;
         for &key in keys {
-            rows.extend(source.find(column, key.0.into()));
+            let slice = TableRead::rows_of(source, column, key.0.into()).0;
+            if slice.is_empty() {
+                continue;
+            }
+            if let Some(buf) = &mut merged {
+                buf.extend_from_slice(slice);
+            } else if let Some(first) = single {
+                let mut buf = Vec::with_capacity(first.len() + slice.len());
+                buf.extend_from_slice(first);
+                buf.extend_from_slice(slice);
+                merged = Some(buf);
+            } else {
+                single = Some(slice);
+            }
         }
-        rows.sort_unstable();
-        rows.dedup();
-        return Cow::Owned(rows);
-    }
-    let mut single: Option<&'a [RowNumber]> = None;
-    let mut merged: Option<Vec<RowNumber>> = None;
-    for &key in keys {
-        let slice = source.rows_of(column, key.0.into()).0;
-        if slice.is_empty() {
-            continue;
-        }
-        if let Some(buf) = &mut merged {
-            buf.extend_from_slice(slice);
-        } else if let Some(first) = single {
-            let mut buf = Vec::with_capacity(first.len() + slice.len());
-            buf.extend_from_slice(first);
-            buf.extend_from_slice(slice);
-            merged = Some(buf);
+        if let Some(mut rows) = merged {
+            rows.sort_unstable();
+            rows.dedup();
+            Cow::Owned(rows)
         } else {
-            single = Some(slice);
+            Cow::Borrowed(single.unwrap_or(&[]))
         }
     }
-    if let Some(mut rows) = merged {
-        rows.sort_unstable();
-        rows.dedup();
-        Cow::Owned(rows)
-    } else {
-        Cow::Borrowed(single.unwrap_or(&[]))
-    }
 }
-
-/// A partner selected once per join. Piece-local matches reuse one buffer across all driving keys.
-enum Partner<'a, S: TableRead> {
-    /// Scan a small partner directly without building an index.
-    Linear {
-        /// Bound partner key and search position.
-        rows: KeyRows<S::Cursor<'a>>,
-        /// Driving key for this search.
-        key: CellWord,
-    },
-    /// Postings borrowed directly from an indexed partner.
-    Indexed {
-        /// Partner providing the index.
-        reader: &'a S,
-        /// Column compared with the driving key.
-        column: ColumnNumber,
-        /// Remaining postings for the active key.
-        remaining: &'a [RowNumber],
-    },
-    /// A file-spanning key must be looked up in every relevant piece.
-    Pieces {
-        /// Piece-aware partner.
-        reader: &'a S,
-        /// Key column of the partner.
-        column: ColumnNumber,
-        /// Reusable storage for the current key.
-        rows: Vec<RowNumber>,
-        /// First unread position in the buffer.
-        index: usize,
-    },
-}
-
 impl<S: TableRead> Partner<'_, S> {
     /// Start a new key search without retaining any match from the preceding key.
     #[inline]
@@ -230,7 +180,7 @@ impl<S: TableRead> Partner<'_, S> {
                 column,
                 remaining,
             } => {
-                *remaining = reader.rows_of(*column, word).0;
+                *remaining = TableRead::rows_of(*reader, *column, word).0;
             }
             Self::Pieces {
                 reader,
@@ -238,8 +188,8 @@ impl<S: TableRead> Partner<'_, S> {
                 rows,
                 index,
             } => {
-                reader.matching(*column, word, rows);
-                *index = 0;
+                TableRead::matching(*reader, *column, word, rows);
+                *index = 0_usize.into();
             }
         }
     }
@@ -254,7 +204,7 @@ impl<S: TableRead> Partner<'_, S> {
                     .into();
             }
             Self::Indexed { remaining, .. } => *remaining = &[],
-            Self::Pieces { rows, index, .. } => *index = rows.len(),
+            Self::Pieces { rows, index, .. } => *index = rows.len().into(),
         }
     }
 
@@ -269,94 +219,15 @@ impl<S: TableRead> Partner<'_, S> {
                 Some(row)
             }
             Self::Pieces { rows, index, .. } => {
-                let row = *rows.get(*index)?;
-                *index += 1;
+                let row = *rows.get(usize::from(*index))?;
+                *index = (usize::from(*index) + 1).into();
                 Some(row)
             }
         }
     }
 }
 
-/// The driver and partner retained for a two-source equality predicate.
-struct Join<'a, S: TableRead> {
-    /// Driver skips null keys.
-    driver: KeyRows<S::Cursor<'a>>,
-    /// Bound index or linear search on the other side.
-    partner: Partner<'a, S>,
-    /// Map joined rows back to the written source order.
-    direction: PairDirection,
-}
-impl<'a, S: TableRead> Join<'a, S> {
-    /// Choose the driver and bind both key columns before the first probe.
-    fn new(
-        inputs: &'a [S],
-        columns: [ColumnNumber; 2],
-        mode: ProbeMode,
-        direction: PairDirection,
-        reaches: [KeyReach; 2],
-        phase: PairPhase,
-    ) -> Result<Self, OperatorFault> {
-        let [left, right] = columns;
-        let [lhs, rhs] = inputs else {
-            return Err(OperatorFault::ShapeMismatch);
-        };
-        let driving = if mode == ProbeMode::StopOnFirst {
-            direction
-        } else if usize::from(rhs.rows()) < usize::from(lhs.rows()) {
-            PairDirection::Reversed
-        } else {
-            PairDirection::Forward
-        };
-        let (source, other, key, column, reach) = match driving {
-            PairDirection::Reversed => (rhs, lhs, right, left, reaches[0]),
-            PairDirection::Forward => (lhs, rhs, left, right, reaches[1]),
-        };
-        let driver_count = usize::from(source.rows());
-        let partner_count = usize::from(other.rows());
-        let _checked =
-            u32::try_from(driver_count).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
-        let tiny = (partner_count <= SMALL_PAIR_PARTNER_LIMIT
-            || driver_count.saturating_mul(partner_count) <= SMALL_PAIR_PRODUCT_LIMIT)
-            .then(|| other.column(column))
-            .filter(|cursor| {
-                phase == PairPhase::CrossFile
-                    || matches!(cursor.direct_slice(), DirectSlice::Contiguous(_))
-            });
-        let partner = if let Some(cursor) = tiny {
-            let end =
-                u32::try_from(partner_count).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
-            Partner::Linear {
-                rows: KeyRows {
-                    column: cursor,
-                    row: end.into(),
-                    len: other.rows(),
-                },
-                key: u64::MAX.into(),
-            }
-        } else if reach == KeyReach::FilePieces {
-            Partner::Pieces {
-                reader: other,
-                column,
-                rows: Vec::new(),
-                index: 0,
-            }
-        } else {
-            Partner::Indexed {
-                reader: other,
-                column,
-                remaining: &[],
-            }
-        };
-        Ok(Self {
-            driver: KeyRows {
-                column: source.column(key),
-                row: 0.into(),
-                len: source.rows(),
-            },
-            partner,
-            direction: driving,
-        })
-    }
+impl<S: TableRead> Join<'_, S> {
     /// Return the next matching pair in authored source order.
     #[inline]
     fn next_pair(&mut self, mode: ProbeMode, previous_hit: RowHit) -> Option<[RowNumber; 2]> {
@@ -391,7 +262,7 @@ enum Scan<'a, S: TableRead> {
         /// Borrowed for one posting list and owned for a merged result.
         rows: Cow<'a, [RowNumber]>,
         /// First unvisited row in the list.
-        index: usize,
+        index: Count,
     },
     /// Linear equality lookup on a small source.
     Literal {
@@ -427,21 +298,21 @@ pub(super) struct CandidateCursorService<'a, S: TableRead> {
 
 impl<'a, S: TableRead> CandidateCursorService<'a, S> {
     /// Bind all columns and choose the access path before the first row.
-    pub(super) fn new(
-        inputs: &'a [S],
-        candidates: &Candidates,
-        mode: ProbeMode,
-        direction: PairDirection,
-        reaches: [KeyReach; 2],
-        phase: PairPhase,
-    ) -> Result<Self, OperatorFault> {
-        let scan = match candidates {
-            Candidates::Literal { column, key } => {
-                let [source] = inputs else {
-                    return Err(OperatorFault::ShapeMismatch);
-                };
+    pub(super) fn new<I>(kit: &I, bound: BoundScan<'a, '_, S>) -> Self
+    where
+        I: Instruments,
+    {
+        let BoundScan { path, mode } = bound;
+        let scan = kit.measure(concat!(module_path!(), "::open").into(), || match path {
+            Path::Literal {
+                source,
+                column,
+                key,
+                reach,
+                phase,
+            } => {
                 let tiny = (usize::from(source.rows()) <= SMALL_SINGLE_SCAN_LIMIT)
-                    .then(|| source.column(*column))
+                    .then(|| source.column(column))
                     .filter(|cursor| {
                         phase == PairPhase::CrossFile
                             || matches!(cursor.direct_slice(), DirectSlice::Contiguous(_))
@@ -453,37 +324,42 @@ impl<'a, S: TableRead> CandidateCursorService<'a, S> {
                             row: 0.into(),
                             len: source.rows(),
                         },
-                        key: *key,
+                        key,
                     }
                 } else {
-                    let rows = if reaches[0] == KeyReach::FilePieces {
+                    let rows = if reach == KeyReach::FilePieces {
                         let mut values = Vec::new();
-                        source.matching(*column, *key, &mut values);
+                        TableRead::matching(source, column, key, &mut values);
                         Cow::Owned(values)
                     } else {
-                        Cow::Borrowed(source.rows_of(*column, *key).0)
+                        Cow::Borrowed(TableRead::rows_of(source, column, key).0)
                     };
-                    Scan::Postings { rows, index: 0 }
+                    Scan::Postings {
+                        rows,
+                        index: 0_usize.into(),
+                    }
                 }
             }
-            Candidates::Member { column, keys } => {
-                let [source] = inputs else {
-                    return Err(OperatorFault::ShapeMismatch);
-                };
-                Scan::Postings {
-                    rows: open_member(source, *column, keys, reaches[0], phase),
-                    index: 0,
-                }
-            }
-            Candidates::Pair { left, right } => Scan::Pair(Join::new(
-                inputs,
-                [*left, *right],
-                mode,
-                direction,
-                reaches,
-                phase,
-            )?),
-            Candidates::All => {
+
+            Path::Member(member) => Scan::Postings {
+                rows: member.postings(),
+                index: 0_usize.into(),
+            },
+            Path::Pair {
+                source,
+                key,
+                partner,
+                driving,
+            } => Scan::Pair(Join {
+                driver: KeyRows {
+                    column: source.column(key),
+                    row: 0.into(),
+                    len: source.rows(),
+                },
+                partner,
+                direction: driving,
+            }),
+            Path::All(inputs, direction) => {
                 let mut order = (0..inputs.len()).map(Count::from).collect::<Vec<_>>();
                 if direction == PairDirection::Reversed
                     && let [first, second] = order.as_mut_slice()
@@ -497,15 +373,14 @@ impl<'a, S: TableRead> CandidateCursorService<'a, S> {
                     phase: ScanPhase::Initial,
                 }
             }
-        };
-        Ok(Self {
+        });
+        Self {
             scan,
             mode,
             current: [0.into(); 2],
-        })
+        }
     }
 }
-
 impl<S: TableRead> CandidateCursorServicePort for CandidateCursorService<'_, S> {
     #[inline]
     fn next_candidate(
@@ -515,10 +390,10 @@ impl<S: TableRead> CandidateCursorServicePort for CandidateCursorService<'_, S> 
         let skip = self.mode == ProbeMode::StopOnFirst && previous_hit == RowHit::Hit;
         match &mut self.scan {
             Scan::Postings { rows, index } => {
-                let Some(&row) = rows.get(*index) else {
+                let Some(&row) = rows.get(usize::from(*index)) else {
                     return Ok(None);
                 };
-                *index += 1;
+                *index = (usize::from(*index) + 1).into();
                 self.current[0] = row;
                 Ok(Some(&self.current[..1]))
             }

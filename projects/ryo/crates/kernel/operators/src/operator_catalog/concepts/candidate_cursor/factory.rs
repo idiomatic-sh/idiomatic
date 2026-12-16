@@ -1,24 +1,18 @@
 //! Bind a predicate and its probe policy to the selected input readers.
 use super::interface::CandidateCursorServicePort;
+use super::schema::BoundScan;
 use super::service::CandidateCursorService;
-use crate::kernels::concepts::band::schema::PairPhase;
-use crate::operator_catalog::collections::operators::select::types::Candidates;
-use crate::operator_catalog::concepts::select_execution::schema::{PairDirection, ProbeMode};
-use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::types::KeyReach;
+use instrumentation::Instruments;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
 /// Retain the caller's source cursors and any borrowed postings for this scan.
-pub(in crate::operator_catalog::concepts) fn new<'a, S>(
-    inputs: &'a [S],
-    candidates: &Candidates,
-    mode: ProbeMode,
-    direction: PairDirection,
-    reaches: [KeyReach; 2],
-    phase: PairPhase,
-) -> Result<impl CandidateCursorServicePort + 'a + use<'a, S>, OperatorFault>
+pub(crate) fn new<'a, I, S>(
+    kit: &I,
+    scan: BoundScan<'a, '_, S>,
+) -> impl CandidateCursorServicePort + 'a + use<'a, I, S>
 where
+    I: Instruments,
     S: TableRead,
 {
-    CandidateCursorService::new(inputs, candidates, mode, direction, reaches, phase)
+    CandidateCursorService::new(kit, scan)
 }
