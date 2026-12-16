@@ -6,7 +6,6 @@ use crate::compare::types::AnswerBank;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::service::FileRunService;
 use crate::kernels::schema::GraphScratch;
-use crate::kernels::types::Evaluation;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -34,7 +33,6 @@ use crate::worker_frame::interface::WorkerFrameServicePort;
 use crate::worker_write::interface::WorkerWriteServicePort;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellWord, Count, PackedColumn, RowCount, WordBinding, WordMap};
@@ -385,32 +383,6 @@ fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
     if vec.capacity() > limit {
         vec.clear();
         vec.shrink_to(limit);
-    }
-}
-
-/// Complete this node, releasing the writer immediately when it returned no rows.
-pub(crate) fn publish<D, S, P, R>(run: &mut Evaluation<'_, D, S, P, R>, value: S::Table)
-where
-    S: Tables,
-{
-    if usize::from(run.buffers.store.read(&value).rows()) == 0 {
-        run.buffers.store.release(value);
-        run.output = NodeTable::Empty;
-    } else {
-        run.output = NodeTable::Materialized(TableHandle::Owned(value));
-    }
-}
-
-/// Complete this node from a lazily opened output table, setting `NodeTable::Empty` when `None`.
-pub(crate) fn publish_optional<D, S, P, R>(
-    run: &mut Evaluation<'_, D, S, P, R>,
-    value: Option<S::Table>,
-) where
-    S: Tables,
-{
-    match value {
-        None => run.output = NodeTable::Empty,
-        Some(table) => publish(run, table),
     }
 }
 

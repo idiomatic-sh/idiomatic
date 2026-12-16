@@ -9,7 +9,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
 use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort;
-use crate::run::types::{PreparedShapeId, WorkerStorage, WriterSlot};
+use crate::run::types::{NodeTable, PreparedShapeId, TableHandle, WorkerStorage, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -294,6 +294,21 @@ impl<S: Tables> WriterStoreServicePort for S {
             .get(slot.0)
             .ok_or(OperatorFault::NotRun)
     }
+    fn publish_output(
+        &mut self,
+        value: Option<Self::Table>,
+    ) -> NodeTable<TableHandle<Self::Table>> {
+        let Some(table) = value else {
+            return NodeTable::Empty;
+        };
+        if usize::from(self.read(&table).rows()) == 0 {
+            self.release(table);
+            NodeTable::Empty
+        } else {
+            NodeTable::Materialized(TableHandle::Owned(table))
+        }
+    }
+
     fn finish_output(
         &mut self,
         writer: Self::Writer,

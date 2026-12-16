@@ -33,7 +33,6 @@ use crate::operator_catalog::types::WorklistArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
-use crate::run::service as execution;
 use instrumentation::Instruments;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::types::CellKind;
@@ -148,7 +147,7 @@ where
             }
             out.finish()
         };
-        execution::publish(run, result);
+        run.output = run.buffers.store.publish_output(Some(result));
         Ok(())
     }
 
@@ -184,7 +183,7 @@ where
                     )?;
                     out.finish()
                 };
-                execution::publish(run, result);
+                run.output = run.buffers.store.publish_output(Some(result));
                 Ok(())
             },
         )
@@ -232,7 +231,7 @@ where
             .run_worklist(arguments, shapes, positions)?;
             out.finish()
         };
-        execution::publish(run, result);
+        run.output = run.buffers.store.publish_output(Some(result));
         Ok(())
     }
 }

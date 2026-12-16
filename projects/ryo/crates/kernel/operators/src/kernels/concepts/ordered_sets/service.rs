@@ -30,7 +30,6 @@ use crate::prepare::types::BoundNode;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort;
-use crate::run::service as execution;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments;
 use ryo_table::table::types::Count;
@@ -155,7 +154,7 @@ where
                             .write_as_of(arguments, left_shape, right_shape, run.excluded);
                     out.finish_lazy(outcome)?.into()
                 };
-                execution::publish_optional(run, result);
+                run.output = run.buffers.store.publish_output(result);
                 Ok(())
             })
     }
@@ -183,7 +182,7 @@ where
                 .write_ordered_match(arguments, left_shape, right_shape, run.resources.symbols());
             out.finish_lazy(outcome)?.into()
         };
-        execution::publish_optional(run, result);
+        run.output = run.buffers.store.publish_output(result);
         Ok(())
     }
 
@@ -202,7 +201,7 @@ where
             worker.write_rows(rows, &mut out);
             out.finish()
         };
-        execution::publish(run, result);
+        run.output = run.buffers.store.publish_output(Some(result));
         Ok(())
     }
 
@@ -235,7 +234,7 @@ where
             };
             out.finish_lazy(outcome)?.into()
         };
-        execution::publish_optional(run, result);
+        run.output = run.buffers.store.publish_output(result);
         Ok(())
     }
 
@@ -264,7 +263,7 @@ where
             UnionColumns::Authored { width, columns },
             &mut state.numbers,
         )?;
-        execution::publish(run, result);
+        run.output = run.buffers.store.publish_output(Some(result));
         Ok(())
     }
     /// Finish an antijoin once both left and right readers are available.
@@ -321,7 +320,7 @@ where
                 },
             );
         let result = out.finish_lazy(answer)?.into();
-        execution::publish_optional(run, result);
+        run.output = run.buffers.store.publish_output(result);
         Ok(())
     }
     /// Finish an antijoin against an owned restricted right table, always releasing `owned`.

@@ -120,7 +120,6 @@ use crate::run::concepts::native_keyed::schema::NativePartner;
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort;
-use crate::run::service as run;
 use crate::run::types::NativeExtent;
 use crate::run::types::{NodeRows, NodeTable, RunPhase, TableHandle, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
@@ -1066,7 +1065,7 @@ where
             }
             out.finish_lazy(answer)?.into()
         };
-        run::publish_optional(self.run, result);
+        self.run.output = self.run.buffers.store.publish_output(result);
         Ok(KernelProgress::Done)
     }
 }
@@ -2127,7 +2126,7 @@ where
                 &mut buffers.store,
                 out,
             )?;
-            crate::run::service::publish(self.run, table);
+            self.run.output = self.run.buffers.store.publish_output(Some(table));
             return Ok(KernelProgress::Done);
         }
         if node.source_shapes.len() == 2 {
@@ -2482,7 +2481,7 @@ where
                     .finish_base(slot, rows, mark, temporaries, |table| match table {
                         BaseTable::Promote(result) => {
                             drop(self.run.buffers.scratch.temporaries.pop());
-                            crate::run::service::publish(self.run, result);
+                            self.run.output = self.run.buffers.store.publish_output(Some(result));
                         }
                         BaseTable::Lend(result) => {
                             self.run.output = NodeTable::Materialized(TableHandle::Lent(result));

@@ -1,7 +1,7 @@
 //! Prepare worker table shapes and open writers for output and temporary rows.
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::types::{PreparedShapeId, WorkerStorage, WriterSlot};
+use crate::run::types::{NodeTable, PreparedShapeId, TableHandle, WorkerStorage, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::RowCount;
@@ -63,6 +63,9 @@ pub(crate) trait WriterStoreServicePort: Tables + Sized {
         state: &'a WorkerStorage<Self::Table, Self::Prepared>,
         node: PlanNodeId,
     ) -> Result<&'a Self::Prepared, OperatorFault>;
+    /// Retain populated output for its consumer. Recycle an opened empty table immediately.
+    fn publish_output(&mut self, value: Option<Self::Table>)
+    -> NodeTable<TableHandle<Self::Table>>;
     /// Return a partial table to its writer's store when the operation refused it.
     fn finish_output(
         &mut self,

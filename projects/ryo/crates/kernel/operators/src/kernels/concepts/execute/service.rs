@@ -29,7 +29,6 @@ use crate::prepare::types::BoundNode;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as Writers;
-use crate::run::service as execution;
 use crate::run::types::RunPhase;
 use crate::steps::types::NodeAddress;
 use crate::steps::types::SourceOrdinal;
@@ -305,7 +304,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
             .render(args, shape)?;
             out.finish()
         };
-        execution::publish(run, result);
+        run.output = run.buffers.store.publish_output(Some(result));
         Ok(())
     }
 
@@ -351,7 +350,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 .run_axis(axis_plan, node, args);
                 out.finish_lazy(outcome)?.into()
             };
-        execution::publish_optional(run, result);
+        run.output = run.buffers.store.publish_output(result);
         Ok(())
     }
 
@@ -416,7 +415,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                         shape,
                     )?;
                     let result = TableWriteServicePort::finish(out);
-                    execution::publish(run, result);
+                    run.output = run.buffers.store.publish_output(Some(result));
                     return Ok(());
                 }
                 let result = {
@@ -457,7 +456,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                     );
                     out.finish_lazy(outcome)?.into()
                 };
-                execution::publish_optional(run, result);
+                run.output = run.buffers.store.publish_output(result);
                 Ok(())
             },
         )

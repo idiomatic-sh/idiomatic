@@ -1,10 +1,37 @@
 //! Probe ordering and null handling must agree with the caller's join policy.
 use super::interface::WriterStoreServicePort as _;
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
-use crate::run::types::FileBuffers;
+use crate::run::types::{FileBuffers, NodeTable, TableHandle};
 use crate::test_dispatch;
 use crate::test_tables::{Store, TestTable};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+
+#[test]
+fn publication_recycles_only_opened_empty_outputs() {
+    let mut store = Store::<true>::default();
+    let shape = test_dispatch::numeric_shape(1);
+    assert!(matches!(store.publish_output(None), NodeTable::Empty));
+    assert_eq!(store.pooled_tables(), 0);
+
+    let empty = TestTable::from_rows(&shape, &[]);
+    assert!(matches!(
+        store.publish_output(Some(empty)),
+        NodeTable::Empty
+    ));
+    assert_eq!(store.pooled_tables(), 1);
+
+    let empty_address = store.pooled_addresses().next().unwrap();
+    let rows = TestTable::from_rows(&shape, &[&[23], &[41]]);
+    let NodeTable::Materialized(TableHandle::Owned(output)) = store.publish_output(Some(rows))
+    else {
+        panic!("a populated output must remain available");
+    };
+    assert_eq!(output.rows_as_words(), [[23], [41]]);
+    assert_eq!(
+        store.pooled_addresses().collect::<Vec<_>>(),
+        [empty_address]
+    );
+}
 
 #[test]
 fn ordered_gather_restores_source_order_and_applies_the_null_policy() {
