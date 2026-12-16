@@ -172,7 +172,7 @@ impl<D, S: Tables, I: Instruments> RequestSeedServicePort<S> for &mut RunService
         };
         self.instruments
             .measure_with_counts(OperatorsPoint::WorkerWords.into(), &[input], || {
-                (&mut self.frame).publish_words(slot, map)
+                (&mut self.frame).publish_words(slot, map);
             });
     }
 }
