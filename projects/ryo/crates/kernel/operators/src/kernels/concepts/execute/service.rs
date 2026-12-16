@@ -41,7 +41,7 @@ use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// The worker's physical hierarchy selection.
-type Hierarchy<Worker> = <Worker as ExecutionBindingServicePort>::Hierarchy;
+type Hierarchy<Worker> = <Worker as ExecutionBinding>::Hierarchy;
 /// The worker selects the dispatch type before a table is opened.
 type UnaryDispatch<'a, Worker, Source, File, Writer> =
     <<Worker as ExecutionBinding>::Unary as UnaryBindingServicePort>::Dispatch<
