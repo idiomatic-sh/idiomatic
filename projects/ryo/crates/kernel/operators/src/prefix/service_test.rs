@@ -298,11 +298,10 @@ where
     assert_eq!(scratch.states[0].epoch, PrefixEpoch(1));
 }
 
-fn check_selection_epochs<W: PrefixServicePort>(
-    service: &W,
-    program: &PreparedProgram,
-    input: &PrefixPassInput<'_>,
-) {
+fn check_selection_epochs<W>(service: &W, program: &PreparedProgram, input: &PrefixPassInput<'_>)
+where
+    W: PrefixServicePort,
+{
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let cold = W::Selection::from((service, &mut buffers.scratch));
     crate::prefix_pass::factory::new(cold, |_| panic!("cold pass resolved an inactive matcher"))
