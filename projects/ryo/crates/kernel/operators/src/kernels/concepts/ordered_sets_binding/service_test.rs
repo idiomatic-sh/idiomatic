@@ -53,6 +53,7 @@ use std::cell::OnceCell;
 use std::ops::Index;
 use std::sync::Arc;
 mod binding;
+mod dispatch;
 mod paired;
 mod sets;
 

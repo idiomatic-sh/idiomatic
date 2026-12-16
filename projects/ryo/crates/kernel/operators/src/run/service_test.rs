@@ -710,91 +710,20 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     assert_eq!(buffers.frame().scratch.frame.len(), 0_usize);
 }
 
-#[test]
-fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
-    let mut work = projections(&[]);
-    let buffers = &mut work.worker;
-    // Nodes 0 and 1 share physical FrameSlot(0).
-    let coloring_a = FrameColoring::Colored(Arc::new(SlotColoring {
-        fingerprint: ColoringFingerprint(7_u64),
-        node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(0_u32)]),
-        slot_count: Count::from(1_usize),
-    }));
-    buffers.set_coloring(coloring_a);
+/// A node that must outlive its final consumer in the selected frame.
+#[derive(Debug)]
+pub(crate) struct Protected(pub(crate) PlanNodeId);
 
-    let shape = Shape::from(vec![ShapeColumn {
-        name: String::from("id").into(),
-        kind: CellKind::Node,
-    }]);
-
-    // Case 1: protect node 0 BEFORE install, then release node 0 and install slot-mate node 1.
-    buffers.protect(&[PlanNodeId::from(0_u32)]);
-    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
-        PlanNodeId::from(0_u32),
-        Publication(NodeTable::Materialized(TableHandle::Owned(
-            TestTable::from_rows(&shape, &[&[11]]),
-        ))),
-        StepScope::PerFile,
-    );
-    buffers.release_frame_nodes(&[PlanNodeId::from(0_u32)]);
-    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
-        PlanNodeId::from(1_u32),
-        Publication(NodeTable::Materialized(TableHandle::Owned(
-            TestTable::from_rows(&shape, &[&[22]]),
-        ))),
-        StepScope::PerFile,
-    );
-    let NodeTable::Materialized(n0) = buffers.table(PlanNodeId::from(0_u32)) else {
-        panic!("protected node 0 was evicted by slot-mate node 1")
-    };
-    let NodeTable::Materialized(n1) = buffers.table(PlanNodeId::from(1_u32)) else {
-        panic!("slot-mate node 1 missing")
-    };
-    assert_eq!(n0.rows_as_words(), [vec![11]]);
-    assert_eq!(n1.rows_as_words(), [vec![22]]);
-
-    // Releasing and re-writing slot-mate node 1 must not push duplicate FrameSlot(0) entries.
-    let dirty_before = buffers.frame().scratch.frame_dirty.len();
-    buffers.release_frame_nodes(&[PlanNodeId::from(1_u32)]);
-    buffers.ended();
-    assert_eq!(buffers.frame().scratch.frame_dirty.len(), 0_usize);
-    assert!(dirty_before <= 2_usize);
-
-    // Case 2: install node 1 into colored slot, then protect AFTER install, then overwrite with node 0.
-    buffers.request_ended();
-    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
-        PlanNodeId::from(1_u32),
-        Publication(NodeTable::Materialized(TableHandle::Owned(
-            TestTable::from_rows(&shape, &[&[33]]),
-        ))),
-        StepScope::PerFile,
-    );
-    buffers.protect(&[PlanNodeId::from(1_u32)]);
-    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
-        PlanNodeId::from(0_u32),
-        Publication(NodeTable::Materialized(TableHandle::Owned(
-            TestTable::from_rows(&shape, &[&[44]]),
-        ))),
-        StepScope::PerFile,
-    );
-    let NodeTable::Materialized(n1_after) = buffers.table(PlanNodeId::from(1_u32)) else {
-        panic!("post-install protected node 1 was evicted")
-    };
-    assert_eq!(n1_after.rows_as_words(), [vec![33]]);
-
-    // Case 3: switching to a coloring with colliding fingerprint + slot_count but different
-    // node_to_slot must NOT be treated as unchanged.
-    let coloring_b = FrameColoring::Colored(Arc::new(SlotColoring {
-        fingerprint: ColoringFingerprint(7_u64),
-        node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(u32::MAX)]),
-        slot_count: Count::from(1_usize),
-    }));
-    buffers.set_coloring(coloring_b);
-    assert!(matches!(
-        buffers.rows(PlanNodeId::from(0_u32)),
-        NodeRows::Absent
-    ));
+impl PartialEq<Protected> for &FileBuffers<Store> {
+    fn eq(&self, other: &Protected) -> bool {
+        self.scratch.protected.contains(&other.0)
+    }
 }
+
+#[cfg(test)]
+mod coloring;
+#[cfg(test)]
+mod write_loan;
 
 #[test]
 fn request_ended_prevents_prepared_shape_aliasing_across_programs() {

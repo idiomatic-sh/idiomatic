@@ -57,9 +57,13 @@ where
     let projected = 1.into();
     let shape = super::super::worker_shape(&[("name", CellKind::Symbol)]);
     let prepared = service.writes().prepare(&shape);
-    let mut fill = service.writes().write_filled(&prepared);
-    TableFillServicePort::column(&mut fill, vec![1.into(), 0.into()]);
-    let slot = FillWriterServicePort::filled(fill).unwrap();
+    let fill_slot = |worker: &mut W| {
+        let mut fill = worker.writes().write_filled(&prepared);
+        TableFillServicePort::column(&mut fill, vec![1.into(), 0.into()]);
+        FillWriterServicePort::filled(fill).unwrap()
+    };
+    let slot = fill_slot(service);
+    let other = fill_slot(service);
     let tables = ryo_table::factory::new(Off, IndexSpare::default());
     let WordBindingSlot::Vacant(bind) = service.word_slot(&slot) else {
         panic!("new slot must be unbound");
@@ -68,6 +72,20 @@ where
         WordRenumbering(&[23.into(), 41.into()]),
         tables.reserved_words(CellWord::from(99)),
     ));
+    // Equal raw columns may belong to distinct dictionaries. Binding one must
+    // neither seal the other slot nor change the first map on a later write.
+    let WordBindingSlot::Vacant(bind_other) = service.word_slot(&other) else {
+        panic!("the second dictionary must still accept its own map");
+    };
+    bind_other(tables.word_map(
+        WordRenumbering(&[13.into(), 29.into()]),
+        tables.reserved_words(CellWord::from(99)),
+    ));
+    assert!(matches!(service.word_slot(&other), WordBindingSlot::Bound));
+    assert_eq!(
+        frame(service).store.bound(&other).rows_as_words(),
+        [[29], [13]]
+    );
     assert!(
         matches!(service.word_slot(&slot), WordBindingSlot::Bound),
         "the existing word map must be reused"

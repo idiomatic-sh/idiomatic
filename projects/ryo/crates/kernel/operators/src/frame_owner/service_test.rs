@@ -4,7 +4,7 @@ use super::types::{FrameLoan, FrameView};
 use crate::prepare::types::StepScope;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::concepts::{node_publication, worker_recipe};
-use crate::run::service_test::{self as worker_tests, Calls};
+use crate::run::service_test::{self as worker_tests, Calls, Protected};
 use crate::run::types::{ColoringFingerprint, FrameColoring, FrameSlot, Publication, SlotColoring};
 use crate::run::types::{NodeRows, NodeTable, WordBindingSlot};
 use crate::steps::types::PlanNodeId;
@@ -69,13 +69,9 @@ impl PartialEq<NodeTable<TestTable>> for NodeRows<'_, Store> {
     }
 }
 
-/// Nodes that must outlive a final-consumer release.
-#[derive(Debug)]
-struct Protected(PlanNodeId);
-
 impl PartialEq<Protected> for FrameView<'_, Store> {
     fn eq(&self, other: &Protected) -> bool {
-        self.0.scratch.protected.contains(&other.0)
+        self.0 == *other
     }
 }
 
@@ -143,7 +139,7 @@ fn check(service: &mut impl FrameOwnerServicePort<Store = Store, Kit = Recorder>
     assert_eq!(service.view(), protected);
     let neighbor = PlanNodeId::from(2);
     install(neighbor, service.lend());
-    check_shared_slot(service, local, neighbor);
+    check_shared_slot(service, local, neighbor, node);
     assert_eq!(service.view(), seeded);
     // Publishing and releasing cached values never execute a kernel.
     assert_eq!(service.counts().step_runs, 0_u64.into());
@@ -163,8 +159,20 @@ fn check_shared_slot(
     service: &mut impl FrameOwnerServicePort<Store = Store, Kit = Recorder>,
     protected: PlanNodeId,
     neighbor: PlanNodeId,
+    seed: PlanNodeId,
 ) {
     assert_eq!(service.table(protected), NodeTable::Empty);
+    assert_eq!(service.table(neighbor), NodeTable::Empty);
+    // A restricted loan hides local rows while still exposing the request seed.
+    {
+        let restricted = service.restricted_frame();
+        assert_eq!(restricted.table(protected), NodeTable::Absent);
+        assert_eq!(restricted.table(neighbor), NodeTable::Absent);
+        let NodeTable::Materialized(value) = restricted.table(seed) else {
+            panic!("restricted worker lost the request seed");
+        };
+        assert_eq!(value.rows_as_words(), [[37]]);
+    }
     assert_eq!(service.table(neighbor), NodeTable::Empty);
     service.release_frame_nodes(&[protected, neighbor]);
     assert_eq!(service.table(protected), NodeTable::Empty);
@@ -190,6 +198,7 @@ fn check_dictionary(service: &mut impl FrameOwnerServicePort<Store = Store, Kit 
         kind: CellKind::Symbol,
     }]);
     let prepared = service.writes().prepare(&symbols);
+    assert_eq!(prepared, symbols);
     let mut fill = service.writes().write_filled(&prepared);
     fill.column(vec![1.into(), 0.into(), 1.into()]);
     let slot = FillWriterServicePort::filled(fill).expect("one symbol column");
