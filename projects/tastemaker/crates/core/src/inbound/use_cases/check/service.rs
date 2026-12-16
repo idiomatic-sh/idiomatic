@@ -14,7 +14,8 @@ use tastemaker_values::domain::applications::types::{
 use tastemaker_values::domain::findings::types::{Fingerprint, Report};
 use tastemaker_values::domain::governance::types::Answers;
 use tastemaker_values::domain::linting::service::repository_path;
-use tastemaker_values::domain::paths::types::RepoPath;
+use tastemaker_values::domain::paths::service::containment;
+use tastemaker_values::domain::paths::types::{Containment, RepoPath};
 
 /// The manifest failure of `file`, as the use case's error.
 pub(super) fn manifest_error(
@@ -104,6 +105,24 @@ pub(super) fn listing(
         files: files.into_iter().collect(),
         links: links.into_iter().collect(),
     })
+}
+
+/// Restrict only the caller's report. Identities include the file path, so omitting
+/// other files cannot change the ordinal of any remaining finding.
+pub(super) fn scoped(mut report: Report, within: &[RepoPath]) -> Report {
+    if !within.is_empty() {
+        let selected = |path: &RepoPath| {
+            within
+                .iter()
+                .any(|scope| containment(path, scope) == Containment::Inside)
+        };
+        report.findings.retain(|finding| selected(&finding.path));
+        report
+            .suppressed
+            .retain(|accepted| selected(&accepted.finding.path));
+        report.sourced.clear();
+    }
+    report
 }
 
 /// What a whole check keeps for the next: the files as read, and what was settled of them.

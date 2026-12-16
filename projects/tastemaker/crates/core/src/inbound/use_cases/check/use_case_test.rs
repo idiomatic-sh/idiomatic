@@ -64,7 +64,7 @@ enum Scenario {
     Unmoved,
     /// Checked again after a file's text changed, by an engine that fails: the lint call is made again.
     Moved,
-    /// Checked again within one directory, by an engine that fails: a report of another scope is not the answer.
+    /// Compare scoped cache hits with cold reports and invalidate them on an out-of-scope edit.
     Rescoped,
     /// The engine cannot run the rule, which governs files: the rule is refused with a `#query` error.
     Unrunnable,
@@ -166,20 +166,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Refusal(|error| selection(matches!(error, CheckError::Analysis(_)))),
     },
     Case {
-        name: CaseName("a_run_of_another_scope_asks_the_engine_again"),
-        word: Word::Fails,
+        name: CaseName("scoped_hits_match_cold_checks_and_require_an_unchanged_workspace"),
+        word: Word::Succeeds,
         input: || Scenario::Rescoped,
-        expect: Expect::Refusal(|actual| {
-            if actual
-                == &(CheckError::Analysis(AnalysisError::Engine {
-                    reason: "the fake fails".into(),
-                }))
-            {
-                crate::cases::Selection::Matches
-            } else {
-                crate::cases::Selection::Differs
-            }
-        }),
+        expect: Expect::Value(String::new()),
     },
     Case {
         name: CaseName("a_rule_the_engine_cannot_run_is_a_query_finding"),
@@ -668,16 +658,79 @@ fn rechecked(
         fails: true,
         ..AnalysisFake::default()
     };
-    use_case(held.clone(), failing, store)?.check(CheckRequest {
-        within: if matches!(scenario, Scenario::Rescoped) {
-            vec![tastemaker_values::domain::paths::types::RepoPath(
-                "src/a".into(),
-            )]
-        } else {
-            Vec::new()
-        },
+    let cached = use_case(held.clone(), failing, store)?;
+    if matches!(scenario, Scenario::Rescoped) {
+        compare_scopes(&cached, held)?;
+    }
+    cached.check(request(Fixing::Report))
+}
+
+/// A failing engine proves that the full answer served every unchanged scope.
+fn compare_scopes(cached: &CheckUseCaseImpl, held: &RepositoryFake) -> Result<(), Failure> {
+    use tastemaker_values::domain::files::types::FileText;
+    use tastemaker_values::domain::paths::types::RepoPath;
+    let scoped = |paths: &[&str]| CheckRequest {
+        within: paths.iter().map(|path| RepoPath((*path).into())).collect(),
         ..request(Fixing::Report)
-    })
+    };
+    let full = cached.check(request(Fixing::Report))?.report;
+    for (paths, expected_paths) in [
+        (&["src/a"][..], &["src/a/errors.txt", "src/a/stray.txt"][..]),
+        (&["src/a/errors.txt"], &["src/a/errors.txt"]),
+        (&["src/b/notes.txt"], &["src/b/notes.txt"]),
+        (
+            &["src/a", "src/a/errors.txt", "src/b/notes.txt"],
+            &["src/a/errors.txt", "src/a/stray.txt", "src/b/notes.txt"],
+        ),
+    ] {
+        let cold_store = StoreFake::default();
+        let fresh = use_case(held.clone(), analysis(), &cold_store)?;
+        let expected = fresh.check(scoped(paths))?.report;
+        let observed = cached.check(scoped(paths))?.report;
+        assert_eq!(observed, expected);
+        let mut found = observed
+            .findings
+            .iter()
+            .map(|f| &*f.path.0)
+            .collect::<Vec<_>>();
+        found.sort_unstable();
+        assert_eq!(found, expected_paths);
+        assert!(observed.sourced.is_empty());
+        let failing = AnalysisFake {
+            fails: true,
+            ..AnalysisFake::default()
+        };
+        let next = use_case(held.clone(), failing, &cold_store)?;
+        assert_eq!(next.check(request(Fixing::Report))?.report, full);
+    }
+    // Suppressions follow the finding path even if two findings share a rule.
+    let mut suppressed = full;
+    suppressed.suppressed = suppressed
+        .findings
+        .drain(..)
+        .map(
+            |finding| tastemaker_values::domain::findings::types::Suppression {
+                finding,
+                reason: tastemaker_values::domain::findings::types::Reason("test exemption".into()),
+            },
+        )
+        .collect();
+    let one = super::service::scoped(suppressed, &[RepoPath("src/a/errors.txt".into())]);
+    assert_eq!(one.suppressed.len(), 1);
+    assert!(
+        one.suppressed
+            .iter()
+            .all(|item| &*item.finding.path.0 == "src/a/errors.txt")
+    );
+    let outside = RepoPath("src/b/notes.txt".into());
+    let original = held.read(&outside)?;
+    held.write(&outside, &FileText("changed outside the filter".into()))?;
+    assert!(matches!(
+        cached.check(scoped(&["src/a"])),
+        Err(CheckError::Analysis(_))
+    ));
+    held.write(&outside, &original)?;
+    Ok(())
 }
 
 /// The root `tastemaker.toml` the row edits the fixture's to, none when it keeps it.
