@@ -19,12 +19,13 @@ use crate::prepare::types::{
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::types::FileBuffers;
 use crate::run::types::{
-    EmptyRelationMask, KnownStop, NodeTable, OverflowEpoch, RunPhase, StopEpoch, WorkerStorage,
+    EmptyRelationMask, KnownStop, NodeTable, OverflowEpoch, RunPhase, StopEpoch,
 };
 use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::stops::concepts::sets::interface::SetsServicePort as _;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
+use crate::stops::interface::StopDecisionServicePort;
 use crate::stops::types::StopAnswer;
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextLookup;
@@ -35,7 +36,7 @@ use ryo_tree::tree_read::types::Presence;
 use std::ops::Index;
 
 /// Holds one exclusive frame borrow throughout a recursive stop check.
-pub(super) struct DecisionService<'a, I, Prefix, Owner, S: Tables, P, R> {
+pub(in crate::stops) struct DecisionService<'a, I, Prefix, Owner, S: Tables, P, R> {
     /// Record the worker's decision.
     instruments: &'a I,
     /// Match lazy file prefixes.
@@ -60,7 +61,7 @@ impl<
 > DecisionService<'a, I, Prefix, Owner, S, P, R>
 {
     /// Bind the active file before descending through the producer DAG.
-    pub(super) const fn new(
+    pub(in crate::stops) const fn new(
         instruments: &'a I,
         prefix: &'a Prefix,
         owner: &'a Owner,
@@ -77,6 +78,16 @@ impl<
             resources,
         }
     }
+}
+impl<
+    I: Instruments,
+    Prefix: PrefixServicePort,
+    Owner: EvaluationBindingServicePort + SetsBindingServicePort<S>,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+> DecisionServicePort for DecisionService<'_, I, Prefix, Owner, S, P, R>
+{
     /// Preceding producers form a DAG. Cache per-file stop answers in O(1); any overwrite of a
     /// previously populated slot (`replace_frame` / `replace` / `seed`) advances `known_epoch`.
     fn known(&mut self, program: &PreparedProgram, node: PlanNodeId, file: CellWord) -> StopAnswer {
@@ -139,7 +150,7 @@ impl<
             }
         }
         let decision = self.uncached(program, bound, file);
-        Self::cache_known(&mut self.buffers.scratch, node, decision);
+        self.cache_known(node, decision);
         decision
     }
 
@@ -196,11 +207,8 @@ impl<
     }
 
     /// Store `decision` in the per-file known-stop table for `node`.
-    fn cache_known<T, Prepared>(
-        writable: &mut WorkerStorage<T, Prepared>,
-        node: PlanNodeId,
-        decision: StopAnswer,
-    ) {
+    fn cache_known(&mut self, node: PlanNodeId, decision: StopAnswer) {
+        let writable = &mut self.buffers.scratch;
         let index = NodeAddress::from(node).0;
         let entry = KnownStop {
             epoch: writable.known_epoch,
@@ -299,7 +307,7 @@ impl<
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> DecisionServicePort for DecisionService<'_, I, Prefix, Owner, S, P, R>
+> StopDecisionServicePort for DecisionService<'_, I, Prefix, Owner, S, P, R>
 {
     fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
         let start = self.instruments.enter(crate::stops::constants::STOP.into());

@@ -2,8 +2,10 @@
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
+use crate::prepare::types::PreparedProgram;
 use crate::run::types::FileBuffers;
-use crate::stops::concepts::decision::interface::DecisionServicePort;
+use crate::steps::types::PlanNodeId;
+use crate::stops::types::StopAnswer;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// Checks whether a node is already known empty in the current file.
 pub trait StopsServicePort<S: WorkerTablesServicePort>: Send + Sync {
@@ -14,13 +16,18 @@ pub trait StopsServicePort<S: WorkerTablesServicePort>: Send + Sync {
     /// Borrow the configured syntax worker.
     fn prefix(&self) -> &Self::Prefix;
     /// Borrow one worker frame and its file inputs for the duration of a stop check.
-    fn for_file<'a, P, R>(
-        &'a self,
-        buffers: &'a mut FileBuffers<S>,
-        inputs: &'a P,
-        resources: &'a mut R,
-    ) -> impl DecisionServicePort + 'a
+    type Decision<'a, P, R>: StopDecisionServicePort
+        + From<(&'a Self, &'a mut FileBuffers<S>, &'a P, &'a mut R)>
+        + 'a
     where
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort;
+        Self: 'a,
+        S: 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+
+/// Query an open file without exposing the recursion or memoization strategy.
+pub trait StopDecisionServicePort {
+    /// Check whether this node can be skipped without demanding its inputs.
+    fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer;
 }

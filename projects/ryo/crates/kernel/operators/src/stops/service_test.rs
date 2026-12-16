@@ -38,9 +38,10 @@ use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::Publication;
 use crate::run::types::TableHandle;
-use crate::stops::concepts::decision::interface::DecisionServicePort as _;
+use crate::stops::concepts::decision::factory as decision;
 use crate::stops::concepts::sets::interface::SetsServicePort as _;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
+use crate::stops::interface::StopDecisionServicePort as _;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -123,7 +124,7 @@ fn stops_no_rows_leaf_only_after_relation_is_already_filled() {
     assert_eq!(
         stop(&mut work),
         StopAnswer::Proceed,
-        "unfilled base relation must not be eagerly filled by DecisionServicePort::stopped"
+        "unfilled base relation must not be eagerly filled by StopDecisionServicePort::stopped"
     );
     assert!(
         work.input.fail_next_fill,
@@ -819,14 +820,23 @@ fn check(
             .excludes_facts(&work.plan, node, None, None),
         StopAnswer::Proceed
     );
-    let mut probe = service.for_file(work.worker.frame_mut(), &work.input, &mut work.context);
+    let mut probe = decision::new(
+        service,
+        work.worker.frame_mut(),
+        &work.input,
+        &mut work.context,
+    );
     assert_eq!(probe.stopped(&work.plan, work.node), StopAnswer::Empty);
     drop(probe);
     work.input.closed = true;
     assert_eq!(
-        service
-            .for_file(work.worker.frame_mut(), &work.input, &mut work.context)
-            .stopped(&work.plan, work.node),
+        decision::new(
+            service,
+            work.worker.frame_mut(),
+            &work.input,
+            &mut work.context
+        )
+        .stopped(&work.plan, work.node),
         StopAnswer::Proceed
     );
     assert!(work.input.fail_next_fill);

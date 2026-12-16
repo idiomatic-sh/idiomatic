@@ -12,7 +12,7 @@ use crate::prepare::types::PreparedProgram;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::steps::types::PlanNodeId;
-use crate::stops::concepts::decision::interface::DecisionServicePort;
+use crate::stops::interface::StopDecisionServicePort;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
@@ -244,21 +244,34 @@ impl<S: WorkerTablesServicePort, Prefix: PrefixServicePort> StopsServicePort<S>
     fn prefix(&self) -> &Self::Prefix {
         &self.0
     }
-    fn for_file<'a, P, R>(
-        &'a self,
-        _: &'a mut FileBuffers<S>,
-        _: &'a P,
-        _: &'a mut R,
-    ) -> impl DecisionServicePort + 'a
+    type Decision<'a, P, R>
+        = &'a Self
     where
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        self
+        Self: 'a,
+        S: 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+impl<'a, Prefix, S: WorkerTablesServicePort, P, R>
+    From<(
+        &'a Proceed<Prefix>,
+        &'a mut FileBuffers<S>,
+        &'a P,
+        &'a mut R,
+    )> for &'a Proceed<Prefix>
+{
+    fn from(
+        (policy, _, _, _): (
+            &'a Proceed<Prefix>,
+            &'a mut FileBuffers<S>,
+            &'a P,
+            &'a mut R,
+        ),
+    ) -> Self {
+        policy
     }
 }
-
-impl<Prefix> DecisionServicePort for &Proceed<Prefix> {
+impl<Prefix> StopDecisionServicePort for &Proceed<Prefix> {
     fn stopped(&mut self, _: &PreparedProgram, _: PlanNodeId) -> StopAnswer {
         StopAnswer::Proceed
     }

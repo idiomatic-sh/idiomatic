@@ -25,8 +25,8 @@ use crate::run::interface::RunServicePort;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::TextCarriage;
-use crate::stops::concepts::decision::interface::DecisionServicePort as _;
-use crate::stops::interface::StopsServicePort as _;
+use crate::stops::concepts::decision::factory as decision;
+use crate::stops::interface::StopDecisionServicePort as _;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -358,12 +358,16 @@ fn kind_name_checks_observe_only_supported_native_columns() {
         let mut work = prepared(compared(field, test, "word"), &["id"]);
         file(&mut work, &["", "file", "other"], &[2]);
         recognized.push(matches!(
-            crate::stops::factory::new(
-                crate::builder::evaluation(crate::compare::types::FunctionItems, &Off),
-                crate::builder::prefix(Off, &work.input.tree),
-                Off
+            decision::new(
+                &crate::stops::factory::new(
+                    crate::builder::evaluation(crate::compare::types::FunctionItems, &Off),
+                    crate::builder::prefix(Off, &work.input.tree),
+                    Off
+                ),
+                work.worker.frame_mut(),
+                &work.input,
+                &mut work.context
             )
-            .for_file(work.worker.frame_mut(), &work.input, &mut work.context)
             .stopped(&work.plan, work.node),
             StopAnswer::Empty
         ));

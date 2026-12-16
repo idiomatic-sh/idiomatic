@@ -10,7 +10,8 @@ use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgram
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::FileBuffers;
-use ryo_operators::stops::concepts::decision::interface::DecisionServicePort as _;
+use ryo_operators::stops::concepts::decision::factory as decision;
+use ryo_operators::stops::interface::StopDecisionServicePort as _;
 use ryo_operators::stops::interface::StopsServicePort;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
@@ -231,8 +232,7 @@ impl<
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (work, policy, buffers) = state;
-        policy
-            .for_file(buffers, &work.input, &mut work.context)
+        decision::new(&*policy, buffers, &work.input, &mut work.context)
             .stopped(&work.plan, work.node)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

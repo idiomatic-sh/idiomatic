@@ -8,7 +8,7 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::run::types::FileBuffers;
-use crate::stops::concepts::decision::interface::DecisionServicePort;
+use crate::stops::concepts::decision::service::DecisionService;
 use crate::stops::concepts::sets::interface::SetsServicePort;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use crate::stops::interface::StopsServicePort;
@@ -63,26 +63,51 @@ where
         &self.prefix
     }
 
-    fn for_file<'a, P, R>(
-        &'a self,
-        buffers: &'a mut FileBuffers<S>,
-        inputs: &'a P,
-        resources: &'a mut R,
-    ) -> impl DecisionServicePort + 'a
+    type Decision<'a, P, R>
+        = DecisionService<'a, I, Prefix, Self, S, P, R>
     where
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        let start = self.instruments.enter(crate::stops::constants::BIND.into());
-        let decision = crate::stops::concepts::decision::factory::new(
-            &self.instruments,
-            &self.prefix,
-            self,
+        Self: 'a,
+        S: 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+
+impl<
+    'a,
+    S: Tables,
+    I: Instruments,
+    Prefix: PrefixServicePort,
+    E: EvaluationBindingServicePort,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+>
+    From<(
+        &'a StopsService<I, Prefix, E>,
+        &'a mut FileBuffers<S>,
+        &'a P,
+        &'a mut R,
+    )> for DecisionService<'a, I, Prefix, StopsService<I, Prefix, E>, S, P, R>
+{
+    fn from(
+        (owner, buffers, inputs, resources): (
+            &'a StopsService<I, Prefix, E>,
+            &'a mut FileBuffers<S>,
+            &'a P,
+            &'a mut R,
+        ),
+    ) -> Self {
+        let start = owner
+            .instruments
+            .enter(crate::stops::constants::BIND.into());
+        let decision = Self::new(
+            &owner.instruments,
+            &owner.prefix,
+            owner,
             buffers,
             inputs,
             resources,
         );
-        self.instruments.leave(start, &[]);
+        owner.instruments.leave(start, &[]);
         decision
     }
 }

@@ -1,12 +1,12 @@
 //! Verify the scoped stop decision against a real prepared plan.
-use super::interface::DecisionServicePort;
+use super::factory as decision;
 use crate::compare::types::FunctionItems;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{PlanInput, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
 use crate::steps::types::PlanNodeId;
-use crate::stops::interface::StopsServicePort as _;
+use crate::stops::interface::StopDecisionServicePort;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::TestTable;
 use crate::test_worker;
@@ -33,7 +33,12 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
     );
     work.input.fail_next_fill = true;
     check(
-        &mut policy.for_file(work.worker.frame_mut(), &work.input, &mut work.context),
+        &mut decision::new(
+            &policy,
+            work.worker.frame_mut(),
+            &work.input,
+            &mut work.context,
+        ),
         &work.plan,
         work.node,
         StopAnswer::Proceed,
@@ -45,7 +50,12 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
         NodeTable::Empty
     ));
     check(
-        &mut policy.for_file(work.worker.frame_mut(), &work.input, &mut work.context),
+        &mut decision::new(
+            &policy,
+            work.worker.frame_mut(),
+            &work.input,
+            &mut work.context,
+        ),
         &work.plan,
         work.node,
         StopAnswer::Empty,
@@ -53,7 +63,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
 }
 
 fn check(
-    service: &mut impl DecisionServicePort,
+    service: &mut impl StopDecisionServicePort,
     plan: &PreparedProgram,
     node: PlanNodeId,
     expected: StopAnswer,
