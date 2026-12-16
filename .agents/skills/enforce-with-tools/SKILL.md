@@ -1,16 +1,16 @@
 ---
 name: enforce-with-tools
-description: Write or revise Tastemaker specs, templates and rules. Automate missed conventions, manual checks and review findings.
+description: Scaffold new components and migrate existing ones with Tastemaker. Write specs, templates and rules. Automate missed conventions, manual checks and review findings.
 ---
 
 # Enforce with tools
 
 ## Start from Tastemaker
 
-1. Run `tm explain <path>` from the product root to find the governing spec and role. Follow the existing architecture for every instance.
-2. Run `tm scaffold <entry> --at <directory>` with the needed `--set name=value` arguments. Scaffold optional children explicitly. For existing files, render in a disposable workspace and compare. Fill in behavior, tests and composition-root wiring. Keep generated structure intact.
-3. [Check the change](#fast-local-checks-and-full-verification), compile and test the filled instance. Use the same Asymptote checks locally and in CI.
-4. If a pattern is missing, [fix the assets](#writing-tastemaker-specs-templates-and-rules), [prove the scaffold](#prove-the-scaffold-lifecycle) and inventory violations before migrating instances.
+1. **Resolve the role.** From the product root, run `tm explain <path>` on the target or a sibling. Use the pinned entry that owns the whole component and its proofs.
+2. **Generate before editing.** Run `tm scaffold <entry> --at <directory>` with the required `--set name=value` captures. For a migration, use a disposable copy with the same manifests, assets and lock. Move the old component out of the way **in the copy only**. TM skips existing files. Inspect the generated files. A dry run only lists paths.
+3. **Port behavior into the scaffold.** Keep the generated roles and visibility. Fill the contract, factory and private implementation. Bind collaborators at construction and pass only operation data at runtime. Carry over tests, instrumentation, replays and independently checked answers. If a required pattern is missing, [fix the assets](#writing-tastemaker-specs-templates-and-rules) and [prove the scaffold](#prove-the-scaffold-lifecycle) first.
+4. **Replace the old path.** Switch wiring inside the owning crate, remove the superseded implementation and verify the replacement alone. [Run the checks](#fast-local-checks-and-full-verification), including compilation, tests and replays. Record the scaffold command and results in the PR.
 5. When TM exposes a bug or repeated friction, update the [Tastemaker feedback log](../../../tools/perf/e2e-gate/TASTEMAKER.md) in the same PR. Reuse the entry and include a reproduction, impact and verification. Fix confirmed bugs at their source immediately. Queue ergonomics for after Ryo.
 
 ## Writing Tastemaker specs, templates and rules
