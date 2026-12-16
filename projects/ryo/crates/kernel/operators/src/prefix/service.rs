@@ -311,13 +311,13 @@ impl<'a, I: Instruments, W: ObservationServicePort<Kit = I>, T, P>
         Self::new(owner.operation_observer(), owner, buffers)
     }
 }
-impl<I: Instruments, A: PrefixEvalServicePort, P, U, B, T, Prepared> PrefixSelectionServicePort
-    for PrefixSelectionService<'_, I, PrefixService<I, A, P, U, B>, T, Prepared>
+impl<'a, I: Instruments, A: PrefixEvalServicePort, P, U, B, T, Prepared> PrefixSelectionServicePort
+    for PrefixSelectionService<'a, I, PrefixService<I, A, P, U, B>, T, Prepared>
 {
     type Pass<'pass, F>
         = PrefixPassService<'pass, I, Self, F>
     where
-        Self: 'pass,
+        'a: 'pass,
         F: FnMut(RelationInput) -> NativeExtent + 'pass;
     /// Advance `active_epoch` and reset `active_list` in O(1) before collecting surviving rule roots.
     fn begin_active_selection(&mut self) {
