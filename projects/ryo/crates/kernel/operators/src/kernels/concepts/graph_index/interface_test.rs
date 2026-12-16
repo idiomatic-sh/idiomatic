@@ -18,14 +18,21 @@ impl ObservationServicePort for Worker {
     }
 }
 
-pub(crate) fn index<'a, 'r: 'a, T: TableColumnsServicePort>(
+pub(crate) fn index<'a, 'r, T>(
     source: &'r T,
     scratch: &'a mut GraphScratch,
-) -> impl GraphIndexServicePort<Cursor = T::Cursor<'r>> + 'a {
+) -> impl GraphIndexServicePort<Cursor = T::Cursor<'r>> + 'a
+where
+    'r: 'a,
+    T: TableColumnsServicePort,
+{
     <Worker as GraphReadBindingServicePort>::Index::from((&Worker, source, scratch))
 }
 
-pub(crate) fn edges<T: TableColumnsServicePort>(source: &T) -> impl ComponentEdgesServicePort {
+pub(crate) fn edges<T>(source: &T) -> impl ComponentEdgesServicePort
+where
+    T: TableColumnsServicePort,
+{
     <Worker as GraphReadBindingServicePort>::Edges::from((&Worker, source))
 }
 

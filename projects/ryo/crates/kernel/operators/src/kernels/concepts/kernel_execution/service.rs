@@ -68,8 +68,8 @@ use crate::kernels::concepts::selection_binding::interface::SelectionBindingServ
 use crate::kernels::concepts::selection_paths::factory as selection_paths;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
+use crate::kernels::schema::Destinations;
 use crate::kernels::schema::SelectScratch;
-use crate::kernels::schema::{Destinations, Endpoints};
 use crate::kernels::types::Evaluation;
 use crate::kernels::types::PreparedStep;
 use crate::operands::types::NullKeyPolicy;
@@ -1743,10 +1743,7 @@ where
                     &mut self.run.buffers.scratch.graph,
                 ))
                 .index_graph(
-                    Endpoints {
-                        start: &target.closure.source,
-                        end: &target.closure.destination,
-                    },
+                    target.endpoints,
                     &[],
                     target.edge_shape,
                     Destinations::Reachable,

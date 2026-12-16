@@ -1,7 +1,8 @@
 //! Eligibility of an unmaterialized closure for a direct seed projection.
+use crate::kernels::schema::Endpoints;
 use crate::operands::types::EdgeKeys;
 use crate::operator_catalog::concepts::select_execution::schema::{SeedJoin, SeedProjection};
-use crate::operator_catalog::types::{EdgeArguments, OperatorCall as Call};
+use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{BoundNode, Consumers, PreparedProgram, Producer};
 use crate::steps::types::{NodeAddress, PlanNodeId};
 use ryo_table::table::schema::Shape;
@@ -17,8 +18,8 @@ pub(crate) struct SeedCandidate<'a, 'args>(
 pub(crate) struct SeededTarget<'a> {
     /// Plan node of the unmaterialized closure producer.
     pub closure_id: PlanNodeId,
-    /// Closure edge arguments.
-    pub closure: &'a EdgeArguments,
+    /// Endpoint columns of the verified unpartitioned closure.
+    pub endpoints: Endpoints<'a>,
     /// Schema of the closure's edge input.
     pub edge_shape: &'a Shape,
     /// Verified direct column projection for the seeded traversal.
@@ -53,7 +54,10 @@ impl<'a> From<SeedCandidate<'a, '_>> for Option<SeededTarget<'a>> {
         };
         Some(SeededTarget {
             closure_id: *closure_id,
-            closure,
+            endpoints: Endpoints {
+                start: &closure.source,
+                end: &closure.destination,
+            },
             edge_shape,
             projection,
         })
