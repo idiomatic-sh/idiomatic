@@ -1,9 +1,11 @@
 //! Unit tests for `SymbolSet` bitmask lookup.
 use super::interface::{SetsBindingServicePort, SetsServicePort};
 use crate::compare::schema::MembershipHit;
+use crate::compare::service_test::Calls;
 use crate::compare::types::{
     BitMask, BlockIndex, LiteralWord, Membership, Scalar, SymbolSet, SymbolSetBlock,
 };
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
@@ -67,6 +69,18 @@ fn symbol_set_contains_handles_linear_and_binary_search_paths() {
 
 #[test]
 fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
+    let kit = Recorder::default();
+    check(&super::factory::new(kit.clone()));
+    let snapshot = kit.snapshot().expect("each decision closes");
+    let measured = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::stops::concepts::sets::service::excludes_kinds"];
+    assert_eq!(measured.calls, 5);
+    assert_eq!(measured.outcomes["Proceed"], 3);
+    assert_eq!(measured.outcomes["Empty"], 2);
+}
+
+fn check(policy: &(impl SetsBindingServicePort + ObservationServicePort<Kit = Recorder>)) {
+    let point = "ryo_operators::stops::concepts::sets::service::excludes_kinds";
+    assert_eq!(policy.operation_observer(), &Calls(point, 0));
     let source = PlanInput::Tree(TreeInput {
         catalog: Relation::SyntaxTree,
         form: TreeForm::Elements,
@@ -91,28 +105,22 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     }
     work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
     work.input.extent = NativeExtent::Whole;
-    let kit = Recorder::default();
-    let policy = super::factory::new(kit.clone());
     let node = Index::index(work.plan.as_ref(), work.node);
     let buffers = work.worker.frame();
-    check(&probe(&policy, buffers, &work.input), &work.plan, node);
+    check_probe(&probe(policy, buffers, &work.input), &work.plan, node);
     work.input.grammar_kinds = TestTable::vocabulary([]);
     let missing = kind(8);
     assert_eq!(
-        probe(&policy, buffers, &work.input).excludes_kinds(&work.plan, node, &missing),
+        probe(policy, buffers, &work.input).excludes_kinds(&work.plan, node, &missing),
         StopAnswer::Proceed
     );
     work.input.extent = NativeExtent::Filled;
     work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
     assert_eq!(
-        probe(&policy, buffers, &work.input).excludes_kinds(&work.plan, node, &missing),
+        probe(policy, buffers, &work.input).excludes_kinds(&work.plan, node, &missing),
         StopAnswer::Proceed
     );
-    let snapshot = kit.snapshot().expect("each decision closes");
-    let measured = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::stops::concepts::sets::service::excludes_kinds"];
-    assert_eq!(measured.calls, 5);
-    assert_eq!(measured.outcomes["Proceed"], 3);
-    assert_eq!(measured.outcomes["Empty"], 2);
+    assert_eq!(policy.operation_observer(), &Calls(point, 5));
 }
 
 fn kind(word: u64) -> Scalar {
@@ -123,7 +131,7 @@ fn kind(word: u64) -> Scalar {
     )
 }
 
-fn check(service: &impl SetsServicePort, plan: &PreparedProgram, node: &BoundNode) {
+fn check_probe(service: &impl SetsServicePort, plan: &PreparedProgram, node: &BoundNode) {
     assert_eq!(
         service.excludes_kinds(
             plan,
