@@ -1,20 +1,34 @@
-//! The schema and its full set of opened cursors belong to the same source.
-use ryo_table::table_columns::interface::TableColumnsServicePort;
+//! Cursors and the lazy schema stream are opened together in ordinal order.
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 
-/// Only column access constructs this view. Key subsets cannot stand in for full rows.
-pub(crate) struct WholeColumns<'scan, T: TableColumnsServicePort> {
-    /// Supplies kinds in the same ordinal order as the opened columns.
-    pub(super) source: &'scan T,
-    /// No cell data is copied.
-    pub(super) cursors: Vec<T::Cursor<'scan>>,
+/// Only column access can produce a complete view. A key subset is never a whole row.
+pub(crate) struct WholeColumns<K, C> {
+    /// Restartable ordinal stream. Opening the columns never reads the schema eagerly.
+    pub(super) kinds: K,
+    /// Borrowed cursor handles without copies of table cells.
+    pub(super) cursors: Vec<C>,
 }
-impl<'scan, T: TableColumnsServicePort> AsRef<[T::Cursor<'scan>]> for WholeColumns<'scan, T> {
-    fn as_ref(&self) -> &[T::Cursor<'scan>] {
+impl<K, C> AsRef<[C]> for WholeColumns<K, C> {
+    fn as_ref(&self) -> &[C] {
         &self.cursors
     }
 }
-impl<'scan, T: TableColumnsServicePort> From<WholeColumns<'scan, T>> for Vec<T::Cursor<'scan>> {
-    fn from(columns: WholeColumns<'scan, T>) -> Self {
+impl<K, C> From<WholeColumns<K, C>> for Vec<C> {
+    fn from(columns: WholeColumns<K, C>) -> Self {
         columns.cursors
+    }
+}
+impl<K: ExactSizeIterator<Item = CellKind> + Clone, C: ColumnReadServicePort> WholeColumns<K, C> {
+    /// Borrow the cells at one row with the schema that opened these cursors.
+    pub(crate) fn selected(
+        &self,
+        row: RowNumber,
+    ) -> ProjectedRow<K, impl ExactSizeIterator<Item = CellWord>> {
+        ProjectedRow {
+            kinds: self.kinds.clone(),
+            values: self.cursors.iter().map(move |cursor| cursor.at(row)),
+        }
     }
 }

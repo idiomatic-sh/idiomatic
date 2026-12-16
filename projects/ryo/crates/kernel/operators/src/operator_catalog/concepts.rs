@@ -17,5 +17,3 @@ pub(crate) mod worklist_columns;
 pub(crate) mod worklist_execution;
 pub(crate) mod worklist_lattice;
 pub(crate) mod worklist_traversal;
-
-pub(crate) mod whole_row;

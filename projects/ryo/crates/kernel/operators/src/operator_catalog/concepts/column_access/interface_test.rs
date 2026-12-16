@@ -9,7 +9,6 @@ use crate::kernels::concepts::partitions::schema::{
 use crate::operator_catalog::concepts::row_write::{
     interface::RowWriteServicePort, schema::ProjectedRow,
 };
-use crate::operator_catalog::concepts::whole_row::interface::WholeRowServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_table::column_read::interface::ColumnReadServicePort;
@@ -67,17 +66,15 @@ fn check(reader: &impl ColumnAccessServicePort, output: &mut impl RowWriteServic
     assert_eq!(all.as_ref().len(), 2);
     check_words(all.selected(1.into()), &[7, 11]);
     check_words(
-        all.with_field(0.into(), CellKind::Number, 17.into()),
+        all.selected(0.into())
+            .with_field(CellKind::Number, 17.into()),
         &[13, 5, 17],
     );
     check_words(
-        all.with_fields(
-            1.into(),
-            ProjectedRow {
-                kinds: [CellKind::Number; 2].into_iter(),
-                values: [19.into(), 23.into()].into_iter(),
-            },
-        ),
+        all.selected(1.into()).with_fields(ProjectedRow {
+            kinds: [CellKind::Number; 2].into_iter(),
+            values: [19.into(), 23.into()].into_iter(),
+        }),
         &[7, 11, 19, 23],
     );
     output.project_row(ProjectedRow {

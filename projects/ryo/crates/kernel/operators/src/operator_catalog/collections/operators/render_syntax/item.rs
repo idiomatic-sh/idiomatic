@@ -8,7 +8,6 @@ use crate::operator_catalog::concepts::columns::schema::{DeclaredFieldIndex, Ext
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, LowOrdinal, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::whole_row::interface::WholeRowServicePort as _;
 use crate::operator_catalog::errors::{OperatorFault, RenderContext, UnsupportedRenderFault};
 use crate::operator_catalog::types::RenderSyntaxArguments;
 use crate::render_rows::interface::RenderRowsServicePort as _;
@@ -85,11 +84,9 @@ where
                         RenderOutcome::Rendered(id) => {
                             RowWriteServicePort::project_row(
                                 writer,
-                                output_columns.with_field(
-                                    at,
-                                    CellKind::Symbol,
-                                    u64::from(u32::from(id)).into(),
-                                ),
+                                output_columns
+                                    .selected(at)
+                                    .with_field(CellKind::Symbol, u64::from(u32::from(id)).into()),
                             );
                         }
                         RenderOutcome::Unsupported(reason) => {

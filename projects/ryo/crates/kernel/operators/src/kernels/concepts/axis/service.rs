@@ -15,7 +15,6 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::schema::BorrowedIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::whole_row::interface::WholeRowServicePort as _;
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AxisArguments, OperatorCall as Call};
@@ -643,12 +642,13 @@ where
             let start = NodeId::from(u64::from(src.at(row_number)));
             let mut emit = |candidate: NodeId| {
                 let node = CellWord::from(u64::from(candidate));
-                let row = output_columns.with_field(row_number, CellKind::Node, node);
+                let row = output_columns
+                    .selected(row_number)
+                    .with_field(CellKind::Node, node);
                 RowWriteServicePort::project_row(self.writer, row);
             };
             visited_clear(&mut seen);
             stack.clear();
-            stack.push(start);
             match args.direction {
                 Direction::NextSibling | Direction::PreviousSibling => {
                     if let Some(candidate) = graph.sibling(links, start, args.direction)?
@@ -682,7 +682,6 @@ where
                     let Ok(origin) = u32::try_from(u64::from(start)) else {
                         continue;
                     };
-                    stack.clear();
                     graph.descendants(links, start, &mut stack)?;
                     while let Some(candidate) = stack.pop() {
                         let position = u32::try_from(u64::from(candidate))
@@ -702,6 +701,7 @@ where
                 | Direction::Child
                 | Direction::Ancestor
                 | Direction::Descendant) => {
+                    stack.push(start);
                     let transitive =
                         matches!(direction, Direction::Ancestor | Direction::Descendant);
                     'walk: while let Some(candidate) = stack.pop() {

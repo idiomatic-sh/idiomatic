@@ -12,7 +12,6 @@ use crate::operator_catalog::concepts::columns::schema::{
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::whole_row::interface::WholeRowServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::RankArguments;
 use instrumentation::Instruments as _;
@@ -86,7 +85,11 @@ where
                         }
                     };
                     if let Some(&rank) = ranks.0.get(<&[u8]>::from(bytes)) {
-                        writer.project_row(output_columns.with_field(at, CellKind::Number, rank));
+                        writer.project_row(
+                            output_columns
+                                .selected(at)
+                                .with_field(CellKind::Number, rank),
+                        );
                     }
                 }
                 Ok(())

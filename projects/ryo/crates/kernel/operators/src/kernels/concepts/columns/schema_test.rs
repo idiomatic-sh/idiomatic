@@ -4,7 +4,6 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::whole_row::interface::WholeRowServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_tables::{Store, TestTable, TestWriter};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -69,7 +68,9 @@ fn projected_empty_prefix_preserves_each_row_and_appends_only_requested_fields()
         RowWriteServicePort::project_row(&mut sink, columns.selected(row.into()));
     }
     assert_eq!(usize::from(sink.finish().rows()), 2);
-    let expanded = columns.with_field(1.into(), CellKind::Number, 41_u64.into());
+    let expanded = columns
+        .selected(1.into())
+        .with_field(CellKind::Number, 41_u64.into());
     assert_eq!(expanded.values.len(), 1);
     assert_eq!(expanded.kinds.collect::<Vec<_>>(), [CellKind::Number]);
     assert_eq!(expanded.values.map(u64::from).collect::<Vec<_>>(), [41]);
