@@ -33,7 +33,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHasher};
-use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, DirectSlice, KeyReach, RowCount, RowNumber,
@@ -541,16 +541,16 @@ fn oriented_pairs(direction: PairDirection, pairs: &[CrossEquality]) -> Oriented
 }
 
 /// Return a contiguous partner cursor when linear scanning beats building a postings index.
-fn linear_partner_cursor<'c, S>(
+fn linear_partner_cursor<C>(
     partner_side: BandSide,
     partner_col: ColumnNumber,
-    columns: &[Vec<S::Cursor<'c>>],
+    columns: &[Vec<C>],
     partner_count: Count,
     driver_est: Count,
     phase: PairPhase,
-) -> Option<S::Cursor<'c>>
+) -> Option<C>
 where
-    S: TableRead + 'c,
+    C: ColumnRead,
 {
     let partner_len = usize::from(partner_count);
     let driver_len = usize::from(driver_est);
@@ -569,16 +569,13 @@ where
 /// Build a `PartnerProbe::ScanPartner` choice when an asymmetric cross-file `EveryPiece` join
 /// should index the smaller driver side and stream-scan `partner` sequentially instead of building
 /// a whole-table `ColumnIndex` on `partner`.
-fn maybe_scan_partner<'a, 'c, S>(
+fn maybe_scan_partner<'a, C>(
     input: &PartnerChoiceInput<'a, '_>,
-    columns: &'a [Vec<S::Cursor<'c>>],
+    columns: &'a [Vec<C>],
     effective_partner_len: Count,
     filtered: Option<Vec<RowNumber>>,
-    checks: Vec<FlatCheck<'a, S::Cursor<'c>>>,
-) -> Option<ChosenPartner<'a, S::Cursor<'c>>>
-where
-    S: TableRead + 'c,
-{
+    checks: Vec<FlatCheck<'a, C>>,
+) -> Option<ChosenPartner<'a, C>> {
     let partner_len = usize::from(effective_partner_len);
     if input.phase != PairPhase::CrossFile
         || input.partner_reach != KeyReach::EveryPiece
@@ -622,18 +619,18 @@ const fn table_probe_mode(partner_reach: KeyReach) -> TableProbeMode {
 }
 
 /// Choose the partner lookup strategy when `p_rows` already prefiltered the partner table.
-fn choose_prefiltered_partner<'a, 'c, S>(
+fn choose_prefiltered_partner<'a, C>(
     input: &PartnerChoiceInput<'a, '_>,
-    columns: &'a [Vec<S::Cursor<'c>>],
+    columns: &'a [Vec<C>],
     p_rows: Vec<RowNumber>,
     partner_rows: RowCount,
-) -> ChosenPartner<'a, S::Cursor<'c>>
+) -> ChosenPartner<'a, C>
 where
-    S: TableRead + 'c,
+    C: ColumnRead,
 {
     let partner_total = usize::from(partner_rows);
     let p_len = p_rows.len();
-    if let Some(partner_key) = linear_partner_cursor::<S>(
+    if let Some(partner_key) = linear_partner_cursor(
         input.partner_side,
         input.partner_col,
         columns,
@@ -683,7 +680,7 @@ where
             };
         }
     }
-    if let Some(scan) = maybe_scan_partner::<S>(
+    if let Some(scan) = maybe_scan_partner(
         input,
         columns,
         Count::from(p_len),
@@ -1370,14 +1367,14 @@ where
                 partner_prefiltered: None,
                 ..input
             };
-            return Ok(Some(choose_prefiltered_partner::<S>(
+            return Ok(Some(choose_prefiltered_partner(
                 &meta,
                 columns,
                 p_rows,
                 partner_rows,
             )));
         }
-        if let Some(partner_key) = linear_partner_cursor::<S>(
+        if let Some(partner_key) = linear_partner_cursor(
             input.partner_side,
             input.partner_col,
             columns,
@@ -1395,7 +1392,7 @@ where
                 key_match: KeyMatchKind::ExactSingle,
             }));
         }
-        if let Some(scan) = maybe_scan_partner::<S>(
+        if let Some(scan) = maybe_scan_partner(
             &input,
             columns,
             Count::from(partner_total),
