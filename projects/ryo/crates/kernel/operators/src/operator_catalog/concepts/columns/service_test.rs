@@ -1,5 +1,5 @@
 //! Verify catalog column resolution and output shape helpers.
-use super::interface::{ColumnsServicePort, RowWriteServicePort};
+use super::interface::ColumnsServicePort;
 use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as _;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
@@ -15,6 +15,7 @@ use crate::operator_catalog::concepts::columns::schema::{
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, SidedOutput};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
@@ -23,7 +24,6 @@ use crate::test_tables::{TestCursor, TestTable, TestWriter};
 use instrumentation::Instruments as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_symbols::intern::types::Dictionary;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, ColumnName, RowHit, RowNumber, ShapeColumn};
@@ -189,39 +189,27 @@ impl<M: ObservationServicePort> ObservationServicePort for Earlier<M> {
     }
 }
 impl<M: OrderedMatchGroupsServicePort> OrderedMatchGroupsServicePort for Earlier<M> {
-    fn pair_rows<Rows>(
-        &self,
-        left: &Input<'_, Rows>,
-        right: &Input<'_, Rows>,
+    fn bind<'a, 'scan, S>(&'a self, session: &'a mut S) -> impl OrderedPairServicePort + 'a
+    where
+        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>,
+    {
+        Earlier(self.0.bind(session))
+    }
+}
+impl<M: OrderedPairServicePort> OrderedPairServicePort for Earlier<M> {
+    fn pair_rows(
+        &mut self,
+        left: &Input<'_>,
+        right: &Input<'_>,
         output: &[OutputColumn],
         pairing: Pairing<'_>,
         excluded: FileScope<'_>,
-        writer: &mut impl RowWriteServicePort,
-    ) -> Result<(), OperatorFault>
-    where
-        Rows: TableColumnsServicePort,
-    {
+    ) -> Result<(), OperatorFault> {
         let policy = match pairing {
             Pairing::Nearest(_) => Pairing::Nearest(AsOfBound::Before),
             Pairing::Consume(_) => pairing,
         };
-        self.0
-            .pair_rows(left, right, output, policy, excluded, writer)
-    }
-    fn consume_inputs<'a, Rows>(
-        &self,
-        left: &Input<'a, Rows>,
-        right: &Input<'a, Rows>,
-        left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-        right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-        dictionary: &Dictionary,
-        emit: impl FnMut(RowNumber, RowNumber),
-    ) -> Result<(), OperatorFault>
-    where
-        Rows: TableColumnsServicePort,
-    {
-        self.0
-            .consume_inputs(left, right, left_opened, right_opened, dictionary, emit)
+        self.0.pair_rows(left, right, output, policy, excluded)
     }
 }
 

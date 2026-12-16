@@ -1,11 +1,12 @@
 //! Compare distinct spelling identities and the full signed range of compound keys.
 use super::interface::OrderedMatchGroupsServicePort;
-use crate::kernels::concepts::columns::schema::OpenedColumns;
+use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::item_test::outcomes;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operands::types::AsOfBound, operator_catalog::errors::OperatorFault};
 use instrumentation::Off;
@@ -61,7 +62,7 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
 }
 
 fn check(owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Kit = Recorder>)) {
-    let shape: Shape = ["major", "minor", "order"]
+    let shape: Shape = ["major", "minor", "order", "id"]
         .map(|name| ShapeColumn {
             name: name.to_owned().into(),
             kind: CellKind::Number,
@@ -69,21 +70,21 @@ fn check(owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Ki
         .to_vec()
         .into();
     let rows = [
-        [i64::MAX, 0, 0],
-        [i64::MIN, i64::MAX, 0],
-        [i64::MIN, i64::MIN, 0],
-        [-1, i64::MAX, 0],
-        [0, -1, 0],
+        [i64::MAX, 0, 0, 0],
+        [i64::MIN, i64::MAX, 0, 1],
+        [i64::MIN, i64::MIN, 0, 2],
+        [-1, i64::MAX, 0, 3],
+        [0, -1, 0, 4],
     ];
     let stored = rows.map(|row| row.map(i64::cast_unsigned));
     let table = TestTable::from_rows(
         &shape,
-        &stored.iter().map(<[u64; 3]>::as_slice).collect::<Vec<_>>(),
+        &stored.iter().map(<[u64; 4]>::as_slice).collect::<Vec<_>>(),
     );
-    let later = stored.map(|[major, minor, _]| [major, minor, 1]);
+    let later = stored.map(|[major, minor, _, id]| [major, minor, 1, id]);
     let right = TestTable::from_rows(
         &shape,
-        &later.iter().map(<[u64; 3]>::as_slice).collect::<Vec<_>>(),
+        &later.iter().map(<[u64; 4]>::as_slice).collect::<Vec<_>>(),
     );
     let order: ColumnName = "order".to_owned().into();
     let keys = ["major", "minor"].map(|name| name.to_owned().into());
@@ -91,30 +92,45 @@ fn check(owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Ki
     let left_reader = table.reader();
     let right_reader = right.reader();
     let left = Input {
-        rows: &left_reader,
         shape: &shape,
         keys: &keys,
         order: &order,
     };
     let right_input = Input {
-        rows: &right_reader,
         shape: &shape,
         keys: &keys,
         order: &order,
     };
-    let mut matched = Vec::new();
-    assert_eq!(
-        owner.consume_inputs(
+
+    let projection = [Side::Left, Side::Right].map(|side| OutputColumn {
+        name: "id".to_owned().into(),
+        side,
+        column: "id".to_owned().into(),
+    });
+    let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let mut matched = TestWriter::new(&crate::test_dispatch::numeric_shape(2));
+    {
+        let mut session = crate::operator_catalog::concepts::columns::factory::new(
+            owner,
+            &groups,
+            &left_reader,
+            &right_reader,
+            [],
+            &mut matched,
+        );
+        let mut service = owner.bind(&mut session);
+        check_pair(
+            &mut service,
             &left,
             &right_input,
-            &mut OpenedColumns::default(),
-            &mut OpenedColumns::default(),
-            &dictionary,
-            |first, second| matched.push((u32::from(first), u32::from(second)))
-        ),
-        Ok(())
+            &projection,
+            Pairing::Consume(&dictionary),
+        );
+    }
+    assert_eq!(
+        matched.finish().rows_as_words(),
+        [[2, 2], [1, 1], [3, 3], [4, 4], [0, 0]]
     );
-    assert_eq!(matched, [(2, 2), (1, 1), (3, 3), (4, 4), (0, 0)]);
     let snapshot = owner
         .operation_observer()
         .snapshot()
@@ -122,17 +138,24 @@ fn check(owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Ki
     let spans = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(spans["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"].calls,1);
     let mut writer = TestWriter::new(&Shape::from(Vec::new()));
-    assert_eq!(
-        owner.pair_rows(
+    {
+        let mut session = crate::operator_catalog::concepts::columns::factory::new(
+            owner,
+            &groups,
+            &left_reader,
+            &right_reader,
+            [],
+            &mut writer,
+        );
+        let mut service = owner.bind(&mut session);
+        check_pair(
+            &mut service,
             &left,
             &right_input,
             &[],
             Pairing::Nearest(AsOfBound::After),
-            FileScope::All,
-            &mut writer
-        ),
-        Ok(())
-    );
+        );
+    }
     assert_eq!(writer.finish().rows_as_words(), vec![Vec::<u64>::new(); 5]);
 }
 
@@ -166,15 +189,25 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         ]);
         let left = TestTable::from_rows(&shape, rows);
         let right = TestTable::from_rows(&right_shape, &[&[1, 3]]);
-        owner.pair_rows(
+        let groups = crate::run::concepts::row_groups::factory::new(Off);
+        let mut writer = TestWriter::new(&Shape::from(Vec::new()));
+        let left_reader = left.reader();
+        let right_reader = right.reader();
+        let mut session = crate::operator_catalog::concepts::columns::factory::new(
+            &owner,
+            &groups,
+            &left_reader,
+            &right_reader,
+            [],
+            &mut writer,
+        );
+        owner.bind(&mut session).pair_rows(
             &Input {
-                rows: &left.reader(),
                 shape: &shape,
                 keys: &[name.to_owned().into()],
                 order: &order,
             },
             &Input {
-                rows: &right.reader(),
                 shape: &right_shape,
                 keys: std::slice::from_ref(&key),
                 order: &order,
@@ -182,7 +215,6 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
             &[],
             pairing,
             FileScope::All,
-            &mut TestWriter::new(&Shape::from(Vec::new())),
         )
     };
     let consume = Pairing::Consume(&dictionary);
@@ -214,4 +246,26 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
     assert_eq!(point.calls, 4);
     assert_eq!(point.outcomes["Succeeded"], 1);
     assert_eq!(point.outcomes["Failed"], 3);
+}
+
+fn check_pair(
+    service: &mut impl OrderedPairServicePort,
+    left: &Input<'_>,
+    right: &Input<'_>,
+    output: &[OutputColumn],
+    pairing: Pairing<'_>,
+) {
+    let invalid = Input {
+        keys: &[],
+        shape: right.shape,
+        order: right.order,
+    };
+    assert_eq!(
+        service.pair_rows(left, &invalid, output, pairing, FileScope::All),
+        Err(OperatorFault::ShapeMismatch)
+    );
+    assert_eq!(
+        service.pair_rows(left, right, output, pairing, FileScope::All),
+        Ok(())
+    );
 }

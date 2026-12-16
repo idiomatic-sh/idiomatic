@@ -6,6 +6,7 @@ pub mod columns;
 pub mod observation;
 pub mod ordered_match_groups;
 pub(crate) mod ordered_match_keys;
+pub mod ordered_pair;
 pub(crate) mod partition_keys;
 pub(crate) mod row_output;
 pub(crate) mod select_execution;

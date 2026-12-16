@@ -45,11 +45,9 @@ pub(crate) struct Matches {
     pub right: Vec<OrderedRow>,
 }
 
-/// The physical input and its bound key and order columns.
+/// The key and order declarations for one side of an ordered pair.
 #[derive(Debug)]
-pub struct Input<'a, Rows> {
-    /// Rows read by the kernel.
-    pub rows: &'a Rows,
+pub struct Input<'a> {
     /// Columns of those rows.
     pub shape: &'a Shape,
     /// Written equality key.

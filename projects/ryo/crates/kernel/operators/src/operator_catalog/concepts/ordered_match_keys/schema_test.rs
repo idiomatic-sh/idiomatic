@@ -1,11 +1,14 @@
 //! Verify the historical partition hash and physical-column ordering.
 use super::schema::Key;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::SidedOutput;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
+use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};
 use crate::{operands::types::AsOfBound, operands::types::OutputColumn, operands::types::Side};
 use instrumentation::Off;
@@ -108,26 +111,31 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
         ] {
             let mut writer = TestWriter::new(&output_shape);
             let _old = PORTS.replace(Some(Vec::new()));
-            crate::operator_catalog::concepts::ordered_match_groups::factory::new(Off)
-                .pair_rows(
-                    &Input {
-                        rows: &store.read(&left),
-                        shape: &shape,
-                        keys: &keys,
-                        order: &order,
-                    },
-                    &Input {
-                        rows: &store.read(&right),
-                        shape: &shape,
-                        keys: &keys,
-                        order: &order,
-                    },
-                    &output,
-                    pairing,
-                    FileScope::All,
-                    &mut writer,
-                )
-                .expect("paired every group");
+            {
+                let bindings = crate::builder::paired_columns(Off);
+                let left_reader = store.read(&left);
+                let right_reader = store.read(&right);
+                let mut active = bindings.paired(&left_reader, &right_reader, [], &mut writer);
+                active
+                    .matcher()
+                    .bind(&mut active)
+                    .pair_rows(
+                        &Input {
+                            shape: &shape,
+                            keys: &keys,
+                            order: &order,
+                        },
+                        &Input {
+                            shape: &shape,
+                            keys: &keys,
+                            order: &order,
+                        },
+                        &output,
+                        pairing,
+                        FileScope::All,
+                    )
+                    .expect("paired every group");
+            }
             let calls = PORTS.take().expect("trace started");
             let mut rows = writer.finish().rows_as_words();
             rows.sort_unstable_by_key(|row| row[2]);
@@ -205,26 +213,31 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
         .expect("valid projection");
         let mut writer = TestWriter::new(&output_shape);
         let _old = PORTS.replace(Some(Vec::new()));
-        crate::operator_catalog::concepts::ordered_match_groups::factory::new(Off)
-            .pair_rows(
-                &Input {
-                    rows: &store.read(&left),
-                    shape: &shape,
-                    keys: &keys,
-                    order: &order,
-                },
-                &Input {
-                    rows: &store.read(&right),
-                    shape: &shape,
-                    keys: &keys,
-                    order: &order,
-                },
-                &output,
-                Pairing::Consume(&dictionary),
-                FileScope::All,
-                &mut writer,
-            )
-            .expect("specialized match succeeds");
+        {
+            let bindings = crate::builder::paired_columns(Off);
+            let left_reader = store.read(&left);
+            let right_reader = store.read(&right);
+            let mut active = bindings.paired(&left_reader, &right_reader, [], &mut writer);
+            active
+                .matcher()
+                .bind(&mut active)
+                .pair_rows(
+                    &Input {
+                        shape: &shape,
+                        keys: &keys,
+                        order: &order,
+                    },
+                    &Input {
+                        shape: &shape,
+                        keys: &keys,
+                        order: &order,
+                    },
+                    &output,
+                    Pairing::Consume(&dictionary),
+                    FileScope::All,
+                )
+                .expect("specialized match succeeds");
+        }
         let calls = PORTS.take().expect("trace started");
         let expected: Vec<_> = [([alpha, 1, 10, 0], 1), ([beta, 2, 20, 2], 3)]
             .into_iter()
@@ -302,26 +315,31 @@ fn as_of_with_excluded_files_binds_each_column_once() {
     let excluded = [CellWord::from(1)];
     let mut writer = TestWriter::new(&output_shape);
     let _old = PORTS.replace(Some(Vec::new()));
-    crate::operator_catalog::concepts::ordered_match_groups::factory::new(Off)
-        .pair_rows(
-            &Input {
-                rows: &store.read(&left),
-                shape: &file_shape,
-                keys: &keys,
-                order: &order,
-            },
-            &Input {
-                rows: &store.read(&right),
-                shape: &file_shape,
-                keys: &keys,
-                order: &order,
-            },
-            &output,
-            Pairing::Nearest(AsOfBound::After),
-            FileScope::Excluding(&excluded),
-            &mut writer,
-        )
-        .expect("excluded as-of succeeds");
+    {
+        let bindings = crate::builder::paired_columns(Off);
+        let left_reader = store.read(&left);
+        let right_reader = store.read(&right);
+        let mut active = bindings.paired(&left_reader, &right_reader, [], &mut writer);
+        active
+            .matcher()
+            .bind(&mut active)
+            .pair_rows(
+                &Input {
+                    shape: &file_shape,
+                    keys: &keys,
+                    order: &order,
+                },
+                &Input {
+                    shape: &file_shape,
+                    keys: &keys,
+                    order: &order,
+                },
+                &output,
+                Pairing::Nearest(AsOfBound::After),
+                FileScope::Excluding(&excluded),
+            )
+            .expect("excluded as-of succeeds");
+    }
     let calls = PORTS.take().expect("trace started");
     assert_eq!(writer.finish().rows_as_words(), vec![vec![2, 25]]);
     assert_bindings(&left, &calls, &[0, 1]);
@@ -357,26 +375,31 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
     let excluded = [CellWord::from(1)];
     let mut n_writer = TestWriter::new(&n_out_shape);
     let _old = PORTS.replace(Some(Vec::new()));
-    crate::operator_catalog::concepts::ordered_match_groups::factory::new(Off)
-        .pair_rows(
-            &Input {
-                rows: &store.read(&n_left),
-                shape: &numeric_shape,
-                keys: &n_keys,
-                order: &order,
-            },
-            &Input {
-                rows: &store.read(&n_right),
-                shape: &numeric_shape,
-                keys: &n_keys,
-                order: &order,
-            },
-            &n_output,
-            Pairing::Nearest(AsOfBound::After),
-            FileScope::Excluding(&excluded),
-            &mut n_writer,
-        )
-        .expect("unscoped excluded as-of returns empty");
+    {
+        let bindings = crate::builder::paired_columns(Off);
+        let left_reader = store.read(&n_left);
+        let right_reader = store.read(&n_right);
+        let mut active = bindings.paired(&left_reader, &right_reader, [], &mut n_writer);
+        active
+            .matcher()
+            .bind(&mut active)
+            .pair_rows(
+                &Input {
+                    shape: &numeric_shape,
+                    keys: &n_keys,
+                    order: &order,
+                },
+                &Input {
+                    shape: &numeric_shape,
+                    keys: &n_keys,
+                    order: &order,
+                },
+                &n_output,
+                Pairing::Nearest(AsOfBound::After),
+                FileScope::Excluding(&excluded),
+            )
+            .expect("unscoped excluded as-of returns empty");
+    }
     let n_calls = PORTS.take().expect("trace started");
     assert_eq!(n_writer.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     assert_bindings(&n_left, &n_calls, &[0, 1]);

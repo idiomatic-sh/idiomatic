@@ -1,7 +1,10 @@
 //! Historical queue answers and exclusive source/reader boundaries for the ordered kernels.
 use super::types::{FileScope, Input, Pairing};
 use crate::cases::Recipe;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
+use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{
     operands::types::OutputColumn, operands::types::Side, operator_catalog::errors::OperatorFault,
@@ -51,13 +54,11 @@ pub(crate) fn outcomes(
     let right_read = right_rows.reader();
     let keys = std::slice::from_ref(&key_name);
     let left_input = Input {
-        rows: &left_read,
         shape: &shape,
         keys,
         order: &order_name,
     };
     let right_input = Input {
-        rows: &right_read,
         shape: &shape,
         keys,
         order: &order_name,
@@ -77,14 +78,17 @@ pub(crate) fn outcomes(
         .collect::<Vec<_>>()
         .into();
     let mut writer = TestWriter::new(&out_shape);
-    crate::operator_catalog::concepts::ordered_match_groups::factory::new(Off).pair_rows(
-        &left_input,
-        &right_input,
-        &output,
-        pairing,
-        excluded.map_or(FileScope::All, FileScope::Excluding),
-        &mut writer,
-    )?;
+    {
+        let bindings = crate::builder::paired_columns(Off);
+        let mut active = bindings.paired(&left_read, &right_read, [], &mut writer);
+        active.matcher().bind(&mut active).pair_rows(
+            &left_input,
+            &right_input,
+            &output,
+            pairing,
+            excluded.map_or(FileScope::All, FileScope::Excluding),
+        )?;
+    }
     writer
         .finish()
         .rows_as_words()
@@ -337,24 +341,27 @@ fn distinct_ordinals(
     };
     let mut writer = TestWriter::new(&columns(&[(output_name.as_ref(), CellKind::Number)]));
     let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    crate::operator_catalog::concepts::ordered_match_groups::factory::new(Off).pair_rows(
-        &Input {
-            rows: &lhs.reader(),
-            shape: &left,
-            keys: std::slice::from_ref(&left_key),
-            order: &left_order,
-        },
-        &Input {
-            rows: &rhs.reader(),
-            shape: &right,
-            keys: std::slice::from_ref(&right_key),
-            order: &right_order,
-        },
-        &[picked],
-        Pairing::Consume(&dictionary),
-        FileScope::All,
-        &mut writer,
-    )?;
+    {
+        let bindings = crate::builder::paired_columns(Off);
+        let left_reader = lhs.reader();
+        let right_reader = rhs.reader();
+        let mut active = bindings.paired(&left_reader, &right_reader, [], &mut writer);
+        active.matcher().bind(&mut active).pair_rows(
+            &Input {
+                shape: &left,
+                keys: std::slice::from_ref(&left_key),
+                order: &left_order,
+            },
+            &Input {
+                shape: &right,
+                keys: std::slice::from_ref(&right_key),
+                order: &right_order,
+            },
+            &[picked],
+            Pairing::Consume(&dictionary),
+            FileScope::All,
+        )?;
+    }
     Ok(writer.finish().rows_as_words())
 }
 

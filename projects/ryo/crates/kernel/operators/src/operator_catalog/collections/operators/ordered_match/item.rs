@@ -2,9 +2,10 @@
 use super::types::{FileScope, Input, Pairing};
 use crate::kernels::concepts::ordered_match_kernel::interface::OrderedMatchKernelServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::columns::schema::SidedOutput;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedMatchArguments;
 use instrumentation::Instruments as _;
@@ -42,22 +43,13 @@ where
     ) -> Result<(), OperatorFault> {
         self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                let matcher = self.matcher();
-                let PairIo {
-                    left,
-                    right,
-                    writer: out,
-                    related: [],
-                } = self.active_pair();
-                matcher.pair_rows(
+                self.matcher().bind(self).pair_rows(
                     &Input {
-                        rows: left,
                         shape: left_shape,
                         keys: &arguments.left_on,
                         order: &arguments.left_order,
                     },
                     &Input {
-                        rows: right,
                         shape: right_shape,
                         keys: &arguments.right_on,
                         order: &arguments.right_order,
@@ -65,7 +57,6 @@ where
                     &arguments.output,
                     Pairing::Consume(dictionary),
                     FileScope::All,
-                    out,
                 )
             })
     }

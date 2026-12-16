@@ -1,10 +1,11 @@
 //! Verify single-row table and cursor trait adapters.
 use super::interface::ColumnsServicePort as _;
 use super::schema::{OpenedColumns, Pick, Row};
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::Input;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::test_tables::TestTable;
+use crate::test_tables::{TestTable, TestWriter};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -37,7 +38,7 @@ fn exposes_single_row_cells_and_column_cursors() {
 #[test]
 fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
     let kit = Recorder::default();
-    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let name: ColumnName = "value".to_owned().into();
     let shape = Shape::from(vec![ShapeColumn {
         name: name.clone(),
@@ -45,16 +46,16 @@ fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
     }]);
     let left = TestTable::from_rows(&shape, &[&[11]]);
     let right = TestTable::from_rows(&shape, &[&[12]]);
+    let left_reader = left.reader();
+    let right_reader = right.reader();
+    let mut writer = TestWriter::new(&shape);
+    let mut owner = worker.paired(&left_reader, &right_reader, [], &mut writer);
     let input = Input {
-        rows: &left.reader(),
         shape: &shape,
         order: &name,
         keys: &[],
     };
-    let other = Input {
-        rows: &right.reader(),
-        ..input
-    };
+
     let column = |side, source: &str| OutputColumn {
         name: name.clone(),
         side,
@@ -66,7 +67,7 @@ fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
         assert!(matches!(
             owner.bind_projection(
                 &input,
-                &other,
+                &input,
                 &[column(side, "unknown")],
                 &mut left_opened,
                 &mut right_opened
@@ -77,7 +78,7 @@ fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
     let picks = owner
         .bind_projection(
             &input,
-            &other,
+            &input,
             &[
                 column(Side::Right, "value"),
                 column(Side::Left, "value"),

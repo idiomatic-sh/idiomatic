@@ -1,7 +1,6 @@
 //! Exercise both selections through a live kernel invocation and output publication.
 use crate::builder;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
@@ -15,14 +14,13 @@ use crate::operator_catalog::concepts::columns::interface::{
 };
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
-use ryo_symbols::intern::types::Dictionary;
-use ryo_table::table::types::RowNumber;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::sync::Arc;
@@ -144,34 +142,24 @@ impl ObservationServicePort for RefuseGroups {
 }
 
 impl OrderedMatchGroupsServicePort for RefuseGroups {
-    fn pair_rows<Rows>(
-        &self,
-        _left: &Input<'_, Rows>,
-        _right: &Input<'_, Rows>,
+    fn bind<'a, 'scan, S>(&'a self, _session: &'a mut S) -> impl OrderedPairServicePort + 'a
+    where
+        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>,
+    {
+        self.clone()
+    }
+}
+impl OrderedPairServicePort for RefuseGroups {
+    fn pair_rows(
+        &mut self,
+        _left: &Input<'_>,
+        _right: &Input<'_>,
         _output: &[OutputColumn],
         pairing: Pairing<'_>,
         _excluded: FileScope<'_>,
-        _writer: &mut impl RowWriteServicePort,
-    ) -> Result<(), OperatorFault>
-    where
-        Rows: TableColumnsServicePort,
-    {
+    ) -> Result<(), OperatorFault> {
         assert!(matches!(pairing, Pairing::Nearest(_)));
         Err(OperatorFault::WrongBinding)
-    }
-    fn consume_inputs<'a, Rows>(
-        &self,
-        _left: &Input<'a, Rows>,
-        _right: &Input<'a, Rows>,
-        _left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-        _right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-        _dictionary: &Dictionary,
-        _emit: impl FnMut(RowNumber, RowNumber),
-    ) -> Result<(), OperatorFault>
-    where
-        Rows: TableColumnsServicePort,
-    {
-        panic!("nearest matching attempted to consume rows")
     }
 }
 

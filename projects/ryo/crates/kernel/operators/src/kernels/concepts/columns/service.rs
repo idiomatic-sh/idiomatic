@@ -4,8 +4,8 @@ use super::schema::{OpenedColumns, Pick, ProjectedColumn, Row, Single};
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::Input;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as Paired;
 use crate::operator_catalog::concepts::columns::schema::FieldIndex;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
@@ -62,19 +62,22 @@ where
     }
 }
 
-impl<Owner: ObservationServicePort> ColumnsServicePort for Owner {
-    fn bind_projection<'a, Rows>(
-        &self,
-        left: &Input<'a, Rows>,
-        right: &Input<'a, Rows>,
+impl<'scan, S> ColumnsServicePort<'scan> for S
+where
+    S: Paired<'scan, 0, Right = <S as Paired<'scan, 0>>::Left>,
+{
+    fn bind_projection(
+        &mut self,
+        left: &Input<'_>,
+        right: &Input<'_>,
         output: &[OutputColumn],
-        left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-        right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-    ) -> Result<Vec<ProjectedColumn<Rows::Cursor<'a>>>, OperatorFault>
-    where
-        Rows: TableColumns,
+        left_opened: &mut OpenedColumns<<Self::Left as TableColumns>::Cursor<'scan>>,
+        right_opened: &mut OpenedColumns<<Self::Left as TableColumns>::Cursor<'scan>>,
+    ) -> Result<Vec<ProjectedColumn<<Self::Left as TableColumns>::Cursor<'scan>>>, OperatorFault>
     {
-        self.operation_observer().measure_result(
+        let kit = self.recorder();
+        let pair = self.active_pair();
+        kit.measure_result(
             concat!(module_path!(), stringify!(::bind_projection)).into(),
             || {
                 let mut picks = Vec::with_capacity(output.len());
@@ -84,16 +87,16 @@ impl<Owner: ObservationServicePort> ColumnsServicePort for Owner {
                             let at =
                                 ColumnNumber::try_from(FieldIndex(left.shape, &column.column))?;
                             (
-                                left.rows.kind(at),
-                                Pick::Left(left.rows.open_column(left_opened, at)),
+                                pair.left.kind(at),
+                                Pick::Left(pair.left.open_column(left_opened, at)),
                             )
                         }
                         Side::Right => {
                             let at =
                                 ColumnNumber::try_from(FieldIndex(right.shape, &column.column))?;
                             (
-                                right.rows.kind(at),
-                                Pick::Right(right.rows.open_column(right_opened, at)),
+                                pair.right.kind(at),
+                                Pick::Right(pair.right.open_column(right_opened, at)),
                             )
                         }
                     };
