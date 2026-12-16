@@ -6,10 +6,7 @@ pub(crate) mod kernel_prepare;
 pub(crate) mod kernels;
 pub(crate) mod operator_catalog;
 pub(crate) mod prefix;
-#[path = "../tests/support/prefix/recorder.rs"]
-mod prefix_observed;
-#[path = "../tests/support/prefix/fixtures.rs"]
-mod prefix_query;
+pub(crate) mod prefix_pass;
 pub(crate) mod prepare;
 pub(crate) mod run;
 pub(crate) mod run_driver;

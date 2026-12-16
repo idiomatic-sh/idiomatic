@@ -62,7 +62,7 @@ impl<
     fn run((work, snapshots): &mut Self::Prepared) -> Self::Output<'_> {
         let snapshot = snapshots.snapshot_prepared(&work.plan);
         work.plan = snapshots.restore_prepared(snapshot)?;
-        prefix::activate_prefix(work);
+        super::prefix_pass::activate_prefix(work);
         Ok(builder::execute(work))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

@@ -1,71 +1,54 @@
-//! Measured syntax prefix planning and execution.
+//! Compile structural prefixes and verify each production lowering.
 use super::operator_catalog;
 use super::operator_catalog::{PrefixInput, SyntaxQuery};
-use super::prefix_observed::{self, Counts};
+use super::prefix_pass::activate_prefix;
 use crate::builder::{Context, Inputs, Work};
 use crate::fixtures::Oracle;
 use crate::fixtures::Services;
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
-use regex::bytes::Regex;
-use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use instrumentation::Off;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
-use ryo_operators::prefix::factory as prefix_policy;
-use ryo_operators::prefix::interface::{PrefixSelectionServicePort as _, PrefixServicePort as _};
-use ryo_operators::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
+use ryo_operators::operator_catalog::types::{AntijoinArguments, AxisArguments};
+use ryo_operators::operator_catalog::types::{ExtendArguments, OperatorCall};
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
+use ryo_operators::prepare::concepts::prefix::schema::NodeBindings;
+use ryo_operators::prepare::concepts::prefix::schema::RegState;
+use ryo_operators::prepare::concepts::prefix::schema::{BuiltPattern, ChainState, PrefixCompiler};
+use ryo_operators::prepare::concepts::prefix::schema::{Chains, Unions};
+use ryo_operators::prepare::concepts::prefix::types::ExistentialCheck;
+use ryo_operators::prepare::concepts::prefix::types::Lowering;
+use ryo_operators::prepare::concepts::prefix::types::PrefixPhysicalCol;
+use ryo_operators::prepare::concepts::prefix::types::SyntaxPrefixProgram;
+use ryo_operators::prepare::concepts::prefix::types::{AntijoinRegPair, CheckPolarity, PrefixReg};
+use ryo_operators::prepare::concepts::prefix::types::{PrefixNodeBinding, PrefixOutCol};
+use ryo_operators::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort;
 use ryo_operators::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
+use ryo_operators::prepare::concepts::prefix_expand::interface::PrefixExpandServicePort;
+use ryo_operators::prepare::concepts::prefix_joins::schema::PairSelectCtx;
+use ryo_operators::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
+use ryo_operators::prepare::concepts::prefix_patterns::schema::ResolvedInputChain;
+use ryo_operators::prepare::concepts::prefix_patterns::schema::{Conjunct, PatternSelection};
+use ryo_operators::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort;
+use ryo_operators::prepare::concepts::prefix_probes::schema::SiblingPredicates;
+use ryo_operators::prepare::concepts::prefix_probes::schema::SiblingSide;
+use ryo_operators::prepare::concepts::prefix_semijoins::interface::PrefixSemijoinsServicePort;
+use ryo_operators::prepare::concepts::prefix_semijoins::schema::ProbedJoinSpec;
+use ryo_operators::prepare::concepts::{
+    prefix::schema::{PrefixColMap, StepResult},
+    prefix_anchors, prefix_compilation, prefix_expand, prefix_fields, prefix_joins,
+    prefix_joins::interface::PrefixJoinsServicePort,
+    prefix_patterns, prefix_predicates, prefix_probes, prefix_semijoins,
+};
 use ryo_operators::prepare::types::LogicalProgram;
-use ryo_operators::run::concepts::{
-    prefix_eval::{self, interface::PrefixEvalServicePort as _},
-    prefix_materialize::{self, interface::PrefixMaterializeServicePort as _},
-    prefix_pattern_eval, prefix_union, row_groups,
-};
+use ryo_operators::prepare::types::{BoundGraph, BoundNode};
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::{
-    compare::types::Comparator,
-    operands::types::ExistsMark,
-    prefix::types::{PrefixEpoch, SpanEpochs},
-    prepare::concepts::{
-        prefix::{
-            constants::MAX_PATTERN_REGS,
-            schema::{BuiltPattern, ChainState, PrefixCompiler},
-            types::{
-                AxisPatternDir, ChildCountIdx, ChildCountSpec, ExistentialCheck, NodeCheck,
-                PatternChildOrdinal, PatternCountLit, PatternGuard, PrefixAtom, PrefixCondition,
-                PrefixPredicateId, PrefixReg, TreePattern,
-            },
-        },
-        prefix_anchors::{self, interface::PrefixAnchorsServicePort as _},
-        prefix_fields,
-        prefix_pattern_snapshot::{self, interface::PrefixPatternSnapshotServicePort},
-        prefix_predicates::{self, interface::PrefixPredicatesServicePort as _},
-    },
-    run::{
-        concepts::{
-            prefix_match::{
-                self,
-                interface::PrefixMatchServicePort,
-                types::{AnchorSource, EvalOutcome},
-            },
-            prefix_pattern_walk::{
-                self,
-                interface::PrefixPatternWalkServicePort,
-                types::{PatternEvalCtx, WalkOutcome},
-            },
-        },
-        types::TextCarriage,
-    },
-    snapshot::{
-        schema::{PredicateIndex, PrefixAtomSnapshot, PrefixConditionSnapshot},
-        types::PreparedRestoreFault,
-    },
-};
+use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::{
     operator_catalog::errors::OperatorFault, prepare::interface::PrepareServicePort as _,
     prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
     prepare::types::StepScope, prepare::types::TreeForm, prepare::types::TreeInput,
-    run::types::NativeExtent, run::types::NodeTable, run::types::PrefixPassInput,
+    run::types::NativeExtent, run::types::NodeTable,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
@@ -73,43 +56,15 @@ use ryo_replay::{
     ReplayError,
 };
 use ryo_symbols::intern::interface::InternServicePort;
-use ryo_table::table::types::Position;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
-use ryo_tree::tree_read::types::{FileSummary, KindBits, Presence};
+use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
-use std::marker::PhantomData;
-use std::ops::ControlFlow;
-
-/// Require the writer's retained recorder to reach union probes and the scanner's
-/// retained recorder to reach dispatch. Both paths have independent entry checks.
-pub(crate) fn observed_worker<Tree, Words>(
-    kit: ComponentKit,
-    tree: &Tree,
-    words: Words,
-) -> Services<
-    impl KernelPrepareServicePort + use<Tree, Words>,
-    impl RunServicePort<Store> + use<Tree, Words>,
-    impl LogicalProgramServicePort + use<Tree, Words>,
->
-where
-    Tree: TreeReadServicePort,
-    Words: InternServicePort,
-{
-    let pass = prefix_match::factory::new(kit.clone(), tree.lookup().clone());
-    let walk = prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
-    let patterns = prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
-    let tables = prefix_materialize::factory::new(
-        kit.clone(),
-        pass.clone(),
-        patterns.clone(),
-        row_groups::factory::new(kit.clone()),
-    );
-    let unions =
-        prefix_union::factory::new(tables.observer().clone(), patterns.clone(), tables.clone());
-    let scan = prefix_eval::factory::new(kit.clone(), pass, patterns.clone(), unions.clone());
-    let policy = prefix_policy::new(scan.observer().clone(), scan, patterns, tables, unions);
-    fixtures::with_prefix(kit, policy, words)
-}
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Compile a captured prefix before activating any file-local matchers.
 pub(super) fn compile_prefix<Tree, Words, K, D, G>(
@@ -164,7 +119,7 @@ where
     let shape = operator_catalog::prefix_shape(TreeForm::Elements);
     let mut steps = operator_catalog::prefix_steps(&input.query, source, edges);
     if extend {
-        super::prefix_query::extend_edge(&mut steps);
+        crate::prefix_query::extend_edge(&mut steps);
     }
     let builder = &file_tree.1.builder;
     let mut logical = LogicalProgram::default();
@@ -234,44 +189,6 @@ where
     })
 }
 
-/// Activate a fresh worker against either the original plan or its validated snapshot.
-pub(super) fn activate_prefix(
-    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
-) {
-    let mut selection = work.worker.selection();
-    selection.begin_active_selection();
-    selection.activate_root(&work.plan, work.node);
-    prefix_pass::new(selection, |_| NativeExtent::Own).execute_active_pass(
-        &work.plan,
-        &PrefixPassInput {
-            tree: work.input.tree.as_ref(),
-            source: work.context.bytes.as_slice().into(),
-            kind_words: work.input.grammar_kinds.vocabulary_words(),
-            field_words: work.input.grammar_fields.vocabulary_words(),
-            text_kinds: &work.input.text_policy,
-        },
-    );
-}
-
-/// Bind and activate the original file's syntax prefix.
-fn prefix_work<Tree, Words, K, D, G>(
-    file_tree: (Tree, Services<K, D, G>),
-    dictionaries: Words,
-    input: &PrefixInput,
-    kit: ComponentKit,
-) -> Result<Work<Tree, Words, D>, OperatorFault>
-where
-    K: KernelPrepareServicePort,
-    G: LogicalProgramServicePort,
-    D: RunServicePort<Store>,
-    Tree: TreeReadServicePort,
-    Words: InternServicePort,
-{
-    let mut work = compile_prefix(file_tree, dictionaries, input, kit)?;
-    activate_prefix(&mut work);
-    Ok(work)
-}
-
 /// Decode one captured file and its independently recorded node IDs.
 pub(super) fn prefix_fixture(
     capture: &Capture,
@@ -297,175 +214,12 @@ pub(super) fn prefix_fixture(
     Ok((input, expected))
 }
 
-/// Price compilation while verifying all resulting prefix hits.
-pub(crate) struct PrefixReplay<T>(PhantomData<T>);
-impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
-    K: KernelPrepareServicePort + 'static,
-    G: LogicalProgramServicePort + 'static,
-    D: RunServicePort<Store> + 'static,
-    Tree: TreeReadServicePort,
-    Words: InternServicePort,
-    T: PrefixTarget,
-> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for PrefixReplay<T>
-{
-    const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (
-        PrefixInput,
-        ComponentKit,
-        Words,
-        Option<(Tree, Services<K, D, G>)>,
-    );
-    type Expected = Oracle;
-    type Output<'a> = Result<NodeTable<TestTable>, OperatorFault>;
-    fn prepare(
-        capture: &Capture,
-        kit: (RecordingKit, Words, (Tree, Bind)),
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, (file, bind)) = kit;
-        let (input, expected) = prefix_fixture(
-            capture,
-            <Self as ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))>>::OPERATION,
-        )?;
-        let mut file = file;
-        input.populate(&mut file);
-        let observer = kit.at_point(T::POINT);
-        let services = bind(observer.clone(), &file, dictionaries.clone());
-        let file_tree = (file, services);
-        Ok(Preparation {
-            prepared: (input, observer, dictionaries, Some(file_tree)),
-            expected,
-        })
-    }
-    fn run((input, kit, dictionaries, slot): &mut Self::Prepared) -> Self::Output<'_> {
-        let file_tree = slot.take().ok_or(OperatorFault::NotRun)?;
-        builder::execute(&mut prefix_work(
-            file_tree,
-            dictionaries.clone(),
-            input,
-            kit.clone(),
-        )?)
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        fixtures::verify(expected, actual, checks);
-    }
-}
-
 /// Select the planner or worker entry that owns a syntax operation.
 pub(crate) trait PrefixTarget {
     /// Manifest operation.
     const OPERATION: OperationId;
     /// Single priced service entry.
     const POINT: &'static str;
-}
-
-/// Time hit materialization after compiling and activating the prefix.
-pub(crate) struct HitReplay<T, const PROBE: bool = false>(PhantomData<T>);
-
-impl<
-    const PROBE: bool,
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
-    K: KernelPrepareServicePort + 'static,
-    G: LogicalProgramServicePort + 'static,
-    D: RunServicePort<Store> + 'static,
-    Tree: TreeReadServicePort,
-    Words: InternServicePort,
-    T: PrefixTarget,
-> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for HitReplay<T, PROBE>
-{
-    const OPERATION: OperationId = T::OPERATION;
-    type Prepared = Work<Tree, Words, D>;
-    type Expected = Oracle;
-    type Output<'a> = (
-        Option<Presence>,
-        Result<NodeTable<TestTable>, OperatorFault>,
-    );
-    fn prepare(
-        capture: &Capture,
-        kit: (RecordingKit, Words, (Tree, Bind)),
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, (file, bind)) = kit;
-        let (input, expected) = prefix_fixture(
-            capture,
-            <Self as ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))>>::OPERATION,
-        )?;
-        let mut file = file;
-        input.populate(&mut file);
-        let observer = kit.at_point(T::POINT);
-        let services = bind(observer.clone(), &file, dictionaries.clone());
-        let file_tree = (file, services);
-        let mut work =
-            compile_prefix(file_tree, dictionaries, &input, observer).map_err(fixtures::err)?;
-        let scan = work.worker.prefix();
-        if matches!(input.query, SyntaxQuery::Single { .. }) {
-            if scan.has_matchers(&work.plan) != Presence::Present
-                || scan.compiled_matcher_count(&work.plan) != 1_usize.into()
-                || scan.compiled_node_count(&work.plan) != 1_usize.into()
-            {
-                return Err(fixtures::err(
-                    "expected one matcher bound to the single selection",
-                ));
-            }
-            prefix_pass::new(work.worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
-                &work.plan,
-                &[work.node],
-                &PrefixPassInput {
-                    tree: work.input.tree.as_ref(),
-                    source: work.context.bytes.as_slice().into(),
-                    kind_words: work.input.grammar_kinds.vocabulary_words(),
-                    field_words: work.input.grammar_fields.vocabulary_words(),
-                    text_kinds: &work.input.text_policy,
-                },
-            );
-            if file_run::new(&mut work.worker, &mut work.input, &mut work.context)
-                .is_known_empty(&work.plan, work.node)
-                == Presence::Present
-            {
-                return Err(fixtures::err("three matching aliases reported as empty"));
-            }
-        } else {
-            activate_prefix(&mut work);
-        }
-        Ok(Preparation {
-            prepared: work,
-            expected,
-        })
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let mut file = file_run::new(&mut state.worker, &mut state.input, &mut state.context);
-        let empty = PROBE.then(|| file.is_known_empty(&state.plan, state.node));
-        let table = file
-            .try_materialize(&state.plan, state.node)
-            .and_then(|answer| Option::from(answer).ok_or(OperatorFault::NotRun));
-        (empty, table)
-    }
-    fn verify<'a>(
-        expected: &Self::Expected,
-        (empty, actual): Self::Output<'a>,
-        checks: &mut OracleChecks,
-    ) where
-        Self::Prepared: 'a,
-    {
-        if PROBE {
-            let answer = if expected.rows == 0 {
-                Presence::Present
-            } else {
-                Presence::Absent
-            };
-            checks.check(
-                "known-empty",
-                if empty == Some(answer) {
-                    Ok(())
-                } else {
-                    Err(fixtures::err("speculative prefix answer differs"))
-                },
-            );
-        }
-        fixtures::verify(expected, actual, checks);
-    }
 }
 
 /// Observe one compilation without adding counters to the historical timings.
@@ -509,7 +263,7 @@ impl<
         let counts = Counts::default();
         let result = (|| {
             let file = slot.take().ok_or(OperatorFault::NotRun)?;
-            let compiler = prefix_observed::compiler(kit.clone(), words.clone(), &counts);
+            let compiler = observed_compiler(kit.clone(), words.clone(), &counts);
             let mut work = compile_with(file, words.clone(), input, kit.clone(), compiler, true)?;
             activate_prefix(&mut work);
             builder::execute(&mut work)
@@ -525,250 +279,466 @@ impl<
     }
 }
 
-/// Isolate anchor selection from the later projection and table writer.
-pub(crate) struct PrefixMatchReplay;
-impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
-    K: KernelPrepareServicePort + 'static,
-    G: LogicalProgramServicePort + 'static,
-    D: RunServicePort<Store> + 'static,
-    Tree: TreeReadServicePort,
-    Words: InternServicePort,
-> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for PrefixMatchReplay
-{
-    const OPERATION: OperationId = OperationId::new("run.walk-prefix");
-    type Prepared = (Inputs<Tree>, Vec<u8>, ChainState, TreePattern, ComponentKit);
-    type Expected = Vec<u64>;
-    type Output<'a> = Result<Vec<u64>, ReplayError>;
-    fn prepare(
-        capture: &Capture,
-        (kit, words, (mut file, bind)): (RecordingKit, Words, (Tree, Bind)),
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (input, expected) = prefix_fixture(
-            capture,
-            <Self as ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))>>::OPERATION,
-        )?;
-        input.populate(&mut file);
-        let kit = kit
-            .at_point("ryo_operators::run::concepts::prefix_match::service::select_rarest_anchor");
-        let services = bind(kit.clone(), &file, words.clone());
-        let counts = Counts::default();
-        let compiler = prefix_observed::compiler(kit.clone(), words.clone(), &counts);
-        let mut work = compile_with((file, services), words, &input, kit.clone(), compiler, true)
-            .map_err(fixtures::err)?;
-        let chain = counts
-            .edge
-            .into_inner()
-            .ok_or_else(|| fixtures::err("missing structural edge"))?;
-        let anchors =
-            prefix_anchors::factory::new(kit.clone(), prefix_fields::factory::new(kit.clone()));
-        let built: BuiltPattern = Option::from(anchors.build_tree_pattern(&chain))
-            .ok_or_else(|| fixtures::err("no identifier anchor"))?;
-        let codec = prefix_pattern_snapshot::factory::new(kit.clone());
-        let snapshot = codec.snap_tree_pattern(&built.pattern);
-        let no_predicates = 0_usize.into();
-        check_span_predicates(&codec, kit.clone())?;
-        let pattern = codec
-            .restore_tree_pattern(
-                snapshot,
-                no_predicates,
-                work.worker.prefix().compiled_matcher_count(&work.plan),
-            )
-            .map_err(|fault| fixtures::err(format!("{fault:?}")))?;
-        // Request identifier text so a truncated second token must force fallback.
-        *work
-            .input
-            .text_policy
-            .get_mut(3)
-            .ok_or_else(|| fixtures::err("missing identifier policy"))? = TextCarriage::Carries;
-        let ids = expected
-            .columns
-            .into_iter()
-            .next()
-            .ok_or_else(|| fixtures::err("missing identifier column"))?;
-        Ok(Preparation {
-            prepared: (work.input, work.context.bytes, chain, pattern, kit),
-            expected: ids,
-        })
-    }
-    fn run((input, bytes, chain, pattern, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let pass = prefix_match::factory::new(kit.clone(), input.tree.lookup().clone());
-        let walk = prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
-        let file = PrefixPassInput {
-            tree: input.tree.as_ref(),
-            source: bytes.as_slice().into(),
-            kind_words: input.grammar_kinds.vocabulary_words(),
-            field_words: input.grammar_fields.vocabulary_words(),
-            text_kinds: &input.text_policy,
-        };
-        let frame = PatternEvalCtx {
-            input: &file,
-            predicates: &[],
-            is_own: Presence::Present,
-            limit: FileSummary::from(file.tree).own_end,
-            has_embedded: Presence::Absent,
-            file_epoch: PrefixEpoch(1),
-        };
-        identifiers(&pass, &walk, frame, pattern, chain.as_ref())
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
+/// Per-run counts of admitted stages, independent of the produced rows.
+#[derive(Default)]
+pub(crate) struct Counts {
+    /// Isolated structural pair with all four compiled witness checks.
+    pub(super) edge: OnceLock<ChainState>,
+    /// Successful calls to `compile_program`.
+    compile_program: AtomicUsize,
+    /// Calls to the injected pair compiler.
+    compile_select_pair: AtomicUsize,
+    /// Both entry points returned the authored columns and witnesses.
+    verified_pairs: AtomicUsize,
+    /// Successful calls to `finalize_program`.
+    finalize_program: AtomicUsize,
+    /// Successful calls to `compile_unary_step`.
+    compile_unary_step: AtomicUsize,
+    /// Successful calls to `register_union_matcher`.
+    register_union_matcher: AtomicUsize,
+    /// Successful calls to `compile_multi_reg_select`.
+    compile_multi_reg_select: AtomicUsize,
+    /// Successful calls to `compile_axis`.
+    compile_axis: AtomicUsize,
+    /// Successful calls to `compile_antijoin`.
+    compile_antijoin: AtomicUsize,
+    /// Successful calls to `compile_antijoin_union`.
+    compile_antijoin_union: AtomicUsize,
+    /// Successful calls to `compile_probed_semijoin`.
+    compile_probed_semijoin: AtomicUsize,
+    /// Successful calls to `refresh_unfiltered_text`.
+    refresh_unfiltered_text: AtomicUsize,
+    /// Successful calls to `resolve_pair_inputs`.
+    resolve_pair_inputs: AtomicUsize,
+    /// One positive parent check and one negative check for each union branch.
+    existential_checks: AtomicUsize,
+    /// Successful calls to `resolve_antijoin_pair`.
+    resolve_antijoin_pair: AtomicUsize,
+
+    /// Number of literal extensions preserving the expected type and value.
+    literal: AtomicUsize,
+}
+impl Counts {
+    /// Check the authored graph, including both branches of the union exclusion.
+    fn verify(&self, checks: &mut OracleChecks) {
+        let mut mismatches = Vec::new();
+        for (label, count, expected) in [
+            ("compile_program", &self.compile_program, 1),
+            ("compile_select_pair", &self.compile_select_pair, 2),
+            ("verified_pairs", &self.verified_pairs, 2),
+            ("finalize_program", &self.finalize_program, 1),
+            ("compile_unary_step", &self.compile_unary_step, 1),
+            ("register_union_matcher", &self.register_union_matcher, 1),
+            (
+                "compile_multi_reg_select",
+                &self.compile_multi_reg_select,
+                1,
+            ),
+            ("compile_axis", &self.compile_axis, 1),
+            ("compile_antijoin", &self.compile_antijoin, 1),
+            ("compile_antijoin_union", &self.compile_antijoin_union, 1),
+            ("compile_probed_semijoin", &self.compile_probed_semijoin, 1),
+            ("refresh_unfiltered_text", &self.refresh_unfiltered_text, 2),
+            ("resolve_pair_inputs", &self.resolve_pair_inputs, 2),
+            ("resolve_antijoin_pair", &self.resolve_antijoin_pair, 2),
+            ("existential_checks", &self.existential_checks, 3),
+            ("literal", &self.literal, 1),
+        ] {
+            let actual = count.load(Ordering::Relaxed);
+            if actual != expected {
+                mismatches.push(format!("{label}: expected {expected}, got {actual}"));
+            }
+        }
         checks.check(
-            "ordered-identifiers",
-            actual.and_then(|ids| {
-                if ids == *expected {
-                    Ok(())
-                } else {
-                    Err(fixtures::err(format!(
-                        "unexpected identifier positions {ids:?}"
-                    )))
-                }
-            }),
+            "compiled-stages",
+            if mismatches.is_empty() {
+                Ok(())
+            } else {
+                Err(fixtures::err(mismatches.join(", ")))
+            },
         );
     }
 }
+/// Count successful lowerings, preserving the compiler's decision and output.
+fn observed<T>(count: &AtomicUsize, result: Lowering<T>) -> Lowering<T> {
+    if matches!(result, Lowering::Compiled(_)) {
+        let _previous = count.fetch_add(1, Ordering::Relaxed);
+    }
+    result
+}
 
-/// Both identifier spellings address the same dictionary word. Only code 3 occurs.
-fn identifiers(
-    pass: &impl PrefixMatchServicePort,
-    walk: &impl PrefixPatternWalkServicePort,
-    frame: PatternEvalCtx<'_>,
-    pattern: &TreePattern,
-    witnesses: &[ExistentialCheck],
-) -> Result<Vec<u64>, ReplayError> {
-    let codes = [KindBits::from(3), KindBits::from(6)];
-    let count = walk.count_codes_postings(&frame, &codes);
-    let anchor = pass
-        .select_rarest_anchor(
-            pattern,
-            &[],
-            frame.file_epoch,
-            frame.is_own,
-            &[count; MAX_PATTERN_REGS],
+/// Each decorator shares this run's counters and forwards the original arguments.
+#[derive(Clone)]
+struct Observed<'a, S> {
+    /// The implementation selected by the replay.
+    inner: S,
+    /// Only this replay contributes to these counts.
+    counts: &'a Counts,
+}
+impl<S: PrefixCompilationServicePort> PrefixCompilationServicePort for Observed<'_, S> {
+    fn compile_program(
+        &self,
+        graph: &BoundGraph,
+        kind_words: &[CellWord],
+        symbols: &Dictionary,
+    ) -> SyntaxPrefixProgram {
+        let _previous = self.counts.compile_program.fetch_add(1, Ordering::Relaxed);
+        self.inner.compile_program(graph, kind_words, symbols)
+    }
+    fn compile_select_step(
+        &self,
+        context: &PairSelectCtx<'_>,
+        unions: Unions<'_>,
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Lowering<StepResult> {
+        self.inner
+            .compile_select_step(context, unions, symbols, compiler)
+    }
+}
+impl<S: PrefixAnchorsServicePort> PrefixAnchorsServicePort for Observed<'_, S> {
+    fn build_tree_pattern(&self, chain: &ChainState) -> Lowering<BuiltPattern> {
+        self.inner.build_tree_pattern(chain)
+    }
+    fn finalize_program(
+        &self,
+        graph: &BoundGraph,
+        kind_words: &[CellWord],
+        compiler: PrefixCompiler,
+        bindings: NodeBindings,
+    ) -> SyntaxPrefixProgram {
+        let _previous = self.counts.finalize_program.fetch_add(1, Ordering::Relaxed);
+        self.inner
+            .finalize_program(graph, kind_words, compiler, bindings)
+    }
+}
+impl<S: PrefixExpandServicePort> PrefixExpandServicePort for Observed<'_, S> {
+    fn register_chain_matcher(
+        &self,
+        chain: &ChainState,
+        compiler: &mut PrefixCompiler,
+    ) -> Lowering<PrefixNodeBinding> {
+        self.inner.register_chain_matcher(chain, compiler)
+    }
+    fn register_union_matcher(
+        &self,
+        branches: &[ChainState],
+        compiler: &mut PrefixCompiler,
+    ) -> Lowering<PrefixNodeBinding> {
+        observed(
+            &self.counts.register_union_matcher,
+            self.inner.register_union_matcher(branches, compiler),
         )
-        .map_err(fixtures::err)?;
-    if usize::from(anchor.count) != 2
-        || !matches!(anchor.source, AnchorSource::KindCodes)
-        || walk.presence(&frame, codes[0]) != Presence::Present
-        || walk.presence(&frame, codes[1]) != Presence::Absent
-    {
-        return Err(fixtures::err("identifier postings differ"));
     }
-    check_spans(pass, walk, frame, &codes)?;
-    let root = Position::from(0);
-    let children: Vec<_> = walk.children(&frame, root).collect();
-    if children != [Position::from(1), Position::from(2)] {
-        return Err(fixtures::err("block children differ"));
+    fn compile_extend_values(
+        &self,
+        args: &ExtendArguments,
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Lowering<Vec<PrefixOutCol>> {
+        self.inner.compile_extend_values(args, symbols, compiler)
     }
-    let counts = [ChildCountSpec::default()];
-    let leaf = PatternGuard::ChildCountLit(
-        PrefixReg::default(),
-        ChildCountIdx::default(),
-        Comparator::Equal,
-        PatternCountLit::default(),
-    );
-    if walk.eval_guards(&frame, &[leaf], &counts, &[root; MAX_PATTERN_REGS]) != EvalOutcome::NoMatch
-    {
-        return Err(fixtures::err(
-            "block with identifiers passed the leaf guard",
-        ));
-    }
-    let first = PatternGuard::OrdinalLit(
-        PrefixReg::default(),
-        Comparator::Equal,
-        PatternChildOrdinal::default(),
-    );
-    let mut ids = Vec::new();
-    for child in children {
-        let parents: Vec<_> = walk
-            .axis(
-                &frame,
-                child,
-                AxisPatternDir::Parent,
-                &NodeCheck::default(),
-                ExistsMark::Unmarked,
-                &mut Vec::new(),
-            )
-            .collect();
-        if parents != [ControlFlow::Continue(root)]
-            || witnesses.len() != 4
-            || witnesses.iter().any(|check| {
-                walk.eval_existential_check(&frame, check, child, &mut Vec::new())
-                    != EvalOutcome::Match
-            })
+    fn compile_unary_step(
+        &self,
+        bound: &BoundNode,
+        src_id: PlanNodeId,
+        chains: Chains<'_>,
+        unions: Unions<'_>,
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Lowering<StepResult> {
+        let lowered = self
+            .inner
+            .compile_unary_step(bound, src_id, chains, unions, symbols, compiler);
+        if let OperatorCall::Extend(args) = bound.as_ref()
+            && let Lowering::Compiled(StepResult::Single(chain)) = &lowered
+            && let [
+                PrefixOutCol::Tree(_, PrefixPhysicalCol::Id),
+                PrefixOutCol::Tree(_, PrefixPhysicalCol::Field),
+                PrefixOutCol::Const(CellKind::Number, word),
+            ] = AsRef::<[PrefixOutCol]>::as_ref(&**chain)
+            && u64::from(*word) == 7
+            && let Lowering::Compiled(values) =
+                self.compile_extend_values(args, symbols, &mut PrefixCompiler::default())
+            && let [PrefixOutCol::Const(CellKind::Number, literal)] = values.as_slice()
+            && u64::from(*literal) == 7
         {
-            return Err(fixtures::err(
-                "identifier failed block parent or exclusion check",
-            ));
+            let _previous = self.counts.literal.fetch_add(1, Ordering::Relaxed);
         }
-        match walk.eval_guards(&frame, &[leaf, first], &counts, &[child; MAX_PATTERN_REGS]) {
-            EvalOutcome::Match => ids.push(u64::from(u32::from(child))),
-            EvalOutcome::NoMatch => {}
-            EvalOutcome::Fallback => return Err(fixtures::err("ordinal guard declined")),
-        }
+        observed(&self.counts.compile_unary_step, lowered)
     }
-    Ok(ids)
 }
-
-/// A new file epoch invalidates the successful validation of the complete source.
-fn check_spans(
-    pass: &impl PrefixMatchServicePort,
-    walk: &impl PrefixPatternWalkServicePort,
-    frame: PatternEvalCtx<'_>,
-    codes: &[KindBits],
-) -> Result<(), ReplayError> {
-    let mut epochs = SpanEpochs::default();
-    let short = PrefixPassInput {
-        source: b"a".as_slice().into(),
-        ..*frame.input
-    };
-    let truncated = PatternEvalCtx {
-        input: &short,
-        file_epoch: PrefixEpoch(2),
-        ..frame
-    };
-    if walk.validate_text_buckets(&frame, codes, &[], Presence::Absent, &mut epochs)
-        != WalkOutcome::Done
-        || walk.validate_text_buckets(&truncated, codes, &[], Presence::Absent, &mut epochs)
-            != WalkOutcome::Fallback
-        || !matches!(
-            pass.validate_text_span(short.tree, short.source, short.text_kinds, 2.into()),
-            Err(OperatorFault::InvalidSpan)
+impl<S: PrefixPatternsServicePort> PrefixPatternsServicePort for Observed<'_, S> {
+    fn compile_single_reg_select(
+        &self,
+        prev: &ChainState,
+        selection: PatternSelection<'_>,
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Lowering<ChainState> {
+        self.inner
+            .compile_single_reg_select(prev, selection, symbols, compiler)
+    }
+    fn resolve_pair_inputs(
+        &self,
+        graph: &BoundGraph,
+        bound: &BoundNode,
+        chains: Chains<'_>,
+    ) -> Lowering<[ResolvedInputChain; 2]> {
+        observed(
+            &self.counts.resolve_pair_inputs,
+            self.inner.resolve_pair_inputs(graph, bound, chains),
         )
-    {
-        return Err(fixtures::err("truncated identifier validation differs"));
     }
-    Ok(())
+    fn apply_one_conjunct(
+        &self,
+        chain: &mut ChainState,
+        conjunct: Conjunct<'_>,
+        cols: PrefixColMap<'_>,
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Lowering<()> {
+        self.inner
+            .apply_one_conjunct(chain, conjunct, cols, symbols, compiler)
+    }
+    fn compile_multi_reg_select(
+        &self,
+        prev: &ChainState,
+        selection: PatternSelection<'_>,
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Lowering<ChainState> {
+        observed(
+            &self.counts.compile_multi_reg_select,
+            self.inner
+                .compile_multi_reg_select(prev, selection, symbols, compiler),
+        )
+    }
+}
+impl<S: PrefixProbesServicePort> PrefixProbesServicePort for Observed<'_, S> {
+    fn bind_sibling(
+        &self,
+        kept: SiblingSide<'_>,
+        probed: SiblingSide<'_>,
+        cross: SiblingPredicates<'_>,
+    ) -> Lowering<ExistentialCheck> {
+        self.inner.bind_sibling(kept, probed, cross)
+    }
+    fn chain_to_existential_check(
+        &self,
+        rhs: &ChainState,
+        anchor: PrefixReg,
+        host: PrefixReg,
+        polarity: CheckPolarity,
+    ) -> Lowering<ExistentialCheck> {
+        observed(
+            &self.counts.existential_checks,
+            self.inner
+                .chain_to_existential_check(rhs, anchor, host, polarity),
+        )
+    }
+    fn resolve_antijoin_pair(
+        &self,
+        left: &ChainState,
+        right: &ChainState,
+        left_shape: &Shape,
+        right_shape: &Shape,
+        args: &AntijoinArguments,
+    ) -> Lowering<AntijoinRegPair> {
+        observed(
+            &self.counts.resolve_antijoin_pair,
+            self.inner
+                .resolve_antijoin_pair(left, right, left_shape, right_shape, args),
+        )
+    }
+    fn compile_antijoin(
+        &self,
+        graph: &BoundGraph,
+        bound: &BoundNode,
+        args: &AntijoinArguments,
+        chains: Chains<'_>,
+    ) -> Lowering<ChainState> {
+        observed(
+            &self.counts.compile_antijoin,
+            self.inner.compile_antijoin(graph, bound, args, chains),
+        )
+    }
+    fn compile_axis(
+        &self,
+        graph: &BoundGraph,
+        bound: &BoundNode,
+        args: &AxisArguments,
+        chains: Chains<'_>,
+    ) -> Lowering<ChainState> {
+        observed(
+            &self.counts.compile_axis,
+            self.inner.compile_axis(graph, bound, args, chains),
+        )
+    }
+}
+impl<S: PrefixSemijoinsServicePort> PrefixSemijoinsServicePort for Observed<'_, S> {
+    fn compile_probed_semijoin(
+        &self,
+        spec: &ProbedJoinSpec<'_>,
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Lowering<ChainState> {
+        observed(
+            &self.counts.compile_probed_semijoin,
+            self.inner.compile_probed_semijoin(spec, symbols, compiler),
+        )
+    }
+    fn unify_single_reg_probed(
+        &self,
+        next: &mut ChainState,
+        probed_copy: &ChainState,
+        host_reg: PrefixReg,
+        probed_direct: Presence,
+    ) -> Lowering<()> {
+        self.inner
+            .unify_single_reg_probed(next, probed_copy, host_reg, probed_direct)
+    }
+    fn refresh_unfiltered_text(&self, reg: &mut RegState) {
+        let _previous = self
+            .counts
+            .refresh_unfiltered_text
+            .fetch_add(1, Ordering::Relaxed);
+        self.inner.refresh_unfiltered_text(reg);
+    }
+    fn compile_antijoin_union(
+        &self,
+        graph: &BoundGraph,
+        bound: &BoundNode,
+        args: &AntijoinArguments,
+        chains: Chains<'_>,
+        right_branches: &[ChainState],
+    ) -> Lowering<ChainState> {
+        observed(
+            &self.counts.compile_antijoin_union,
+            self.inner
+                .compile_antijoin_union(graph, bound, args, chains, right_branches),
+        )
+    }
 }
 
-/// The two source bytes occupy separate regex slots, even across a repeated request.
-fn check_span_predicates(
-    codec: &impl PrefixPatternSnapshotServicePort,
+/// Both pairs project the child's id and field. The final pair also requires the
+/// parent and rejects one block plus both alternatives of the union.
+fn matches_edge_pair(chain: &ChainState, index: usize) -> bool {
+    let columns: &[PrefixOutCol] = chain.as_ref();
+    let [
+        PrefixOutCol::Tree(id, PrefixPhysicalCol::Id),
+        PrefixOutCol::Tree(field, PrefixPhysicalCol::Field),
+    ] = columns
+    else {
+        return false;
+    };
+    let checks: &[ExistentialCheck] = chain.as_ref();
+    let expected: &[CheckPolarity] = match index {
+        0 => &[],
+        1 => &[
+            CheckPolarity::NotExists,
+            CheckPolarity::NotExists,
+            CheckPolarity::NotExists,
+            CheckPolarity::Exists,
+        ],
+        _ => return false,
+    };
+    id == field
+        && checks
+            .iter()
+            .map(<(PrefixReg, CheckPolarity)>::from)
+            .eq(expected.iter().map(|polarity| (*id, *polarity)))
+}
+
+/// Check isolated pair lowering against the real bound context, with fresh scratch.
+/// The main compilation always uses its own join implementation and state.
+struct PairTrial<'a, J, C> {
+    /// Each successful join must also compile in isolation.
+    counts: &'a Counts,
+    /// Normal pair lowering for the graph.
+    joins: J,
+    /// A separate compiler for testing two-source steps without union inputs.
+    isolated: C,
+}
+impl<J: PrefixJoinsServicePort, C: PrefixCompilationServicePort> PrefixJoinsServicePort
+    for PairTrial<'_, J, C>
+{
+    fn compile_select_pair(
+        &self,
+        ctx: &PairSelectCtx<'_>,
+        symbols: &Dictionary,
+        compiler: &mut PrefixCompiler,
+    ) -> Lowering<ChainState> {
+        let step = self.isolated.compile_select_step(
+            ctx,
+            Unions::default(),
+            symbols,
+            &mut PrefixCompiler::default(),
+        );
+        let joined = self.joins.compile_select_pair(ctx, symbols, compiler);
+        let index = self
+            .counts
+            .compile_select_pair
+            .fetch_add(1, Ordering::Relaxed);
+        if let Lowering::Compiled(StepResult::Single(chain)) = step
+            && let Lowering::Compiled(actual) = &joined
+            && matches_edge_pair(&chain, index)
+            && matches_edge_pair(actual, index)
+        {
+            if index == 1 {
+                let _edge = self.counts.edge.get_or_init(|| *chain);
+            }
+            let _previous = self.counts.verified_pairs.fetch_add(1, Ordering::Relaxed);
+        }
+        joined
+    }
+}
+
+/// Compose the standard stages while observing successful branch selections.
+pub(super) fn observed_compiler(
     kit: ComponentKit,
-) -> Result<(), ReplayError> {
-    let predicates = prefix_predicates::factory::new(kit);
-    let mut compiler = PrefixCompiler::default();
-    for (source, index) in [("^a$", 0), ("^b$", 1), ("^a$", 0)] {
-        let regex = Regex::new(source).map_err(fixtures::err)?;
-        let id: PrefixPredicateId =
-            Option::from(predicates.intern_span_regex(&mut compiler, &regex))
-                .ok_or_else(|| fixtures::err("span predicate declined"))?;
-        let actual = PrefixCondition::All(Box::new([PrefixAtom::SpanRegex(id)]));
-        let expected = PrefixConditionSnapshot::All(vec![PrefixAtomSnapshot::SpanRegex(
-            PredicateIndex(index),
-        )]);
-        let restored = codec.restore_condition(expected.clone(), 2_usize.into());
-        if codec.snap_condition(&actual) != expected
-            || !matches!(&restored, Ok(value) if value == &actual)
-        {
-            return Err(fixtures::err("span predicate index differs"));
-        }
-        let invalid = codec.restore_condition(expected, 0_usize.into());
-        if !matches!(invalid, Err(PreparedRestoreFault::InvalidPrefixIndex)) {
-            return Err(fixtures::err("accepted missing span predicate"));
-        }
+    words: impl InternServicePort,
+    counts: &Counts,
+) -> impl PrefixCompilationServicePort + Sync {
+    let patterns = Observed {
+        inner: prefix_patterns::factory::new(
+            kit.clone(),
+            words.clone(),
+            prefix_predicates::factory::new(kit.clone()),
+            prefix_fields::factory::new(kit.clone()),
+        ),
+        counts,
+    };
+    let anchors = Observed {
+        inner: prefix_anchors::factory::new(kit.clone(), prefix_fields::factory::new(kit.clone())),
+        counts,
+    };
+    let probes = Observed {
+        inner: prefix_probes::factory::new(kit.clone()),
+        counts,
+    };
+    let semijoins = Observed {
+        inner: prefix_semijoins::factory::new(kit.clone(), patterns.clone(), probes.clone()),
+        counts,
+    };
+    let joins = PairTrial {
+        counts,
+        joins: prefix_joins::factory::new(kit.clone(), patterns.clone(), semijoins.clone()),
+        isolated: builder::prefix_compiler(words.clone(), Off),
+    };
+    let expand = Observed {
+        inner: prefix_expand::factory::new(
+            kit.clone(),
+            words,
+            prefix_predicates::factory::new(kit.clone()),
+            anchors.clone(),
+        ),
+        counts,
+    };
+    Observed {
+        inner: prefix_compilation::factory::new(
+            kit, patterns, anchors, probes, semijoins, joins, expand,
+        ),
+        counts,
     }
-    Ok(())
 }

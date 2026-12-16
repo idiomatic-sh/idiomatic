@@ -1,6 +1,6 @@
 //! The structural edge query and its typed numeric marker.
-use super::operator_catalog;
 use crate::fixtures;
+use crate::suites::operator_catalog;
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::{
     compare::types::{Comparator, PlanConstant, PlanNumber, SourceAlias},
