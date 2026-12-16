@@ -92,8 +92,11 @@ pub(crate) fn paired_columns(
     kit: impl Instruments,
 ) -> impl ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort + Clone + Send + Sync
 {
-    let matcher = ops::operator_catalog::concepts::ordered_match_groups::factory::new(kit);
-    ops::kernels::concepts::paired_binding::factory::new(matcher)
+    let matcher = ops::operator_catalog::concepts::ordered_match_groups::factory::new(kit.clone());
+    ops::kernels::concepts::paired_binding::factory::new(
+        matcher,
+        ops::run::concepts::row_groups::factory::new(kit),
+    )
 }
 
 /// Select each execution collaborator before binding the worker.
@@ -110,13 +113,18 @@ pub(crate) fn execution(
         ops::kernels::concepts::select_order::factory::new(kit.clone()),
         ops::kernels::concepts::scan_bindings::factory::new(
             ops::kernels::concepts::axis::factory::new(kit.clone()),
-            ops::kernels::concepts::unary_binding::factory::new(kit.clone(), words),
+            ops::kernels::concepts::unary_binding::factory::new(
+                kit.clone(),
+                words,
+                ops::run::concepts::row_groups::factory::new(kit.clone()),
+            ),
             paired.clone(),
             ops::kernels::concepts::ordered_sets_binding::factory::new(kit.clone(), paired),
             ops::kernels::concepts::selection_scan::factory::new(
                 kit.clone(),
-                ops::kernels::concepts::band_binding::factory::new(kit),
+                ops::kernels::concepts::band_binding::factory::new(kit.clone()),
             ),
+            ops::run::concepts::row_groups::factory::new(kit),
         ),
     )
 }
@@ -734,7 +742,12 @@ where
         let pass = prefix_match::factory::new(kit.clone(), lookup);
         let walk = prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
         let patterns = prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
-        let tables = prefix_materialize::factory::new(kit.clone(), pass.clone(), patterns.clone());
+        let tables = prefix_materialize::factory::new(
+            kit.clone(),
+            pass.clone(),
+            patterns.clone(),
+            ops::run::concepts::row_groups::factory::new(kit.clone()),
+        );
         let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables.clone());
         let scan = prefix_eval::factory::new(kit.clone(), pass, patterns.clone(), unions.clone());
         ops::prefix::factory::new(kit, scan, patterns, tables, unions)

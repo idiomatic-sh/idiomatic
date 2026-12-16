@@ -80,6 +80,7 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
         kit.clone(),
         pass.clone(),
         patterns.clone(),
+        crate::run::concepts::row_groups::factory::new(kit.clone()),
     );
     let unions =
         crate::run::concepts::prefix_union::factory::new(kit.clone(), patterns.clone(), tables);

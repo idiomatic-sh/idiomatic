@@ -4,24 +4,29 @@ use crate::operator_catalog::concepts::columns::interface::{
 };
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 use super::interface::PairedBindingServicePort;
 
 /// Matcher shared by paired operations with independently typed readers.
 #[derive(Clone)]
-pub(super) struct PairedBindingService<M> {
+pub(super) struct PairedBindingService<M, G> {
     /// Selected before the worker opens the first source.
     matcher: M,
+    /// Distinct membership policy.
+    groups: G,
 }
-impl<M: OrderedMatchGroupsServicePort + ObservationServicePort> PairedBindingService<M> {
+impl<G: RowGroupsServicePort, M: OrderedMatchGroupsServicePort + ObservationServicePort>
+    PairedBindingService<M, G>
+{
     /// Retain one matcher for all active pairs.
-    pub(super) const fn new(matcher: M) -> Self {
-        Self { matcher }
+    pub(super) const fn new(matcher: M, groups: G) -> Self {
+        Self { matcher, groups }
     }
 }
-impl<M: OrderedMatchGroupsServicePort + ObservationServicePort> PairedBindingServicePort
-    for PairedBindingService<M>
+impl<G: RowGroupsServicePort, M: OrderedMatchGroupsServicePort + ObservationServicePort>
+    PairedBindingServicePort for PairedBindingService<M, G>
 {
     fn paired<'scan, L, R, W, const N: usize>(
         &'scan self,
@@ -44,6 +49,7 @@ impl<M: OrderedMatchGroupsServicePort + ObservationServicePort> PairedBindingSer
     {
         crate::operator_catalog::concepts::columns::factory::new(
             &self.matcher,
+            &self.groups,
             left,
             right,
             related,

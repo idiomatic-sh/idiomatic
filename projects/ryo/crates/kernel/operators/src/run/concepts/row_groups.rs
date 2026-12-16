@@ -1,8 +1,9 @@
 //! Hash-indexed row groups and distinct-row tracking for table projections.
-pub(crate) mod interface;
-pub(crate) mod schema;
+pub mod factory;
+pub mod interface;
+pub mod schema;
 #[cfg(test)]
 mod schema_test;
-pub(crate) mod service;
+mod service;
 #[cfg(test)]
 mod service_test;

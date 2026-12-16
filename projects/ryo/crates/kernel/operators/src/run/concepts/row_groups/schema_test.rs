@@ -1,11 +1,11 @@
 //! The original equality and key cases, through stored postings and borrowed row keys.
 #![cfg(test)]
+use super::interface::RowGroupsServicePort as _;
 use super::schema::{DistinctRows, Occurrence};
 use crate::compare::service_test::comparators::fixtures::PureComparison;
 use crate::compare::types::Scalar;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::run::concepts::row_groups::service as groups;
-use crate::run::concepts::row_groups::service::first;
+
 use crate::test_tables::TestTable;
 use crate::{
     compare::types::Comparator, compare::types::FunctionItems,
@@ -28,6 +28,7 @@ const EQUALITY: &str = "crates/ryo/crates/derived/src/domain/equality/service_te
 const KEYS: &str = "crates/ryo/crates/derived/src/domain/key/service_test.rs";
 #[test]
 fn posting_rows() {
+    let groups = super::factory::new(Off);
     let shape = test_dispatch::numeric_shape(1);
     let table = TestTable::from_rows(&shape, &[&[5], &[6], &[5]]);
     let reader = table.reader();
@@ -42,7 +43,7 @@ fn posting_rows() {
         &found,
     );
     let cols = [reader.column(0.into())];
-    let hashes = [0, 1, 2].map(|at| groups::row_hash(&cols, at.into()).0);
+    let hashes = [0, 1, 2].map(|at| groups.row_hash(&cols, at.into()).0);
     assert_eq!(hashes[0], hashes[2]);
     crate::cases::check(
         EQUALITY,
@@ -55,12 +56,18 @@ fn posting_rows() {
     let distinct_cols = [grown_reader.column(0.into())];
     let mut scratch = DistinctRows::default();
     for row in 0_u32..4 {
-        assert!(first(&mut scratch, &distinct_cols, row.into()) == Occurrence::First);
+        assert_eq!(
+            groups.first(&mut scratch, &distinct_cols, row.into()),
+            Occurrence::First
+        );
     }
     let capacity = scratch.slots.capacity();
     assert!(capacity >= 4);
-    groups::clear(&mut scratch);
-    assert!(first(&mut scratch, &distinct_cols, 0.into()) == Occurrence::First);
+    scratch.clear();
+    assert_eq!(
+        groups.first(&mut scratch, &distinct_cols, 0.into()),
+        Occurrence::First
+    );
     crate::cases::check(
         EQUALITY,
         "a_recycled_index_keeps_the_capacity_it_grew",
@@ -97,6 +104,7 @@ fn absent_column_is_refused() {
 
 #[test]
 fn word_keys() -> Result<(), OperatorFault> {
+    let groups = super::factory::new(Off);
     let shape = test_dispatch::numeric_shape(1);
     let table = TestTable::from_rows(&shape, &[&[1]]);
     let mut worker = test_worker::restore(
@@ -147,14 +155,14 @@ fn word_keys() -> Result<(), OperatorFault> {
         KEYS,
         "mixing_one_into_zero_is_the_standard_fx_hash_of_one",
         &standard.finish(),
-        &groups::row_hash(&[flag], 0.into()).0,
+        &groups.row_hash(&[flag], 0.into()).0,
     );
     let all = view.all_columns()?;
     crate::cases::check(
         KEYS,
         "a_whole_row_hashes_as_all_of_its_columns",
-        &groups::row_hash(&all, 0.into()).0,
-        &groups::row_hash(&[number, flag], 0.into()).0,
+        &groups.row_hash(&all, 0.into()).0,
+        &groups.row_hash(&[number, flag], 0.into()).0,
     );
     // A zero-width key has no words. A present all-ones word remains distinct from zero.
     let empty = &all[..0];
@@ -169,7 +177,7 @@ fn word_keys() -> Result<(), OperatorFault> {
         KEYS,
         "an_absent_cell_hashes_as_the_zero_word",
         &0,
-        &groups::row_hash(empty, 0.into()).0,
+        &groups.row_hash(empty, 0.into()).0,
     );
     Ok(())
 }

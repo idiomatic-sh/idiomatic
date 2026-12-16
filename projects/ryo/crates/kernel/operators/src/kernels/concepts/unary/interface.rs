@@ -1,6 +1,7 @@
 //! Execute the worker's bound unary operations over one live source and sink.
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch};
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
@@ -29,7 +30,7 @@ pub(crate) struct UnaryIo<
 /// One borrow spans a complete invocation. No item can select a different reader or writer per row.
 pub(crate) trait UnaryServicePort<'scan> {
     /// Selected instruments and dictionary.
-    type Worker: ObservationServicePort + BindingWordsServicePort + 'scan;
+    type Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort + 'scan;
     /// Primary table selected for this invocation.
     type Source: TableReadServicePort;
     /// Live render and text operations.

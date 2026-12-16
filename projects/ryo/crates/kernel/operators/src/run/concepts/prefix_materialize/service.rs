@@ -21,6 +21,8 @@ use crate::run::concepts::prefix_materialize::types::{
 };
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::prefix_pattern_eval::types::{AnchorBudget, PatternState};
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
+use crate::run::concepts::row_groups::schema::AggregateCount;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{
@@ -41,30 +43,37 @@ use std::ops::Index;
 
 /// Projects resolved matches into worker tables.
 #[derive(Clone)]
-pub(super) struct PrefixMaterializeService<I, M, P> {
+pub(super) struct PrefixMaterializeService<I, M, P, G> {
     /// Worker recorder.
     instruments: I,
     /// Syntax operations for this worker.
     pass: M,
     /// Evaluation of deferred patterns.
     patterns: P,
+    /// Grouping for distinct projections.
+    groups: G,
 }
-impl<I, M, P> PrefixMaterializeService<I, M, P>
+impl<I, M, P, G> PrefixMaterializeService<I, M, P, G>
 where
     I: Instruments,
 {
     /// Install the recorder and collaborators before any file is scanned.
-    pub(super) const fn new(instruments: I, pass: M, patterns: P) -> Self {
+    pub(super) const fn new(instruments: I, pass: M, patterns: P, groups: G) -> Self {
         Self {
             instruments,
             pass,
             patterns,
+            groups,
         }
     }
 }
 
-impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
-    PrefixMaterializeServicePort for PrefixMaterializeService<I, M, P>
+impl<
+    I: Instruments,
+    M: PrefixMatchServicePort,
+    P: PrefixPatternEvalServicePort,
+    G: RowGroupsServicePort,
+> PrefixMaterializeServicePort for PrefixMaterializeService<I, M, P, G>
 {
     /// Borrow the selected store and the current dictionary for one file operation.
     fn writer<'a, S, R>(
@@ -80,6 +89,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
             &self.instruments,
             &self.pass,
             &self.patterns,
+            &self.groups,
             store,
             resources,
         )
@@ -87,24 +97,27 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
 }
 
 /// A worker loan scoped to a single file dictionary and table store.
-pub(super) struct PrefixWriterService<'a, I, M, P, S, R> {
+pub(super) struct PrefixWriterService<'a, I, M, P, G, S, R> {
     /// Observer already selected for the request.
     instruments: &'a I,
     /// Selected matcher and projection.
     pass: &'a M,
     /// Selected deferred evaluator.
     patterns: &'a P,
+    /// Grouping for distinct projections.
+    groups: &'a G,
     /// Table store borrowed from the running worker.
     store: &'a mut S,
     /// Open file and its dictionary.
     resources: &'a mut R,
 }
-impl<'a, I: Instruments, M, P, S, R> PrefixWriterService<'a, I, M, P, S, R> {
+impl<'a, I: Instruments, M, P, G, S, R> PrefixWriterService<'a, I, M, P, G, S, R> {
     /// Bind the caller's store without taking any retained allocations.
     pub(super) const fn new(
         instruments: &'a I,
         pass: &'a M,
         patterns: &'a P,
+        groups: &'a G,
         store: &'a mut S,
         resources: &'a mut R,
     ) -> Self {
@@ -112,6 +125,7 @@ impl<'a, I: Instruments, M, P, S, R> PrefixWriterService<'a, I, M, P, S, R> {
             instruments,
             pass,
             patterns,
+            groups,
             store,
             resources,
         }
@@ -121,9 +135,10 @@ impl<
     I: Instruments,
     M: PrefixMatchServicePort,
     P: PrefixPatternEvalServicePort,
+    G: RowGroupsServicePort,
     S: Tables,
     R: FileResourcesServicePort,
-> PrefixWriterServicePort<S> for PrefixWriterService<'_, I, M, P, S, R>
+> PrefixWriterServicePort<S> for PrefixWriterService<'_, I, M, P, G, S, R>
 {
     /// Check base text even if the output omits the token.
     fn validate_hit(
@@ -225,7 +240,7 @@ impl<
         let dedup_res = {
             let state = &mut *buffers;
             let reader = self.store.read(&raw_table);
-            self.pass.project(
+            self.groups.project(
                 &reader,
                 &selected,
                 &mut dedup_out,
@@ -385,9 +400,10 @@ impl<
     I: Instruments,
     M: PrefixMatchServicePort,
     P: PrefixPatternEvalServicePort,
+    G: RowGroupsServicePort,
     S: Tables,
     R: FileResourcesServicePort,
-> PrefixWriterService<'_, I, M, P, S, R>
+> PrefixWriterService<'_, I, M, P, G, S, R>
 {
     /// Count visible children satisfying the selected register guard.
     fn child_count_word(
@@ -422,11 +438,9 @@ impl<
             .pass
             .count_matching_children(&guard_ctx, at, count_spec)
         {
-            ChildCountOutcome::Count(count) => {
-                Ok(crate::run::concepts::row_groups::service::count_word(
-                    RowCount::from(usize::from(count)),
-                ))
-            }
+            ChildCountOutcome::Count(count) => Ok(CellWord::from(AggregateCount(RowCount::from(
+                usize::from(count),
+            )))),
             ChildCountOutcome::Fallback => Err(OperatorFault::InvalidSpan),
         }
     }

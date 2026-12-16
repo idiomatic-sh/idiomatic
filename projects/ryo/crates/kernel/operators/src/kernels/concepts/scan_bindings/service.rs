@@ -5,10 +5,11 @@ use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindin
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 
 /// The caller's physical scan bindings.
 #[derive(Clone)]
-pub(super) struct ScanBindingsService<Axis, Unary, Paired, Sets, Selection> {
+pub(super) struct ScanBindingsService<Axis, Unary, Paired, Sets, Selection, G> {
     /// Hierarchy traversal.
     hierarchy: Axis,
     /// Single-input dispatch.
@@ -19,9 +20,11 @@ pub(super) struct ScanBindingsService<Axis, Unary, Paired, Sets, Selection> {
     sets: Sets,
     /// Selection scan.
     selection: Selection,
+    /// Grouping for selections.
+    groups: G,
 }
-impl<Axis, Unary, Paired, Sets, Selection>
-    ScanBindingsService<Axis, Unary, Paired, Sets, Selection>
+impl<Axis, Unary, Paired, Sets, Selection, G>
+    ScanBindingsService<Axis, Unary, Paired, Sets, Selection, G>
 {
     /// Store each selected binder once.
     pub(super) const fn new(
@@ -30,6 +33,7 @@ impl<Axis, Unary, Paired, Sets, Selection>
         paired_columns: Paired,
         sets: Sets,
         selection: Selection,
+        groups: G,
     ) -> Self {
         Self {
             hierarchy,
@@ -37,6 +41,7 @@ impl<Axis, Unary, Paired, Sets, Selection>
             paired_columns,
             sets,
             selection,
+            groups,
         }
     }
 }
@@ -46,8 +51,13 @@ impl<
     Paired: PairedBindingServicePort + Clone + Send + Sync,
     Sets: OrderedSetsBindingServicePort + Clone + Send + Sync,
     Selection: SelectionBindingServicePort + Clone + Send + Sync,
-> ScanBindingsServicePort for ScanBindingsService<Axis, Unary, Paired, Sets, Selection>
+    G: RowGroupsServicePort + Clone + Send + Sync,
+> ScanBindingsServicePort for ScanBindingsService<Axis, Unary, Paired, Sets, Selection, G>
 {
+    type Groups = G;
+    fn row_groups(&self) -> &G {
+        &self.groups
+    }
     type Axis = Axis;
     fn hierarchy(&self) -> &Axis {
         &self.hierarchy

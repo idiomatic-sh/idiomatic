@@ -32,6 +32,7 @@ pub(crate) mod group_digest_kernel;
 pub(crate) mod group_max_kernel;
 pub(crate) mod group_min_kernel;
 pub(crate) mod group_ordinal_kernel;
+pub(crate) mod group_worker;
 pub(crate) mod intersection_kernel;
 pub(in crate::kernels) mod kernel_dispatch;
 pub(crate) mod kernel_execution;

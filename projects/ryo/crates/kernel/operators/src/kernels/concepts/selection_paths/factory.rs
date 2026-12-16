@@ -2,6 +2,7 @@
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band_worker::interface::BandWorkerServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::schema::SelectScratch;
@@ -22,7 +23,7 @@ pub(crate) fn new<'scan, I, O, S, W, R>(
 ) -> SelectionPathsService<'scan, I, O, S, W, R>
 where
     I: Instruments,
-    O: EvaluationBindingServicePort + BandWorkerServicePort,
+    O: EvaluationBindingServicePort + BandWorkerServicePort + GroupWorkerServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
@@ -33,7 +34,10 @@ where
 impl<'a, O, S, W, R> From<(&'a O, &'a [S], &'a mut R, &'a mut W, SelectScratch<'a>)>
     for SelectionPathsService<'a, O::Kit, O, S, W, R>
 where
-    O: ObservationServicePort + EvaluationBindingServicePort + BandWorkerServicePort,
+    O: ObservationServicePort
+        + EvaluationBindingServicePort
+        + BandWorkerServicePort
+        + GroupWorkerServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,

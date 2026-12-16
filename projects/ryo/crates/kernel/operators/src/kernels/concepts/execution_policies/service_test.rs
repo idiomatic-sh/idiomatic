@@ -157,7 +157,11 @@ fn execute(
         size,
         native,
         hierarchy,
-        crate::kernels::concepts::unary_binding::factory::new(Off, ryo_symbols::factory::new(Off)),
+        crate::kernels::concepts::unary_binding::factory::new(
+            Off,
+            ryo_symbols::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off),
+        ),
     )
 }
 
@@ -180,6 +184,7 @@ pub(crate) fn configured(
             paired.clone(),
             crate::kernels::concepts::ordered_sets_binding::factory::new(Off, paired),
             selection_policy(),
+            crate::run::concepts::row_groups::factory::new(Off),
         ),
     )
 }
@@ -192,8 +197,11 @@ fn execute_with_bindings(
     paired: impl PairedBindingServicePort + Clone + Send + Sync,
     sets: impl OrderedSetsBindingServicePort + Clone + Send + Sync,
 ) -> Result<NodeTable<TestTable>, OperatorFault> {
-    let unary =
-        crate::kernels::concepts::unary_binding::factory::new(Off, ryo_symbols::factory::new(Off));
+    let unary = crate::kernels::concepts::unary_binding::factory::new(
+        Off,
+        ryo_symbols::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off),
+    );
     run_configured(
         kind,
         size,
@@ -204,6 +212,7 @@ fn execute_with_bindings(
             paired,
             sets,
             selection_policy(),
+            crate::run::concepts::row_groups::factory::new(Off),
         ),
     )
 }
@@ -287,10 +296,12 @@ fn policies(
             crate::kernels::concepts::unary_binding::factory::new(
                 Off,
                 ryo_symbols::factory::new(Off),
+                crate::run::concepts::row_groups::factory::new(Off),
             ),
             paired.clone(),
             crate::kernels::concepts::ordered_sets_binding::factory::new(Off, paired),
             selection,
+            crate::run::concepts::row_groups::factory::new(Off),
         ),
     )
 }

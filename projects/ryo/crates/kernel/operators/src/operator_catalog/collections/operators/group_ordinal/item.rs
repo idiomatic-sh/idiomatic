@@ -1,5 +1,6 @@
 //! Catalog and execution behavior for the group-ordinal operator.
 use crate::kernels::concepts::group_ordinal_kernel::interface::GroupOrdinalKernelServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -9,8 +10,8 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupOrdinalArguments;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::Groups;
-use crate::run::concepts::row_groups::service as groups;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -45,6 +46,7 @@ where
         arguments: &GroupOrdinalArguments,
     ) -> Result<(), OperatorFault> {
         let owner = self.worker();
+        let grouping = owner.row_groups();
         let UnaryIo { source, writer, .. } = self.active_io();
 
         owner.operation_observer().measure(
@@ -57,15 +59,17 @@ where
                 let mut groups = Groups::<Vec<i64>>::default();
                 let mut emitted = Vec::new();
                 for index in RowNumbers::try_from(source.rows())? {
-                    if groups::position(&mut distinct, &whole, index).0 < emitted.len() {
+                    if grouping.position(&mut distinct, &whole, index).0 < emitted.len() {
                         continue;
                     }
-                    let group = groups::position(&mut groups, &key, index);
-                    groups::data(&mut groups, group)?
+                    let group = grouping.position(&mut groups, &key, index);
+                    grouping
+                        .data(&mut groups, group)?
                         .push(u64::from(order.at(index)).cast_signed());
                     emitted.push((index, group));
                 }
-                let ranks = groups::ordered(groups)
+                let ranks = groups
+                    .into_iter()
                     .map(|mut record| {
                         record.value.sort_unstable();
                         record.value

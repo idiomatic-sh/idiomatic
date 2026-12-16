@@ -6,6 +6,8 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairContext, PairPhase};
 use crate::kernels::concepts::band_worker::interface::BandWorkerServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 
 use crate::kernels::concepts::flat_eval::factory as flat_compiler;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
@@ -24,9 +26,7 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
-use crate::run::concepts::row_groups::service as groups;
 use instrumentation::Instruments;
-use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, Count, RowHit, RowNumber};
 use ryo_table::table_fill::interface::TableFillServicePort;
@@ -119,7 +119,7 @@ impl SeenState {
     fn ensure_clear(&mut self, seen: &mut DistinctRows) {
         if *self == Self::Dirty {
             *self = Self::Cleared;
-            crate::run::concepts::row_groups::service::clear(seen);
+            seen.clear();
         }
     }
 }
@@ -145,7 +145,7 @@ where
 
 impl<'scan, I: Instruments, O, S, W, R> SelectionPathsService<'scan, I, O, S, W, R>
 where
-    O: EvaluationBindingServicePort + BandWorkerServicePort,
+    O: EvaluationBindingServicePort + BandWorkerServicePort + GroupWorkerServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
@@ -206,25 +206,6 @@ where
         }
     }
 
-    /// Return `Repeated` when `unique` columns already saw `current` in this step.
-    fn check_unique_repeated<Col>(
-        unique: Option<&[Col]>,
-        current: &[RowNumber],
-        seen_state: &mut SeenState,
-        seen: &mut DistinctRows,
-    ) -> Result<Occurrence, OperatorFault>
-    where
-        Col: ColumnRead,
-    {
-        let Some(keys) = unique else {
-            return Ok(Occurrence::First);
-        };
-        seen_state.ensure_clear(seen);
-        let [row] = current else {
-            return Err(OperatorFault::ShapeMismatch);
-        };
-        Ok(groups::first(seen, keys, *row))
-    }
     /// Execute a distinct two-source select using sorted-band or pushdown equijoin.
     #[inline(never)]
     fn run_select_pair_distinct(
@@ -248,6 +229,7 @@ where
         let seen = &mut *scratch.seen;
         let answers = &mut *scratch.answers;
         let mut evaluator = self.owner.evaluation(resources);
+        let groups = self.owner.row_groups();
         let eval = |term: &Scalar, rows: &[RowNumber]| {
             evaluator.evaluate_row(term, &columns, rows, answers)
         };
@@ -274,7 +256,7 @@ where
                 }
                 if !seen_cleared {
                     seen_cleared = true;
-                    crate::run::concepts::row_groups::service::clear(seen);
+                    seen.clear();
                 }
                 let projs = projections.get_or_insert_with(|| {
                     flat_compiler::new(self.kit, &columns).compile_projections(&select.values)
@@ -295,7 +277,7 @@ where
                 let next_row = RowNumber::from(
                     u32::try_from(row_index).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
                 );
-                let dup = groups::first_output_fields(seen, &fields, active.as_slice(), next_row);
+                let dup = groups.first_output_fields(seen, &fields, active.as_slice(), next_row);
                 if dup == Occurrence::Repeated {
                     for field in &mut fields {
                         let _discarded = field.pop();
@@ -323,7 +305,7 @@ where
 impl<I: Instruments, O, S, W, R> SelectionPathsServicePort
     for SelectionPathsService<'_, I, O, S, W, R>
 where
-    O: EvaluationBindingServicePort + BandWorkerServicePort,
+    O: EvaluationBindingServicePort + BandWorkerServicePort + GroupWorkerServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
@@ -444,6 +426,7 @@ where
         let mut scan =
             crate::operator_catalog::concepts::candidate_cursor::factory::new(self.kit, bound);
         let mut evaluator = self.owner.evaluation(resources);
+        let groups = self.owner.row_groups();
         let mut eval = |term: &Scalar, rows: &[RowNumber]| {
             evaluator.evaluate_row(term, &columns, rows, scratch.answers)
         };
@@ -457,14 +440,14 @@ where
                     continue;
                 }
                 last_hit = RowHit::Hit;
-                if Self::check_unique_repeated(
-                    unique.as_deref(),
-                    current,
-                    &mut seen_state,
-                    scratch.seen,
-                )? == Occurrence::Repeated
-                {
-                    continue;
+                if let Some(keys) = unique.as_deref() {
+                    seen_state.ensure_clear(scratch.seen);
+                    let [row] = current else {
+                        return Err(OperatorFault::ShapeMismatch);
+                    };
+                    if groups.first(scratch.seen, keys, *row) == Occurrence::Repeated {
+                        continue;
+                    }
                 }
                 if width == 0 {
                     if !multi_distinct || empty_emit == EmptyEmit::NoneYet {
@@ -493,7 +476,7 @@ where
                     let next = RowNumber::from(
                         u32::try_from(row_index).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
                     );
-                    if groups::first_output_fields(scratch.seen, &fields, active.as_slice(), next)
+                    if groups.first_output_fields(scratch.seen, &fields, active.as_slice(), next)
                         == Occurrence::Repeated
                     {
                         for field in &mut fields {

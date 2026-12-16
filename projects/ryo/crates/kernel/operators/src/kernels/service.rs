@@ -40,6 +40,7 @@ use crate::kernels::concepts::execute::schema::{
 };
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
@@ -53,6 +54,7 @@ use crate::operator_catalog::collections::operators::select::types::Multiplicity
 use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::prepare::types::PreparedProgram;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::Publication;
@@ -2714,5 +2716,14 @@ impl<Policies, Select, Uniqueness, C: EvaluationBindingServicePort, I, Binder, O
         words: &'a mut impl ScalarWordsServicePort,
     ) -> impl ScalarEvaluationServicePort + 'a {
         self.compare.evaluation(words)
+    }
+}
+
+impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
+    GroupWorkerServicePort
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
+{
+    fn row_groups(&self) -> &impl RowGroupsServicePort {
+        self.policies.scans().row_groups()
     }
 }

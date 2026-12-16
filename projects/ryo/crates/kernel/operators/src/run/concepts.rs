@@ -17,7 +17,7 @@ pub mod prefix_pattern_eval;
 pub mod prefix_pattern_walk;
 /// Combine syntax alternatives.
 pub mod prefix_union;
-pub(crate) mod row_groups;
+pub mod row_groups;
 pub(crate) mod worker_recipe;
 pub(crate) mod writer_store;
 pub(crate) mod writers;

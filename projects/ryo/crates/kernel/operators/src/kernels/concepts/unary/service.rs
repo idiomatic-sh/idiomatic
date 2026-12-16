@@ -12,6 +12,7 @@ use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelS
 use crate::kernels::concepts::group_max_kernel::interface::GroupMaxKernelServicePort as _;
 use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelServicePort as _;
 use crate::kernels::concepts::group_ordinal_kernel::interface::GroupOrdinalKernelServicePort as _;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort as _;
 use crate::kernels::concepts::prefixes_kernel::interface::PrefixesKernelServicePort as _;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
@@ -92,7 +93,7 @@ impl<'a, I: Instruments, Worker, Source, File, Writer>
 impl<'scan, I: Instruments, Worker, Source, File, Writer> UnaryServicePort<'scan>
     for UnaryService<'scan, I, Worker, Source, File, Writer>
 where
-    Worker: ObservationServicePort + BindingWordsServicePort,
+    Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
@@ -225,7 +226,7 @@ where
         let BoundOperation::Columns(columns) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
-        self.owner.project(
+        self.owner.row_groups().project(
             self.source,
             columns,
             self.writer,
@@ -299,7 +300,7 @@ pub(crate) struct UnaryDispatchService<'a, Worker: ObservationServicePort, Sourc
 impl<Worker, Source, File, Writer> UnaryDispatchServicePort
     for UnaryDispatchService<'_, Worker, Source, File, Writer>
 where
-    Worker: ObservationServicePort + BindingWordsServicePort,
+    Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,

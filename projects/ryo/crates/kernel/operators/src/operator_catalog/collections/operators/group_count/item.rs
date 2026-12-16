@@ -1,5 +1,6 @@
 //! Catalog and execution behavior for the group-count operator.
 use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{CountedRows, FileDomain, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -9,8 +10,8 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupCountArguments;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{Group, Groups};
-use crate::run::concepts::row_groups::service as groups;
 use instrumentation::Instruments as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -45,6 +46,7 @@ where
         file_domain: FileDomain,
     ) -> Result<(), OperatorFault> {
         let owner = self.worker();
+        let grouping = owner.row_groups();
         let UnaryIo { source, writer, .. } = self.active_io();
 
         owner.operation_observer().measure(
@@ -86,19 +88,19 @@ where
                 let mut distinct_count = 0;
                 for index in RowNumbers::try_from(source.rows())? {
                     if distinct.is_some() {
-                        let group = groups::position(&mut distinct_rows, &distinct_keys, index);
+                        let group = grouping.position(&mut distinct_rows, &distinct_keys, index);
                         if group.0 < distinct_count {
                             continue;
                         }
                         distinct_count += 1;
                     }
-                    let group = groups::position(&mut groups, &hash_keys, index);
-                    *groups::data(&mut groups, group)? += 1;
+                    let group = grouping.position(&mut groups, &hash_keys, index);
+                    *grouping.data(&mut groups, group)? += 1;
                 }
                 for Group {
                     first,
                     value: count,
-                } in groups::ordered(groups)
+                } in groups
                 {
                     writer.append(&source.with_count(first, &columns, &keys, None, count.into()));
                 }

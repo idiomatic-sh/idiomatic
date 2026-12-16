@@ -2,7 +2,7 @@
 #![cfg(test)]
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, DistinctSlot, GroupHash};
-use crate::run::concepts::row_groups::service as groups;
+
 use crate::run::constants::{
     SOFT_CAP_GRAPH, SOFT_CAP_LINES, SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES,
 };
@@ -101,14 +101,11 @@ fn stored_side() {
     let right = [asked_read.column(0.into())];
     let mut keys = DistinctRows::default();
     let mut retained = Vec::new();
-    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off).first_rows(
-        &mut keys,
-        &left,
-        (0..4_u32).map(Into::into),
-        &mut retained,
-    );
+    let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let selected = groups.first_rows(&mut keys, &left, (0..4_u32).map(Into::into), &mut retained);
+    assert_eq!(selected.len(), 3);
     let answers = (0..4_u32)
-        .map(|n| groups::membership(&keys, &left, &right, n.into()))
+        .map(|n| groups.membership(&keys, &left, &right, n.into()))
         .collect::<Vec<_>>();
     cases::check(
         SET,

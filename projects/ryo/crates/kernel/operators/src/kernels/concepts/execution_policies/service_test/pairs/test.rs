@@ -184,7 +184,10 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
         panic!("expected paired output")
     };
     assert_eq!(rows.rows_as_words(), [[0, 0], [2, 2], [1, 1], [3, 3]]);
-    let rejected = crate::kernels::concepts::paired_binding::factory::new(RefuseGroups(Off));
+    let rejected = crate::kernels::concepts::paired_binding::factory::new(
+        RefuseGroups(Off),
+        crate::run::concepts::row_groups::factory::new(Off),
+    );
     let calls = Arc::new(AtomicUsize::default());
     let replacement = TraceSets {
         inner: crate::kernels::concepts::ordered_sets_binding::factory::new(Off, rejected),

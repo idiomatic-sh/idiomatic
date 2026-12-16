@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the group-digest operator.
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -10,8 +11,8 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupDigestArguments;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{Group, Groups};
-use crate::run::concepts::row_groups::service as groups;
 use instrumentation::Instruments as _;
 use rustc_hash::{FxHashSet, FxHasher};
 use ryo_relations::row_writer::types::ReportText;
@@ -63,6 +64,7 @@ where
         file: CellWord,
     ) -> Result<(), OperatorFault> {
         let owner = self.worker();
+        let grouping = owner.row_groups();
         let UnaryIo {
             source,
             resources,
@@ -99,15 +101,16 @@ where
                         }
                         CellKind::Span => hash.write_i64((value >> u32::BITS).cast_signed()),
                     }
-                    let group = groups::position(&mut groups, &keys, index);
-                    let _inserted =
-                        groups::data(&mut groups, group)?.insert(ValueDigest(hash.finish()));
+                    let group = grouping.position(&mut groups, &keys, index);
+                    let _inserted = grouping
+                        .data(&mut groups, group)?
+                        .insert(ValueDigest(hash.finish()));
                 }
                 let mut hashes = Vec::new();
                 for Group {
                     first,
                     value: values,
-                } in groups::ordered(groups)
+                } in groups
                 {
                     hashes.clear();
                     hashes.extend(values);

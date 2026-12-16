@@ -1,184 +1,360 @@
-//! Retain and borrow the native path supplied to a capture.
-use crate::kernels::schema::GraphScratch;
+//! Group rows by projected keys, preserving encounter order.
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::{
-    Bucket, DistinctRows, DistinctSlot, Group, GroupHash, GroupIndex, Groups, Occurrence,
+    AggregateCount, Bucket, DistinctRows, DistinctSlot, Group, GroupHash, GroupIndex, Groups,
+    Occurrence,
 };
-use crate::run::constants::{SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ, SOFT_CAP_GRAPH_EDGES};
-use instrumentation::{Instruments as _, MeasurementCount};
+use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHasher;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellWord, Count, DirectSlice, RowCount, RowHit, RowNumber};
+use ryo_table::table::types::{CellWord, Count, DirectSlice, RowHit, RowNumber};
 use std::hash::Hasher as _;
 
-/// Hash each column exactly once, then compare collisions against the original first rows.
-pub(crate) fn position<T>(
-    groups: &mut Groups<T>,
-    columns: &[impl ColumnRead],
-    row: RowNumber,
-) -> GroupIndex
-where
-    T: Default,
-{
-    position_hashed(groups, columns, row, row_hash(columns, row))
+/// Grouping strategy selected before opening input rows.
+#[derive(Clone)]
+pub(super) struct RowGroupsService<I> {
+    /// Recorder shared with the enclosing worker.
+    instruments: I,
 }
-
-/// Find the first row that agrees on every column, even if two unequal rows have the same full hash.
-pub(crate) fn position_hashed<T>(
-    groups: &mut Groups<T>,
-    columns: &[impl ColumnRead],
-    row: RowNumber,
-    hash: GroupHash,
-) -> GroupIndex
-where
-    T: Default,
-{
-    let entries = &mut groups.entries;
-    let entry = groups.buckets.entry(
-        hash.0,
-        |bucket| {
-            bucket.hash == hash
-                && entries.get(bucket.ordinal.0).is_some_and(|record| {
-                    columns
-                        .iter()
-                        .all(|cursor| cursor.at(record.first) == cursor.at(row))
-                })
-        },
-        |bucket| bucket.hash.0,
-    );
-    entry
-        .or_insert_with(|| {
-            let ordinal = GroupIndex(entries.len());
-            entries.push(Group {
-                first: row,
-                value: T::default(),
-            });
-            Bucket { hash, ordinal }
-        })
-        .get()
-        .ordinal
-}
-
-/// Access one group by its already-resolved ordinal.
-pub(crate) fn data<T>(
-    groups: &mut Groups<T>,
-    ordinal: GroupIndex,
-) -> Result<&mut T, OperatorFault> {
-    let Some(record) = groups.entries.get_mut(ordinal.0) else {
-        return Err(OperatorFault::NotRun);
-    };
-    Ok(&mut record.value)
-}
-
-/// Visit each accumulator once, without probing the keys again.
-pub(crate) fn ordered<T>(groups: Groups<T>) -> impl Iterator<Item = Group<T>> {
-    groups.entries.into_iter()
-}
-
-/// Counts are number cells. The portable aggregate preserves the signed maximum
-/// when a caller's machine-sized count exceeds the representable number.
-pub(crate) fn count_word(count: RowCount) -> CellWord {
-    i64::try_from(usize::from(count))
-        .unwrap_or(i64::MAX)
-        .cast_unsigned()
-        .into()
-}
-
-/// Odd 64-bit multiplicative constant for bijective single-word mixing (`ODD_K_64 & 1 == 1`).
-pub(crate) const ODD_K_64: u64 = 0xf135_7aea_2e62_a9c5;
-
-/// Bijective 64-bit single-word mix: `mix_word(a) == mix_word(b)` iff `a == b` on all targets.
-#[inline]
-fn mix_word(word: CellWord) -> GroupHash {
-    GroupHash(u64::from(word).wrapping_mul(ODD_K_64).rotate_left(26))
-}
-
-/// Standard two-word `FxHash` without loop overhead.
-#[inline]
-fn hash_pair(first: CellWord, second: CellWord) -> GroupHash {
-    let mut hasher = FxHasher::default();
-    hasher.write_u64(u64::from(first));
-    hasher.write_u64(u64::from(second));
-    GroupHash(hasher.finish())
-}
-
-/// Standard three-word `FxHash` without loop overhead.
-#[inline]
-fn hash_triple(first: CellWord, second: CellWord, third: CellWord) -> GroupHash {
-    let mut hasher = FxHasher::default();
-    hasher.write_u64(u64::from(first));
-    hasher.write_u64(u64::from(second));
-    hasher.write_u64(u64::from(third));
-    GroupHash(hasher.finish())
-}
-
-/// Hash the selected source columns in projection order.
-pub(crate) fn row_hash(columns: &[impl ColumnRead], row: RowNumber) -> GroupHash {
-    match columns {
-        [c0] => mix_word(c0.at(row)),
-        [c0, c1] => hash_pair(c0.at(row), c1.at(row)),
-        [c0, c1, c2] => hash_triple(c0.at(row), c1.at(row), c2.at(row)),
-        _ => {
-            let mut hasher = FxHasher::default();
-            for cursor in columns {
-                hasher.write_u64(u64::from(cursor.at(row)));
-            }
-            GroupHash(hasher.finish())
-        }
+impl<I: Instruments> RowGroupsService<I> {
+    /// Retain the caller's observer.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
-
-/// Read a cell word from a direct contiguous slice with absent fallback.
-#[inline]
-fn slice_at(slice: &[CellWord], row: RowNumber) -> CellWord {
-    let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
-    slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into())
+impl<I: Instruments> ObservationServicePort for RowGroupsService<I> {
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        &self.instruments
+    }
 }
-
-/// Insert one 1-column row using bijective hash equality (zero random-access prior-row reread).
-#[inline]
-fn insert_single_bijective(keys: &mut DistinctRows, word: CellWord, row: RowNumber) -> Occurrence {
-    if keys.slots.is_empty()
-        || keys.len.saturating_add(1).saturating_mul(4) > keys.slots.len().saturating_mul(3)
+impl<I: Instruments> RowGroupsServicePort for RowGroupsService<I> {
+    /// Borrow the accumulator for a previously resolved group.
+    ///
+    /// # Errors
+    /// Returns a fault if the ordinal is outside the current group table.
+    fn data<'a, T>(
+        &self,
+        groups: &'a mut Groups<T>,
+        ordinal: GroupIndex,
+    ) -> Result<&'a mut T, OperatorFault> {
+        groups
+            .entries
+            .get_mut(ordinal.0)
+            .map(|record| &mut record.value)
+            .ok_or(OperatorFault::NotRun)
+    }
+    /// Hash each column exactly once, then compare collisions against the original first rows.
+    fn position<T>(
+        &self,
+        groups: &mut Groups<T>,
+        columns: &[impl ColumnRead],
+        row: RowNumber,
+    ) -> GroupIndex
+    where
+        T: Default,
     {
-        grow_distinct(keys);
+        self.position_hashed(groups, columns, row, self.row_hash(columns, row))
     }
-    let hash = mix_word(word);
-    let mask = keys.slots.len() - 1;
-    let epoch = keys.epoch;
-    let mut idx = slot_index(hash, DistinctMask(mask)).0;
-    while let Some(slot) = keys.slots.get_mut(idx) {
-        if slot.epoch != epoch {
-            *slot = DistinctSlot { epoch, row, hash };
-            keys.len += 1;
-            return Occurrence::First;
-        }
-        if slot.hash == hash {
-            return Occurrence::Repeated;
-        }
-        idx = (idx + 1) & mask;
-    }
-    Occurrence::Repeated
-}
 
-impl<Owner: ObservationServicePort> RowGroupsServicePort for Owner {
+    /// Find the first row that agrees on every column, even if two unequal rows have the same full hash.
+    fn position_hashed<T>(
+        &self,
+        groups: &mut Groups<T>,
+        columns: &[impl ColumnRead],
+        row: RowNumber,
+        hash: GroupHash,
+    ) -> GroupIndex
+    where
+        T: Default,
+    {
+        let entries = &mut groups.entries;
+        let entry = groups.buckets.entry(
+            hash.0,
+            |bucket| {
+                bucket.hash == hash
+                    && entries.get(bucket.ordinal.0).is_some_and(|record| {
+                        columns
+                            .iter()
+                            .all(|cursor| cursor.at(record.first) == cursor.at(row))
+                    })
+            },
+            |bucket| bucket.hash.0,
+        );
+        entry
+            .or_insert_with(|| {
+                let ordinal = GroupIndex(entries.len());
+                entries.push(Group {
+                    first: row,
+                    value: T::default(),
+                });
+                Bucket { hash, ordinal }
+            })
+            .get()
+            .ordinal
+    }
+
+    /// Hash the selected source columns in projection order.
+    fn row_hash(&self, columns: &[impl ColumnRead], row: RowNumber) -> GroupHash {
+        match columns {
+            [c0] => mix_word(c0.at(row)),
+            [c0, c1] => hash_pair(c0.at(row), c1.at(row)),
+            [c0, c1, c2] => hash_triple(c0.at(row), c1.at(row), c2.at(row)),
+            _ => {
+                let mut hasher = FxHasher::default();
+                for cursor in columns {
+                    hasher.write_u64(u64::from(cursor.at(row)));
+                }
+                GroupHash(hasher.finish())
+            }
+        }
+    }
+
+    /// Test a projected key from another table against the original retained row for each hash.
+    fn membership(
+        &self,
+        keys: &DistinctRows,
+        stored: &[impl ColumnRead],
+        probe: &[impl ColumnRead],
+        row: RowNumber,
+    ) -> RowHit {
+        if stored.len() != probe.len() || keys.len == 0 || keys.slots.is_empty() {
+            return RowHit::Miss;
+        }
+        let hash = self.row_hash(probe, row);
+        let mask = keys.slots.len() - 1;
+        let epoch = keys.epoch;
+        let mut idx = slot_index(hash, DistinctMask(mask)).0;
+        while let Some(slot) = keys.slots.get(idx) {
+            if slot.epoch != epoch {
+                return RowHit::Miss;
+            }
+            if slot.hash == hash
+                && stored
+                    .iter()
+                    .zip(probe)
+                    .all(|(left, right)| left.at(slot.row) == right.at(row))
+            {
+                return RowHit::Hit;
+            }
+            idx = (idx + 1) & mask;
+        }
+        RowHit::Miss
+    }
+
+    /// Keep only the first input row for each projected tuple (bijective 64-bit mixing for 1-column
+    /// keys; full cell comparison on hash match for multi-column keys).
+    #[inline]
+    fn first(
+        &self,
+        keys: &mut DistinctRows,
+        columns: &[impl ColumnRead],
+        row: RowNumber,
+    ) -> Occurrence {
+        match columns {
+            [c0] => insert_single_bijective(keys, c0.at(row), row),
+            [c0, c1] => {
+                if keys.slots.is_empty()
+                    || keys.len.saturating_add(1).saturating_mul(4)
+                        > keys.slots.len().saturating_mul(3)
+                {
+                    grow_distinct(keys);
+                }
+                let (w0, w1) = (c0.at(row), c1.at(row));
+                let hash = hash_pair(w0, w1);
+                let mask = keys.slots.len() - 1;
+                let epoch = keys.epoch;
+                let mut idx = slot_index(hash, DistinctMask(mask)).0;
+                while let Some(slot) = keys.slots.get_mut(idx) {
+                    if slot.epoch != epoch {
+                        *slot = DistinctSlot { epoch, row, hash };
+                        keys.len += 1;
+                        return Occurrence::First;
+                    }
+                    if slot.hash == hash && c0.at(slot.row) == w0 && c1.at(slot.row) == w1 {
+                        return Occurrence::Repeated;
+                    }
+                    idx = (idx + 1) & mask;
+                }
+                Occurrence::Repeated
+            }
+            [c0, c1, c2] => {
+                if keys.slots.is_empty()
+                    || keys.len.saturating_add(1).saturating_mul(4)
+                        > keys.slots.len().saturating_mul(3)
+                {
+                    grow_distinct(keys);
+                }
+                let (w0, w1, w2) = (c0.at(row), c1.at(row), c2.at(row));
+                let hash = hash_triple(w0, w1, w2);
+                let mask = keys.slots.len() - 1;
+                let epoch = keys.epoch;
+                let mut idx = slot_index(hash, DistinctMask(mask)).0;
+                while let Some(slot) = keys.slots.get_mut(idx) {
+                    if slot.epoch != epoch {
+                        *slot = DistinctSlot { epoch, row, hash };
+                        keys.len += 1;
+                        return Occurrence::First;
+                    }
+                    if slot.hash == hash
+                        && c0.at(slot.row) == w0
+                        && c1.at(slot.row) == w1
+                        && c2.at(slot.row) == w2
+                    {
+                        return Occurrence::Repeated;
+                    }
+                    idx = (idx + 1) & mask;
+                }
+                Occurrence::Repeated
+            }
+            _ => {
+                if keys.slots.is_empty()
+                    || keys.len.saturating_add(1).saturating_mul(4)
+                        > keys.slots.len().saturating_mul(3)
+                {
+                    grow_distinct(keys);
+                }
+                let hash = self.row_hash(columns, row);
+                let mask = keys.slots.len() - 1;
+                let epoch = keys.epoch;
+                let mut idx = slot_index(hash, DistinctMask(mask)).0;
+                while let Some(slot) = keys.slots.get_mut(idx) {
+                    if slot.epoch != epoch {
+                        *slot = DistinctSlot { epoch, row, hash };
+                        keys.len += 1;
+                        return Occurrence::First;
+                    }
+                    if slot.hash == hash
+                        && columns
+                            .iter()
+                            .all(|column| column.at(row) == column.at(slot.row))
+                    {
+                        return Occurrence::Repeated;
+                    }
+                    idx = (idx + 1) & mask;
+                }
+                Occurrence::Repeated
+            }
+        }
+    }
+
+    /// Keep only the first row across selected output field slices (`active` column indices),
+    /// using direct slice access and 1-column bijective hashing without closure overhead.
+    #[inline]
+    fn first_output_fields<C>(
+        &self,
+        keys: &mut DistinctRows,
+        fields: &[C],
+        active: &[ColumnNumber],
+        row: RowNumber,
+    ) -> Occurrence
+    where
+        C: AsRef<[CellWord]>,
+    {
+        let idx_of = |col: ColumnNumber| usize::try_from(u32::from(col)).unwrap_or(usize::MAX);
+        match active {
+            [c0] => {
+                let word = fields
+                    .get(idx_of(*c0))
+                    .map_or_else(|| u64::MAX.into(), |col| slice_at(col.as_ref(), row));
+                insert_single_bijective(keys, word, row)
+            }
+            [c0, c1] => {
+                let (Some(s0), Some(s1)) = (
+                    fields.get(idx_of(*c0)).map(AsRef::as_ref),
+                    fields.get(idx_of(*c1)).map(AsRef::as_ref),
+                ) else {
+                    return Occurrence::Repeated;
+                };
+                if keys.slots.is_empty()
+                    || keys.len.saturating_add(1).saturating_mul(4)
+                        > keys.slots.len().saturating_mul(3)
+                {
+                    grow_distinct(keys);
+                }
+                let (w0, w1) = (slice_at(s0, row), slice_at(s1, row));
+                let hash = hash_pair(w0, w1);
+                let mask = keys.slots.len() - 1;
+                let epoch = keys.epoch;
+                let mut idx = slot_index(hash, DistinctMask(mask)).0;
+                while let Some(slot) = keys.slots.get_mut(idx) {
+                    if slot.epoch != epoch {
+                        *slot = DistinctSlot { epoch, row, hash };
+                        keys.len += 1;
+                        return Occurrence::First;
+                    }
+                    if slot.hash == hash
+                        && slice_at(s0, slot.row) == w0
+                        && slice_at(s1, slot.row) == w1
+                    {
+                        return Occurrence::Repeated;
+                    }
+                    idx = (idx + 1) & mask;
+                }
+                Occurrence::Repeated
+            }
+            [c0, c1, c2] => {
+                let (Some(s0), Some(s1), Some(s2)) = (
+                    fields.get(idx_of(*c0)).map(AsRef::as_ref),
+                    fields.get(idx_of(*c1)).map(AsRef::as_ref),
+                    fields.get(idx_of(*c2)).map(AsRef::as_ref),
+                ) else {
+                    return Occurrence::Repeated;
+                };
+                if keys.slots.is_empty()
+                    || keys.len.saturating_add(1).saturating_mul(4)
+                        > keys.slots.len().saturating_mul(3)
+                {
+                    grow_distinct(keys);
+                }
+                let (w0, w1, w2) = (slice_at(s0, row), slice_at(s1, row), slice_at(s2, row));
+                let hash = hash_triple(w0, w1, w2);
+                let mask = keys.slots.len() - 1;
+                let epoch = keys.epoch;
+                let mut idx = slot_index(hash, DistinctMask(mask)).0;
+                while let Some(slot) = keys.slots.get_mut(idx) {
+                    if slot.epoch != epoch {
+                        *slot = DistinctSlot { epoch, row, hash };
+                        keys.len += 1;
+                        return Occurrence::First;
+                    }
+                    if slot.hash == hash
+                        && slice_at(s0, slot.row) == w0
+                        && slice_at(s1, slot.row) == w1
+                        && slice_at(s2, slot.row) == w2
+                    {
+                        return Occurrence::Repeated;
+                    }
+                    idx = (idx + 1) & mask;
+                }
+                Occurrence::Repeated
+            }
+            _ => first_by_cell(keys, active.len().into(), row, |col, at| {
+                active
+                    .get(usize::from(col))
+                    .and_then(|&field_col| fields.get(idx_of(field_col)))
+                    .map_or_else(|| u64::MAX.into(), |column| slice_at(column.as_ref(), at))
+            }),
+        }
+    }
+
     /// Keep first occurrences in input order. Single-column keys use bijective 64-bit word mixing;
     /// multi-column keys compare all projected columns on equal full hashes.
-    fn first_rows(
+    fn first_rows<'out>(
         &self,
         keys: &mut DistinctRows,
         columns: &[impl ColumnRead],
         input: impl Iterator<Item = RowNumber>,
-        output: &mut Vec<RowNumber>,
-    ) {
+        output: &'out mut Vec<RowNumber>,
+    ) -> &'out [RowNumber] {
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::first_rows)).into();
         let start = kit.enter(point);
 
-        clear(keys);
+        keys.clear();
         output.clear();
         match columns {
             [c0] => {
@@ -232,12 +408,14 @@ impl<Owner: ObservationServicePort> RowGroupsServicePort for Owner {
                     }
                 } else {
                     output.extend(
-                        input.filter(|&row| first(keys, columns, row) == Occurrence::First),
+                        input.filter(|&row| self.first(keys, columns, row) == Occurrence::First),
                     );
                 }
             }
             _ => {
-                output.extend(input.filter(|&row| first(keys, columns, row) == Occurrence::First));
+                output.extend(
+                    input.filter(|&row| self.first(keys, columns, row) == Occurrence::First),
+                );
             }
         }
         kit.leave(
@@ -247,34 +425,82 @@ impl<Owner: ObservationServicePort> RowGroupsServicePort for Owner {
                 value: u64::try_from(output.len()).unwrap_or(u64::MAX).into(),
             }],
         );
+        output
     }
 }
+/// Counts are number cells. The portable aggregate preserves the signed maximum
+/// when a caller's machine-sized count exceeds the representable number.
+impl From<AggregateCount> for CellWord {
+    fn from(AggregateCount(count): AggregateCount) -> Self {
+        i64::try_from(usize::from(count))
+            .unwrap_or(i64::MAX)
+            .cast_unsigned()
+            .into()
+    }
+}
+/// Odd 64-bit multiplicative constant for bijective single-word mixing (`ODD_K_64 & 1 == 1`).
+pub(crate) const ODD_K_64: u64 = 0xf135_7aea_2e62_a9c5;
 
-/// Maximum distinct-row slot capacity retained between calls (16384 × 16B = 256 KiB).
-const MAX_RETAINED_DISTINCT_SLOTS: usize = 16_384;
+/// Bijective 64-bit single-word mix: `mix_word(a) == mix_word(b)` iff `a == b` on all targets.
+#[inline]
+fn mix_word(word: CellWord) -> GroupHash {
+    GroupHash(u64::from(word).wrapping_mul(ODD_K_64).rotate_left(26))
+}
+
+/// Standard two-word `FxHash` without loop overhead.
+#[inline]
+fn hash_pair(first: CellWord, second: CellWord) -> GroupHash {
+    let mut hasher = FxHasher::default();
+    hasher.write_u64(u64::from(first));
+    hasher.write_u64(u64::from(second));
+    GroupHash(hasher.finish())
+}
+
+/// Standard three-word `FxHash` without loop overhead.
+#[inline]
+fn hash_triple(first: CellWord, second: CellWord, third: CellWord) -> GroupHash {
+    let mut hasher = FxHasher::default();
+    hasher.write_u64(u64::from(first));
+    hasher.write_u64(u64::from(second));
+    hasher.write_u64(u64::from(third));
+    GroupHash(hasher.finish())
+}
+
+/// Read a cell word from a direct contiguous slice with absent fallback.
+#[inline]
+fn slice_at(slice: &[CellWord], row: RowNumber) -> CellWord {
+    let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
+    slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into())
+}
+
+/// Insert one 1-column row using bijective hash equality (zero random-access prior-row reread).
+#[inline]
+fn insert_single_bijective(keys: &mut DistinctRows, word: CellWord, row: RowNumber) -> Occurrence {
+    if keys.slots.is_empty()
+        || keys.len.saturating_add(1).saturating_mul(4) > keys.slots.len().saturating_mul(3)
+    {
+        grow_distinct(keys);
+    }
+    let hash = mix_word(word);
+    let mask = keys.slots.len() - 1;
+    let epoch = keys.epoch;
+    let mut idx = slot_index(hash, DistinctMask(mask)).0;
+    while let Some(slot) = keys.slots.get_mut(idx) {
+        if slot.epoch != epoch {
+            *slot = DistinctSlot { epoch, row, hash };
+            keys.len += 1;
+            return Occurrence::First;
+        }
+        if slot.hash == hash {
+            return Occurrence::Repeated;
+        }
+        idx = (idx + 1) & mask;
+    }
+    Occurrence::Repeated
+}
 
 /// Initial power-of-two slot count when allocating a `DistinctRows` table.
 const INITIAL_DISTINCT_SLOTS: usize = 16;
-
-/// Start a new projection within the worker's retained table capacity without memsetting slots.
-pub(crate) fn clear(keys: &mut DistinctRows) {
-    if keys.len == 0 {
-        return;
-    }
-    keys.len = 0;
-    if keys.slots.len() > MAX_RETAINED_DISTINCT_SLOTS {
-        keys.slots = Vec::new();
-        keys.epoch = 1;
-        return;
-    }
-    keys.epoch = keys.epoch.wrapping_add(1);
-    if keys.epoch == 0 {
-        for slot in &mut keys.slots {
-            slot.epoch = 0;
-        }
-        keys.epoch = 1;
-    }
-}
 
 /// Bitmask for a power-of-two open-addressed distinct-row table.
 #[derive(Clone, Copy)]
@@ -323,226 +549,8 @@ fn grow_distinct(keys: &mut DistinctRows) {
     keys.slots = next;
 }
 
-/// Test a projected key from another table against the original retained row for each hash.
-pub(crate) fn membership(
-    keys: &DistinctRows,
-    stored: &[impl ColumnRead],
-    probe: &[impl ColumnRead],
-    row: RowNumber,
-) -> RowHit {
-    if stored.len() != probe.len() || keys.len == 0 || keys.slots.is_empty() {
-        return RowHit::Miss;
-    }
-    let hash = row_hash(probe, row);
-    let mask = keys.slots.len() - 1;
-    let epoch = keys.epoch;
-    let mut idx = slot_index(hash, DistinctMask(mask)).0;
-    while let Some(slot) = keys.slots.get(idx) {
-        if slot.epoch != epoch {
-            return RowHit::Miss;
-        }
-        if slot.hash == hash
-            && stored
-                .iter()
-                .zip(probe)
-                .all(|(left, right)| left.at(slot.row) == right.at(row))
-        {
-            return RowHit::Hit;
-        }
-        idx = (idx + 1) & mask;
-    }
-    RowHit::Miss
-}
-
-/// Keep only the first input row for each projected tuple (bijective 64-bit mixing for 1-column
-/// keys; full cell comparison on hash match for multi-column keys).
-#[inline]
-pub(crate) fn first(
-    keys: &mut DistinctRows,
-    columns: &[impl ColumnRead],
-    row: RowNumber,
-) -> Occurrence {
-    match columns {
-        [c0] => insert_single_bijective(keys, c0.at(row), row),
-        [c0, c1] => {
-            if keys.slots.is_empty()
-                || keys.len.saturating_add(1).saturating_mul(4) > keys.slots.len().saturating_mul(3)
-            {
-                grow_distinct(keys);
-            }
-            let (w0, w1) = (c0.at(row), c1.at(row));
-            let hash = hash_pair(w0, w1);
-            let mask = keys.slots.len() - 1;
-            let epoch = keys.epoch;
-            let mut idx = slot_index(hash, DistinctMask(mask)).0;
-            while let Some(slot) = keys.slots.get_mut(idx) {
-                if slot.epoch != epoch {
-                    *slot = DistinctSlot { epoch, row, hash };
-                    keys.len += 1;
-                    return Occurrence::First;
-                }
-                if slot.hash == hash && c0.at(slot.row) == w0 && c1.at(slot.row) == w1 {
-                    return Occurrence::Repeated;
-                }
-                idx = (idx + 1) & mask;
-            }
-            Occurrence::Repeated
-        }
-        [c0, c1, c2] => {
-            if keys.slots.is_empty()
-                || keys.len.saturating_add(1).saturating_mul(4) > keys.slots.len().saturating_mul(3)
-            {
-                grow_distinct(keys);
-            }
-            let (w0, w1, w2) = (c0.at(row), c1.at(row), c2.at(row));
-            let hash = hash_triple(w0, w1, w2);
-            let mask = keys.slots.len() - 1;
-            let epoch = keys.epoch;
-            let mut idx = slot_index(hash, DistinctMask(mask)).0;
-            while let Some(slot) = keys.slots.get_mut(idx) {
-                if slot.epoch != epoch {
-                    *slot = DistinctSlot { epoch, row, hash };
-                    keys.len += 1;
-                    return Occurrence::First;
-                }
-                if slot.hash == hash
-                    && c0.at(slot.row) == w0
-                    && c1.at(slot.row) == w1
-                    && c2.at(slot.row) == w2
-                {
-                    return Occurrence::Repeated;
-                }
-                idx = (idx + 1) & mask;
-            }
-            Occurrence::Repeated
-        }
-        _ => {
-            if keys.slots.is_empty()
-                || keys.len.saturating_add(1).saturating_mul(4) > keys.slots.len().saturating_mul(3)
-            {
-                grow_distinct(keys);
-            }
-            let hash = row_hash(columns, row);
-            let mask = keys.slots.len() - 1;
-            let epoch = keys.epoch;
-            let mut idx = slot_index(hash, DistinctMask(mask)).0;
-            while let Some(slot) = keys.slots.get_mut(idx) {
-                if slot.epoch != epoch {
-                    *slot = DistinctSlot { epoch, row, hash };
-                    keys.len += 1;
-                    return Occurrence::First;
-                }
-                if slot.hash == hash
-                    && columns
-                        .iter()
-                        .all(|column| column.at(row) == column.at(slot.row))
-                {
-                    return Occurrence::Repeated;
-                }
-                idx = (idx + 1) & mask;
-            }
-            Occurrence::Repeated
-        }
-    }
-}
-
-/// Keep only the first row across selected output field slices (`active` column indices),
-/// using direct slice access and 1-column bijective hashing without closure overhead.
-#[inline]
-pub(crate) fn first_output_fields<C>(
-    keys: &mut DistinctRows,
-    fields: &[C],
-    active: &[ColumnNumber],
-    row: RowNumber,
-) -> Occurrence
-where
-    C: AsRef<[CellWord]>,
-{
-    let idx_of = |col: ColumnNumber| usize::try_from(u32::from(col)).unwrap_or(usize::MAX);
-    match active {
-        [c0] => {
-            let word = fields
-                .get(idx_of(*c0))
-                .map_or_else(|| u64::MAX.into(), |col| slice_at(col.as_ref(), row));
-            insert_single_bijective(keys, word, row)
-        }
-        [c0, c1] => {
-            let (Some(s0), Some(s1)) = (
-                fields.get(idx_of(*c0)).map(AsRef::as_ref),
-                fields.get(idx_of(*c1)).map(AsRef::as_ref),
-            ) else {
-                return Occurrence::Repeated;
-            };
-            if keys.slots.is_empty()
-                || keys.len.saturating_add(1).saturating_mul(4) > keys.slots.len().saturating_mul(3)
-            {
-                grow_distinct(keys);
-            }
-            let (w0, w1) = (slice_at(s0, row), slice_at(s1, row));
-            let hash = hash_pair(w0, w1);
-            let mask = keys.slots.len() - 1;
-            let epoch = keys.epoch;
-            let mut idx = slot_index(hash, DistinctMask(mask)).0;
-            while let Some(slot) = keys.slots.get_mut(idx) {
-                if slot.epoch != epoch {
-                    *slot = DistinctSlot { epoch, row, hash };
-                    keys.len += 1;
-                    return Occurrence::First;
-                }
-                if slot.hash == hash && slice_at(s0, slot.row) == w0 && slice_at(s1, slot.row) == w1
-                {
-                    return Occurrence::Repeated;
-                }
-                idx = (idx + 1) & mask;
-            }
-            Occurrence::Repeated
-        }
-        [c0, c1, c2] => {
-            let (Some(s0), Some(s1), Some(s2)) = (
-                fields.get(idx_of(*c0)).map(AsRef::as_ref),
-                fields.get(idx_of(*c1)).map(AsRef::as_ref),
-                fields.get(idx_of(*c2)).map(AsRef::as_ref),
-            ) else {
-                return Occurrence::Repeated;
-            };
-            if keys.slots.is_empty()
-                || keys.len.saturating_add(1).saturating_mul(4) > keys.slots.len().saturating_mul(3)
-            {
-                grow_distinct(keys);
-            }
-            let (w0, w1, w2) = (slice_at(s0, row), slice_at(s1, row), slice_at(s2, row));
-            let hash = hash_triple(w0, w1, w2);
-            let mask = keys.slots.len() - 1;
-            let epoch = keys.epoch;
-            let mut idx = slot_index(hash, DistinctMask(mask)).0;
-            while let Some(slot) = keys.slots.get_mut(idx) {
-                if slot.epoch != epoch {
-                    *slot = DistinctSlot { epoch, row, hash };
-                    keys.len += 1;
-                    return Occurrence::First;
-                }
-                if slot.hash == hash
-                    && slice_at(s0, slot.row) == w0
-                    && slice_at(s1, slot.row) == w1
-                    && slice_at(s2, slot.row) == w2
-                {
-                    return Occurrence::Repeated;
-                }
-                idx = (idx + 1) & mask;
-            }
-            Occurrence::Repeated
-        }
-        _ => first_by_cell(keys, active.len().into(), row, |col, at| {
-            active
-                .get(usize::from(col))
-                .and_then(|&field_col| fields.get(idx_of(field_col)))
-                .map_or_else(|| u64::MAX.into(), |column| slice_at(column.as_ref(), at))
-        }),
-    }
-}
-
 /// Keep only the first row for each cell tuple read via `cell_at(col, row)` over `0..width`.
-pub(crate) fn first_by_cell(
+fn first_by_cell(
     keys: &mut DistinctRows,
     width: Count,
     row: RowNumber,
@@ -605,88 +613,4 @@ pub(crate) fn first_by_cell(
         idx = (idx + 1) & mask;
     }
     Occurrence::Repeated
-}
-
-/// Shrink `vec` back to `cap` (clearing first) only when its capacity exceeds `cap`.
-#[inline]
-fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
-    let limit = usize::from(cap);
-    if vec.capacity() > limit {
-        vec.clear();
-        vec.shrink_to(limit);
-    }
-}
-
-/// Shrink oversized graph scratch buffers back to soft caps at file boundaries.
-pub(crate) fn shrink_graph_scratch(graph: &mut GraphScratch) {
-    let edge_cap = Count::from(SOFT_CAP_GRAPH_EDGES);
-    let graph_cap = Count::from(SOFT_CAP_GRAPH);
-    let adj_cap = Count::from(SOFT_CAP_GRAPH_ADJ);
-
-    if graph.edges.groups.groups.capacity() > SOFT_CAP_GRAPH_EDGES {
-        graph.edges.groups.groups.clear();
-        graph
-            .edges
-            .groups
-            .groups
-            .shrink_to(SOFT_CAP_GRAPH_EDGES, |entry| entry.hash.0);
-    }
-    if graph.edges.starts.capacity() > SOFT_CAP_GRAPH_EDGES {
-        graph.edges.starts.clear();
-        graph.edges.starts.shrink_to(SOFT_CAP_GRAPH_EDGES);
-    }
-    shrink_vec(&mut graph.edges.start_order, edge_cap);
-    if graph.edges.outgoing.capacity() > SOFT_CAP_GRAPH_EDGES {
-        graph.edges.outgoing.clear();
-        graph.edges.outgoing.shrink_to(SOFT_CAP_GRAPH_EDGES);
-    } else {
-        for list in &mut graph.edges.outgoing {
-            shrink_vec(list, adj_cap);
-        }
-    }
-    if graph.edges.fixed.capacity() > SOFT_CAP_GRAPH_EDGES {
-        graph.edges.fixed.clear();
-        graph.edges.fixed.shrink_to(SOFT_CAP_GRAPH_EDGES);
-    }
-    shrink_vec(&mut graph.walk.stack, graph_cap);
-    if graph.walk.visited.capacity() > SOFT_CAP_GRAPH {
-        graph.walk.visited.clear();
-        graph.walk.visited.shrink_to(SOFT_CAP_GRAPH);
-    }
-    shrink_vec(&mut graph.walk.touched, graph_cap);
-    shrink_vec(&mut graph.walk.found, graph_cap);
-    if graph.runs.capacity() > SOFT_CAP_GRAPH {
-        graph.runs.clear();
-        graph.runs.shrink_to(SOFT_CAP_GRAPH);
-    }
-    shrink_vec(&mut graph.reached_rows, graph_cap);
-
-    let comp = &mut graph.components;
-    if comp.slots.capacity() > SOFT_CAP_GRAPH {
-        comp.slots.clear();
-        comp.slots.shrink_to(SOFT_CAP_GRAPH);
-    }
-    shrink_vec(&mut comp.nodes, graph_cap);
-    if comp.forward.capacity() > SOFT_CAP_GRAPH {
-        comp.forward.clear();
-        comp.forward.shrink_to(SOFT_CAP_GRAPH);
-    } else {
-        for list in &mut comp.forward {
-            shrink_vec(list, adj_cap);
-        }
-    }
-    if comp.reverse.capacity() > SOFT_CAP_GRAPH {
-        comp.reverse.clear();
-        comp.reverse.shrink_to(SOFT_CAP_GRAPH);
-    } else {
-        for list in &mut comp.reverse {
-            shrink_vec(list, adj_cap);
-        }
-    }
-    shrink_vec(&mut comp.visited, graph_cap);
-    shrink_vec(&mut comp.cyclic, graph_cap);
-    shrink_vec(&mut comp.finish, graph_cap);
-    shrink_vec(&mut comp.walk, graph_cap);
-    shrink_vec(&mut comp.pending, graph_cap);
-    shrink_vec(&mut comp.members, graph_cap);
 }

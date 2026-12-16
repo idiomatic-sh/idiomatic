@@ -2,6 +2,7 @@
 use super::types::{Key, SortBytes, SortText};
 use crate::compare::types::NaturalKey;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::{OrderKind, SortDirection, StepInputs};
@@ -12,8 +13,8 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderArguments;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{Group, Groups};
-use crate::run::concepts::row_groups::service as groups;
 use instrumentation::Instruments as _;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -151,6 +152,7 @@ where
     /// Compute per-partition rank and change in positional order, then emit rows in source order.
     fn order(&mut self, arguments: &OrderArguments, shape: &Shape) -> Result<(), OperatorFault> {
         let owner = self.worker();
+        let grouping = owner.row_groups();
         let io = self.active_io();
         let resources = io.resources;
         let source = io.source;
@@ -185,8 +187,8 @@ where
                 .collect::<Vec<_>>();
                 let mut partitions = Groups::<Vec<Entry<'_>>>::default();
                 for (row, ranking) in RowNumbers::try_from(source.rows())?.zip(&rankings) {
-                    let ordinal = groups::position(&mut partitions, &keys, row);
-                    groups::data(&mut partitions, ordinal)?.push(Entry {
+                    let ordinal = grouping.position(&mut partitions, &keys, row);
+                    grouping.data(&mut partitions, ordinal)?.push(Entry {
                         row,
                         ranking,
                         cached: caches.next().unwrap_or_default(),
@@ -219,7 +221,7 @@ where
                 for Group {
                     value: mut partition,
                     ..
-                } in groups::ordered(partitions)
+                } in partitions
                 {
                     partition.sort_by_key(|entry| u64::from(position.at(entry.row)).cast_signed());
                     for [previous, current] in partition.array_windows() {

@@ -42,8 +42,12 @@ fn prescreen_union_settles_empty_and_propagates_fallback() {
     let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
     let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
-    let tables =
-        crate::run::concepts::prefix_materialize::factory::new(Off, pass, patterns.clone());
+    let tables = crate::run::concepts::prefix_materialize::factory::new(
+        Off,
+        pass,
+        patterns.clone(),
+        crate::run::concepts::row_groups::factory::new(Off),
+    );
     check(&super::factory::new(Off, patterns, tables));
 }
 
@@ -199,8 +203,12 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
     let patterns =
         crate::run::concepts::prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
-    let tables =
-        crate::run::concepts::prefix_materialize::factory::new(kit.clone(), pass, patterns.clone());
+    let tables = crate::run::concepts::prefix_materialize::factory::new(
+        kit.clone(),
+        pass,
+        patterns.clone(),
+        crate::run::concepts::row_groups::factory::new(kit.clone()),
+    );
     let owner = super::factory::new(kit.clone(), patterns, tables);
     let columns = HitColumns {
         tree: work.input.tree(),
@@ -322,8 +330,12 @@ fn hits_own_text_uses_the_active_file_dictionary_for_the_union_cell() {
         crate::run::concepts::prefix_match::factory::new(Off, work.input.tree_reader().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
     let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
-    let tables =
-        crate::run::concepts::prefix_materialize::factory::new(Off, pass, patterns.clone());
+    let tables = crate::run::concepts::prefix_materialize::factory::new(
+        Off,
+        pass,
+        patterns.clone(),
+        crate::run::concepts::row_groups::factory::new(Off),
+    );
     let owner = super::factory::new(Off, patterns, tables);
     let result = owner
         .writer(&mut worker.store, &mut work.context)

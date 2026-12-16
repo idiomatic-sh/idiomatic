@@ -120,7 +120,12 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
     let patterns =
         crate::run::concepts::prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
-    let owner = super::factory::new(kit.clone(), pass, patterns.clone());
+    let owner = super::factory::new(
+        kit.clone(),
+        pass,
+        patterns.clone(),
+        crate::run::concepts::row_groups::factory::new(kit.clone()),
+    );
     let columns = HitColumns {
         tree: work.input.tree(),
         kind_words: work.input.kind_words(),
@@ -164,7 +169,12 @@ fn scoped_projection_uses_the_active_dictionary_and_releases_duplicate_rows() {
     let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
     let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
-    check(&super::factory::new(Off, pass, patterns));
+    check(&super::factory::new(
+        Off,
+        pass,
+        patterns,
+        crate::run::concepts::row_groups::factory::new(Off),
+    ));
 }
 
 fn check(service: &impl PrefixMaterializeServicePort) {

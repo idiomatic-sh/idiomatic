@@ -1,5 +1,6 @@
 //! Catalog and execution behavior for the group-min operator.
 use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{FileDomain, SortDirection, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -9,8 +10,8 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupOrderArguments;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::Groups;
-use crate::run::concepts::row_groups::service as groups;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -58,6 +59,7 @@ where
         order_by: SortDirection,
         file_domain: FileDomain,
     ) -> Result<(), OperatorFault> {
+        let grouping = self.worker().row_groups();
         let UnaryIo { source, writer, .. } = self.active_io();
         let key_ords = shape.ordinals(&arguments.keys)?;
         let shape_cols = shape.as_ref();
@@ -92,17 +94,18 @@ where
         let mut groups = Groups::<Option<i64>>::default();
         let mut selected = Vec::new();
         for number in RowNumbers::try_from(source.rows())? {
-            let group = groups::position(&mut groups, &keys, number);
+            let group = grouping.position(&mut groups, &keys, number);
             let value = u64::from(order.at(number)).cast_signed();
-            let best = groups::data(&mut groups, group)?;
+            let best = grouping.data(&mut groups, group)?;
             *best = Some(best.map_or(value, |previous| match order_by {
                 SortDirection::Descending => previous.max(value),
                 SortDirection::Ascending => previous.min(value),
             }));
         }
         for number in RowNumbers::try_from(source.rows())? {
-            let group = groups::position(&mut groups, &keys, number);
-            if *groups::data(&mut groups, group)? == Some(u64::from(order.at(number)).cast_signed())
+            let group = grouping.position(&mut groups, &keys, number);
+            if *grouping.data(&mut groups, group)?
+                == Some(u64::from(order.at(number)).cast_signed())
             {
                 selected.push(number);
             }

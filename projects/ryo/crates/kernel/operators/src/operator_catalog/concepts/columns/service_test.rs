@@ -248,9 +248,12 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
     assert_eq!(later.finish().rows_as_words(), [vec![8]]);
     let mut earlier = TestWriter::new(&output);
     assert_eq!(
-        crate::kernels::concepts::paired_binding::factory::new(Earlier(
-            crate::operator_catalog::concepts::ordered_match_groups::factory::new(kit.clone())
-        ))
+        crate::kernels::concepts::paired_binding::factory::new(
+            Earlier(
+                crate::operator_catalog::concepts::ordered_match_groups::factory::new(kit.clone())
+            ),
+            crate::run::concepts::row_groups::factory::new(Off)
+        )
         .paired(&left.reader(), &right.reader(), [], &mut earlier)
         .write_as_of(&args, &shape, &shape, None),
         Ok(())
@@ -272,7 +275,14 @@ fn bound_columns_reuse_readers_and_emit_partitioned_outputs() {
     let mut output = TestWriter::new(&crate::test_dispatch::numeric_shape(3));
     let source = left.reader();
     check(
-        &mut super::factory::new(&groups, &source, &right.reader(), [], &mut selected),
+        &mut super::factory::new(
+            &groups,
+            &crate::run::concepts::row_groups::factory::new(Off),
+            &source,
+            &right.reader(),
+            [],
+            &mut selected,
+        ),
         &groups,
         &source,
         &mut output,

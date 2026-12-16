@@ -22,6 +22,7 @@ use crate::run::concepts::prefix_union::interface::{
     PrefixUnionServicePort as _, PrefixUnionWriterServicePort as _,
 };
 use crate::run::concepts::prefix_union::types::UnionMaterialize;
+use crate::run::concepts::{prefix_match, prefix_materialize, prefix_union, row_groups};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NativeExtent;
 use crate::run::types::{PrefixPassInput, TextCarriage};
@@ -143,7 +144,7 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
         TextCarriage::Carries,
     ];
     let kit = Recorder::default();
-    let pass = crate::run::concepts::prefix_match::factory::new(kit.clone(), tree.lookup().clone());
+    let pass = prefix_match::factory::new(kit.clone(), tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
     let input = PrefixPassInput {
         tree: tree.as_ref(),
@@ -218,8 +219,7 @@ fn check(
 fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
     let kit = Recorder::default();
     let tree = crate::builder::empty_tree();
-    let owner =
-        crate::run::concepts::prefix_match::factory::new(kit.clone(), tree.lookup().clone());
+    let owner = prefix_match::factory::new(kit.clone(), tree.lookup().clone());
     let mut pattern = build_parent_child_pattern();
     let choose = |candidate: &TreePattern| {
         owner
@@ -248,10 +248,7 @@ fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
 #[test]
 fn fused_anchor_uses_only_hits_from_the_current_epoch_and_extent() {
     let tree = crate::builder::empty_tree();
-    let owner = crate::run::concepts::prefix_match::factory::new(
-        Recorder::default(),
-        tree.lookup().clone(),
-    );
+    let owner = prefix_match::factory::new(Recorder::default(), tree.lookup().clone());
     let mut pattern = build_parent_child_pattern();
     pattern.nodes[0].seed = Some(PrefixMatcherId(0));
     let states = [MatcherFileState {
@@ -375,16 +372,12 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
         text_kinds: &[],
     };
     let kit = Recorder::default();
-    let pass = crate::run::concepts::prefix_match::factory::new(
-        kit.clone(),
-        work.input.tree.lookup().clone(),
-    );
+    let pass = prefix_match::factory::new(kit.clone(), work.input.tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
     let patterns = super::factory::new(kit.clone(), pass.clone(), walk);
-    let tables =
-        crate::run::concepts::prefix_materialize::factory::new(kit.clone(), pass, patterns.clone());
-    let unions =
-        crate::run::concepts::prefix_union::factory::new(kit.clone(), patterns.clone(), tables);
+    let groups = row_groups::factory::new(kit.clone());
+    let tables = prefix_materialize::factory::new(kit.clone(), pass, patterns.clone(), groups);
+    let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables);
     assert_eq!(
         patterns.eval_pending_matcher(
             program,

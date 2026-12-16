@@ -9,7 +9,7 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ProjectArguments;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use instrumentation::Instruments as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -49,7 +49,7 @@ fn bind_recipe(
     })
 }
 
-impl<Owner: ObservationServicePort> ProjectKernelServicePort for Owner {
+impl<Owner: RowGroupsServicePort> ProjectKernelServicePort for Owner {
     /// Emit the first occurrence of each projection using one store gather in input order.
     fn project<W>(
         &self,
@@ -65,13 +65,13 @@ impl<Owner: ObservationServicePort> ProjectKernelServicePort for Owner {
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::project)).into(),
             || {
-                self.first_rows(
+                let rows = self.first_rows(
                     seen,
                     &source.cursors(selected),
                     RowNumbers::try_from(source.rows())?,
                     kept,
                 );
-                writer.gather(source, kept, selected);
+                writer.gather(source, rows, selected);
                 Ok(())
             },
         )

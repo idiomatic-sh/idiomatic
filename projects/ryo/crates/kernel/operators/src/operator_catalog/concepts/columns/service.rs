@@ -14,8 +14,9 @@ use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedM
 use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
+use crate::run::concepts::row_groups::schema::AggregateCount;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
-use crate::run::concepts::row_groups::service as groups;
 use core::ops::Index;
 use instrumentation::Instruments;
 use rustc_hash::FxHasher;
@@ -131,11 +132,13 @@ fn partition_hash(words: impl Iterator<Item = CellWord>) -> PartitionHash {
 }
 
 /// A single invocation over two independent column providers.
-pub(super) struct ColumnsService<'a, I, M, L, R, W, const N: usize> {
+pub(super) struct ColumnsService<'a, I, M, G, L, R, W, const N: usize> {
     /// Recorder installed on the selected match worker.
     kit: &'a I,
     /// Ordered matching operations for these columns.
     matcher: &'a M,
+    /// Membership and duplicate checks.
+    groups: &'a G,
     /// Primary row stream.
     left: &'a L,
     /// Indexable or column-only right input.
@@ -145,7 +148,7 @@ pub(super) struct ColumnsService<'a, I, M, L, R, W, const N: usize> {
     /// Exclusive output sink for the step.
     writer: &'a mut W,
 }
-impl<'a, I, M, L, R, W, const N: usize> ColumnsService<'a, I, M, L, R, W, N>
+impl<'a, I, M, G, L, R, W, const N: usize> ColumnsService<'a, I, M, G, L, R, W, N>
 where
     I: Instruments,
 {
@@ -153,6 +156,7 @@ where
     pub(super) fn new(
         kit: &'a I,
         matcher: &'a M,
+        groups: &'a G,
         left: &'a L,
         right: &'a R,
         related: [&'a R; N],
@@ -161,6 +165,7 @@ where
         Self {
             kit,
             matcher,
+            groups,
             left,
             right,
             related,
@@ -168,11 +173,12 @@ where
         }
     }
 }
-impl<'a, I, M, L, R, W, const N: usize> ColumnsServicePort<'a, N>
-    for ColumnsService<'a, I, M, L, R, W, N>
+impl<'a, I, M, G, L, R, W, const N: usize> ColumnsServicePort<'a, N>
+    for ColumnsService<'a, I, M, G, L, R, W, N>
 where
     I: Instruments,
     M: OrderedMatchGroupsServicePort,
+    G: RowGroupsServicePort,
     L: TableColumns,
     R: TableColumns,
     W: RowWriteServicePort,
@@ -202,6 +208,7 @@ where
         expected: RowHit,
     ) -> Result<(), OperatorFault> {
         let kit = self.kit;
+        let groups = self.groups;
         let PairIo {
             left,
             right,
@@ -212,15 +219,15 @@ where
         let left_columns = left.all_columns()?;
         let mut members = DistinctRows::default();
         for row in RowNumbers::try_from(right.rows())? {
-            let _new_member = groups::first(&mut members, &right_columns, row);
+            let _new_member = groups.first(&mut members, &right_columns, row);
         }
         let mut emitted = DistinctRows::default();
         kit.measure_result(
             concat!(module_path!(), stringify!(::copy_matching)).into(),
             || {
                 for row in RowNumbers::try_from(left.rows())? {
-                    if groups::membership(&members, &right_columns, &left_columns, row) == expected
-                        && groups::first(&mut emitted, &left_columns, row) == Occurrence::First
+                    if groups.membership(&members, &right_columns, &left_columns, row) == expected
+                        && groups.first(&mut emitted, &left_columns, row) == Occurrence::First
                     {
                         RowWriteServicePort::append(writer, &left.selected(&left_columns, row));
                     }
@@ -328,7 +335,7 @@ impl<T: TableColumns> ColumnAccessServicePort for T {
     ) -> impl TableColumns {
         debug_assert_eq!(keys.len(), cursors.len(), "one cursor per group key");
         let index = |column: ColumnNumber| usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let count = crate::run::concepts::row_groups::service::count_word(count);
+        let count = CellWord::from(AggregateCount(count));
         projected_row(
             (keys.len() + 1 + usize::from(digest.is_some())).into(),
             move |field| {

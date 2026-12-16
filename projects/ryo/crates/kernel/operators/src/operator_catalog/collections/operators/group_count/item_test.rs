@@ -1,5 +1,6 @@
 //! Preserve the portable aggregate field order, saturation and first missing key.
 use crate::cases::Recipe;
+use crate::run::concepts::row_groups::schema::AggregateCount;
 use crate::test_dispatch::numeric_shape;
 use crate::{
     operands::types::CountedRows, operator_catalog::errors::NoColumnNamedFault,
@@ -7,6 +8,7 @@ use crate::{
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName, test_dispatch,
 };
 use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/aggregate/service_test.rs";
 fn counted(keys: &[&str]) -> Result<Vec<Vec<u64>>, OperatorFault> {
@@ -32,9 +34,7 @@ fn domain_aggregate_service_test_succeeds() {
         SOURCE,
         "count_saturates_at_signed_maximum",
         &u64::try_from(expected).unwrap(),
-        &u64::from(crate::run::concepts::row_groups::service::count_word(
-            usize::MAX.into(),
-        )),
+        &u64::from(CellWord::from(AggregateCount(usize::MAX.into()))),
     );
 }
 #[test]
