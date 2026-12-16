@@ -1,12 +1,13 @@
 //! Select a dispatch type once for all of this worker's file and table borrows.
 use super::types::UnaryScratch;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 
 /// The configured worker determines how a scan is constructed over live resources.
-pub trait UnaryBindingServicePort: Sized {
+pub trait UnaryBindingServicePort: Sized + GroupWorkerServicePort {
     /// Each dispatch owns one exclusive file, writer and scratch loan.
     type Dispatch<'scan, Source, File, Writer>: UnaryDispatchServicePort<Writer = Writer>
         + From<(

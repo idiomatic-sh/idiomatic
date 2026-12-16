@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the project operator.
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
@@ -6,9 +7,10 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::schema::{FieldIndex, SelectedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ProjectArguments;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use instrumentation::Instruments as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -50,7 +52,7 @@ fn bind_recipe(
     })
 }
 
-impl<Owner: RowGroupsServicePort> ProjectKernelServicePort for Owner {
+impl<Owner: ObservationServicePort + GroupWorkerServicePort> ProjectKernelServicePort for Owner {
     /// Emit the first occurrence of each projection using one store gather in input order.
     fn project<W>(
         &self,
@@ -66,7 +68,7 @@ impl<Owner: RowGroupsServicePort> ProjectKernelServicePort for Owner {
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::project)).into(),
             || {
-                let rows = self.first_rows(
+                let rows = self.row_groups().first_rows(
                     seen,
                     &source.cursors(selected),
                     RowNumbers::try_from(source.rows())?,

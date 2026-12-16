@@ -15,6 +15,7 @@ use crate::operator_catalog::types::AxisArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::concepts::native_keyed::schema::BucketedScan;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::steps::types::SourceOrdinal;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_table::table::schema::Shape;
@@ -184,7 +185,6 @@ pub(crate) fn configured(
             paired.clone(),
             crate::kernels::concepts::ordered_sets_binding::factory::new(Off, paired),
             selection_policy(),
-            crate::run::concepts::row_groups::factory::new(Off),
         ),
     )
 }
@@ -212,7 +212,6 @@ fn execute_with_bindings(
             paired,
             sets,
             selection_policy(),
-            crate::run::concepts::row_groups::factory::new(Off),
         ),
     )
 }
@@ -281,6 +280,7 @@ fn policies(
     native: impl NativeKeyedServicePort + Clone + Send + Sync,
     hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
     selection: impl SelectionBindingServicePort + Clone + Send + Sync,
+    grouping: impl RowGroupsServicePort + Clone + Send + Sync,
 ) -> impl ExecutionPoliciesServicePort {
     let paired = builder::paired_columns(Off);
     super::factory::new(
@@ -296,12 +296,11 @@ fn policies(
             crate::kernels::concepts::unary_binding::factory::new(
                 Off,
                 ryo_symbols::factory::new(Off),
-                crate::run::concepts::row_groups::factory::new(Off),
+                grouping,
             ),
             paired.clone(),
             crate::kernels::concepts::ordered_sets_binding::factory::new(Off, paired),
             selection,
-            crate::run::concepts::row_groups::factory::new(Off),
         ),
     )
 }

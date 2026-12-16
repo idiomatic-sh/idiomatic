@@ -6,4 +6,4 @@ pub mod schema;
 mod schema_test;
 mod service;
 #[cfg(test)]
-mod service_test;
+pub(crate) mod service_test;

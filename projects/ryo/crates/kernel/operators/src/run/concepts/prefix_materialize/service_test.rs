@@ -1,7 +1,10 @@
 //! Unit proofs for `run::concepts::prefix_materialize::service` suspension and empty guards.
 #![cfg(test)]
+use super::service::PrefixWriterService;
 use super::types::{MatchSource, PendingMatcher, PrefixResolution, WriteSpec};
 use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort as _;
@@ -18,6 +21,9 @@ use crate::run::concepts::prefix_materialize::interface::{
     PrefixMaterializeServicePort, PrefixWriterServicePort,
 };
 use crate::run::concepts::prefix_materialize::types::HitColumns;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
+use crate::run::concepts::row_groups::schema::DistinctRows;
+use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
@@ -25,6 +31,7 @@ use crate::run::types::TextCarriage;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{FieldWords, NativeExtent};
 use crate::steps::types::PlanNodeId;
+use crate::test_dispatch;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
 use crate::test_worker::{Context, Inputs};
@@ -35,10 +42,13 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::{FileColumns, Presence};
 use std::collections::BTreeMap;
+use std::ptr;
+use std::sync::atomic::Ordering;
 
 #[test]
 fn try_materialize_returns_none_when_suspended_or_unbound() {
@@ -86,7 +96,7 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
             &OperatorCall::Base(0.into()),
             &[PlanInput::Relation(0.into())],
         )],
-        &[crate::test_dispatch::numeric_shape(1)],
+        &[test_dispatch::numeric_shape(1)],
         Vec::new(),
         Off,
     )
@@ -104,7 +114,7 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
     let spec = WriteSpec {
         program: &SyntaxPrefixProgram::default(),
         node: work.node,
-        shape: &crate::test_dispatch::numeric_shape(1),
+        shape: &test_dispatch::numeric_shape(1),
         output: &[PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)],
         child_counts: &[],
         stride: 1.into(),
@@ -169,12 +179,13 @@ fn scoped_projection_uses_the_active_dictionary_and_releases_duplicate_rows() {
     let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
     let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
-    check(&super::factory::new(
-        Off,
-        pass,
-        patterns,
-        crate::run::concepts::row_groups::factory::new(Off),
-    ));
+    let (groups, calls) = grouping::traced(Projection::All);
+    let kit = Recorder::default();
+    check(&super::factory::new(kit.clone(), pass, patterns, groups));
+    let snapshot = kit.snapshot().expect("prefix projection closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::collections::operators::project::item::project"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(calls.first_rows.load(Ordering::Relaxed), 2);
 }
 
 fn check(service: &impl PrefixMaterializeServicePort) {
@@ -185,7 +196,7 @@ fn check(service: &impl PrefixMaterializeServicePort) {
             &OperatorCall::Base(0.into()),
             &[PlanInput::Relation(0.into())],
         )],
-        &[crate::test_dispatch::numeric_shape(1)],
+        &[test_dispatch::numeric_shape(1)],
         Vec::new(),
         Off,
     )
@@ -237,7 +248,7 @@ fn check_writer(
     let spec = WriteSpec {
         program: &SyntaxPrefixProgram::default(),
         node,
-        shape: &crate::test_dispatch::numeric_shape(1),
+        shape: &test_dispatch::numeric_shape(1),
         output: &[PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)],
         child_counts: &[],
         stride: 1.into(),
@@ -305,7 +316,7 @@ fn check_deduplication(
     let spec = WriteSpec {
         program: &SyntaxPrefixProgram::default(),
         node,
-        shape: &crate::test_dispatch::numeric_shape(1),
+        shape: &test_dispatch::numeric_shape(1),
         output: &[PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)],
         child_counts: &[],
         stride: 1.into(),
@@ -322,4 +333,41 @@ fn check_deduplication(
         panic!("expected a distinct hit for each position")
     };
     assert_eq!(distinct.rows_as_words(), [vec![2], vec![1]]);
+}
+
+#[test]
+fn bound_prefix_writer_retains_the_observer_and_distinct_policy() {
+    let tree = builder::empty_tree();
+    let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
+    let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
+    let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
+    let kit = Recorder::default();
+    let (groups, calls) = grouping::traced(Projection::FirstTwo);
+    let mut store = Store::<false>::default();
+    let mut file = Context {
+        dictionaries: ryo_symbols::factory::new(Off),
+        rendered: BTreeMap::new(),
+        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        bytes: Vec::new(),
+    };
+    let writer = PrefixWriterService::new(&kit, &pass, &patterns, &groups, &mut store, &mut file);
+    check_projection(&writer, &kit);
+    assert_eq!(calls.first_rows.load(Ordering::Relaxed), 1);
+}
+fn check_projection(
+    writer: &(impl GroupWorkerServicePort + ObservationServicePort<Kit = Recorder>),
+    kit: &Recorder,
+) {
+    assert!(ptr::eq(writer.operation_observer(), kit));
+    let shape = test_dispatch::numeric_shape(1);
+    let table = TestTable::from_rows(&shape, &[&[4], &[2], &[4], &[3], &[1]]);
+    let reader = table.reader();
+    let mut output = Vec::new();
+    let selected = writer.row_groups().first_rows(
+        &mut DistinctRows::default(),
+        &[reader.column(0.into())],
+        (0_u32..5).map(Into::into),
+        &mut output,
+    );
+    assert_eq!(selected, [0.into(), 1.into()]);
 }

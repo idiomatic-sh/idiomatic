@@ -122,9 +122,8 @@ pub(crate) fn execution(
             ops::kernels::concepts::ordered_sets_binding::factory::new(kit.clone(), paired),
             ops::kernels::concepts::selection_scan::factory::new(
                 kit.clone(),
-                ops::kernels::concepts::band_binding::factory::new(kit.clone()),
+                ops::kernels::concepts::band_binding::factory::new(kit),
             ),
-            ops::run::concepts::row_groups::factory::new(kit),
         ),
     )
 }

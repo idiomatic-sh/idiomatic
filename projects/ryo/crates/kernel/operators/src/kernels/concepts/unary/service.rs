@@ -226,7 +226,7 @@ where
         let BoundOperation::Columns(columns) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
-        self.owner.row_groups().project(
+        self.owner.project(
             self.source,
             columns,
             self.writer,

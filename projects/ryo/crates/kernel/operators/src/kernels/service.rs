@@ -2736,6 +2736,6 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn row_groups(&self) -> &impl RowGroupsServicePort {
-        self.policies.scans().row_groups()
+        self.policies.scans().single_source().row_groups()
     }
 }

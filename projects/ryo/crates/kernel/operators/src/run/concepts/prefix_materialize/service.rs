@@ -3,7 +3,9 @@ use super::types::{MatchSource, PendingMatcher, WriteSpec};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
 use crate::prepare::concepts::prefix::types::{
@@ -131,6 +133,21 @@ impl<'a, I: Instruments, M, P, G, S, R> PrefixWriterService<'a, I, M, P, G, S, R
         }
     }
 }
+impl<I: Instruments, M, P, G, S, R> ObservationServicePort
+    for PrefixWriterService<'_, I, M, P, G, S, R>
+{
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        self.instruments
+    }
+}
+impl<I, M, P, G: RowGroupsServicePort, S, R> GroupWorkerServicePort
+    for PrefixWriterService<'_, I, M, P, G, S, R>
+{
+    fn row_groups(&self) -> &impl RowGroupsServicePort {
+        self.groups
+    }
+}
 impl<
     I: Instruments,
     M: PrefixMatchServicePort,
@@ -240,7 +257,7 @@ impl<
         let dedup_res = {
             let state = &mut *buffers;
             let reader = self.store.read(&raw_table);
-            self.groups.project(
+            self.project(
                 &reader,
                 &selected,
                 &mut dedup_out,

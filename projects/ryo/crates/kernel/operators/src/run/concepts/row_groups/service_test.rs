@@ -1,9 +1,13 @@
 //! Verify distinct hashing for one-column projections.
 use super::service::ODD_K_64;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::{
     DistinctRows, GroupHash, GroupIndex, Groups, Occurrence,
 };
+use ryo_table::table::schema::ColumnNumber;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Off;
@@ -79,9 +83,25 @@ fn single_column_distinct_bijection_distinguishes_upper_32_bits() {
 
 #[test]
 fn encounter_order_and_collisions_preserve_the_original_row() {
-    check(&super::factory::new(Off));
+    let kit = Recorder::default();
+    let service = super::factory::new(kit.clone());
+    check_observer(&service);
+    check(&service);
+    let snapshot = kit.snapshot().expect("group observer closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::row_groups::service::first_rows"];
+    assert_eq!(point.calls, 2);
 }
 
+fn check_observer(service: &impl ObservationServicePort<Kit = Recorder>) {
+    assert!(
+        service
+            .operation_observer()
+            .snapshot()
+            .unwrap()
+            .threads
+            .is_empty()
+    );
+}
 fn check(service: &impl RowGroupsServicePort) {
     let words = [
         CellWord::from(0_u64),
@@ -161,4 +181,141 @@ fn check(service: &impl RowGroupsServicePort) {
         service.first_rows(&mut keys, &columns, [zero, two].into_iter(), &mut output),
         [zero]
     );
+}
+
+/// Use the selected rows unchanged or deliberately limit projection at the sink.
+#[derive(Clone, Copy)]
+pub(crate) enum Projection {
+    All,
+    FirstTwo,
+}
+
+/// Operation counts are shared by the worker clones of a single installed test policy.
+#[derive(Default)]
+pub(crate) struct GroupCalls {
+    pub(crate) first: AtomicUsize,
+    pub(crate) first_output_fields: AtomicUsize,
+    pub(crate) first_rows: AtomicUsize,
+    pub(crate) membership: AtomicUsize,
+    pub(crate) position: AtomicUsize,
+    pub(crate) data: AtomicUsize,
+}
+
+#[derive(Clone)]
+struct TracedGroups<G> {
+    inner: G,
+    calls: Arc<GroupCalls>,
+    projection: Projection,
+}
+
+pub(crate) fn traced(
+    projection: Projection,
+) -> (
+    impl RowGroupsServicePort + Clone + Send + Sync,
+    Arc<GroupCalls>,
+) {
+    let calls = Arc::new(GroupCalls::default());
+    (
+        TracedGroups {
+            inner: super::factory::new(Off),
+            calls: Arc::clone(&calls),
+            projection,
+        },
+        calls,
+    )
+}
+impl<G: RowGroupsServicePort> ObservationServicePort for TracedGroups<G> {
+    type Kit = G::Kit;
+    fn operation_observer(&self) -> &Self::Kit {
+        self.inner.operation_observer()
+    }
+}
+impl<G: RowGroupsServicePort> RowGroupsServicePort for TracedGroups<G> {
+    fn first_rows<'out>(
+        &self,
+        keys: &mut DistinctRows,
+        columns: &[impl ColumnRead],
+        input: impl Iterator<Item = RowNumber>,
+        output: &'out mut Vec<RowNumber>,
+    ) -> &'out [RowNumber] {
+        let _prior = self.calls.first_rows.fetch_add(1, Ordering::Relaxed);
+        let rows = self.inner.first_rows(keys, columns, input, output);
+        match self.projection {
+            Projection::All => rows,
+            Projection::FirstTwo => {
+                assert_eq!(rows.len(), 4);
+                &rows[..2]
+            }
+        }
+    }
+    fn position<T>(
+        &self,
+        groups: &mut Groups<T>,
+        columns: &[impl ColumnRead],
+        row: RowNumber,
+    ) -> GroupIndex
+    where
+        T: Default,
+    {
+        let _prior = self.calls.position.fetch_add(1, Ordering::Relaxed);
+        self.inner.position(groups, columns, row)
+    }
+    fn position_hashed<T>(
+        &self,
+        groups: &mut Groups<T>,
+        columns: &[impl ColumnRead],
+        row: RowNumber,
+        hash: GroupHash,
+    ) -> GroupIndex
+    where
+        T: Default,
+    {
+        self.inner.position_hashed(groups, columns, row, hash)
+    }
+    fn data<'a, T>(
+        &self,
+        groups: &'a mut Groups<T>,
+        ordinal: GroupIndex,
+    ) -> Result<&'a mut T, OperatorFault> {
+        let _prior = self.calls.data.fetch_add(1, Ordering::Relaxed);
+        self.inner.data(groups, ordinal)
+    }
+    fn row_hash(&self, columns: &[impl ColumnRead], row: RowNumber) -> GroupHash {
+        self.inner.row_hash(columns, row)
+    }
+    fn membership(
+        &self,
+        keys: &DistinctRows,
+        stored: &[impl ColumnRead],
+        probe: &[impl ColumnRead],
+        row: RowNumber,
+    ) -> RowHit {
+        let _prior = self.calls.membership.fetch_add(1, Ordering::Relaxed);
+        self.inner.membership(keys, stored, probe, row)
+    }
+    fn first(
+        &self,
+        keys: &mut DistinctRows,
+        columns: &[impl ColumnRead],
+        row: RowNumber,
+    ) -> Occurrence {
+        let _prior = self.calls.first.fetch_add(1, Ordering::Relaxed);
+        self.inner.first(keys, columns, row)
+    }
+    fn first_output_fields<C>(
+        &self,
+        keys: &mut DistinctRows,
+        fields: &[C],
+        active: &[ColumnNumber],
+        row: RowNumber,
+    ) -> Occurrence
+    where
+        C: AsRef<[CellWord]>,
+    {
+        let _prior = self
+            .calls
+            .first_output_fields
+            .fetch_add(1, Ordering::Relaxed);
+        self.inner.first_output_fields(keys, fields, active, row)
+    }
 }

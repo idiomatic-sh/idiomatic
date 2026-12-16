@@ -1,6 +1,7 @@
 //! Data contracts for grouping and deduplicating input rows in first-encounter order.
 use hashbrown::HashTable;
 use ryo_table::table::types::{RowCount, RowNumber};
+use std::vec::IntoIter;
 
 /// Hash of a projected row under the worker's Fx hash function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,31 +31,31 @@ pub enum Occurrence {
 
 /// The hash is retained so growing the table never rereads a key cell.
 #[derive(Clone, Copy, Debug)]
-pub struct Bucket {
+pub(super) struct Bucket {
     /// Hash of the first row, reused when the bucket moves.
-    pub hash: GroupHash,
+    pub(super) hash: GroupHash,
     /// Position in the encounter-ordered accumulator vector.
-    pub ordinal: GroupIndex,
+    pub(super) ordinal: GroupIndex,
 }
 
 /// Only the ordinal of the first input row identifies an owned group.
 #[derive(Debug, Default)]
 pub struct Groups<T> {
     /// Map a hash and first-row comparison to an encounter ordinal.
-    pub buckets: HashTable<Bucket>,
+    pub(super) buckets: HashTable<Bucket>,
     /// Retain one input row number and accumulator per distinct key.
-    pub entries: Vec<Group<T>>,
+    pub(super) entries: Vec<Group<T>>,
 }
 
 /// One slot in the generation-stamped distinct-row table.
 #[derive(Clone, Copy, Debug)]
-pub struct DistinctSlot {
+pub(crate) struct DistinctSlot {
     /// Generation stamp matching `DistinctRows::epoch` when occupied.
-    pub epoch: u32,
+    pub(crate) epoch: u32,
     /// First input row with this projection.
-    pub row: RowNumber,
+    pub(crate) row: RowNumber,
     /// Hash of the ordered projected cells.
-    pub hash: GroupHash,
+    pub(crate) hash: GroupHash,
 }
 
 /// The projected row stays in its input table; a generation-stamped open-addressed table
@@ -62,11 +63,11 @@ pub struct DistinctSlot {
 #[derive(Debug)]
 pub struct DistinctRows {
     /// Power-of-two slot array (empty until first insertion).
-    pub slots: Vec<DistinctSlot>,
+    pub(crate) slots: Vec<DistinctSlot>,
     /// Number of occupied slots in the current epoch.
-    pub len: usize,
+    pub(crate) len: usize,
     /// Active generation stamp (always >= 1 when slots are live).
-    pub epoch: u32,
+    pub(crate) epoch: u32,
 }
 
 impl Default for DistinctRows {
@@ -84,7 +85,7 @@ pub(crate) struct AggregateCount(pub RowCount);
 
 impl<T> IntoIterator for Groups<T> {
     type Item = Group<T>;
-    type IntoIter = std::vec::IntoIter<Self::Item>;
+    type IntoIter = IntoIter<Self::Item>;
     fn into_iter(self) -> Self::IntoIter {
         self.entries.into_iter()
     }
@@ -94,7 +95,7 @@ const MAX_RETAINED_DISTINCT_SLOTS: usize = 16_384;
 
 impl DistinctRows {
     /// Start a new projection within the worker's retained table capacity without memsetting slots.
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         if self.len == 0 {
             return;
         }

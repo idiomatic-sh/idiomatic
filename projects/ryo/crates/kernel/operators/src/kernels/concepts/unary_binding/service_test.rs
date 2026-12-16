@@ -3,22 +3,18 @@ use super::interface::UnaryBindingServicePort;
 use super::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execution_policies::service_test;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName, RenderSyntaxArguments};
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
-use crate::run::concepts::row_groups::schema::{
-    DistinctRows, GroupHash, GroupIndex, Groups, Occurrence,
-};
+use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
-use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
-use ryo_table::table::schema::ColumnNumber;
+use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellWord, RowHit, RowNumber};
 use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use std::marker::PhantomData;
@@ -26,21 +22,27 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone)]
-struct RefuseUnary(Arc<AtomicUsize>);
+struct RefuseUnary<G>(Arc<AtomicUsize>, G);
+impl<G: RowGroupsServicePort> GroupWorkerServicePort for RefuseUnary<G> {
+    fn row_groups(&self) -> &impl RowGroupsServicePort {
+        &self.1
+    }
+}
 
 struct Refusal<W>(PhantomData<W>);
-impl UnaryBindingServicePort for RefuseUnary {
+impl<G: RowGroupsServicePort> UnaryBindingServicePort for RefuseUnary<G> {
     type Dispatch<'scan, Source, File, Writer>
         = Refusal<Writer>
     where
+        Self: 'scan,
         Source: TableReadServicePort + 'scan,
         File: FileResourcesServicePort + 'scan,
         Writer: RowWriteServicePort + 'scan;
 }
 
-impl<'scan, Source, File, W>
+impl<'scan, Source, File, W, G>
     From<(
-        &'scan RefuseUnary,
+        &'scan RefuseUnary<G>,
         &'scan Source,
         &'scan mut File,
         &'scan mut W,
@@ -49,7 +51,7 @@ impl<'scan, Source, File, W>
 {
     fn from(
         (selection, _, _, _, _): (
-            &'scan RefuseUnary,
+            &'scan RefuseUnary<G>,
             &'scan Source,
             &'scan mut File,
             &'scan mut W,
@@ -127,7 +129,13 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
         let calls = Arc::new(AtomicUsize::default());
         assert!(
             matches!(
-                run(kind, RefuseUnary(Arc::clone(&calls))),
+                run(
+                    kind,
+                    RefuseUnary(
+                        Arc::clone(&calls),
+                        crate::run::concepts::row_groups::factory::new(Off)
+                    )
+                ),
                 Err(OperatorFault::WrongBinding)
             ),
             "{kind:?}"
@@ -136,98 +144,31 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
     }
 }
 
-/// Only expose the first two projected rows to identify the selected worker at the sink.
-#[derive(Clone)]
-struct LimitRows<G>(G);
-
-impl<G: RowGroupsServicePort> ObservationServicePort for LimitRows<G> {
-    type Kit = G::Kit;
-    fn operation_observer(&self) -> &Self::Kit {
-        self.0.operation_observer()
-    }
-}
-impl<G: RowGroupsServicePort> RowGroupsServicePort for LimitRows<G> {
-    fn first_rows<'out>(
-        &self,
-        keys: &mut DistinctRows,
-        columns: &[impl ColumnRead],
-        input: impl Iterator<Item = RowNumber>,
-        output: &'out mut Vec<RowNumber>,
-    ) -> &'out [RowNumber] {
-        let rows = self.0.first_rows(keys, columns, input, output);
-        assert_eq!(rows.len(), 4);
-        &rows[..2]
-    }
-    fn position<T>(
-        &self,
-        groups: &mut Groups<T>,
-        columns: &[impl ColumnRead],
-        row: RowNumber,
-    ) -> GroupIndex
-    where
-        T: Default,
-    {
-        self.0.position(groups, columns, row)
-    }
-    fn position_hashed<T>(
-        &self,
-        groups: &mut Groups<T>,
-        columns: &[impl ColumnRead],
-        row: RowNumber,
-        hash: GroupHash,
-    ) -> GroupIndex
-    where
-        T: Default,
-    {
-        self.0.position_hashed(groups, columns, row, hash)
-    }
-    fn data<'a, T>(
-        &self,
-        groups: &'a mut Groups<T>,
-        ordinal: GroupIndex,
-    ) -> Result<&'a mut T, OperatorFault> {
-        self.0.data(groups, ordinal)
-    }
-    fn row_hash(&self, columns: &[impl ColumnRead], row: RowNumber) -> GroupHash {
-        self.0.row_hash(columns, row)
-    }
-    fn membership(
-        &self,
-        keys: &DistinctRows,
-        stored: &[impl ColumnRead],
-        probe: &[impl ColumnRead],
-        row: RowNumber,
-    ) -> RowHit {
-        self.0.membership(keys, stored, probe, row)
-    }
-    fn first(
-        &self,
-        keys: &mut DistinctRows,
-        columns: &[impl ColumnRead],
-        row: RowNumber,
-    ) -> Occurrence {
-        self.0.first(keys, columns, row)
-    }
-    fn first_output_fields<C>(
-        &self,
-        keys: &mut DistinctRows,
-        fields: &[C],
-        active: &[ColumnNumber],
-        row: RowNumber,
-    ) -> Occurrence
-    where
-        C: AsRef<[CellWord]>,
-    {
-        self.0.first_output_fields(keys, fields, active, row)
-    }
-}
-
 #[test]
 fn projection_gathers_only_rows_returned_by_the_installed_grouping_policy() {
-    let native = crate::run::concepts::row_groups::factory::new(Off);
-    let selected = super::factory::new(Off, ryo_symbols::factory::new(Off), LimitRows(native));
+    let (grouping, calls) = grouping::traced(Projection::FirstTwo);
+    let kit = Recorder::default();
+    let selected = super::factory::new(kit.clone(), ryo_symbols::factory::new(Off), grouping);
     let NodeTable::Materialized(table) = run(OperatorName::Project, selected).unwrap() else {
         panic!("project should publish the selected rows");
     };
     assert_eq!(table.rows_as_words(), [[0, 0], [0, 1]]);
+
+    assert_eq!(calls.first_rows.load(Ordering::Relaxed), 1);
+    let snapshot = kit.snapshot().expect("worker projection closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::collections::operators::project::item::project"];
+    assert_eq!(point.calls, 1);
+}
+
+#[test]
+fn aggregate_partitions_use_the_installed_grouping_policy() {
+    let (grouping, calls) = grouping::traced(Projection::All);
+    let selected = super::factory::new(Off, ryo_symbols::factory::new(Off), grouping);
+    let NodeTable::Materialized(table) = run(OperatorName::GroupCount, selected).unwrap() else {
+        panic!("group count should publish two keys")
+    };
+    assert_eq!(table.rows_as_words(), [[0, 1], [1, 1]]);
+    // Four distinct-key probes and one accumulator lookup for each of the two groups.
+    assert_eq!(calls.position.load(Ordering::Relaxed), 6);
+    assert_eq!(calls.data.load(Ordering::Relaxed), 2);
 }

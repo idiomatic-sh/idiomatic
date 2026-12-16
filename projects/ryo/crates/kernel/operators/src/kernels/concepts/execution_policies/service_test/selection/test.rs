@@ -19,12 +19,15 @@ use crate::operator_catalog::collections::operators::select::types::{
 };
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SelectArguments};
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
+use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{builder, test_dispatch, test_operations};
 use instrumentation::Off;
 use ryo_table::table::types::{CellKind, KeyReach};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
+use std::sync::atomic::Ordering;
 
 #[derive(Clone)]
 struct RejectPair;
@@ -97,10 +100,52 @@ fn selection_and_nested_pair_strategy_can_be_replaced_independently() {
 fn product(
     binding: impl SelectionBindingServicePort + Clone + Send + Sync,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
+    select_rows(
+        binding,
+        crate::run::concepts::row_groups::factory::new(Off),
+        SelectionCase::Product,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum SelectionCase {
+    Product,
+    DistinctSingle,
+    DistinctPair,
+}
+
+#[test]
+fn both_distinct_scans_use_the_unary_grouping_policy() {
+    let (groups, calls) = grouping::traced(Projection::All);
+    assert_eq!(
+        select_rows(
+            GeneralOnly(Off),
+            groups.clone(),
+            SelectionCase::DistinctSingle
+        )
+        .unwrap(),
+        [[5], [2]]
+    );
+    assert_eq!(calls.first.load(Ordering::Relaxed), 3);
+    assert_eq!(calls.first_output_fields.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        select_rows(GeneralOnly(Off), groups, SelectionCase::DistinctPair).unwrap(),
+        [[5, 9], [5, 3], [2, 9], [2, 3]]
+    );
+    assert_eq!(calls.first.load(Ordering::Relaxed), 3);
+    assert_eq!(calls.first_output_fields.load(Ordering::Relaxed), 6);
+}
+
+fn select_rows(
+    binding: impl SelectionBindingServicePort + Clone + Send + Sync,
+    groups: impl RowGroupsServicePort + Clone + Send + Sync,
+    case: SelectionCase,
+) -> Result<Vec<Vec<u64>>, OperatorFault> {
     let policies = super::super::policies(
         crate::run::concepts::native_keyed::factory::new(Off),
         axis::factory::new(Off),
         binding,
+        groups,
     );
     let worker = KernelsService::new(
         &builder::operator_catalog(Off),
@@ -113,17 +158,31 @@ fn product(
     );
     let mut work = test_operations::workload(OperatorName::Select, 2, Off)?;
     let shape = test_dispatch::numeric_shape(1);
-    let left = TestTable::from_rows(&shape, &[&[5], &[2]]);
+    let (left, multiplicity) = match case {
+        SelectionCase::Product => (
+            TestTable::from_rows(&shape, &[&[5], &[2]]),
+            Multiplicity::All,
+        ),
+        SelectionCase::DistinctSingle | SelectionCase::DistinctPair => (
+            TestTable::from_rows(&shape, &[&[5], &[5], &[2]]),
+            Multiplicity::Distinct,
+        ),
+    };
     let right = TestTable::from_rows(&shape, &[&[9], &[3]]);
     let readers = [left.reader(), right.reader()];
-    let mut writer = TestWriter::new(&test_dispatch::numeric_shape(2));
+    let selected_readers = if matches!(case, SelectionCase::DistinctSingle) {
+        &readers[..1]
+    } else {
+        readers.as_slice()
+    };
+    let mut writer = TestWriter::new(&test_dispatch::numeric_shape(selected_readers.len()));
     let args = SelectArguments {
-        sources: [0, 1]
+        sources: (0..selected_readers.len())
             .map(|step| SelectSource {
                 step: step.into(),
                 alias: SourceAlias::Unwritten,
             })
-            .into(),
+            .collect(),
         columns: SelectedColumns::All,
         condition: RowCondition::Every,
         probe: ProbeMark::Unmarked,
@@ -132,12 +191,11 @@ fn product(
     let select = Selection {
         admission: None,
         candidates: Candidates::All,
-        multiplicity: Multiplicity::All,
+        multiplicity,
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
-        values: vec![
-            Scalar::Column(0.into(), 0.into(), CellKind::Number),
-            Scalar::Column(1.into(), 0.into(), CellKind::Number),
-        ],
+        values: (0..selected_readers.len())
+            .map(|source| Scalar::Column(source.into(), 0.into(), CellKind::Number))
+            .collect(),
     };
     let spec = SelectSpec {
         select: &select,
@@ -155,7 +213,7 @@ fn product(
         worker.selection(),
         SelectionPathsService::from((
             &worker,
-            readers.as_slice(),
+            selected_readers,
             &mut work.context,
             &mut writer,
             scratch,
