@@ -152,7 +152,7 @@ impl<'a, K, X, I: Instruments, D, P, R>
 
 impl<'a, K, X, I: Instruments, D, P, R> RoutedKernelService<'a, K, X, I, D, P, R> {
     /// Retain the same observer and both borrowed choices for this step.
-    const fn new(
+    pub(super) const fn new(
         kit: &'a I,
         primary: &'a K,
         name: OperatorName,

@@ -7,8 +7,8 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
-use crate::run::types::NodeTable;
 use crate::run::types::WriterSlot;
+use crate::run::types::{NodeTable, TableHandle};
 use crate::test_tables::Store;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -51,7 +51,7 @@ fn replacement_handles_both_binding_and_dispatch() {
 
 fn check(service: &impl KernelsServicePort<Store>) {
     let mut work =
-        crate::test_operations::workload(OperatorName::Project, 1, Off).expect("project");
+        crate::test_operations::workload(OperatorName::Project, 3, Off).expect("project");
     let shape = &Index::index(work.plan.as_ref(), work.node).source_shapes[0];
     assert!(matches!(
         service.prepare(
@@ -108,6 +108,9 @@ fn check(service: &impl KernelsServicePort<Store>) {
     let result = active_kernel::factory::new(service, driver, &mut work.input, &mut work.context)
         .kernel(&step, ready);
     assert_eq!(result.answer, Ok(()));
-    assert!(matches!(result.output, NodeTable::Materialized(_)));
+    let NodeTable::Materialized(TableHandle::Owned(rows)) = result.output else {
+        panic!("the selected projection must publish its own table")
+    };
+    assert_eq!(rows.rows_as_words(), [vec![0, 0], vec![0, 1], vec![1, 2]]);
 }
 mod shape;
