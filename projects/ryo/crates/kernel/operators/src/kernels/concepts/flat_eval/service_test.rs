@@ -1,13 +1,12 @@
 //! Verify flat compiled predicates and projections match exact scalar and null semantics.
 use super::interface::FlatEvalServicePort;
-use super::schema::{FlatCheck, FlatProj, FlatVerdict};
+use super::schema::{FlatCheck, FlatCol, FlatProj, FlatVerdict};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar, SymbolSet};
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
-
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -291,7 +290,7 @@ fn compiled_checks_cover_orderings_constants_and_projections() {
 }
 
 /// A contiguous source must never fall back to a translated cell read.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct DirectCol<'a>(&'a [CellWord]);
 impl ColumnRead for DirectCol<'_> {
     fn at(&self, _row: RowNumber) -> CellWord {
@@ -302,6 +301,62 @@ impl ColumnRead for DirectCol<'_> {
     }
 }
 
+/// Expected instructions for the first input, including the exact expression
+/// loaned to the fallback.
+#[derive(Debug)]
+enum ExpectedCheck<'a> {
+    Equals(&'a [CellWord], CellWord),
+    Fallback(&'a Scalar),
+    Reject,
+}
+
+impl PartialEq<ExpectedCheck<'_>> for FlatCheck<'_, DirectCol<'_>> {
+    fn eq(&self, other: &ExpectedCheck<'_>) -> bool {
+        match (self, other) {
+            (
+                Self::EqCK {
+                    src,
+                    col: FlatCol::Slice(words),
+                    val,
+                },
+                ExpectedCheck::Equals(expected, key),
+            ) => usize::from(*src) == 0 && words == expected && val == key,
+            (Self::Fallback(term), ExpectedCheck::Fallback(expected)) => {
+                std::ptr::eq(*term, *expected)
+            }
+            (Self::AlwaysFails, ExpectedCheck::Reject) => true,
+            _ => false,
+        }
+    }
+}
+
+/// Expected source words, constants and expression loans in output order.
+#[derive(Debug)]
+enum ExpectedProjection<'a> {
+    FirstColumn(&'a [CellWord]),
+    Literal(CellWord),
+    Fallback(&'a Scalar),
+}
+
+impl PartialEq<ExpectedProjection<'_>> for FlatProj<'_, DirectCol<'_>> {
+    fn eq(&self, other: &ExpectedProjection<'_>) -> bool {
+        match (self, other) {
+            (
+                Self::Column {
+                    src,
+                    col: FlatCol::Slice(words),
+                },
+                ExpectedProjection::FirstColumn(expected),
+            ) => usize::from(*src) == 0 && words == expected,
+            (Self::Fallback(term), ExpectedProjection::Fallback(expected)) => {
+                std::ptr::eq(*term, *expected)
+            }
+            (Self::Value(word), ExpectedProjection::Literal(expected)) => word == expected,
+            _ => false,
+        }
+    }
+}
+
 #[test]
 fn the_scan_reuses_direct_columns_and_the_selected_fallback() {
     let symbols = [10_u64, 20, 10].map(CellWord::from);
@@ -309,9 +364,9 @@ fn the_scan_reuses_direct_columns_and_the_selected_fallback() {
     check(&super::factory::new(&Off, &columns));
 }
 
-fn check<'a>(service: &impl FlatEvalServicePort<'a, DirectCol<'a>>) {
+fn selection() -> Selection {
     let symbol = Scalar::Column(0.into(), 0.into(), CellKind::Symbol);
-    let selection = Selection {
+    Selection {
         admission: None,
         candidates: Candidates::Literal {
             column: 0.into(),
@@ -327,13 +382,58 @@ fn check<'a>(service: &impl FlatEvalServicePort<'a, DirectCol<'a>>) {
             Scalar::Column(0.into(), 0.into(), CellKind::Symbol),
             Scalar::Column(3.into(), 0.into(), CellKind::Number),
         ],
+    }
+}
+
+fn check<'a>(service: &impl FlatEvalServicePort<'a, DirectCol<'a>>) {
+    let selection = selection();
+    let literal = &Candidates::Literal {
+        column: 0.into(),
+        key: 10.into(),
     };
-    let direct = service.plan_select_scan(&selection, 1_usize.into(), None);
-    assert!(matches!(direct.candidates,Candidates::Literal{key,..} if u64::from(*key)==10));
-    assert_eq!(direct.checks.len(), 1);
-    let bucket = service.plan_select_scan(&selection, 1_usize.into(), Some(0.into()));
-    assert!(matches!(bucket.candidates, Candidates::All));
+    let all = &Candidates::All;
+    let one = 1_usize.into();
+    let bucketed = Some(0.into());
+    assert_eq!(
+        service.plan_select_scan(&selection, one, None).candidates,
+        literal
+    );
+    assert_eq!(
+        service
+            .plan_select_scan(&selection, one, bucketed)
+            .candidates,
+        all
+    );
+    let symbols = [10_u64, 20, 10].map(CellWord::from);
+    let equality = [ExpectedCheck::Equals(&symbols, 10.into())];
+    let direct = service.plan_select_scan(&selection, one, None);
+    assert_eq!(direct.checks, equality);
+    let bucket = service.plan_select_scan(&selection, one, bucketed);
     assert!(bucket.checks.is_empty());
+
+    let yes = Scalar::Value(CellKind::Flag, 1.into());
+    let no = Scalar::Value(CellKind::Flag, 0.into());
+    let rejects = [ExpectedCheck::Reject];
+    assert_eq!(service.compile_checks(&[&yes, &no]), rejects);
+    let residual = Scalar::Column(0.into(), 0.into(), CellKind::Flag);
+    let expected = [
+        ExpectedCheck::Equals(&symbols, 10.into()),
+        ExpectedCheck::Fallback(&residual),
+    ];
+    assert_eq!(
+        service.compile_checks(&[&selection.condition, &residual]),
+        expected
+    );
+    let checks = service.compile_checks(&[&selection.condition, &residual]);
+    let outputs = [
+        ExpectedProjection::FirstColumn(&symbols),
+        ExpectedProjection::Fallback(&selection.values[1]),
+    ];
+    assert_eq!(service.compile_projections(&selection.values), outputs);
+    let values = [Scalar::Value(CellKind::Number, 43.into())];
+    let constant = [ExpectedProjection::Literal(43.into())];
+    assert_eq!(service.compile_projections(&values), constant);
+
     let mut calls = Vec::new();
     let mut fallback = |term: &Scalar, rows: &[RowNumber]| {
         calls.push(u32::from(rows[0]));
@@ -345,8 +445,14 @@ fn check<'a>(service: &impl FlatEvalServicePort<'a, DirectCol<'a>>) {
             Err(OperatorFault::WrongBinding)
         }
     };
-    let residual = Scalar::Column(0.into(), 0.into(), CellKind::Flag);
-    let checks = service.compile_checks(&[&selection.condition, &residual]);
+    assert_eq!(
+        service.predicate()(&bucket.checks, &mut fallback).evaluate(&[]),
+        Ok(FlatVerdict::Holds)
+    );
+    assert_eq!(
+        service.predicate()(&direct.checks, &mut fallback).evaluate(&[]),
+        Err(OperatorFault::MissingInput)
+    );
     {
         let mut gate = service.predicate()(&checks, &mut fallback);
         assert_eq!(gate.evaluate(&[1.into()]), Ok(FlatVerdict::Fails));
@@ -363,5 +469,20 @@ fn check<'a>(service: &impl FlatEvalServicePort<'a, DirectCol<'a>>) {
         service.projection()(&projs[1], &mut fallback).evaluate(&[0.into()]),
         Ok(92.into())
     );
-    assert_eq!(calls, [2, 0]);
+    assert_eq!(
+        service.projection()(&projs[0], &mut fallback).evaluate(&[]),
+        Err(OperatorFault::MissingInput)
+    );
+    let unknown = [Scalar::Column(4.into(), 0.into(), CellKind::Symbol)];
+    let rejected = service.compile_checks(&[&unknown[0]]);
+    let missing = service.compile_projections(&unknown);
+    assert_eq!(
+        service.predicate()(&rejected, &mut fallback).evaluate(&[1.into()]),
+        Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(
+        service.projection()(&missing[0], &mut fallback).evaluate(&[2.into()]),
+        Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(calls, [2, 0, 1, 2]);
 }

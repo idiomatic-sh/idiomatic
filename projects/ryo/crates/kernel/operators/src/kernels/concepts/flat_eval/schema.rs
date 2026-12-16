@@ -14,7 +14,7 @@ pub(crate) enum FlatVerdict {
 }
 
 /// Pre-resolved column accessor hoisting direct contiguous slices outside hot row loops.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum FlatCol<'a, C> {
     /// Contiguous cell slice requiring no per-cell cursor dispatch.
     Slice(&'a [CellWord]),
@@ -23,6 +23,7 @@ pub(crate) enum FlatCol<'a, C> {
 }
 
 /// Pre-bound, zero-recursion check compiled from one flattened `Scalar` conjunct.
+#[derive(Debug)]
 pub(crate) enum FlatCheck<'a, C> {
     /// Two columns of identical `CellKind`: `lhs != MAX && lhs == rhs`.
     EqCC {
@@ -146,6 +147,7 @@ pub(crate) enum FlatCheck<'a, C> {
 }
 
 /// Pre-bound output column projection avoiding recursive `Scalar` dispatch for direct columns.
+#[derive(Debug)]
 pub(crate) enum FlatProj<'a, C> {
     /// Direct column copy from `src` via pre-bound accessor `col`.
     Column {
