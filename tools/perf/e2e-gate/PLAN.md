@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · Selection loans, prefix faults and worker contracts** · 2026-12-16
+
+- The workspace scan at `23a284013` reported 7,152 findings, 28 suppressions and 1,537 findings in Operators including the manifest. Relations remained clear. This was 31 more workspace findings than the preceding scan.
+- On the same focused Operators scope, 1,459 fell to 1,388 at `413069161` (92 removed, 21 added). The selection worker no longer accepts readers, file resources, the writer or reusable scratch on its operation. All four callers bind those loans before selecting rows. Concrete path ownership, contract proofs and replay obligations are still open.
+- Local verification at `6c5c7e043` passed 798 unit, 19 allocation and 31 contract tests, 6 documentation examples, 38 compile-fail checks with matching diagnostics and 2,605 replay audit checks. Strict Clippy, rustdoc and Asymptote formatting passed.
+- Opus review led to guarding single-register compilation, releasing a gathered table when preparation fails, and distinguishing an invalid anchor from a budget decline. The injected preparation failure reproduced zero releases before the fix and one afterwards. A speculative failure now keeps the matcher pending and preserves prior hits. Demand reports the fault.
+- [Previous remote CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49685330281) failed in Ryo, including downstream compilation errors. Caller changes stay in their own PRs. Recheck the new head, finish scoped path construction and add the isolated pair replay. No performance claim.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · caller-selected scans and scalar evaluation** · 2026-12-16
 
 - [Focused scan on the integrated services](https://github.com/idiomatic-sh/idiomatic/commit/23a284013be368c53a162eb7d9465718b4575a0f) found 1,459 Operators findings, up 131 from 1,328. Four existing file-length suppressions remain. The crate factory has zero findings. The previous six choices now belong to the caller. The new public ports bring additional construction, interface, contract and replay obligations.
