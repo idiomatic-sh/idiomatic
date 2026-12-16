@@ -1,2 +1,2 @@
 //! The `project_kernel` subconcept.
-pub(crate) mod interface;
+pub mod interface;

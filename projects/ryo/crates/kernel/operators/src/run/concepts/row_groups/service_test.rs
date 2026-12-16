@@ -1,7 +1,12 @@
 //! Verify distinct hashing for one-column projections.
 use super::interface::RowGroupsServicePort;
 use super::service::ODD_K_64;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort;
 use crate::run::concepts::row_groups::schema::{
     DistinctRows, GroupHash, GroupIndex, Groups, Occurrence,
@@ -9,6 +14,7 @@ use crate::run::concepts::row_groups::schema::{
 use crate::run::service_test::Recording;
 use instrumentation::recording::Snapshot;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -207,11 +213,13 @@ where
 pub(crate) enum Projection {
     All,
     FirstTwo,
+    Refuse,
 }
 
 /// Operation counts are shared by the worker clones of a single installed test policy.
 #[derive(Default)]
 pub(crate) struct GroupCalls {
+    pub(crate) projections: AtomicUsize,
     pub(crate) first: AtomicUsize,
     pub(crate) first_output_fields: AtomicUsize,
     pub(crate) first_rows: AtomicUsize,
@@ -230,7 +238,7 @@ struct TracedGroups<G> {
 pub(crate) fn traced(
     projection: Projection,
 ) -> (
-    impl RowGroupsServicePort + Clone + Send + Sync,
+    impl RowGroupsServicePort + ProjectionBindingServicePort + Clone + Send + Sync,
     Arc<GroupCalls>,
 ) {
     let calls = Arc::new(GroupCalls::default());
@@ -247,6 +255,47 @@ impl<G: RowGroupsServicePort> ObservationServicePort for TracedGroups<G> {
     type Kit = G::Kit;
     fn operation_observer(&self) -> &Self::Kit {
         self.inner.operation_observer()
+    }
+}
+impl<G: RowGroupsServicePort> ProjectionBindingServicePort for TracedGroups<G> {
+    type Projection<'a, Worker, Source, Writer>
+        = TracedProjection<'a, Worker, Source, Writer>
+    where
+        Self: 'a,
+        Worker: GroupWorkerServicePort<Groups = Self> + ObservationServicePort + 'a,
+        Source: TableColumnsServicePort + 'a,
+        Writer: RowWriteServicePort + 'a;
+}
+
+struct TracedProjection<'a, Worker, Source, Writer>(&'a Worker, &'a Source, &'a mut Writer);
+impl<'a, Worker, Source, Writer> From<(&'a Worker, &'a Source, &'a mut Writer)>
+    for TracedProjection<'a, Worker, Source, Writer>
+{
+    fn from((owner, source, writer): (&'a Worker, &'a Source, &'a mut Writer)) -> Self {
+        Self(owner, source, writer)
+    }
+}
+impl<G, Worker, Source, Writer> ProjectKernelServicePort
+    for TracedProjection<'_, Worker, Source, Writer>
+where
+    G: RowGroupsServicePort,
+    Worker: GroupWorkerServicePort<Groups = TracedGroups<G>> + ObservationServicePort,
+    Source: TableColumnsServicePort,
+    Writer: RowWriteServicePort,
+{
+    fn project(
+        self,
+        selected: &[ColumnNumber],
+        seen: &mut DistinctRows,
+        kept: &mut Vec<RowNumber>,
+    ) -> Result<(), OperatorFault> {
+        let Self(owner, source, writer) = self;
+        let policy = owner.row_groups();
+        let _previous = policy.calls.projections.fetch_add(1, Ordering::Relaxed);
+        if matches!(policy.projection, Projection::Refuse) {
+            return Err(OperatorFault::WrongBinding);
+        }
+        ProjectWriter::from((owner, source, writer)).project(selected, seen, kept)
     }
 }
 impl<G: RowGroupsServicePort> RowGroupsServicePort for TracedGroups<G> {
@@ -313,6 +362,7 @@ impl<K: GroupKeysServicePort> GroupKeysServicePort for TracedKeys<'_, K> {
         let rows = self.inner.first_rows(keys, input, output);
         match self.projection {
             Projection::All => rows,
+            Projection::Refuse => panic!("a refused projection must not gather keys"),
             Projection::FirstTwo => {
                 assert_eq!(rows.len(), 4);
                 &rows[..2]

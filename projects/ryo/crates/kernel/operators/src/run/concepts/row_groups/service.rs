@@ -1,5 +1,9 @@
 //! Group rows by projected keys, preserving encounter order.
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -13,6 +17,7 @@ use rustc_hash::FxHasher;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellWord, DirectSlice, RowHit, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
 use std::hash::Hasher as _;
 
 impl DistinctRows {
@@ -58,6 +63,15 @@ impl<I: Instruments> ObservationServicePort for RowGroupsService<I, ()> {
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
+}
+impl<I: Instruments> ProjectionBindingServicePort for RowGroupsService<I, ()> {
+    type Projection<'a, Worker, Source, Writer>
+        = ProjectWriter<'a, Worker, Source, Writer>
+    where
+        Self: 'a,
+        Worker: GroupWorkerServicePort<Groups = Self> + ObservationServicePort + 'a,
+        Source: TableColumnsServicePort + 'a,
+        Writer: RowWriteServicePort + 'a;
 }
 impl<I: Instruments> RowGroupsServicePort for RowGroupsService<I, ()> {
     fn reset_distinct(&self, keys: &mut DistinctRows) {

@@ -16,6 +16,7 @@ use crate::kernels::types::{Evaluation, PreparedStep};
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
+use crate::operator_catalog::collections::operators::base::types::BaseWriter;
 use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
 use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
@@ -45,11 +46,19 @@ use ryo_table::{
 
 use super::interface::OrderedSetsBindingServicePort;
 
-impl<I: Instruments, B, W> OutputBindingServicePort for OrderedSetsBindingService<I, B, W> {
-    type Policy = Self;
+impl<I, B, W> OutputBindingServicePort for OrderedSetsBindingService<I, B, W>
+where
+    Self: ObservationServicePort,
+{
+    type OutputPolicy = Self;
     fn output_policy(&self) -> &Self {
         self
     }
+    type Base<'a, S>
+        = BaseWriter<'a, Self, S>
+    where
+        Self: 'a,
+        S: Tables + 'a;
     type Rows<'a, Writer>
         = RowsWriter<'a, Self, Writer>
     where

@@ -5,10 +5,8 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
-use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
-use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
@@ -42,9 +40,8 @@ use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellWord, Position, RowCount};
-use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_fill::interface::TableFillServicePort;
-use ryo_table::table_write::interface::TableWriteServicePort;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::{Element, FileSummary, KindBits, Presence, TokenText};
@@ -107,7 +104,7 @@ impl<
     I: Instruments,
     M: PrefixMatchServicePort,
     P: PrefixPatternEvalServicePort,
-    G: RowGroupsServicePort,
+    G: RowGroupsServicePort + ProjectionBindingServicePort,
 > PrefixMaterializeServicePort for PrefixMaterializeService<I, M, P, G>
 {
     type Kit = I;
@@ -175,7 +172,7 @@ impl<
     I: Instruments,
     M: PrefixMatchServicePort,
     P: PrefixPatternEvalServicePort,
-    G: RowGroupsServicePort,
+    G: RowGroupsServicePort + ProjectionBindingServicePort,
     S: Tables,
     R: FileResourcesServicePort,
 > PrefixWriterServicePort<S>
@@ -288,12 +285,11 @@ impl<
         let dedup_res = {
             let state = &mut *buffers;
             let reader = self.store.read(&raw_table);
-            <Self as ProjectionBindingServicePort>::Projection::from((
-                self.projection_policy(),
-                &reader,
-                &mut dedup_out,
-            ))
-            .project(&selected, &mut state.projected, &mut state.numbers)
+            G::Projection::from((&*self, &reader, &mut dedup_out)).project(
+                &selected,
+                &mut state.projected,
+                &mut state.numbers,
+            )
         };
         self.store.release(raw_table);
         let dedup_table = dedup_out.finish();
@@ -344,7 +340,7 @@ impl<
                     for tuple in positions.chunks_exact(stride) {
                         self.validate_hit(spec, tuple, inputs)?;
                         if fields.is_empty() {
-                            TableWriteServicePort::row(&mut out, &[]);
+                            out.row(&[]);
                             continue;
                         }
                         for (field, &col) in fields.iter_mut().zip(spec.output) {
@@ -715,19 +711,4 @@ impl<'a> From<(&'a [Position], NativeExtent, Position, Presence)> for VisiblePos
         let end = positions.partition_point(|pos| *pos < own_end);
         Self(positions.get(..end).unwrap_or(positions))
     }
-}
-
-impl<I: Instruments, M, P, G: RowGroupsServicePort, S, R> ProjectionBindingServicePort
-    for PrefixWriterService<'_, I, PrefixMaterializeService<I, M, P, G>, S, R>
-{
-    type Policy = Self;
-    fn projection_policy(&self) -> &Self {
-        self
-    }
-    type Projection<'a, Source, Writer>
-        = ProjectWriter<'a, Self, Source, Writer>
-    where
-        Self: 'a,
-        Source: TableColumnsServicePort + 'a,
-        Writer: RowWriteServicePort + 'a;
 }

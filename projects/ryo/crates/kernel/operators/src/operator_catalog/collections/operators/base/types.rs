@@ -5,7 +5,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// Publish a base table using the active worker's store.
 pub(crate) struct BaseWriter<'a, Owner, S: WorkerTablesServicePort>(
     /// Worker providing the observer.
-    pub(crate) &'a Owner,
+    pub(super) &'a Owner,
     /// Frame that owns temporary and published tables.
-    pub(crate) &'a mut FileBuffers<S>,
+    pub(super) &'a mut FileBuffers<S>,
 );

@@ -16,6 +16,7 @@ use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
 use crate::kernels::types::SelectionPolicies;
 use crate::operands::types::ProbeMark;
+use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
@@ -474,7 +475,7 @@ fn policies(
     native: impl NativeKeyedServicePort + Clone + Send + Sync,
     hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
     selection: impl SelectionBindingServicePort + Clone + Send + Sync,
-    grouping: impl RowGroupsServicePort + Clone + Send + Sync,
+    grouping: impl RowGroupsServicePort + ProjectionBindingServicePort + Clone + Send + Sync,
 ) -> impl ExecutionPoliciesServicePort {
     let paired = builder::paired_columns(Off);
     super::factory::new(

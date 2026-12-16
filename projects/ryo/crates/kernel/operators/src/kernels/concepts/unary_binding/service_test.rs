@@ -396,9 +396,8 @@ fn native_unary_dispatch_propagates_the_selected_graph_readers_error_once() {
 pub(crate) fn worker<I, W>(
     words: W,
     kit: I,
-) -> impl UnaryBindingServicePort<Kit = I>
+) -> impl UnaryBindingServicePort<Kit = I, Groups: ProjectionBindingServicePort>
 + BindingWordsServicePort<Words = W>
-+ ProjectionBindingServicePort
 where
     I: Instruments,
     W: InternServicePort,
@@ -411,4 +410,23 @@ where
             crate::kernels::concepts::graph_read_binding::factory::new(kit),
         ),
     )
+}
+
+#[test]
+fn selected_projection_can_refuse_before_grouping() {
+    let (groups, calls) = grouping::traced(Projection::Refuse);
+    let worker = super::factory::new(
+        Off,
+        ryo_symbols::factory::new(Off),
+        groups,
+        crate::kernels::concepts::graph_index_binding::factory::new(
+            crate::kernels::concepts::graph_read_binding::factory::new(Off),
+        ),
+    );
+    assert!(matches!(
+        run(OperatorName::Project, worker),
+        Err(OperatorFault::WrongBinding)
+    ));
+    assert_eq!(calls.projections.load(Ordering::Relaxed), 1);
+    assert_eq!(calls.first_rows.load(Ordering::Relaxed), 0);
 }

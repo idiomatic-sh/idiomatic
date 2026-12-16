@@ -463,3 +463,40 @@ fn host_extent_borrows_only_the_host_part_of_a_shared_kind_posting() {
     assert_eq!(whole.as_ref(), [Position::from(1), Position::from(2)]);
     assert_eq!(host.as_ptr(), whole.as_ptr());
 }
+
+#[test]
+fn refusing_projection_releases_the_source_and_unpublished_destination() {
+    let tree = builder::empty_tree();
+    let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
+    let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
+    let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
+    let (groups, calls) = grouping::traced(Projection::Refuse);
+    let worker = super::factory::new(Off, pass, patterns, groups);
+    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let mut file = Context {
+        dictionaries: ryo_symbols::factory::new(Off),
+        rendered: BTreeMap::new(),
+        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        bytes: Vec::new(),
+    };
+    let spec = WriteSpec {
+        program: &SyntaxPrefixProgram::default(),
+        node: 0.into(),
+        shape: &test_dispatch::numeric_shape(1),
+        output: &[PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)],
+        child_counts: &[],
+        stride: 1.into(),
+        dedup: PrefixDedup::Distinct,
+        validate_base_text: Presence::Absent,
+        extent: NativeExtent::Own,
+        file: 0.into(),
+    };
+    let raw = TestTable::from_rows(spec.shape, &[&[3], &[3]]);
+    let fault = writer(&worker, &mut buffers.store, &mut file)
+        .deduplicate_table(&mut buffers.scratch, &spec, raw, 2.into())
+        .err();
+    assert_eq!(fault, Some(OperatorFault::WrongBinding));
+    assert_eq!(calls.projections.load(Ordering::Relaxed), 1);
+    assert_eq!(calls.first_rows.load(Ordering::Relaxed), 0);
+    assert_eq!(buffers.store.pooled_tables(), 2);
+}

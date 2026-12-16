@@ -17,6 +17,7 @@ use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, S
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
+use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SelectArguments};
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -142,7 +143,7 @@ fn both_distinct_scans_use_the_unary_grouping_policy() {
 
 fn select_rows(
     binding: impl SelectionBindingServicePort + Clone + Send + Sync,
-    groups: impl RowGroupsServicePort + Clone + Send + Sync,
+    groups: impl RowGroupsServicePort + ProjectionBindingServicePort + Clone + Send + Sync,
     case: SelectionCase,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     let policies = super::super::policies(

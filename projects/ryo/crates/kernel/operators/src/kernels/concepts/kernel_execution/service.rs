@@ -2121,8 +2121,9 @@ where
                 let mark = self.run.buffers.scratch.temporaries.len().into();
                 let slot = OnceCell::new();
                 let rows = self.pull_ready(owner, 0.into(), &slot)?.rows();
-                self.run.output = O::Base::from((self.owner, &mut *self.run.buffers))
-                    .finish_base(slot, rows, mark)?;
+                self.run.output =
+                    O::Base::from((self.owner.output_policy(), &mut *self.run.buffers))
+                        .finish_base(slot, rows, mark)?;
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {

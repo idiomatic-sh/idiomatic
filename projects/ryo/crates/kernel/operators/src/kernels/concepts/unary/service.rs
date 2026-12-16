@@ -107,7 +107,8 @@ impl<'a, I: Instruments, Worker, Source, File, Writer>
 impl<'scan, I: Instruments, Worker, Source, File, Writer> UnaryServicePort<'scan>
     for UnaryService<'scan, I, Worker, Source, File, Writer>
 where
-    Worker: UnaryBindingServicePort + BindingWordsServicePort + ProjectionBindingServicePort,
+    Worker: UnaryBindingServicePort + BindingWordsServicePort,
+    Worker::Groups: ProjectionBindingServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
@@ -244,8 +245,8 @@ where
         let BoundOperation::Columns(columns) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
-        Worker::Projection::from((
-            self.owner.projection_policy(),
+        <Worker::Groups as ProjectionBindingServicePort>::Projection::from((
+            self.owner,
             self.source,
             &mut *self.writer,
         ))
@@ -356,7 +357,8 @@ where
 impl<I: Instruments, Worker, Source, File, Writer> UnaryDispatchServicePort
     for UnaryService<'_, I, Worker, Source, File, Writer>
 where
-    Worker: UnaryBindingServicePort + BindingWordsServicePort + ProjectionBindingServicePort,
+    Worker: UnaryBindingServicePort + BindingWordsServicePort,
+    Worker::Groups: ProjectionBindingServicePort,
     Source: TableReadServicePort,
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,

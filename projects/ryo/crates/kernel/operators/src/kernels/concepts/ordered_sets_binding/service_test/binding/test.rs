@@ -1,5 +1,6 @@
 //! A failed set write and its retry retain the selected worker and observer.
 use super::super::super::interface::OrderedSetsBindingServicePort;
+use super::super::super::service::OrderedSetsService;
 use crate::builder;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
@@ -7,6 +8,7 @@ use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as
 use crate::kernels::types::{Evaluation, PreparedStep};
 use crate::operator_catalog::concepts::columns::service_test::ScanRecorder;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface_test as outputs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -94,6 +96,20 @@ where
         WriterSlot::Output(frame.node),
         &node.shape,
     );
+    // A writer can accept the literal batch while declining to emit any rows.
+    let refusing = outputs::refusing(service);
+    assert_eq!(
+        OrderedSetsService::new(
+            service.operation_observer(),
+            &refusing,
+            &builder::paired_columns(Off),
+            &crate::run::concepts::writers::factory::new(Off),
+            &mut *frame,
+        )
+        .rows(step),
+        Ok(())
+    );
+    assert!(matches!(frame.output, NodeTable::Empty));
     assert_eq!(
         B::Session::from((service.set_policy(), &mut *frame)).rows(step),
         Ok(())

@@ -420,10 +420,15 @@ impl<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns> OutputBindingServiceP
 where
     Self: ObservationServicePort,
 {
-    type Policy = Self;
+    type OutputPolicy = Self;
     fn output_policy(&self) -> &Self {
         self
     }
+    type Base<'a, S>
+        = BaseWriter<'a, Self, S>
+    where
+        Self: 'a,
+        S: Tables + 'a;
     type Rows<'a, Writer>
         = RowsWriter<'a, Self, Writer>
     where
@@ -442,11 +447,6 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
 where
     Self: ObservationServicePort,
 {
-    type Base<'a, S>
-        = BaseWriter<'a, Self, S>
-    where
-        Self: 'a,
-        S: Tables + 'a;
     type Scans = Policies::Scans;
     type Writers = Policies::Writers;
     type Policies = Policies;

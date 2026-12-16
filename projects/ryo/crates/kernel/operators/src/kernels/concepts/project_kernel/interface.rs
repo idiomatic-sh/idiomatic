@@ -5,8 +5,11 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::RowNumber;
 
 /// Project and deduplicate rows from a bound input.
-pub(crate) trait ProjectKernelServicePort {
+pub trait ProjectKernelServicePort {
     /// Emit the first occurrence of each projection using one store gather in input order.
+    ///
+    /// # Errors
+    /// Returns the projection fault when the selected rows cannot be written.
     fn project(
         self,
         selected: &[ColumnNumber],

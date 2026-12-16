@@ -30,9 +30,9 @@ pub(crate) enum UnionColumns<'a> {
 /// Merge aligned inputs in the selected worker's store.
 pub(crate) struct UnionWriter<'a, 'table, Owner, S: WorkerTablesServicePort + 'table>(
     /// Worker providing the observer.
-    pub(crate) &'a Owner,
+    pub(super) &'a Owner,
     /// Output store for this invocation.
-    pub(crate) &'a mut S,
+    pub(super) &'a mut S,
     /// Input readers with their original ordinals.
-    pub(crate) &'a [UnionSource<S::Reader<'table>>],
+    pub(super) &'a [UnionSource<S::Reader<'table>>],
 );

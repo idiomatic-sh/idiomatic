@@ -54,7 +54,8 @@ pub mod partitions;
 pub(in crate::kernels) mod partner_descent;
 pub(in crate::kernels) mod partner_probe;
 pub(crate) mod prefixes_kernel;
-pub(crate) mod project_kernel;
+/// Project distinct fields into a chosen destination.
+pub mod project_kernel;
 pub mod projection_writer;
 pub(crate) mod rank_kernel;
 pub(crate) mod recipe;
