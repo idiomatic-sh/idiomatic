@@ -284,6 +284,10 @@ fn restricted_join<'scope, 'r>(
         Err(OperatorFault::MissingInput)
     );
     assert_eq!(
+        service.unwind_pair_select(restricted, kept.clone(), None),
+        Ok(expected())
+    );
+    assert_eq!(
         service.unwind_pair_select(restricted, kept.clone(), Some(partner.clone())),
         Ok(expected())
     );
@@ -309,6 +313,7 @@ fn resume<'scope, 'r>(
     let owner = frame.node;
     // Resume an unfinished select with a stale companion ordinal. The fault must
     // retain the pending frame so abort can release the filtered source.
+    let owners = Arc::strong_count(kept.as_ref());
     let broken = || {
         Box::new(PairProbeState {
             phase: Some(PairProbePhase::Unwind { current: None }),
@@ -328,7 +333,9 @@ fn resume<'scope, 'r>(
         Err(OperatorFault::MissingInput)
     );
     assert_eq!(state.pair_probe.as_ref().unwrap().stack.len(), 1);
+    assert_eq!(Arc::strong_count(kept.as_ref()), owners + 1);
     service.abort_kernel(state);
+    assert_eq!(Arc::strong_count(kept.as_ref()), owners);
     state = super::super::pending();
     assert_eq!(
         service.try_select_pair_probe(node, select, 1.into(), 0.into(), &mut state),
@@ -339,7 +346,10 @@ fn resume<'scope, 'r>(
         service.resolve_pair_partner(node, select, 1.into(), &kept.reader(), &mut state),
         Err(OperatorFault::MissingInput)
     );
+    assert_eq!(state.pair_probe.as_ref().unwrap().stack.len(), 1);
+    assert_eq!(Arc::strong_count(kept.as_ref()), owners + 1);
     service.abort_kernel(state);
+    assert_eq!(Arc::strong_count(kept.as_ref()), owners);
     state = super::super::pending();
     state.pair_probe = Some(Box::new(PairProbeState {
         phase: Some(PairProbePhase::Unwind {

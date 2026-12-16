@@ -422,7 +422,7 @@ pub(crate) struct LogicalGraph<'p> {
 /// fn overwrite(plan: &mut PreparedProgram) { plan.0 = Default::default(); }
 /// ```
 ///
-/// Even a caller that owns the plan cannot rewrite the restored graph.
+/// The public contract offers no mutable view of the restored graph.
 ///
 /// ```compile_fail,E0599
 /// use ryo_operators::prepare::types::PreparedProgram;

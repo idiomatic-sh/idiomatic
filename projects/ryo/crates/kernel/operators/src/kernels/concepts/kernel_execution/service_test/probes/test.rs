@@ -21,6 +21,9 @@ use std::cell::OnceCell;
 #[test]
 fn small_inputs_fall_back_to_unrestricted_unwind() {
     let mut work = crate::test_operations::workload(OperatorName::Antijoin, 3, Off).unwrap();
+    // The fallback reads the provider, independently of the table passed to an owned unwind.
+    let right_shape = work.input.tables[1].shape().clone();
+    work.input.tables[1] = TestTable::from_rows(&right_shape, &[&[8, 0, 1, 8, 0, 0, 7, 0, 0, 8]]);
     let left = work.input.tables[0].clone();
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::evaluation(&mut work, &slots);
@@ -96,6 +99,10 @@ fn check<'scope, 'r>(
     assert_eq!(
         service.unwind_pair_anti(u32::MAX.into(), node, args, filtered(), None),
         Err(OperatorFault::NotRun)
+    );
+    assert_eq!(
+        service.unwind_pair_anti(owner, node, args, filtered(), None),
+        Ok(TestTable::from_rows(&node.shape, &[&first, &second]))
     );
     assert_eq!(
         service.unwind_pair_anti(owner, node, args, filtered(), Some(right())),
