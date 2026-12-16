@@ -454,6 +454,7 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
 }
 
 mod derived;
+mod literals;
 
 /// Exercise the service itself so earlier shape checks in the frame cannot mask its errors.
 #[test]

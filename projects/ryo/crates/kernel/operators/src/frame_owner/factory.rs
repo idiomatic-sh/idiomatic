@@ -16,9 +16,10 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 ///     let _ = std::borrow::BorrowMut::<FileBuffers<S>>::borrow_mut(&mut worker);
 /// }
 /// ```
-pub fn new<S>(store: S, instruments: impl Instruments) -> impl FrameOwnerServicePort<Store = S>
+pub fn new<S, I>(store: S, instruments: I) -> impl FrameOwnerServicePort<Store = S, Kit = I>
 where
     S: WorkerTablesServicePort,
+    I: Instruments,
 {
     FrameOwnerService::new(FileBuffers::from(store), instruments)
 }

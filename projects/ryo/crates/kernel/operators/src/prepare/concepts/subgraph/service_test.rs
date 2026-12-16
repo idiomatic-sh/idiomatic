@@ -313,15 +313,16 @@ fn check(subgraphs: &impl SubgraphServicePort, count: u32, expected: ProbeReacha
     for node in &mut prepared::edit_graph(&mut plan).nodes {
         node.profile.probe_reachable = ProbeReachability::None;
     }
-    let key = PartitionTarget {
-        node: last,
-        column: 0.into(),
+    let branch = ClosedBranch {
+        target: PartitionTarget {
+            node: last,
+            column: 0.into(),
+        },
+        members: (0..count).collect(),
     };
+    assert_ne!(plan, branch);
     subgraphs.precompute_partition_subgraphs(&mut plan);
-    let published = &plan.as_ref().partition_subgraphs;
-    assert_eq!(published.len(), 1);
-    assert_eq!(published[&key].entry_id, 0.into());
-    assert_eq!(published[&key].subgraph_nodes.len(), links.len());
+    assert_eq!(plan, branch);
     assert_eq!(
         Index::index(plan.as_ref(), last).profile.probe_reachable,
         expected
@@ -330,6 +331,36 @@ fn check(subgraphs: &impl SubgraphServicePort, count: u32, expected: ProbeReacha
         Index::index(plan.as_ref(), join).profile.probe_reachable,
         expected
     );
+}
+
+/// The right input consists of the select chain alone, with one catalog boundary.
+#[derive(Debug)]
+struct ClosedBranch {
+    target: PartitionTarget,
+    members: Vec<u32>,
+}
+
+impl PartialEq<ClosedBranch> for PreparedProgram {
+    fn eq(&self, other: &ClosedBranch) -> bool {
+        let partitions = &self.as_ref().partition_subgraphs;
+        let Some(entry) = partitions.get(&other.target) else {
+            return false;
+        };
+        // Partition membership comes from a hash map, so its order is unspecified.
+        let mut members: Vec<_> = entry
+            .subgraph_nodes
+            .iter()
+            .copied()
+            .map(u32::from)
+            .collect();
+        members.sort_unstable();
+        partitions.len() == 1
+            && entry.entry_id == 0.into()
+            && entry.keyed_source == 0.into()
+            && entry.keyed_col == 0.into()
+            && entry.external_nodes.is_empty()
+            && members == other.members
+    }
 }
 
 fn verify_snapshot(plan: &PreparedProgram) {

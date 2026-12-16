@@ -5,10 +5,11 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::types::EmissionMode;
 use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::{ColumnOrigin, EmissionMode, Gate, InputSet, RowFailure, StepSummary};
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::prepare::types::{PreparedNode, PreparedProgram};
+use crate::run::service_test::{Calls, ScanRecorder};
 use crate::{operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -160,14 +161,37 @@ fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
 #[test]
 fn binding_rejects_a_dangling_output_and_accepts_its_declared_producer() {
     let words = ryo_symbols::factory::new(Off);
+    let kernels = Recorder::default();
+    let demands = Recorder::default();
     check(
         &super::factory::new(
-            crate::test_worker::kernels(words.clone(), Off),
-            crate::prepare::concepts::demands::factory::new(words.clone(), Off),
+            crate::test_worker::kernels(
+                words.clone(),
+                ScanRecorder {
+                    scope: "graph binding",
+                    events: kernels.clone(),
+                },
+            ),
+            crate::prepare::concepts::demands::factory::new(words.clone(), demands.clone()),
             crate::builder::relation_catalog(Off),
             Off,
         ),
         &words,
+    );
+    // Both direct shape requests and the valid graph use the selected kernel.
+    assert_eq!(
+        kernels,
+        Calls(
+            "ryo_operators::operator_catalog::concepts::operator_bindings::service::shape_of",
+            3
+        )
+    );
+    assert_eq!(
+        demands,
+        Calls(
+            "ryo_operators::prepare::concepts::demands::service::collect_demands",
+            2
+        )
     );
 }
 
@@ -189,6 +213,35 @@ fn check(service: &impl GraphBindingServicePort, words: &impl InternServicePort)
     assert_eq!(
         service.kernels().shape_of(&projection, &[]),
         Err(OperatorFault::MissingInput)
+    );
+    let source_shape = Shape::from(vec![
+        ShapeColumn {
+            name: "other".to_owned().into(),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: "id".to_owned().into(),
+            kind: CellKind::Node,
+        },
+    ]);
+    let summary = StepSummary {
+        gate: Gate::AllOf(InputSet(Box::new([0.into()]))),
+        fails: RowFailure::Never,
+        columns: Box::new([ColumnOrigin::Input {
+            input: 0.into(),
+            column: 1.into(),
+        }]),
+        tests: Box::new([]),
+    };
+    assert_eq!(
+        service.demands().describe(
+            &projection,
+            &[&source_shape],
+            &shape,
+            StepScope::PerFile,
+            &mut symbols
+        ),
+        summary
     );
     let mut empty = PreparedProgram::default();
     let mut program = LogicalProgram::default();
