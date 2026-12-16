@@ -3,10 +3,10 @@ use super::schema::{Components, DirectedEdge, GraphFault, Vertex};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::partitions::schema::PartitionProbe;
 use crate::kernels::concepts::partitions::schema::Partitions;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{
     cases, operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
@@ -202,9 +202,9 @@ fn domain_adjacency_types_compact_graph_value_test_succeeds() {
     let reader = table.reader();
     let mut opened = OpenedColumns::default();
     let keys = reader.bind_columns(&mut opened, &[]);
-    let partition = keys
-        .lookup_partition(&Partitions::default(), &[])
-        .map(u32::from);
+    let partition =
+        Option::<RowNumber>::from(PartitionProbe(&Partitions::default(), keys.as_ref(), &[]))
+            .map(u32::from);
     cases::check(
         ORIGIN,
         "the_empty_key_is_the_first_partition",

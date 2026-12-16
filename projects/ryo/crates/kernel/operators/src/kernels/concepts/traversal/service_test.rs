@@ -1,14 +1,25 @@
 //! Verify graph traversal kernels execute on worker buffers.
+use super::interface::TraversalServicePort;
+use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::storage::schema::{Components, DirectedEdge, Vertex};
 use crate::kernels::schema::Endpoints;
+use crate::kernels::types::Evaluation;
+use crate::operator_catalog::types::OperatorCall;
+use crate::prepare::types::BoundNode;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::interface::RunServicePort as _;
+use crate::run::types::{TableHandle, WriterSlot};
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{
     operator_catalog::types::OperatorName, run::types::NodeTable, test_operations, test_worker,
 };
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
+use std::cell::OnceCell;
+use std::ops::Index;
 
 #[test]
 fn runs_traversal_kernels_end_to_end() {
@@ -83,4 +94,76 @@ fn borrowed_edges_preserve_direction_and_publish_only_cyclic_vertices() {
         .emit_components(&mut scratch, std::iter::empty())
         .unwrap();
     assert_eq!(reused.finish().rows_as_words(), Vec::<Vec<u64>>::new());
+}
+
+fn check(service: &mut impl TraversalServicePort, node: &BoundNode) {
+    if let OperatorCall::SubtreeClass(args) = &node.call {
+        assert_eq!(service.subtree_class(node, args), Ok(()));
+    } else if let OperatorCall::OrderedDfs(args) = &node.call {
+        assert_eq!(service.ordered_dfs(node, args), Ok(()));
+    } else {
+        let OperatorCall::Worklist(args) = &node.call else {
+            panic!("expected a traversal")
+        };
+        assert_eq!(
+            service.worklist(node, args, [0.into(), 1.into(), 2.into()]),
+            Ok(())
+        );
+    }
+}
+
+#[test]
+fn publishes_from_the_bound_physical_readers() {
+    for (kind, expected) in [
+        (OperatorName::SubtreeClass, vec![0, 0, 0, 0]),
+        (OperatorName::OrderedDfs, vec![0, 1, 0, 1]),
+        (OperatorName::Worklist, vec![0, 0, 0, 0]),
+    ] {
+        let mut work = test_operations::workload(kind, 4, Off).unwrap();
+        let kernels = crate::kernels::service_test::worker(ryo_symbols::factory::new(Off), Off);
+        let (driver, buffers) = work.worker.split_frame();
+        let node = Index::index(work.plan.as_ref(), work.node);
+        let _slot = buffers.store.ensure_output_slot(
+            &mut buffers.scratch,
+            WriterSlot::Output(work.node),
+            &node.shape,
+        );
+        let tables = work.input.tables.clone();
+        let primary = tables[0].reader();
+        let extras = if kind == OperatorName::Worklist {
+            [
+                Some(tables[1].reader()),
+                Some(tables[2].reader()),
+                Some(tables[0].reader()),
+            ]
+        } else {
+            [1, 2, 3].map(|n| tables.get(n).map(|table| table.reader()))
+        };
+        let mut frame = Evaluation {
+            driver,
+            program: &work.plan,
+            node: work.node,
+            buffers,
+            inputs: &mut work.input,
+            resources: &mut work.context,
+            excluded: None,
+            frame_slots: &[const { OnceCell::new() }; 2],
+            primary_reader: None,
+            rows_in: 0_u64.into(),
+            output: NodeTable::Absent,
+        };
+        check(
+            &mut super::factory::new(&mut kernels.execution(&mut frame), Some(&primary), extras),
+            node,
+        );
+        let NodeTable::Materialized(TableHandle::Owned(output)) = frame.output else {
+            panic!("missing traversal output")
+        };
+        let actual = output
+            .rows_as_words()
+            .iter()
+            .map(|row| *row.last().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected, "{kind:?}");
+    }
 }

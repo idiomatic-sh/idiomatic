@@ -1,14 +1,13 @@
 //! Graph reachability, strongly-connected components, and traversal execution helpers.
 use super::interface::TraversalServicePort;
-use super::schema::SubtreeTables;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort;
 use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
-use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
-use crate::kernels::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort as _;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
+use crate::kernels::concepts::partitions::schema::{PartitionBucket, PartitionProbe, PartitionRow};
 use crate::kernels::concepts::storage::schema::{
     Components, DirectedEdge, EdgeOffset, GraphFault, NodeSlot, PartitionedVertex, Vertex, Visit,
     VisitMark,
@@ -16,23 +15,24 @@ use crate::kernels::concepts::storage::schema::{
 use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort as _;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
+use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort as _, RowWriteServicePort,
 };
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
-use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort as _;
+use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort as _;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::operator_catalog::types::SubtreeClassArguments;
 use crate::operator_catalog::types::WorklistArguments;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::service as execution;
 use crate::steps::types::SourceOrdinal;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::RowCount;
@@ -48,28 +48,75 @@ use ryo_table::{
     table_write::interface::TableWriteServicePort as _,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, 'frame, Store = S>>
-    TraversalServicePort<'scope, 'frame, S> for T
+/// Physical readers and worker state borrowed for one traversal.
+pub(super) struct TraversalService<'a, 'p, 'r, 'frame, I, T, D, S: Tables + 'p + 'r, P, R> {
+    /// Record the whole traversal, including opening and publishing its output.
+    kit: &'a I,
+    /// Input table, when requested by this operation.
+    primary: Option<&'a S::Reader<'p>>,
+    /// Further tables opened in the pull plan's physical order.
+    extras: [Option<S::Reader<'r>>; 3],
+    /// Retain the active worker's selected bindings for the lifetime of the frame.
+    worker: &'a T,
+    /// Frame associated with this execution.
+    frame: &'a mut Evaluation<'frame, D, S, P, R>,
+}
+impl<'a, 'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'p + 'r, P, R>
+    TraversalService<'a, 'p, 'r, 'frame, I, T, D, S, P, R>
+where
+    T: PairedBindingServicePort,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
+    /// Retain the readers and selected worker until this invocation ends.
+    pub(super) fn new(
+        kit: &'a I,
+        worker: &'a T,
+        frame: &'a mut Evaluation<'frame, D, S, P, R>,
+        primary: Option<&'a S::Reader<'p>>,
+        extras: [Option<S::Reader<'r>>; 3],
+    ) -> Self {
+        Self {
+            kit,
+            primary,
+            extras,
+            worker,
+            frame,
+        }
+    }
+}
+impl<'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'frame + 'p + 'r, P, R> TraversalServicePort
+    for TraversalService<'_, 'p, 'r, 'frame, I, T, D, S, P, R>
+where
+    T: PairedBindingServicePort,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
 {
     /// Enumerate the live subtrees and their equivalence classes over already-opened readers.
     fn subtree_class(
         &mut self,
         node: &BoundNode,
         arguments: &SubtreeClassArguments,
-        input: &S::Reader<'_>,
-        rest: Option<SubtreeTables<'_, '_, S>>,
     ) -> Result<(), OperatorFault> {
-        let worker = self.worker();
-        let run = self.frame();
+        let Some(input) = self.primary else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let rest = match &self.extras {
+            [None, None, None] => None,
+            [Some(edges), Some(nodes), Some(leaves)] => Some([edges, nodes, leaves]),
+            _ => return Err(OperatorFault::MissingInput),
+        };
+        let worker = self.worker;
+        let run = &mut *self.frame;
         let shapes = &node.source_shapes;
         let result = {
             let mut out =
                 run.buffers
                     .store
                     .writer(&mut run.buffers.scratch, run.node, input.rows())?;
-            if let Some(tables) = rest {
+            if let Some([edges, nodes, leaves]) = rest {
                 worker
-                    .paired(input, tables.edges, [tables.nodes, tables.leaves], &mut out)
+                    .paired(input, edges, [nodes, leaves], &mut out)
                     .write_subtree_class(arguments, shapes)?;
             }
             out.finish()
@@ -83,12 +130,13 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         &mut self,
         node: &BoundNode,
         arguments: &OrderedDfsArguments,
-        roots: &S::Reader<'_>,
-        edges: &S::Reader<'_>,
     ) -> Result<(), OperatorFault> {
-        let worker = self.worker();
-        let run = self.frame();
-        worker.operation_observer().measure_result(
+        let worker = self.worker;
+        let run = &mut *self.frame;
+        let (Some(roots), [Some(edges), None, None]) = (self.primary, &self.extras) else {
+            return Err(OperatorFault::MissingInput);
+        };
+        self.kit.measure_result(
             concat!(module_path!(), stringify!(::ordered_dfs)).into(),
             || {
                 let shapes = &node.source_shapes;
@@ -98,14 +146,15 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                         run.node,
                         roots.rows(),
                     )?;
-                    worker
-                        .paired(roots, edges, [], &mut out)
-                        .write_ordered_dfs(
-                            arguments,
-                            shapes.first().ok_or(OperatorFault::MissingInput)?,
-                            shapes.get(1).ok_or(OperatorFault::MissingInput)?,
-                            &mut run.buffers.scratch.ordered_walk,
-                        )?;
+                    crate::kernels::concepts::ordered_dfs_kernel::factory::new(
+                        worker.paired(roots, edges, [], &mut out),
+                        &mut run.buffers.scratch.ordered_walk,
+                    )
+                    .run_ordered_dfs(
+                        arguments,
+                        shapes.first().ok_or(OperatorFault::MissingInput)?,
+                        shapes.get(1).ok_or(OperatorFault::MissingInput)?,
+                    )?;
                     out.finish()
                 };
                 execution::publish(run, result);
@@ -120,12 +169,13 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         node: &BoundNode,
         arguments: &WorklistArguments,
         positions: [SourceOrdinal; 3],
-        readers: [&S::Reader<'_>; 3],
     ) -> Result<(), OperatorFault> {
-        let worker = self.worker();
-        let run = self.frame();
+        let worker = self.worker;
+        let run = &mut *self.frame;
         let shapes = &node.source_shapes;
-        let [roots, edges, lattice] = readers;
+        let [Some(edges), Some(lattice), Some(roots)] = &self.extras else {
+            return Err(OperatorFault::MissingInput);
+        };
         let result = {
             let mut out =
                 run.buffers
@@ -319,10 +369,11 @@ pub(crate) fn reachable_from(
     if partition.len() != columns.keys.as_ref().len() {
         return Err(GraphFault::ShapeMismatch);
     }
-    let Some(group) = columns
-        .keys
-        .lookup_partition(&scratch.edges.groups, partition)
-    else {
+    let Some(group) = Option::<RowNumber>::from(PartitionProbe(
+        &scratch.edges.groups,
+        columns.keys.as_ref(),
+        partition,
+    )) else {
         return Ok(());
     };
     let Some(&slot) = scratch
@@ -495,7 +546,15 @@ impl<T: TableColumns> GraphIndexServicePort for T {
         }
         if let Some(last) = last {
             for row in (0..=u32::from(last)).map(RowNumber::from) {
-                let group = columns.keys.enter_partition(&mut edges.groups, row);
+                let group =
+                    if columns.keys.as_ref().is_empty() {
+                        0.into()
+                    } else {
+                        let PartitionBucket { slot, candidate } = PartitionBucket::from(
+                            PartitionRow(&mut edges.groups, columns.keys.as_ref(), row),
+                        );
+                        slot.or_insert(candidate).get().first
+                    };
                 let from = Vertex(from.at(row));
                 let key = PartitionedVertex(group, from);
                 if destinations == Destinations::Fixed && from.0 == to.at(row) {

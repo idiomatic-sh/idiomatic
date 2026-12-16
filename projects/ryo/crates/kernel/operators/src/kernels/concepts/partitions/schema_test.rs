@@ -1,11 +1,12 @@
 //! Verify graph partition deduplication, lookup, and partitioned row emission.
 use super::schema::{GraphColumns, Partitions};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
+use crate::kernels::concepts::partitions::schema::{PartitionBucket, PartitionProbe, PartitionRow};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort as _;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::RowNumber;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
@@ -27,14 +28,38 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
     let mut opened = OpenedColumns::default();
     let keys = reader.bind_columns(&mut opened, &[0.into()]);
     let mut partitions = Partitions::default();
-    assert_eq!(keys.enter_partition(&mut partitions, 0.into()), 0.into());
-    assert_eq!(keys.enter_partition(&mut partitions, 1.into()), 1.into());
-    assert_eq!(keys.enter_partition(&mut partitions, 2.into()), 0.into());
     assert_eq!(
-        keys.lookup_partition(&partitions, &[10.into()]),
+        {
+            let PartitionBucket { slot, candidate } =
+                PartitionBucket::from(PartitionRow(&mut partitions, keys.as_ref(), 0.into()));
+            slot.or_insert(candidate).get().first
+        },
+        0.into()
+    );
+    assert_eq!(
+        {
+            let PartitionBucket { slot, candidate } =
+                PartitionBucket::from(PartitionRow(&mut partitions, keys.as_ref(), 1.into()));
+            slot.or_insert(candidate).get().first
+        },
+        1.into()
+    );
+    assert_eq!(
+        {
+            let PartitionBucket { slot, candidate } =
+                PartitionBucket::from(PartitionRow(&mut partitions, keys.as_ref(), 2.into()));
+            slot.or_insert(candidate).get().first
+        },
+        0.into()
+    );
+    assert_eq!(
+        Option::<RowNumber>::from(PartitionProbe(&partitions, keys.as_ref(), &[10.into()])),
         Some(0.into())
     );
-    assert_eq!(keys.lookup_partition(&partitions, &[99.into()]), None);
+    assert_eq!(
+        Option::<RowNumber>::from(PartitionProbe(&partitions, keys.as_ref(), &[99.into()])),
+        None
+    );
 
     let columns = GraphColumns {
         destination: reader.column(1.into()),
@@ -66,7 +91,11 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
 
     partitions.groups.clear();
     assert_eq!(
-        columns.keys.lookup_partition(&partitions, &[10.into()]),
+        Option::<RowNumber>::from(PartitionProbe(
+            &partitions,
+            columns.keys.as_ref(),
+            &[10.into()]
+        )),
         None
     );
 }

@@ -8,8 +8,8 @@ use crate::kernels::concepts::execute::interface::ExecuteServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::traversal;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
-use crate::kernels::concepts::traversal::schema::SubtreeTables;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort as _;
@@ -480,43 +480,20 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 self.ordered_sets().membership(step, left, right, hit)
             }
             Call::SubtreeClass(args) => {
-                let Some(input) = primary else {
-                    return Err(OperatorFault::MissingInput);
-                };
-                match &extras {
-                    [None, None, None] => self.subtree_class(node, args, input, None),
-                    [Some(edges), Some(nodes), Some(leaves)] => self.subtree_class(
-                        node,
-                        args,
-                        input,
-                        Some(SubtreeTables {
-                            edges,
-                            nodes,
-                            leaves,
-                        }),
-                    ),
-                    _ => Err(OperatorFault::MissingInput),
-                }
+                traversal::factory::new(self, primary, extras).subtree_class(node, args)
             }
             Call::OrderedDfs(args) => {
-                let (Some(roots), [Some(edges), None, None]) = (primary, &extras) else {
-                    return Err(OperatorFault::MissingInput);
-                };
-                self.ordered_dfs(node, args, roots, edges)
+                traversal::factory::new(self, primary, extras).ordered_dfs(node, args)
             }
             Call::Worklist(args) => {
                 let roots_pos = WrittenStep::try_from((&args.written_inputs, args.from))?.ordinal;
                 let edges_pos = WrittenStep::try_from((&args.written_inputs, args.edges))?.ordinal;
                 let lattice_pos =
                     WrittenStep::try_from((&args.written_inputs, args.lattice))?.ordinal;
-                let [Some(edges), Some(lattice), Some(roots)] = &extras else {
-                    return Err(OperatorFault::MissingInput);
-                };
-                self.worklist(
+                traversal::factory::new(self, primary, extras).worklist(
                     node,
                     args,
                     [roots_pos, edges_pos, lattice_pos],
-                    [roots, edges, lattice],
                 )
             }
             Call::Axis(args) => {

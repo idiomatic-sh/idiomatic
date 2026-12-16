@@ -4,14 +4,11 @@ use super::schema::RowNumbers;
 use crate::kernels::concepts::columns::schema::{
     BoundCursors, INLINE_COLUMNS, OpenedColumn, OpenedColumns, Row,
 };
-use crate::kernels::concepts::partitions::schema::{
-    GraphColumns, PartitionGroup, PartitionHash, Partitions,
-};
+use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
 
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
-use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -19,12 +16,10 @@ use crate::run::concepts::row_groups::schema::AggregateCount;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use core::ops::Index;
 use instrumentation::Instruments;
-use rustc_hash::FxHasher;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowHit, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
-use std::hash::Hasher as _;
 
 /// Reject any physical column that could not be addressed by a `ColumnNumber`.
 fn check_width(width: Count) -> Result<(), OperatorFault> {
@@ -37,57 +32,6 @@ fn check_width(width: Count) -> Result<(), OperatorFault> {
 fn column_value(columns: &[impl ColumnRead], column: ColumnNumber, row: RowNumber) -> CellWord {
     let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
     Index::index(columns, index).at(row)
-}
-
-impl<C: ColumnRead> PartitionKeysServicePort for BoundCursors<C> {
-    fn enter_partition(&self, partitions: &mut Partitions, row: RowNumber) -> RowNumber {
-        let columns = self.as_ref();
-        if columns.is_empty() {
-            return 0.into();
-        }
-        let hash = partition_hash(columns.iter().map(|column| column.at(row)));
-        partitions
-            .groups
-            .entry(
-                hash.0,
-                |entry| {
-                    entry.hash == hash
-                        && columns
-                            .iter()
-                            .all(|column| column.at(row) == column.at(entry.first))
-                },
-                |entry| entry.hash.0,
-            )
-            .or_insert_with(|| PartitionGroup { hash, first: row })
-            .get()
-            .first
-    }
-
-    fn lookup_partition(&self, partitions: &Partitions, values: &[CellWord]) -> Option<RowNumber> {
-        let columns = self.as_ref();
-        if columns.is_empty() {
-            return Some(0.into());
-        }
-        let hash = partition_hash(values.iter().copied());
-        partitions
-            .groups
-            .find(hash.0, |entry| {
-                entry.hash == hash
-                    && columns
-                        .iter()
-                        .zip(values)
-                        .all(|(column, value)| column.at(entry.first) == *value)
-            })
-            .map(|entry| entry.first)
-    }
-}
-/// Hashing a supplied key follows the same sequence as hashing its table row.
-fn partition_hash(words: impl Iterator<Item = CellWord>) -> PartitionHash {
-    let mut hash = FxHasher::default();
-    for word in words {
-        hash.write_u64(u64::from(word));
-    }
-    PartitionHash(hash.finish())
 }
 
 /// A single invocation over two independent column providers.

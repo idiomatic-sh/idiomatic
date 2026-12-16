@@ -31,11 +31,11 @@ pub(crate) struct Walk {
     /// One contiguous block per partition and source; points back to the original edge rows.
     pub(crate) outgoing: HashTable<EdgeRun>,
     /// Partition columns in the root relation.
-    pub(super) root_columns: Vec<ColumnNumber>,
+    pub(crate) root_columns: Vec<ColumnNumber>,
     /// Physical kinds of the complete ordered output.
-    pub(super) output_kinds: Vec<CellKind>,
+    pub(crate) output_kinds: Vec<CellKind>,
     /// Partition columns in the edge relation.
-    pub(super) edge_columns: Vec<ColumnNumber>,
+    pub(crate) edge_columns: Vec<ColumnNumber>,
     /// Vertices whose outgoing edges have been scheduled.
     pub(crate) visited: FxHashSet<CellWord>,
     /// Partition and root tuples already emitted.

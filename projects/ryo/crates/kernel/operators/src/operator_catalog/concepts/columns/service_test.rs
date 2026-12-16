@@ -4,6 +4,7 @@ use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as 
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::kernels::concepts::partitions::schema::{GraphColumns, Partitions};
+use crate::kernels::concepts::partitions::schema::{PartitionBucket, PartitionProbe, PartitionRow};
 use crate::operands::types::{AsOfBound, OutputColumn, Side, StepInputs};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
@@ -17,7 +18,6 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, SidedOutpu
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
-use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::AsOfArguments;
@@ -25,7 +25,7 @@ use crate::test_tables::{TestCursor, TestTable, TestWriter};
 use instrumentation::Instruments as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, ColumnName, RowHit, RowNumber, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
@@ -315,7 +315,7 @@ fn check<'a, M>(
     assert_eq!(value.at(0.into()), 5.into());
     let keys = reader.bind_columns(&mut opened, &[1.into()]);
     assert_eq!(keys.as_ref()[0].at(1.into()), 11.into());
-    check_partitions(&keys);
+    check_partitions(keys.as_ref());
     assert_eq!(usize::from(opened.len), 1);
     assert_eq!(
         reader.require_spans([0.into()]),
@@ -445,18 +445,38 @@ fn check_resolution(first: &ShapeColumn, source: &Shape) {
     );
 }
 
-fn check_partitions(service: &impl PartitionKeysServicePort) {
+fn check_partitions(keys: &[impl ColumnReadServicePort]) {
     let mut index = Partitions::default();
-    assert_eq!(service.lookup_partition(&index, &[5.into()]), None);
-    assert_eq!(service.enter_partition(&mut index, 1.into()), 1.into());
-    assert_eq!(service.enter_partition(&mut index, 0.into()), 0.into());
     assert_eq!(
-        service.lookup_partition(&index, &[5.into()]),
+        Option::<RowNumber>::from(PartitionProbe(&index, keys, &[5.into()])),
+        None
+    );
+    assert_eq!(
+        {
+            let PartitionBucket { slot, candidate } =
+                PartitionBucket::from(PartitionRow(&mut index, keys, 1.into()));
+            slot.or_insert(candidate).get().first
+        },
+        1.into()
+    );
+    assert_eq!(
+        {
+            let PartitionBucket { slot, candidate } =
+                PartitionBucket::from(PartitionRow(&mut index, keys, 0.into()));
+            slot.or_insert(candidate).get().first
+        },
+        0.into()
+    );
+    assert_eq!(
+        Option::<RowNumber>::from(PartitionProbe(&index, keys, &[5.into()])),
         Some(0.into())
     );
     assert_eq!(
-        service.lookup_partition(&index, &[11.into()]),
+        Option::<RowNumber>::from(PartitionProbe(&index, keys, &[11.into()])),
         Some(1.into())
     );
-    assert_eq!(service.lookup_partition(&index, &[99.into()]), None);
+    assert_eq!(
+        Option::<RowNumber>::from(PartitionProbe(&index, keys, &[99.into()])),
+        None
+    );
 }

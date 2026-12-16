@@ -16,10 +16,12 @@ roles = ["expected"]
 sha256 = "38a7c173baa1ec92c0eec89e76f043a926821b16191c086c796ad91d2dc7f859"
 
 [components]
+"kernel.write-ordered-dfs" = "src/kernels/concepts/ordered_dfs_kernel/service.rs"
 "kernel.ordered-dfs" = "src/kernels/concepts/traversal/service.rs"
 "item.ordered-dfs" = "src/operator_catalog/collections/operators/ordered_dfs/item.rs"
 
 [operations]
+"kernel.write-ordered-dfs" = 1
 "kernel.ordered-dfs" = 1
 "item.ordered-dfs" = 1
 
@@ -36,6 +38,13 @@ calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
+[[points]]
+operation = "kernel.write-ordered-dfs"
+point = "ryo_operators::kernels::concepts::ordered_dfs_kernel::service::write_ordered_dfs"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"kernel.write-ordered-dfs" = ["ordered-table-and-dictionary"]
 "kernel.ordered-dfs" = ["ordered-table-and-dictionary"]
 "item.ordered-dfs" = ["ordered-table-and-dictionary"]

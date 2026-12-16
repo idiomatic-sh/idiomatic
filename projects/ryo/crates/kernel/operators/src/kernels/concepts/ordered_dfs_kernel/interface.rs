@@ -1,19 +1,21 @@
 //! Visit roots and edges in the requested depth-first order.
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OrderedDfsArguments;
+use instrumentation::Instruments;
 use ryo_table::table::schema::Shape;
 
 /// Visit roots and edges in the requested depth-first order.
-pub(crate) trait OrderedDfsKernelServicePort {
-    /// Reusable storage owned by this worker.
-    type Scratch;
-    /// Authored traversal arguments.
-    type Arguments;
+pub(crate) trait OrderedDfsKernelServicePort<'a> {
+    /// Worker-selected measurement implementation.
+    type Kit: Instruments + 'a;
+    /// Observe the complete catalog operation on this worker.
+    fn recorder(&self) -> &'a Self::Kit;
+
     /// Visit roots and edges in the requested depth-first order.
     fn write_ordered_dfs(
         &mut self,
-        arguments: &Self::Arguments,
+        arguments: &OrderedDfsArguments,
         root_shape: &Shape,
         edge_shape: &Shape,
-        walk: &mut Self::Scratch,
     ) -> Result<(), OperatorFault>;
 }
