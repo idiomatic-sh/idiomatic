@@ -64,9 +64,8 @@ where
 }
 
 #[test]
-fn try_materialize_returns_none_when_suspended_or_unbound() {
+fn try_materialize_declines_suspended_and_unbound_nodes() {
     let mut buffers = FileBuffers::from(Store::<false>::default());
-    buffers.scratch.prefix_mut().suspended_depth = PrefixSuspendDepth(1);
     let program = PreparedProgram::default();
     let inputs = Inputs {
         tables: Vec::new(),
@@ -87,10 +86,13 @@ fn try_materialize_returns_none_when_suspended_or_unbound() {
         bytes: Vec::new(),
     };
     let owner = builder::prefix(Off, &inputs.tree);
-    let answer = prefix_file::new(&owner, &mut buffers, &inputs, &mut resources)
-        .try_materialize(&program, PlanNodeId::from(0_u32))
-        .expect("no fault");
-    assert!(matches!(answer, PrefixResolution::Fallback));
+    for depth in [PrefixSuspendDepth(1), PrefixSuspendDepth(0)] {
+        buffers.scratch.prefix_mut().suspended_depth = depth;
+        let answer = prefix_file::new(&owner, &mut buffers, &inputs, &mut resources)
+            .try_materialize(&program, PlanNodeId::from(0_u32))
+            .expect("no fault");
+        assert!(matches!(answer, PrefixResolution::Fallback));
+    }
 }
 
 #[test]

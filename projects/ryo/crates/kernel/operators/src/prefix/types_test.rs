@@ -9,7 +9,7 @@ fn direct_resolution_preserves_zero_and_distinguishes_fallback() {
 }
 
 #[test]
-fn a_resolved_absent_table_does_not_delegate_to_the_kernel() {
+fn resolved_absence_converts_to_some_while_fallback_converts_to_none() {
     let absent = PrefixResolution::Ready(NodeTable::<u32>::Absent);
     assert!(matches!(Option::from(absent), Some(NodeTable::Absent)));
     assert!(Option::<NodeTable<u32>>::from(PrefixResolution::Fallback).is_none());
