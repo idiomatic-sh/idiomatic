@@ -349,9 +349,11 @@ impl<
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        file_run::new(&mut state.worker, &mut state.input, &mut state.context)
-            .try_materialize(&state.plan, state.node)?
-            .ok_or(OperatorFault::NotRun)
+        Option::from(
+            file_run::new(&mut state.worker, &mut state.input, &mut state.context)
+                .try_materialize(&state.plan, state.node)?,
+        )
+        .ok_or(OperatorFault::NotRun)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

@@ -9,7 +9,8 @@ use crate::kernels::types::KernelRun;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::prefix::interface::PrefixServicePort as _;
+use crate::prefix::types::PrefixResolution;
+use crate::prefix_file::{factory as prefix_file, interface::PrefixFileServicePort as _};
 use crate::prepare::types::BoundNode;
 use crate::prepare::types::Producer;
 use crate::prepare::types::StepScope;
@@ -159,26 +160,26 @@ where
     }
 
     fn is_known_empty(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence {
-        self.driver.stops.prefix().is_known_empty(
-            program,
-            node,
-            &mut self.buffers.scratch,
-            self.inputs,
+        prefix_file::new(
+            self.driver.stops.prefix(),
+            self.buffers,
+            &*self.inputs,
             self.resources,
         )
+        .is_known_empty(program, node)
     }
     fn try_materialize(
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
-    ) -> Result<Option<NodeTable<Self::Table>>, OperatorFault> {
-        self.driver.stops.prefix().try_materialize(
-            program,
-            node,
+    ) -> Result<PrefixResolution<NodeTable<Self::Table>>, OperatorFault> {
+        prefix_file::new(
+            self.driver.stops.prefix(),
             self.buffers,
-            self.inputs,
+            &*self.inputs,
             self.resources,
         )
+        .try_materialize(program, node)
     }
 }
 
@@ -250,7 +251,7 @@ where
             return Ok(());
         }
         if excluded.is_none()
-            && let Some(output) = self.try_materialize(program, node)?
+            && let PrefixResolution::Ready(output) = self.try_materialize(program, node)?
         {
             let output = match output {
                 NodeTable::Materialized(table) => {

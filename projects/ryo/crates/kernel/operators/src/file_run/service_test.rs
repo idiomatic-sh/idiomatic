@@ -2,6 +2,7 @@
 use super::interface::FileRunServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
+use crate::prefix::types::PrefixResolution;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::NodeTable;
 use crate::steps::types::PlanNodeId;
@@ -28,7 +29,10 @@ pub(crate) fn check(
     );
     assert_eq!(service.stopped(plan, node), StopAnswer::Proceed);
     assert_eq!(service.is_known_empty(plan, node), Presence::Absent);
-    assert!(matches!(service.try_materialize(plan, node), Ok(None)));
+    assert!(matches!(
+        service.try_materialize(plan, node),
+        Ok(PrefixResolution::Fallback)
+    ));
     assert_eq!(service.run(plan, node), Ok(()));
     assert_eq!(service.run(plan, node), Ok(()));
 }

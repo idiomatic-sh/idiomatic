@@ -60,6 +60,7 @@ where
 {
     file_run::new(&mut state.worker, &mut state.input, &mut state.context)
         .try_materialize(&state.plan, state.node)
+        .map(Option::from)
 }
 
 #[test]

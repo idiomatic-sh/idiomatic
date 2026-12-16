@@ -1,5 +1,6 @@
 //! Per-file requests contain only the graph, target node and query data.
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::types::PrefixResolution;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::NodeTable;
 use crate::steps::types::PlanNodeId;
@@ -42,7 +43,7 @@ pub trait FileRunServicePort {
 
     /// Evaluate any deferred prefix decision and report whether the node is known empty.
     fn is_known_empty(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence;
-    /// Return the prefix table when available. A declined prefix (`None`) leaves the physical kernel responsible.
+    /// Return the prefix table when available. A declined prefix (`PrefixResolution::Fallback`) leaves the physical kernel responsible.
     ///
     /// # Errors
     /// Returns a projection error if a hit cannot be represented.
@@ -50,5 +51,5 @@ pub trait FileRunServicePort {
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
-    ) -> Result<Option<NodeTable<Self::Table>>, OperatorFault>;
+    ) -> Result<PrefixResolution<NodeTable<Self::Table>>, OperatorFault>;
 }

@@ -1,6 +1,7 @@
 //! Requests on a worker whose input and resource ports have already been chosen.
 use crate::file_run::interface::FileRunServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::types::PrefixResolution;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::NodeTable;
 use crate::run::types::OperatorsPoint;
@@ -51,7 +52,7 @@ impl<I: Instruments, D: FileRunServicePort> FileRunServicePort for FileRunServic
         &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
-    ) -> Result<Option<NodeTable<Self::Table>>, OperatorFault> {
+    ) -> Result<PrefixResolution<NodeTable<Self::Table>>, OperatorFault> {
         self.demand.try_materialize(program, node)
     }
 }
