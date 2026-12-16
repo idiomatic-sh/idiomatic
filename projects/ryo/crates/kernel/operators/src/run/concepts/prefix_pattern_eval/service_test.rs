@@ -288,10 +288,7 @@ fn speculative_anchor_fault_keeps_the_node_pending_and_preserves_prior_hits() {
             &OperatorCall::Base(0.into()),
             &[PlanInput::Relation(0.into())],
         )],
-        &[
-            crate::test_dispatch::numeric_shape(1),
-            crate::test_dispatch::numeric_shape(1),
-        ],
+        &[(); 2].map(|()| crate::test_dispatch::numeric_shape(1)),
         Vec::new(),
         kit.clone(),
     )
@@ -314,6 +311,7 @@ fn speculative_anchor_fault_keeps_the_node_pending_and_preserves_prior_hits() {
     }];
     file.hit_positions.push(Position::from(3_u32));
     let prior = file.hit_positions.clone();
+    // Only Present proves emptiness and lets the stop policy prune this node.
     assert_eq!(
         work.worker
             .is_known_empty(&work.plan, work.node, &work.input, &mut work.context),
@@ -336,10 +334,7 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
             &OperatorCall::Base(0.into()),
             &[PlanInput::Relation(0.into())],
         )],
-        &[
-            crate::test_dispatch::numeric_shape(1),
-            crate::test_dispatch::numeric_shape(1),
-        ],
+        &[(); 2].map(|()| crate::test_dispatch::numeric_shape(1)),
         Vec::new(),
         Off,
     )
