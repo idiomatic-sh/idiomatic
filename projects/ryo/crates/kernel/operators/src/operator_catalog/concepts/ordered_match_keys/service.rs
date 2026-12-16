@@ -1,5 +1,5 @@
 //! Merge ordered keys, rejecting duplicates before yielding the first pair.
-use super::constants::{FAILED, SUCCEEDED};
+use super::constants::MergeOutcome;
 use super::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, OrderedMatchRows,
@@ -28,7 +28,7 @@ impl<I: Instruments, Rows: Iterator<Item = OrderedMatchRows>, Span> Iterator
         if pair.is_none()
             && let Some(_span) = self.span.take()
         {
-            self.kit.outcome(self.point, SUCCEEDED);
+            self.kit.outcome(self.point, MergeOutcome::Succeeded.into());
         }
         pair
     }
@@ -62,7 +62,7 @@ impl<I: Instruments> OrderedMatchKeysServicePort for OrderedMatchKeysService<I> 
                 matches!(pair, [first, second] if first.key == second.key
                     && first.point.order == second.point.order)
             }) {
-                self.kit.outcome(point, FAILED);
+                self.kit.outcome(point, MergeOutcome::Failed.into());
                 return Err(OperatorFault::DuplicateOrder);
             }
         }

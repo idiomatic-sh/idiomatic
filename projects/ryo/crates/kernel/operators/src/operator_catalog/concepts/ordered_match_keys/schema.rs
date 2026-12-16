@@ -132,24 +132,27 @@ pub(crate) enum Part<'a> {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Spelling<'a>(pub &'a [u8]);
 
-/// Borrow the semantic value of an already validated cell.
-fn part(dictionary: &Dictionary, kind: CellKind, word: CellWord) -> Part<'_> {
-    match kind {
-        CellKind::Symbol => Part::Text(Spelling(
-            TextBytes::from(&dictionary[LowOrdinal::from(word).0.into()]).into(),
-        )),
-        CellKind::Number => Part::Number(SignedWord(u64::from(word).cast_signed())),
-        CellKind::File | CellKind::Node | CellKind::Span | CellKind::Flag => Part::Word(word),
+/// Symbol ranges are checked before admitting a key to the ordered index.
+struct ValidatedCell<'a>(&'a Dictionary, CellKind, CellWord);
+
+impl<'a> From<ValidatedCell<'a>> for Part<'a> {
+    fn from(ValidatedCell(dictionary, kind, word): ValidatedCell<'a>) -> Self {
+        match kind {
+            CellKind::Symbol => Part::Text(Spelling(
+                TextBytes::from(&dictionary[LowOrdinal::from(word).0.into()]).into(),
+            )),
+            CellKind::Number => Part::Number(SignedWord(u64::from(word).cast_signed())),
+            CellKind::File | CellKind::Node | CellKind::Span | CellKind::Flag => Part::Word(word),
+        }
     }
 }
-
 impl<'a> TryFrom<KeyCell<'a>> for Part<'a> {
     type Error = OperatorFault;
     fn try_from(KeyCell(dictionary, kind, word): KeyCell<'a>) -> Result<Self, Self::Error> {
         if kind == CellKind::Symbol && u64::from(word) >= u64::from(TextCount::from(dictionary)) {
             return Err(OperatorFault::ShapeMismatch);
         }
-        Ok(part(dictionary, kind, word))
+        Ok(ValidatedCell(dictionary, kind, word).into())
     }
 }
 
@@ -187,13 +190,17 @@ impl<Cursor: ColumnRead> Ord for SemanticKey<'_, Cursor> {
             .columns
             .iter()
             .zip(self.kinds)
-            .map(|(&column, &kind)| part(self.symbols, kind, column.at(self.key.row)));
+            .map(|(&column, &kind)| {
+                Part::from(ValidatedCell(self.symbols, kind, column.at(self.key.row)))
+            });
         let right = other
             .key
             .columns
             .iter()
             .zip(other.kinds)
-            .map(|(&column, &kind)| part(other.symbols, kind, column.at(other.key.row)));
+            .map(|(&column, &kind)| {
+                Part::from(ValidatedCell(other.symbols, kind, column.at(other.key.row)))
+            });
         left.cmp(right)
     }
 }

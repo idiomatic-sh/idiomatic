@@ -75,10 +75,6 @@ fn check(
     owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Kit = Recorder> + Sync),
 ) {
     let selected = owner.group_policy();
-    assert!(std::ptr::eq(
-        selected,
-        OrderedMatchGroupsServicePort::group_policy(&owner)
-    ));
     let shape: Shape = ["major", "minor", "order", "id"]
         .map(|name| ShapeColumn {
             name: name.to_owned().into(),
@@ -135,6 +131,7 @@ fn check(
             [],
             &mut matched,
         );
+        assert!(std::ptr::eq(session.matcher().group_policy(), selected));
         let mut service = session.ordered_pair();
         check_pair(
             &mut service,
@@ -163,6 +160,7 @@ fn check(
             [],
             &mut writer,
         );
+        assert!(std::ptr::eq(session.matcher().group_policy(), selected));
         let mut service = session.ordered_pair();
         check_pair(
             &mut service,
@@ -357,6 +355,10 @@ fn selected_merger_controls_the_rows_written_from_the_bound_pair() {
             [],
             &mut writer,
         );
+        assert!(std::ptr::eq(
+            session.matcher().group_policy(),
+            owner.group_policy()
+        ));
         session
             .ordered_pair()
             .pair_rows(

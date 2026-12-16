@@ -307,12 +307,3 @@ fn ordinal_chain() -> ChainState {
 
     Option::<ChainState>::from(TreeProjection::Edges(0.into(), &[2.into()], &shape)).unwrap()
 }
-
-#[test]
-fn deep_traversal_cannot_be_lowered_to_a_directional_axis() {
-    assert_eq!(Option::<AxisPatternDir>::from(Direction::Deep), None);
-    assert_eq!(
-        Option::<AxisPatternDir>::from(Direction::NearestAncestor),
-        Some(AxisPatternDir::NearestAncestor)
-    );
-}

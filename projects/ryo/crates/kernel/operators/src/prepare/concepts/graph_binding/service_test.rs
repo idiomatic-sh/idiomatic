@@ -13,7 +13,7 @@ use crate::{operator_catalog::types::OperatorCall, operator_catalog::types::Proj
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use rustc_hash::FxHashMap;
-use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
@@ -160,17 +160,19 @@ fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
 #[test]
 fn binding_rejects_a_dangling_output_and_accepts_its_declared_producer() {
     let words = ryo_symbols::factory::new(Off);
-    check(&super::factory::new(
-        crate::test_worker::kernels(words.clone(), Off),
-        crate::prepare::concepts::demands::factory::new(words, Off),
-        crate::builder::relation_catalog(Off),
-        Off,
-    ));
+    check(
+        &super::factory::new(
+            crate::test_worker::kernels(words.clone(), Off),
+            crate::prepare::concepts::demands::factory::new(words.clone(), Off),
+            crate::builder::relation_catalog(Off),
+            Off,
+        ),
+        &words,
+    );
 }
 
-fn check(service: &impl GraphBindingServicePort) {
+fn check(service: &impl GraphBindingServicePort, words: &impl InternServicePort) {
     let builder = crate::prepare::concepts::logical_program::factory::new(Off);
-    let words = ryo_symbols::factory::new(Off);
     let mut symbols = words.layer(&FrozenDictionary::default());
     let projection = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
