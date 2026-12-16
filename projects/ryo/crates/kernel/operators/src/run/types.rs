@@ -277,6 +277,17 @@ pub(crate) struct KnownStop {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct PreparedShapeId(pub usize);
 
+/// Protection is inherited by restricted frames. Save it only on the first
+/// change in each scope so ordinary restricted reads copy no node sets.
+pub(crate) enum FrameProtection {
+    /// The current frame has no caller.
+    Root,
+    /// The current frame still uses the caller's set.
+    Inherited,
+    /// Restore the caller's set when the current frame closes.
+    Saved(FxHashSet<PlanNodeId>),
+}
+
 /// Retained execution state. Table and schema values belong to the worker's store.
 pub struct WorkerStorage<T, P> {
     /// Published tables for the open file, indexed by physical [`FrameSlot`] when colored.
@@ -304,6 +315,8 @@ pub struct WorkerStorage<T, P> {
     pub(crate) constants: BTreeMap<PlanNodeId, NodeTable<TableHandle<T>>>,
     /// Nodes whose consumers require a full materialized result (sparse set).
     pub(crate) protected: FxHashSet<PlanNodeId>,
+    /// Protection to restore along with the original physical slots.
+    pub(crate) frame_protection: FrameProtection,
     /// Observable node and kernel execution totals.
     pub(crate) counts: RunCounts,
     /// Nodes counted as produced by this worker, across files.

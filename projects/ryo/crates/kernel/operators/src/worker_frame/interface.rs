@@ -74,7 +74,9 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     /// Release file-local node slots whose static final consumer turn has finished.
     /// Protected nodes and request-wide constants are preserved.
     fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]);
-    /// Temporarily isolate restricted results; release temporary tables before restoring the normal frame.
+    /// Inherit slot coloring and protections while isolating output rows.
+    /// Release temporary tables and restore the caller's slots, coloring and
+    /// protections on return or unwind, including nested restrictions.
     fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut Self) -> R) -> R;
     /// Install the worker's word map only on the first whole bind.
     fn bind_words(&mut self, slot: &S::Validated, make: impl FnOnce() -> WordMap);

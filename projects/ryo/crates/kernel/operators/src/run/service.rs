@@ -25,8 +25,8 @@ use crate::run::constants::{
 use crate::run::types::FrameSlot;
 use crate::run::types::FrameSlotEntry;
 use crate::run::types::{
-    EmptyRelationMask as RunEmptyRelationMask, FileBuffers, FrameColoring, NodeRows, NodeTable,
-    OverflowEpoch as RunOverflowEpoch, RunCounts, TableHandle,
+    EmptyRelationMask as RunEmptyRelationMask, FileBuffers, FrameColoring, FrameProtection,
+    NodeRows, NodeTable, OverflowEpoch as RunOverflowEpoch, RunCounts, TableHandle,
 };
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
@@ -60,6 +60,7 @@ impl<S: Tables> From<S> for FileBuffers<S> {
             empty_fills_overflow: OverflowEpoch(0),
             constants: BTreeMap::new(),
             protected: FxHashSet::default(),
+            frame_protection: FrameProtection::Root,
             made: Vec::new(),
             prepared_shapes: Vec::new(),
             shape_index: FxHashMap::default(),
@@ -266,7 +267,11 @@ where
         let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
         let state = &mut frame.scratch;
         frame.store.clear_constants(state);
-        state.protected.clear();
+        if matches!(state.frame_protection, FrameProtection::Inherited) {
+            state.frame_protection = FrameProtection::Saved(std::mem::take(&mut state.protected));
+        } else {
+            state.protected.clear();
+        }
         state.prepared.clear();
         state.steps.clear();
         if let Some(prefix) = state.prefix.as_deref_mut() {
@@ -279,6 +284,12 @@ where
         let state = &mut frame.scratch;
         for &node in nodes {
             let old_slot = FrameSlot::from((&state.coloring, &state.protected, node));
+            if matches!(state.frame_protection, FrameProtection::Inherited) {
+                if state.protected.contains(&node) {
+                    continue;
+                }
+                state.frame_protection = FrameProtection::Saved(state.protected.clone());
+            }
             if !state.protected.insert(node) {
                 continue;
             }
@@ -313,6 +324,8 @@ where
     fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut Self) -> R) -> R {
         let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
         let state = &mut frame.scratch;
+        let coloring = state.coloring.clone();
+        let protection = std::mem::replace(&mut state.frame_protection, FrameProtection::Inherited);
         let original = std::mem::take(&mut state.frame);
         let original_dirty = std::mem::take(&mut state.frame_dirty);
         #[cfg(debug_assertions)]
@@ -329,6 +342,12 @@ where
             restored_prefix.suspended_depth.0 = restored_prefix.suspended_depth.0.saturating_sub(1);
         }
         active.store.clear_dirty(restored);
+        restored.coloring = coloring;
+        if let FrameProtection::Saved(nodes) =
+            std::mem::replace(&mut restored.frame_protection, protection)
+        {
+            restored.protected = nodes;
+        }
         restored.frame = original;
         restored.frame_dirty = original_dirty;
         #[cfg(debug_assertions)]
