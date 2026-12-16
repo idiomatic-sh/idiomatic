@@ -206,7 +206,9 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
         entry,
     );
     assert!(previous.is_none());
-    check_lookup(&super::factory::new(Off), &plan, join_id, filtered_id);
+    let binding = super::factory::new(Off);
+    check_lookup(&binding, &plan, join_id, filtered_id);
+    check_shared_slot(&binding, &plan, join_id, filtered_id);
 }
 
 fn check_lookup<B>(binding: &B, plan: &PreparedProgram, root: PlanNodeId, external: PlanNodeId)
@@ -242,8 +244,14 @@ where
         probe.lookup(plan, &file, root, 0.into(), 1.into()),
         PartitionLookup::Unavailable
     ));
-    drop(probe);
-    assert!(frame.scratch.protected.remove(&root));
+}
+
+fn check_shared_slot<B>(binding: &B, plan: &PreparedProgram, root: PlanNodeId, external: PlanNodeId)
+where
+    B: PartitionBindingServicePort,
+{
+    let mut frame = FileBuffers::from(Store::<false>::default());
+    let file = RunPhase::File(0.into());
     let slot = FrameSlot(0);
     frame.scratch.coloring = FrameColoring::Colored(Arc::new(SlotColoring {
         node_to_slot: Box::new([slot, slot]),
