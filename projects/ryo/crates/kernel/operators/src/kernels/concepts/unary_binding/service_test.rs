@@ -1,5 +1,6 @@
 //! Worker dispatch must honor the caller's choice for every unary writer mode.
 use super::interface::UnaryBindingServicePort;
+use super::service::UnaryBindingService;
 use super::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -11,16 +12,20 @@ use crate::kernels::concepts::graph_read_binding::interface::{
 use crate::kernels::concepts::graph_read_binding::types::{GraphBuffers, GraphInput, GraphRequest};
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
+use crate::kernels::concepts::unary_loan::interface::UnaryInputsServicePort as _;
+use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::{OperatorCall, OperatorName, RenderSyntaxArguments};
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
+use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::types::NodeTable;
 use crate::test_operations;
 use crate::test_tables::TestTable;
+use crate::test_tables::TestWriter;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_symbols::intern::interface::InternServicePort;
@@ -31,6 +36,7 @@ use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use std::marker::PhantomData;
+use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -439,4 +445,39 @@ fn selected_projection_can_refuse_before_grouping() {
     ));
     assert_eq!(calls.projections.load(Ordering::Relaxed), 1);
     assert_eq!(calls.first_rows.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn dispatch_transfers_the_same_worker_source_and_exclusive_buffers() {
+    let mut work = test_operations::workload(OperatorName::Project, 2, Off).unwrap();
+    let owner = worker(work.context.dictionaries.clone(), Off);
+    let source = work.input.tables[0].reader();
+    let mut writer = TestWriter::new(&crate::test_dispatch::numeric_shape(1));
+    let mut graph = GraphScratch::default();
+    let mut projected = DistinctRows::default();
+    let mut numbers = Vec::new();
+    let file_address = ptr::from_ref(&work.context);
+    let writer_address = ptr::from_ref(&writer);
+    let graph_address = ptr::from_ref(&graph);
+    let projected_address = ptr::from_ref(&projected);
+    let numbers_address = ptr::from_ref(&numbers);
+    let dispatch = UnaryBindingService::from((
+        &owner,
+        &source,
+        &mut work.context,
+        &mut writer,
+        UnaryScratch {
+            graph: &mut graph,
+            projected: &mut projected,
+            numbers: &mut numbers,
+        },
+    ));
+    let inputs = dispatch.into_inputs();
+    assert!(ptr::eq(inputs.owner, ptr::from_ref(&owner)));
+    assert!(ptr::eq(inputs.source, ptr::from_ref(&source)));
+    assert!(ptr::eq(inputs.file, file_address));
+    assert!(ptr::eq(inputs.writer, writer_address));
+    assert!(ptr::eq(inputs.scratch.graph, graph_address));
+    assert!(ptr::eq(inputs.scratch.projected, projected_address));
+    assert!(ptr::eq(inputs.scratch.numbers, numbers_address));
 }
