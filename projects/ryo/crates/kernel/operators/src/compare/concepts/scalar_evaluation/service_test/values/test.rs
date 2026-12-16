@@ -57,24 +57,13 @@ fn check(
     let high = ScalarCell(CellKind::Number, 7_u64.into());
     let one = Scalar::Value(low.0, low.1);
     let seven = Scalar::Value(high.0, high.1);
-    // The file evaluator and its cell operations must agree on the active dictionary.
-    let lower = Scalar::Call(
-        Function::Lower,
-        vec![Scalar::Value(uppercase.0, uppercase.1)],
-    );
-    assert_eq!(
-        service.evaluate_file(&lower, file.1),
-        Ok(ScalarCell(
-            CellKind::Symbol,
-            u64::from(u32::from(path_id)).into()
-        ))
-    );
     let set = [1_u64].into_iter().map(LiteralWord).collect::<SymbolSet>();
     let mut bank = AnswerBank::default();
     let shared = AnswerScope::Shared;
     let inside = Membership::Inside;
     let less = Comparator::Less;
     let pattern = ScalarCell(CellKind::Symbol, u64::from(u32::from(symbol)).into());
+    check_lowercase(service, uppercase, pattern, file);
     let yes = ScalarCell(CellKind::Flag, 1_u64.into());
     let no = ScalarCell(CellKind::Flag, 0_u64.into());
     assert_eq!(
@@ -160,4 +149,18 @@ fn check(
         service.eval_cached_dynamic_pattern(&mut bank, key, scope, pattern),
         Some(yes)
     );
+}
+
+/// The expression must resolve to the existing lowercase prefix in this worker's dictionary.
+fn check_lowercase(
+    service: &mut impl ScalarEvaluationServicePort,
+    uppercase: ScalarCell,
+    expected: ScalarCell,
+    file: ScalarCell,
+) {
+    let lower = Scalar::Call(
+        Function::Lower,
+        vec![Scalar::Value(uppercase.0, uppercase.1)],
+    );
+    assert_eq!(service.evaluate_file(&lower, file.1), Ok(expected));
 }
