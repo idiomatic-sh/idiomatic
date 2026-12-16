@@ -6,7 +6,7 @@ use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::prefix::interface::PrefixServicePort as _;
-use ryo_operators::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
+use ryo_operators::prefix_pass::interface::PrefixPassServicePort as _;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::run::interface::RunServicePort as _;
@@ -187,7 +187,7 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
     };
     move || {
         worker.clear_file_memo();
-        prefix_pass::new(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
+        crate::file_loans::prefix_pass(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
             &plan,
             &[node],
             &PrefixPassInput {

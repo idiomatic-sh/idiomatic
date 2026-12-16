@@ -25,7 +25,6 @@ use crate::run::interface::RunServicePort;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::TextCarriage;
-use crate::stop_file::factory as decision;
 use crate::stops::concepts::decision::interface::DecisionServicePort as _;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::Store;
@@ -358,7 +357,7 @@ fn kind_name_checks_observe_only_supported_native_columns() {
         let mut work = prepared(compared(field, test, "word"), &["id"]);
         file(&mut work, &["", "file", "other"], &[2]);
         recognized.push(matches!(
-            decision::new(
+            crate::file_loans::stop_file(
                 &crate::stops::factory::new(
                     crate::stops::concepts::decision::factory::new(
                         crate::builder::evaluation(crate::compare::types::FunctionItems, &Off),

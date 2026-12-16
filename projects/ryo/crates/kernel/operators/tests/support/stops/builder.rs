@@ -12,7 +12,6 @@ use ryo_operators::operands::types::{
 use ryo_operators::operator_catalog::types::{OperatorCall, SelectArguments};
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::run::types::FileBuffers;
-use ryo_operators::stop_file::factory as decision;
 use ryo_operators::stops::concepts::decision::interface::DecisionServicePort as _;
 use ryo_operators::stops::types::StopAnswer;
 use ryo_relations::catalog::types::Relation;
@@ -74,8 +73,9 @@ pub(crate) fn file_equals(path: &str) -> impl FnMut(bool) -> StopAnswer + use<> 
     work.input.fail_next_fill = true;
     move |closed| {
         work.input.closed = closed;
-        let decision = decision::new(&stops, &mut buffers, &work.input, &mut work.context)
-            .stopped(&work.plan, work.node);
+        let decision =
+            crate::file_loans::stop_file(&stops, &mut buffers, &work.input, &mut work.context)
+                .stopped(&work.plan, work.node);
         assert!(work.input.fail_next_fill);
         decision
     }

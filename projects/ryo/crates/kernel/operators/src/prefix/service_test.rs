@@ -255,7 +255,7 @@ where
     W::Selection::from((service, &mut buffers.scratch)).activate_root(&empty, 0.into());
     assert!(buffers.scratch.prefix.is_none());
     let fresh = W::Selection::from((service, &mut buffers.scratch));
-    crate::prefix_pass::factory::new(fresh, |_| panic!("unexpected relation")).run_prefix_pass(
+    crate::file_loans::prefix_pass(fresh, |_| panic!("unexpected relation")).run_prefix_pass(
         &empty,
         &[],
         &input,
@@ -270,7 +270,7 @@ where
     selection.begin_active_selection();
     selection.activate_root(&active, 0.into());
     selection.activate_root(&active, 0.into());
-    crate::prefix_pass::factory::new(selection, |_| NativeExtent::Own)
+    crate::file_loans::prefix_pass(selection, |_| NativeExtent::Own)
         .execute_active_pass(&active, &input);
     let scanned = buffers.scratch.prefix.as_deref().unwrap();
     assert_eq!(scanned.active_list, [PrefixMatcherId(0)]);
@@ -281,14 +281,14 @@ where
     let mut none = W::Selection::from((service, &mut buffers.scratch));
     none.begin_active_selection();
     none.activate_root(&empty, 0.into());
-    crate::prefix_pass::factory::new(none, |_| panic!("unexpected relation"))
+    crate::file_loans::prefix_pass(none, |_| panic!("unexpected relation"))
         .execute_active_pass(&empty, &input);
     let retired = buffers.scratch.prefix.as_deref().unwrap();
     assert_eq!(retired.active_list, Vec::<PrefixMatcherId>::new());
     assert_eq!(retired.file_epoch, PrefixEpoch(2));
     assert_eq!(retired.states[0].epoch, PrefixEpoch(1));
     let next_selection = W::Selection::from((service, &mut buffers.scratch));
-    crate::prefix_pass::factory::new(next_selection, |_| {
+    crate::file_loans::prefix_pass(next_selection, |_| {
         panic!("empty selection resolved a relation")
     })
     .run_prefix_pass(&active, &[], &input);
@@ -304,7 +304,7 @@ where
 {
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let cold = W::Selection::from((service, &mut buffers.scratch));
-    crate::prefix_pass::factory::new(cold, |_| panic!("cold pass resolved an inactive matcher"))
+    crate::file_loans::prefix_pass(cold, |_| panic!("cold pass resolved an inactive matcher"))
         .execute_active_pass(program, input);
     let scratch = buffers.scratch.prefix.as_deref_mut().unwrap();
     assert_eq!(scratch.active_epoch, PrefixEpoch(1));

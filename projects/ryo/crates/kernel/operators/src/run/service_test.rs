@@ -51,6 +51,9 @@ use test_tables as tables;
 use test_worker as builder;
 use test_worker::Work;
 #[cfg(test)]
+#[path = "../../tests/support/file_loans/builder.rs"]
+pub(crate) mod file_loans;
+#[cfg(test)]
 #[path = "../../tests/support/admission/builder.rs"]
 pub(crate) mod test_admission;
 #[cfg(test)]

@@ -22,7 +22,7 @@ use crate::operator_catalog::types::{
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixSelectionServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
-use crate::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
+use crate::prefix_pass::interface::PrefixPassServicePort as _;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::BoundObservationPlace;
@@ -559,7 +559,7 @@ fn assert_multihop_parity_with_instruments(
     let mut selection = buf_on.selection();
     selection.begin_active_selection();
     selection.activate_root(run.program, run.root);
-    prefix_pass::new(selection, |rel| match u32::from(rel) {
+    crate::file_loans::prefix_pass(selection, |rel| match u32::from(rel) {
         0 => run.elem_extent,
         1 => run.edge_extent,
         _ => NativeExtent::Filled,

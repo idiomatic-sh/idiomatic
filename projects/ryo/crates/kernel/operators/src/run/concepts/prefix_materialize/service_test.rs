@@ -7,11 +7,12 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
-use crate::plan_inputs::interface::PlanInputsServicePort as _;
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prefix::interface::PrefixServicePort;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::PrefixSuspendDepth;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
-use crate::prefix_file::{factory as prefix_file, interface::PrefixFileServicePort as _};
+use crate::prefix_file::interface::PrefixFileServicePort as _;
 use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::concepts::prefix::types::{
     PrefixDedup, PrefixOutCol, PrefixPhysicalCol, PrefixReg, SyntaxPrefixProgram,
@@ -68,8 +69,6 @@ where
 
 #[test]
 fn try_materialize_declines_suspended_and_unbound_nodes() {
-    let mut buffers = FileBuffers::from(Store::<false>::default());
-    let program = PreparedProgram::default();
     let inputs = Inputs {
         tables: Vec::new(),
         hosted: Vec::new(),
@@ -82,13 +81,24 @@ fn try_materialize_declines_suspended_and_unbound_nodes() {
         text_policy: Vec::new(),
         extent: NativeExtent::Own,
     };
-    let mut resources = Context {
+    let resources = Context {
         dictionaries: ryo_symbols::factory::new(Off),
         rendered: BTreeMap::new(),
         dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
     };
     let owner = builder::prefix(Off, &inputs.tree);
+    check_declined(&owner, &inputs, resources);
+}
+
+fn check_declined<W, D, R>(owner: &W, inputs: &D, mut resources: R)
+where
+    W: PrefixServicePort,
+    D: PlanInputsServicePort<Store>,
+    R: FileResourcesServicePort,
+{
+    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let program = PreparedProgram::default();
     for depth in [PrefixSuspendDepth(1), PrefixSuspendDepth(0)] {
         buffers
             .scratch
@@ -96,7 +106,7 @@ fn try_materialize_declines_suspended_and_unbound_nodes() {
             .get_or_insert_default()
             .as_mut()
             .suspended_depth = depth;
-        let answer = prefix_file::new(&owner, &mut buffers, &inputs, &mut resources)
+        let answer = W::File::from((owner, &mut buffers, inputs, &mut resources))
             .materialize_active_matcher(&program, PlanNodeId::from(0_u32))
             .expect("no fault");
         assert!(matches!(answer, PrefixResolution::Fallback));

@@ -3,6 +3,7 @@
 use super::interface::InputsServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernels::types::Evaluation;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::Demand;
 use crate::prepare::types::Producer;
 use crate::relation_fill::interface::RelationFillServicePort as _;
@@ -11,6 +12,7 @@ use crate::run::concepts::inputs::schema::RelationSource;
 use crate::run::concepts::inputs::types::ResolvedInput;
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::Recording;
+use crate::run::types::FileBuffers;
 use crate::run::types::RunPhase;
 use crate::run::types::TestFrame;
 use crate::test_tables::Store;
@@ -22,6 +24,7 @@ use crate::{
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use instrumentation::recording::Snapshot;
+use ryo_symbols::intern::types::Dictionary;
 use std::cell::OnceCell;
 
 #[test]
@@ -142,22 +145,24 @@ fn a_scoped_provider_refusal_does_not_prevent_a_second_fill() {
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     work.input.fail_next_fill = true;
     let TestFrame { buffers, .. } = work.worker.split_frame();
+    check_fill_retry(&mut work.input, buffers, &mut work.context.dictionary);
+}
+
+fn check_fill_retry<P>(
+    provider: &mut P,
+    buffers: &mut FileBuffers<Store>,
+    dictionary: &mut Dictionary,
+) where
+    P: PlanInputsServicePort<Store>,
+{
     let relation = 0.into();
-    let refused = crate::relation_fill::factory::new(
-        &mut work.input,
-        buffers.writes(),
-        &mut work.context.dictionary,
-    );
+    let refused = P::Fill::from((&mut *provider, buffers.writes(), &mut *dictionary));
     assert_eq!(
         refused.fill(relation, &Demand::Exists),
         Err(OperatorFault::Fill(
             String::from("relation provider refused").into()
         ))
     );
-    let retry = crate::relation_fill::factory::new(
-        &mut work.input,
-        buffers.writes(),
-        &mut work.context.dictionary,
-    );
+    let retry = P::Fill::from((&mut *provider, buffers.writes(), &mut *dictionary));
     assert_eq!(retry.fill(relation, &Demand::Exists), Ok(()));
 }

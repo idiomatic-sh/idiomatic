@@ -7,7 +7,6 @@ use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::prepare::types::{BoundNode, PreparedProgram};
 use ryo_operators::prepare::types::{PlanInput, PreparedNode};
 use ryo_operators::run::types::FileBuffers;
-use ryo_operators::stop_file::factory as decision;
 use ryo_operators::stops::concepts::decision::interface::DecisionServicePort as _;
 use ryo_operators::stops::concepts::sets::interface::SetsServicePort;
 use ryo_operators::stops::concepts::sets_binding::interface::SetsBindingServicePort;
@@ -44,7 +43,8 @@ fn an_external_policy_can_delegate_to_the_selected_decision() {
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let shape = PreparedNode::from((&work.plan, work.node)).shape;
     buffers.seed(work.node, TestTable::from_rows(shape, &[]));
-    let mut check = decision::new(&policy, &mut buffers, &work.input, &mut work.context);
+    let mut check =
+        crate::file_loans::stop_file(&policy, &mut buffers, &work.input, &mut work.context);
     assert_eq!(check.stopped(&work.plan, work.node), StopAnswer::Empty);
 }
 
@@ -121,8 +121,9 @@ fn unfilled_base(sets: impl SetsBindingServicePort + Clone) -> StopAnswer {
     );
     let mut buffers = FileBuffers::from(Store::<false>::default());
     work.input.fail_next_fill = true;
-    let answer = decision::new(&policy, &mut buffers, &work.input, &mut work.context)
-        .stopped(&work.plan, work.node);
+    let answer =
+        crate::file_loans::stop_file(&policy, &mut buffers, &work.input, &mut work.context)
+            .stopped(&work.plan, work.node);
     assert!(work.input.fail_next_fill);
     answer
 }

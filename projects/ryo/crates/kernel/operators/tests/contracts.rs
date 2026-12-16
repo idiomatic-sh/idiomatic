@@ -3,6 +3,8 @@
 
 #[path = "support/run/builder.rs"]
 mod builder;
+#[path = "support/file_loans/builder.rs"]
+mod file_loans;
 #[path = "support/function_file/builder.rs"]
 mod function_file;
 #[path = "support/operations/builder.rs"]

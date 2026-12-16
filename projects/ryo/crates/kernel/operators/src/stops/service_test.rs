@@ -36,7 +36,6 @@ use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::Publication;
 use crate::run::types::TableHandle;
-use crate::stop_file::factory as decision;
 use crate::stops::concepts::decision::interface::DecisionServicePort as _;
 use crate::stops::concepts::sets::interface::SetsServicePort as _;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
@@ -828,7 +827,7 @@ fn check<B>(
         ),
         StopAnswer::Proceed
     );
-    let mut probe = decision::new(
+    let mut probe = crate::file_loans::stop_file(
         service,
         work.worker.frame_mut(),
         &work.input,
@@ -838,7 +837,7 @@ fn check<B>(
     drop(probe);
     work.input.closed = true;
     assert_eq!(
-        decision::new(
+        crate::file_loans::stop_file(
             service,
             work.worker.frame_mut(),
             &work.input,

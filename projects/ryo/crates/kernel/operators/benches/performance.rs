@@ -50,6 +50,8 @@ use suites::{compare, kernels, operator_catalog, prepare, run, stops};
 use tables::Store;
 #[path = "../tests/support/run/builder.rs"]
 mod builder;
+#[path = "../tests/support/file_loans/builder.rs"]
+mod file_loans;
 #[path = "../tests/support/function_file/builder.rs"]
 mod function_file;
 #[path = "../tests/support/projection/recorder.rs"]

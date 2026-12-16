@@ -31,7 +31,6 @@ use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgram
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::FileBuffers;
-use ryo_operators::stop_file::factory as decision;
 use ryo_operators::stops::concepts::decision::interface::DecisionServicePort as _;
 use ryo_operators::stops::interface::StopsServicePort;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
@@ -296,7 +295,7 @@ impl<
                 StopSample::Worker(create.take().map(|build| build()), work, buffers)
             }
             StopStage::Bind(policy) => StopSample::Bound(
-                decision::new(&*policy, buffers, &work.input, &mut work.context)
+                crate::file_loans::stop_file(&*policy, buffers, &work.input, &mut work.context)
                     .stopped(&work.plan, work.node),
             ),
         }
@@ -314,7 +313,7 @@ impl<
                 return;
             }
             StopSample::Worker(Some(policy), work, buffers) => {
-                decision::new(&policy, buffers, &work.input, &mut work.context)
+                crate::file_loans::stop_file(&policy, buffers, &work.input, &mut work.context)
                     .stopped(&work.plan, work.node)
             }
             StopSample::Bound(answer) => answer,

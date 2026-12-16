@@ -16,7 +16,6 @@ use crate::run::interface::RunServicePort;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::steps::types::{NodeAddress, PlanNodeId};
-use crate::stop_file::factory as decision;
 use crate::stop_file::interface::StopFileServicePort;
 use crate::stops::concepts::proof::interface::ProofServicePort;
 use crate::stops::types::StopAnswer;
@@ -56,7 +55,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
     );
     work.input.fail_next_fill = true;
     check_stop(
-        &mut decision::new(
+        &mut crate::file_loans::stop_file(
             &policy,
             work.worker.frame_mut(),
             &work.input,
@@ -73,7 +72,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
         NodeTable::Empty
     ));
     check_stop(
-        &mut decision::new(
+        &mut crate::file_loans::stop_file(
             &policy,
             work.worker.frame_mut(),
             &work.input,

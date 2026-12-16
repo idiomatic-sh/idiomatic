@@ -12,7 +12,7 @@ use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prefix::factory as prefix_policy;
 use ryo_operators::prefix::interface::{PrefixSelectionServicePort as _, PrefixServicePort as _};
-use ryo_operators::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
+use ryo_operators::prefix_pass::interface::PrefixPassServicePort as _;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use ryo_operators::prepare::types::LogicalProgram;
@@ -248,7 +248,7 @@ pub(super) fn activate_prefix(
     let mut selection = work.worker.selection();
     selection.begin_active_selection();
     selection.activate_root(&work.plan, work.node);
-    prefix_pass::new(selection, |_| NativeExtent::Own).execute_active_pass(
+    crate::file_loans::prefix_pass(selection, |_| NativeExtent::Own).execute_active_pass(
         &work.plan,
         &PrefixPassInput {
             tree: work.input.tree.as_ref(),
@@ -416,17 +416,18 @@ impl<
                     "expected one matcher bound to the single selection",
                 ));
             }
-            prefix_pass::new(work.worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
-                &work.plan,
-                &[work.node],
-                &PrefixPassInput {
-                    tree: work.input.tree.as_ref(),
-                    source: work.context.bytes.as_slice().into(),
-                    kind_words: work.input.grammar_kinds.vocabulary_words(),
-                    field_words: work.input.grammar_fields.vocabulary_words(),
-                    text_kinds: &work.input.text_policy,
-                },
-            );
+            crate::file_loans::prefix_pass(work.worker.selection(), |_| NativeExtent::Own)
+                .run_prefix_pass(
+                    &work.plan,
+                    &[work.node],
+                    &PrefixPassInput {
+                        tree: work.input.tree.as_ref(),
+                        source: work.context.bytes.as_slice().into(),
+                        kind_words: work.input.grammar_kinds.vocabulary_words(),
+                        field_words: work.input.grammar_fields.vocabulary_words(),
+                        text_kinds: &work.input.text_policy,
+                    },
+                );
             if file_run::new(&mut work.worker, &mut work.input, &mut work.context)
                 .is_known_empty(&work.plan, work.node)
                 == Presence::Present

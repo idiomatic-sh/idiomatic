@@ -9,8 +9,9 @@ use kernels::service_test as test_kernels;
 
 #[cfg(test)]
 use run::service_test::{
-    test_admission, test_dispatch, test_feeds, test_observed, test_operations, test_probes,
-    test_streams, test_tables as tables, test_tables, test_worker as builder, test_worker,
+    file_loans, test_admission, test_dispatch, test_feeds, test_observed, test_operations,
+    test_probes, test_streams, test_tables as tables, test_tables, test_worker as builder,
+    test_worker,
 };
 
 /// Select a scoped worker for a single kernel invocation.

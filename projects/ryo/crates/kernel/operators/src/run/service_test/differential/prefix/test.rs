@@ -23,7 +23,7 @@ use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::interface::PrefixSelectionServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prefix::types::PrefixResolution;
-use crate::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
+use crate::prefix_pass::interface::PrefixPassServicePort as _;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort;
 use crate::prepare::types::BoundObservationPlace;
@@ -645,7 +645,7 @@ fn assert_prefix_parity(
     let mut selection = buf_on.selection();
     selection.begin_active_selection();
     selection.activate_root(run.program, run.root);
-    prefix_pass::new(selection, |rel| {
+    crate::file_loans::prefix_pass(selection, |rel| {
         if u32::from(rel) == 0 {
             run.extent
         } else {
@@ -1446,7 +1446,7 @@ fn empty_selection_invalidates_previous_prefix_hits() {
     // Re-establish a real hit before both kinds of empty pass. A program
     // with no matchers must expire an earlier program's answers too.
     for next in [&program, &PreparedProgram::default()] {
-        prefix_pass::new(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
+        crate::file_loans::prefix_pass(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
             &program,
             &[node],
             &scan,
@@ -1459,7 +1459,7 @@ fn empty_selection_invalidates_previous_prefix_hits() {
             panic!("expected the singleton token to match")
         };
         assert_eq!(table.rows_as_words().len(), 1);
-        prefix_pass::new(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
+        crate::file_loans::prefix_pass(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
             next,
             &[],
             &scan,
@@ -1478,7 +1478,7 @@ fn empty_selection_invalidates_previous_prefix_hits() {
     resources.source = miss.to_vec();
     for extent in [NativeExtent::Own, NativeExtent::Whole] {
         inputs.extent = extent;
-        prefix_pass::new(worker.selection(), |_| extent).run_prefix_pass(
+        crate::file_loans::prefix_pass(worker.selection(), |_| extent).run_prefix_pass(
             &program,
             &[node],
             &PrefixPassInput {
@@ -1518,7 +1518,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         node_to_slot: Box::from([FrameSlot(1), FrameSlot(0), FrameSlot(0)]),
         slot_count: Count::from(2_usize),
     })));
-    prefix_pass::new(buffers.selection(), |_| NativeExtent::Own).run_prefix_pass(
+    crate::file_loans::prefix_pass(buffers.selection(), |_| NativeExtent::Own).run_prefix_pass(
         &program,
         &[first_node, second_node],
         &PrefixPassInput {
